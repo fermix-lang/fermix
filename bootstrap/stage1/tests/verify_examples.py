@@ -130,6 +130,7 @@ def _build_tasks(
         ("naked_global_asm", lambda w: abi_and_baremetal.verify_naked_global_asm_and_imm(stage1, cc, root, w, env, exe_suffix)),
         ("bare_metal_errdefer_abi", lambda w: abi_and_baremetal.verify_bare_metal_errdefer_abi(stage1, cc, root, w, env, exe_suffix)),
         ("import_h_safety_contracts", lambda w: abi_and_baremetal.verify_import_h_safety_contracts(stage1, cc, root, w, env, exe_suffix)),
+        ("abi_gbuf_packed_atomic_guards", lambda w: abi_and_baremetal.verify_abi_gbuf_packed_atomic_guards(stage1, cc, root, w, env, exe_suffix)),
         ("abi_bindgen_interop", lambda _w: _run_unittest_module(abi_bindgen_interop, "ABI bindgen-rust & export-h interop contracts")),
         ("c_abi_contracts", lambda _w: _run_unittest_module(c_abi_contracts, "C ABI void/opaque/E4001/trap/BCE contracts")),
         # formal_and_syntax

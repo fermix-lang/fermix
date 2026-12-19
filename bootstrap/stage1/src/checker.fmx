@@ -8285,6 +8285,7 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
         errs += check_arith_intrinsics(toks, src, diag_out, ctx);
         errs += check_p32_p33(toks, src, diag_out);
+        errs += check_packed_atomic_ops(toks, src, diag_out);
         errs += check_closures_and_aliases(toks, src, diag_out);
         errs += check_bare_ref_types(toks, src, diag_out);
         errs += check_inout_and_projection_safety(toks, src, diag_out);

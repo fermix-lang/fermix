@@ -1837,3 +1837,248 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
     }
     return 0;
 }
+
+fn packed_tok_in_list(toks: i64, src: i64, list_arr: i64, list_n: i64, tok_pos: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < list_n {
+        if tok_eq_tok(toks, src, fmx_ast_a(list_arr, i), tok_pos) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn packed_type_is_packed(toks: i64, src: i64, packed_structs: i64, packed_count: i64, tp: i64) -> bool using (FFI) {
+    var cur: i64 = tp;
+    while tok_kind(toks, cur) == TOK_STAR || tok_is_kw(toks, src, cur, "var") {
+        cur += 1;
+    }
+    if tok_kind(toks, cur) != TOK_IDENT {
+        return false;
+    }
+    return packed_tok_in_list(toks, src, packed_structs, packed_count, cur);
+}
+
+fn extract_packed_atomic_field_tok(
+    toks: i64,
+    src: i64,
+    a0_s: i64,
+    a0_e: i64,
+    packed_vars: i64,
+    pv_count: i64
+) -> i64 using (FFI) {
+    var s: i64 = a0_s;
+    var e: i64 = a0_e;
+    var changed: bool = true;
+    while changed && s < e {
+        changed = false;
+        if tok_kind(toks, s) == TOK_AMP {
+            s += 1;
+            changed = true;
+            continue;
+        }
+        if tok_kind(toks, s) == TOK_LPAREN {
+            let pe: i64 = skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN);
+            if pe == e {
+                s += 1;
+                e -= 1;
+                changed = true;
+                continue;
+            }
+        }
+        if tok_kind(toks, s) == TOK_AT && (tok_is_kw(toks, src, s + 1, "ptr_mut") || tok_is_kw(toks, src, s + 1, "ptr_of")) {
+            let lp: i64 = s + 2;
+            if tok_kind(toks, lp) == TOK_LPAREN {
+                let pe: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                if pe == e {
+                    s = lp + 1;
+                    e -= 1;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+    }
+    if s >= e {
+        return -1;
+    }
+    var base_tok: i64 = -1;
+    var dot_pos: i64 = -1;
+    if tok_kind(toks, s) == TOK_LPAREN && tok_kind(toks, s + 1) == TOK_STAR && tok_kind(toks, s + 2) == TOK_IDENT && tok_kind(toks, s + 3) == TOK_RPAREN {
+        base_tok = s + 2;
+        dot_pos = s + 4;
+    } else if tok_kind(toks, s) == TOK_IDENT {
+        base_tok = s;
+        dot_pos = s + 1;
+    }
+    if base_tok >= 0 && dot_pos + 1 < e && tok_kind(toks, dot_pos) == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_IDENT {
+        if packed_tok_in_list(toks, src, packed_vars, pv_count, base_tok) {
+            return dot_pos + 1;
+        }
+    }
+    return -1;
+}
+
+fn check_packed_atomic_ops(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    let packed_structs: i64 = fmx_ast_new();
+    var packed_count: i64 = 0;
+    var pending_packed: bool = false;
+    var sp: i64 = 0;
+    while tok_kind(toks, sp) != TOK_EOF {
+        if tok_kind(toks, sp) == TOK_AT {
+            if tok_is_kw(toks, src, sp + 1, "packed") {
+                pending_packed = true;
+            }
+            sp = skip_decorator(toks, sp);
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "pub") || tok_is_kw(toks, src, sp, "frozen") {
+            sp += 1;
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "export") {
+            sp += 1;
+            if tok_kind(toks, sp) == TOK_STR { sp += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "struct") && tok_kind(toks, sp + 1) == TOK_IDENT {
+            if pending_packed {
+                fmx_ast_push(packed_structs, 1, sp + 1, 0, 0);
+                packed_count += 1;
+                pending_packed = false;
+            }
+            sp += 2;
+            continue;
+        }
+        pending_packed = false;
+        if tok_kind(toks, sp) == TOK_LBRACE {
+            sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        sp += 1;
+    }
+    if packed_count == 0 {
+        fmx_ast_free(packed_structs);
+        return 0;
+    }
+    let packed_static: i64 = fmx_ast_new();
+    var ps_count: i64 = 0;
+    sp = 0;
+    while tok_kind(toks, sp) != TOK_EOF {
+        if tok_kind(toks, sp) == TOK_AT {
+            sp = skip_decorator(toks, sp);
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "pub") { sp += 1; continue; }
+        if tok_is_kw(toks, src, sp, "export") {
+            sp += 1;
+            if tok_kind(toks, sp) == TOK_STR { sp += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "static") && tok_is_kw(toks, src, sp + 1, "var") && tok_kind(toks, sp + 2) == TOK_IDENT && tok_kind(toks, sp + 3) == TOK_COLON {
+            if packed_type_is_packed(toks, src, packed_structs, packed_count, sp + 4) {
+                fmx_ast_push(packed_static, 1, sp + 2, 0, 0);
+                ps_count += 1;
+            }
+            sp = skip_extern_decl(toks, sp + 1);
+            continue;
+        }
+        if tok_kind(toks, sp) == TOK_LBRACE {
+            sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        sp += 1;
+    }
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "extern") {
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
+            let name_pos: i64 = p + 1;
+            var lp: i64 = name_pos + 1;
+            if tok_kind(toks, lp) == TOK_LBRACKET {
+                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp) != TOK_LPAREN {
+                p += 1;
+                continue;
+            }
+            let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            var cur: i64 = skip_fn_ret(toks, src, rp_end);
+            cur = skip_using_clause(toks, src, cur);
+            cur = skip_where_clause(toks, src, cur);
+            if tok_kind(toks, cur) == TOK_LBRACE {
+                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                let packed_vars: i64 = fmx_ast_new();
+                var pv_count: i64 = 0;
+                var si: i64 = 0;
+                while si < ps_count {
+                    fmx_ast_push(packed_vars, 1, fmx_ast_a(packed_static, si), 0, 0);
+                    pv_count += 1;
+                    si += 1;
+                }
+                var pp: i64 = lp + 1;
+                while pp < rp_end - 1 {
+                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "in") {
+                        pp += 1;
+                    }
+                    if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                        if packed_type_is_packed(toks, src, packed_structs, packed_count, pp + 2) {
+                            fmx_ast_push(packed_vars, 1, pp, 0, 0);
+                            pv_count += 1;
+                        }
+                    }
+                    pp += 1;
+                }
+                var q: i64 = cur + 1;
+                while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
+                    if (tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var")) && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_COLON {
+                        if packed_type_is_packed(toks, src, packed_structs, packed_count, q + 3) {
+                            fmx_ast_push(packed_vars, 1, q + 1, 0, 0);
+                            pv_count += 1;
+                        }
+                    }
+                    if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "atomic_load") || tok_is_kw(toks, src, q + 1, "atomic_store") || tok_is_kw(toks, src, q + 1, "atomic_fetch_add")) {
+                        var alp: i64 = q + 2;
+                        if tok_kind(toks, alp) == TOK_DOT && tok_kind(toks, alp + 1) == TOK_LBRACKET {
+                            alp = skip_balanced(toks, alp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                        }
+                        if tok_kind(toks, alp) == TOK_LPAREN {
+                            let arp_end: i64 = skip_balanced(toks, alp, TOK_LPAREN, TOK_RPAREN);
+                            let a0_s: i64 = alp + 1;
+                            let a0_e: i64 = find_expr_arg_end(toks, a0_s, arp_end - 1);
+                            let ftok: i64 = extract_packed_atomic_field_tok(toks, src, a0_s, a0_e, packed_vars, pv_count);
+                            if ftok >= 0 {
+                                emit_diag_ident_with_hint(
+                                    diag_out,
+                                    src,
+                                    toks,
+                                    q,
+                                    "E3003",
+                                    name_pos,
+                                    "atomic operation on `@packed` struct field `",
+                                    ftok,
+                                    "` is disallowed (may be unaligned)",
+                                    "remove `@packed` or copy the field to an aligned local before using `@atomic_*`"
+                                );
+                                errs += 1;
+                            }
+                        }
+                    }
+                    q += 1;
+                }
+                fmx_ast_free(packed_vars);
+                p = body_end;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    fmx_ast_free(packed_static);
+    fmx_ast_free(packed_structs);
+    return errs;
+}

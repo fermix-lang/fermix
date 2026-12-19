@@ -1809,3 +1809,198 @@ def verify_import_h_safety_contracts(
 
     print("[PASS] import-h safety contracts (64-bit macros, fail-closed layouts/types, `--` path hardening)")
 
+
+def verify_abi_gbuf_packed_atomic_guards(
+    stage1: Path,
+    cc: str,
+    root: Path,
+    work: Path,
+    env: dict[str, str],
+    exe_suffix: str,
+) -> None:
+    """Verify W2-4: ABI _Static_asserts, fail-closed fmx_gbuf_ok guards, and @packed atomic rejection."""
+    d = work / "w2_4_guards"
+    d.mkdir(parents=True, exist_ok=True)
+
+    # 1. ABI _Static_asserts + fmx_gbuf_ok capacity/overflow guards
+    abi_src = d / "abi_guards.fmx"
+    abi_src.write_text(
+        """module abi_guards;
+
+pub interface Counter {
+    fn get(self) -> u64;
+}
+
+export "C" fn identity[T](inout x: T) -> i64 {
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    abi_h = d / "abi_guards.h"
+    run_cmd([str(stage1), "export-h", str(abi_src), "-o", str(abi_h)], cwd=root, env=env)
+    h_text = abi_h.read_text(encoding="utf-8")
+
+    required_asserts = [
+        'offsetof(fermix_vwt_t, magic) == 0',
+        'offsetof(fermix_vwt_t, vwt_size) == 4',
+        'offsetof(fermix_vwt_t, flags) == 8',
+        'offsetof(fermix_vwt_t, align) == 24',
+        'offsetof(fermix_vwt_t, stride) == 32',
+        'offsetof(fermix_vwt_t, proof_hash) == 40',
+        'offsetof(fermix_vwt_t, init_default) == 72',
+        'sizeof(fermix_vwt_t) == 72 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t)',
+        '_Alignof(fermix_vwt_t) == _Alignof(uint64_t)',
+        'offsetof(FmxPwtHeader, abi_magic) == 0',
+        'offsetof(FmxPwtHeader, abi_major) == 4',
+        'offsetof(FmxPwtHeader, abi_minor) == 6',
+        'offsetof(FmxPwtHeader, slot_count) == 12',
+        'offsetof(FmxPwtHeader, reserved) == 24',
+        '_Alignof(FmxPwtHeader) == _Alignof(uint64_t)',
+        'sizeof(fmx_str_t) == 2 * sizeof(size_t)',
+        'offsetof(fmx_str_t, ptr) == 0',
+        'offsetof(fmx_str_t, len) == sizeof(void *)',
+        '_Alignof(fmx_str_t) == _Alignof(void *)',
+        '_Alignof(FmxGenericBufHandle) == _Alignof(uint64_t)',
+        'i>=b->cap',
+        'b->cap>(uint64_t)SIZE_MAX/s',
+    ]
+    for needle in required_asserts:
+        if needle not in h_text:
+            raise RuntimeError(f"Missing required ABI guard `{needle}` in generated header:\n{h_text}")
+
+    # Compile and execute C23 runtime harness exercising fmx_gbuf_ok / push_copy positive + negative paths.
+    harness_c = d / "gbuf_guard_harness.c"
+    harness_bin = d / f"gbuf_guard_harness{exe_suffix}"
+    harness_c.write_text(
+        f"""#include "{abi_h.name}"
+#include <stdint.h>
+#include <stddef.h>
+
+int main(void) {{
+    uint64_t storage[2] = {{0, 0}};
+    fermix_vwt_t vwt = {{0}};
+    vwt.magic = FERMIX_VWT_MAGIC;
+    vwt.vwt_size = (uint32_t)sizeof(fermix_vwt_t);
+    vwt.flags = FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE;
+    vwt.size = sizeof(uint64_t);
+    vwt.align = _Alignof(uint64_t);
+    vwt.stride = sizeof(uint64_t);
+
+    size_t off = 999;
+    FmxGenericBufHandle buf = {{ .ptr = storage, .len = 0, .cap = 2 }};
+    if (!fmx_gbuf_ok(&buf, &vwt, 0, &off) || off != 0) return 1;
+    if (!fmx_gbuf_ok(&buf, &vwt, 1, &off) || off != 8) return 2;
+    /* Out-of-capacity index must fail closed. */
+    if (fmx_gbuf_ok(&buf, &vwt, 2, &off)) return 3;
+    if (fmx_gbuf_ok(&buf, &vwt, UINT64_MAX, &off)) return 4;
+
+    /* Positive push_copy up to cap, then fail closed when full. */
+    uint64_t val = 42;
+    if (!fmx_gbuf_push_copy(&buf, &vwt, &val)) return 5;
+    val = 99;
+    if (!fmx_gbuf_push_copy(&buf, &vwt, &val)) return 6;
+    if (buf.len != 2) return 7;
+    if (fmx_gbuf_push_copy(&buf, &vwt, &val) != 0) return 8;
+    if (buf.len != 2) return 9;
+
+    /* Zero capacity, len > cap, and capacity multiplication overflow must fail closed. */
+    FmxGenericBufHandle zero_cap = {{ .ptr = storage, .len = 0, .cap = 0 }};
+    if (fmx_gbuf_ok(&zero_cap, &vwt, 0, &off)) return 10;
+
+    FmxGenericBufHandle bad_len = {{ .ptr = storage, .len = 3, .cap = 2 }};
+    if (fmx_gbuf_ok(&bad_len, &vwt, 0, &off)) return 11;
+
+    FmxGenericBufHandle ovf_cap = {{ .ptr = storage, .len = 0, .cap = ((uint64_t)SIZE_MAX / 8U) + 1U }};
+    if (fmx_gbuf_ok(&ovf_cap, &vwt, 0, &off)) return 12;
+
+    /* Misaligned pointer must fail closed. */
+    FmxGenericBufHandle misaligned = {{ .ptr = ((uint8_t *)storage) + 1, .len = 0, .cap = 1 }};
+    if (fmx_gbuf_ok(&misaligned, &vwt, 0, &off)) return 13;
+
+    return 0;
+}}
+""",
+        encoding="utf-8",
+    )
+    run_cmd([cc, *C23_FLAGS, str(harness_c), "-o", str(harness_bin)], cwd=d, env=env)
+    run_cmd([str(harness_bin)], cwd=d, env=env)
+
+    # 2. @packed struct field atomic rejection (negative) + aligned struct / copied local (positive)
+    for op_name, expr in [
+        ("load", "let v: u64 = @atomic_load(@ptr_of(p.counter), Acquire);"),
+        ("store", "@atomic_store(@ptr_mut(p.counter), 1, Release);"),
+        ("fetch_add", "let old: u64 = @atomic_fetch_add(@ptr_mut(p.counter), 1, AcqRel);"),
+    ]:
+        bad_fmx = d / f"bad_packed_atomic_{op_name}.fmx"
+        bad_fmx.write_text(
+            f"""module bad_packed_atomic_{op_name};
+
+@packed
+struct Pkt {{
+    tag: u8,
+    counter: u64,
+}}
+
+fn bad(inout p: Pkt) -> i64 using (Mem) {{
+    raw(Mem) {{
+        {expr}
+    }}
+    return 0;
+}}
+""",
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [str(stage1), "check", str(bad_fmx)],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        combined = res.stdout + res.stderr
+        if res.returncode == 0 or "E3003" not in combined or "@packed" not in combined:
+            raise RuntimeError(
+                f"Expected E3003 @packed atomic rejection for {op_name}, got rc={res.returncode}:\n{combined}"
+            )
+
+    ok_aligned = d / "ok_aligned_atomic.fmx"
+    ok_aligned.write_text(
+        """module ok_aligned_atomic;
+
+struct AlignedPkt {
+    tag: u8,
+    counter: u64,
+}
+
+@packed
+struct PackedPkt {
+    tag: u8,
+    counter: u64,
+}
+
+fn ok_aligned(inout p: AlignedPkt) -> u64 using (Mem) {
+    var cur: u64 = 0;
+    raw(Mem) {
+        @atomic_store(@ptr_mut(p.counter), 1, Release);
+        cur = @atomic_load(@ptr_of(p.counter), Acquire);
+    }
+    return cur;
+}
+
+fn ok_copy_local(inout p: PackedPkt) -> u64 using (Mem) {
+    var tmp: u64 = p.counter;
+    raw(Mem) {
+        @atomic_store(@ptr_mut(tmp), 2, Release);
+    }
+    return tmp;
+}
+""",
+        encoding="utf-8",
+    )
+    run_cmd([str(stage1), "check", str(ok_aligned)], cwd=root, env=env)
+
+    print("[PASS] W2-4 guards (ABI _Static_asserts, fmx_gbuf_ok capacity/overflow, @packed atomic E3003)")
+
+
