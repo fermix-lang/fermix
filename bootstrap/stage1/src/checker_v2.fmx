@@ -404,3 +404,618 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     fmx_ast_free(type_defs);
     return total_errs;
 }
+
+// ============================================================================
+// Structured FcoreV2Module -> HirCfg Alias, `inout` Escape & Projection Safety
+// (Issue #393 Item 1)
+//
+// Pass invariants:
+//   1. Declaration Enumeration:
+//      Every checked `fn` and `subscript` is discovered from `FcoreV2Module.decls`
+//      (`FC2_DECL_FN` directly, plus methods/subscripts inside `FC2_DECL_IMPL`
+//      bodies) rather than scanning the entire module token stream.
+//   2. Mutable Subscript Registry (`mut_subs`):
+//      Populated solely from `FC2_DFLAG_SUBSCRIPT` declarations (and subscripts
+//      inside `FC2_DECL_IMPL`) whose signature returns `-> inout`.
+//   3. `HirCfg`-Backed `inout` Parameter Escape Analysis:
+//      For every non-generic `fn` in `v2.fn_sigs` with a body, we lower to
+//      `HirCfg` via `hir_cfg_lower_fn_from_fcore_v2` and inspect its lowered
+//      basic blocks (`bb_seals`), edges (`edges`), and typed statements (`stmts`).
+//      An `inout` parameter carries flags `(HIR_SYM_PARAM | HIR_SYM_MUT)` in
+//      `g.syms`; moving it via `sink` without reinitializing it on a subsequent
+//      `HIR_STMT_ASSIGN` before `CFG_TERM_RETURN` / `HIR_STMT_RETURN` emits `E1004`
+//      at the exact `sink` token span. Shadowed locals resolve to a distinct
+//      `sym_id` via `hir_scope_lookup_tok`, preventing false positives.
+//   4. Projection & Escape Safety (`E1004` / `E1009`):
+//      Preserves all diagnostics and spans for bare/inout reference returns and
+//      local bindings, escaping slice view `[T]` returns and sub-slice returns,
+//      local/return/assignment `inout` borrows and `-> inout` subscript
+//      projections, and `yield` placement/mode/presence checks.
+//   5. Use-after-`sink`-move (`E1002`) and duplicate/overlapping `inout`
+//      aliasing (`E1003`) continue to be enforced through `check_hir_cfg_from_v2`
+//      (`hir_cfg_solve_and_check`) and `check_mvs_immutability_and_aliasing`.
+// ============================================================================
+
+fn check_v2_rhs_calls_mut_subscript(
+    toks: i64,
+    src: i64,
+    pos: i64,
+    mut_subs: i64,
+    ms_n: i64
+) -> bool using (FFI) {
+    if ms_n <= 0 || tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    var cp: i64 = pos + 1;
+    if tok_kind(toks, cp) == TOK_DOT && tok_kind(toks, cp + 1) == TOK_LBRACKET {
+        cp = skip_balanced(toks, cp + 1, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, cp) == TOK_LPAREN && check_v2_tok_in_list(mut_subs, ms_n, toks, src, pos) {
+        return true;
+    }
+    if tok_kind(toks, pos + 1) == TOK_DOT && tok_kind(toks, pos + 2) == TOK_IDENT {
+        var mcp: i64 = pos + 3;
+        if tok_kind(toks, mcp) == TOK_DOT && tok_kind(toks, mcp + 1) == TOK_LBRACKET {
+            mcp = skip_balanced(toks, mcp + 1, TOK_LBRACKET, TOK_RBRACKET);
+        }
+        if tok_kind(toks, mcp) == TOK_LPAREN && check_v2_tok_in_list(mut_subs, ms_n, toks, src, pos + 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn check_v2_collect_mut_subs_in_range(
+    toks: i64,
+    src: i64,
+    start_p: i64,
+    end_p: i64,
+    mut_subs: i64,
+    inout ms_n: i64
+) using (FFI) {
+    var p: i64 = start_p;
+    while p < end_p && tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "subscript") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let sname: i64 = p + 1;
+            var lp: i64 = sname + 1;
+            if tok_kind(toks, lp) == TOK_LBRACKET {
+                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp) == TOK_LPAREN {
+                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                if tok_kind(toks, rp) == TOK_ARROW && tok_is_kw(toks, src, rp + 1, "inout") {
+                    fmx_ast_push(mut_subs, 1, sname, 0, 0);
+                    ms_n += 1;
+                }
+            }
+        }
+        p += 1;
+    }
+}
+
+fn check_v2_record_mut_sub_decl(
+    toks: i64,
+    src: i64,
+    decl_kw_pos: i64,
+    mut_subs: i64,
+    inout ms_n: i64
+) using (FFI) {
+    if tok_kind(toks, decl_kw_pos + 1) != TOK_IDENT {
+        return;
+    }
+    let sname: i64 = decl_kw_pos + 1;
+    var lp: i64 = sname + 1;
+    if tok_kind(toks, lp) == TOK_LBRACKET {
+        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, lp) == TOK_LPAREN {
+        let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+        if tok_kind(toks, rp) == TOK_ARROW && tok_is_kw(toks, src, rp + 1, "inout") {
+            fmx_ast_push(mut_subs, 1, sname, 0, 0);
+            ms_n += 1;
+        }
+    }
+}
+
+// Structured `HirCfg` check for `sink` escapes of `inout` parameters.
+// Walks lowered HIR statements per basic block in CFG order and tracks
+// `(sym_id -> sink_tok)` for symbols flagged `(HIR_SYM_PARAM | HIR_SYM_MUT)`.
+// A `HIR_STMT_ASSIGN` to the same `sym_id` clears the pending sink state;
+// reaching `HIR_STMT_RETURN` or `CFG_TERM_RETURN` with a pending sink emits
+// `E1004` at the original `sink` token span.
+fn check_v2_hir_cfg_inout_sink_escape(
+    g: HirCfg,
+    toks: i64,
+    src: i64,
+    diag_out: i64
+) -> i64 using (FFI) {
+    if g.n_syms <= 0 || g.n_seals <= 0 {
+        return 0;
+    }
+    // Fast-path: check whether this function has any `inout` parameter symbol.
+    var has_inout_param: bool = false;
+    var si: i64 = 0;
+    while si < g.n_syms {
+        let fl: i64 = hir_sym_flags(g, si);
+        if (fl & HIR_SYM_PARAM) != 0 && (fl & HIR_SYM_MUT) != 0 {
+            has_inout_param = true;
+            break;
+        }
+        si += 1;
+    }
+    if !has_inout_param {
+        return 0;
+    }
+
+    var errs: i64 = 0;
+    // Pending `sink` records: state 0 = pending, 1 = emitted, 2 = reinitialized
+    var pend_sym: [i64; 64] = @zeroed();
+    var pend_stok: [i64; 64] = @zeroed();
+    var pend_ntok: [i64; 64] = @zeroed();
+    var pend_state: [i64; 64] = @zeroed();
+    var np: i64 = 0;
+
+    var se_i: i64 = 0;
+    while se_i < g.n_seals {
+        let stmt_s: i64 = fmx_ast_a(g.bb_seals, se_i);
+        let stmt_e: i64 = fmx_ast_b(g.bb_seals, se_i);
+        let term_k: i64 = fmx_ast_c(g.bb_seals, se_i);
+
+        var st_i: i64 = stmt_s;
+        while st_i < stmt_e && st_i < g.n_stmts {
+            let sk: i64 = fmx_ast_tag(g.stmts, st_i);
+            let sa: i64 = fmx_ast_a(g.stmts, st_i);
+            let sb: i64 = fmx_ast_b(g.stmts, st_i);
+            let sc: i64 = fmx_ast_c(g.stmts, st_i);
+            let e0: i64 = fmx_ast_tag(g.stmt_extra, st_i);
+
+            var scan_s: i64 = -1;
+            var scan_e: i64 = -1;
+            var scope_h: i64 = -1;
+            if sk == HIR_STMT_DECL {
+                scan_s = sb;
+                scan_e = sc;
+                scope_h = e0;
+            } else if sk == HIR_STMT_ASSIGN {
+                // Reinitialization of an `inout` parameter clears its pending sink.
+                var pi: i64 = 0;
+                while pi < np {
+                    if pend_sym[pi] == sa {
+                        pend_state[pi] = 2;
+                    }
+                    pi += 1;
+                }
+                scan_s = sb;
+                scan_e = sc;
+                scope_h = e0;
+            } else if sk == HIR_STMT_EXPR {
+                scan_s = sa;
+                scan_e = sb;
+                scope_h = sc;
+            } else if sk == HIR_STMT_RETURN {
+                scan_s = sa;
+                scan_e = sb;
+                scope_h = sc;
+            } else if sk == HIR_STMT_COND {
+                scan_s = sa;
+                scan_e = sb;
+                scope_h = sc;
+            }
+
+            if scan_s >= 0 && scan_e > scan_s {
+                var q: i64 = scan_s;
+                while q < scan_e && tok_kind(toks, q) != TOK_EOF {
+                    if tok_is_kw(toks, src, q, "sink") && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) != TOK_COLON {
+                        let target_sym: i64 = hir_scope_lookup_tok(g, scope_h, q + 1);
+                        if target_sym >= 0 {
+                            let tfl: i64 = hir_sym_flags(g, target_sym);
+                            if (tfl & HIR_SYM_PARAM) != 0 && (tfl & HIR_SYM_MUT) != 0 {
+                                // Only record if not already active/pending.
+                                var found: bool = false;
+                                var pi: i64 = 0;
+                                while pi < np {
+                                    if pend_sym[pi] == target_sym && pend_state[pi] == 0 {
+                                        found = true;
+                                        break;
+                                    }
+                                    pi += 1;
+                                }
+                                if !found && np < 64 {
+                                    pend_sym[np] = target_sym;
+                                    pend_stok[np] = q;
+                                    pend_ntok[np] = q + 1;
+                                    pend_state[np] = 0;
+                                    np += 1;
+                                }
+                            }
+                        }
+                    }
+                    q += 1;
+                }
+            }
+
+            if sk == HIR_STMT_RETURN {
+                var pi: i64 = 0;
+                while pi < np {
+                    if pend_state[pi] == 0 {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, pend_stok[pi], "E1004", g.fn_pos,
+                            "cannot move `inout` parameter `", pend_ntok[pi], "` via `sink`",
+                            "an `inout` parameter is borrowed and cannot escape via `sink`"
+                        );
+                        errs += 1;
+                        pend_state[pi] = 1;
+                    }
+                    pi += 1;
+                }
+            }
+            st_i += 1;
+        }
+
+        if term_k == CFG_TERM_RETURN {
+            var pi: i64 = 0;
+            while pi < np {
+                if pend_state[pi] == 0 {
+                    emit_diag_ident_with_hint(
+                        diag_out, src, toks, pend_stok[pi], "E1004", g.fn_pos,
+                        "cannot move `inout` parameter `", pend_ntok[pi], "` via `sink`",
+                        "an `inout` parameter is borrowed and cannot escape via `sink`"
+                    );
+                    errs += 1;
+                    pend_state[pi] = 1;
+                }
+                pi += 1;
+            }
+        }
+        se_i += 1;
+    }
+
+    return errs;
+}
+
+fn check_v2_single_fn_or_sub_projection(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    decl_kw_pos: i64,
+    mut_subs: i64,
+    ms_n: i64,
+    sink_handled_by_hir_cfg: bool
+) -> i64 using (FFI) {
+    let is_fn: bool = tok_is_kw(toks, src, decl_kw_pos, "fn") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
+    let is_sub: bool = tok_is_kw(toks, src, decl_kw_pos, "subscript") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
+    if !is_fn && !is_sub {
+        return 0;
+    }
+    let fn_name: i64 = decl_kw_pos + 1;
+    var lp: i64 = fn_name + 1;
+    if tok_kind(toks, lp) == TOK_LBRACKET {
+        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, lp) != TOK_LPAREN {
+        return 0;
+    }
+    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    let expects_inout: bool = is_sub && tok_kind(toks, rp_end) == TOK_ARROW && tok_is_kw(toks, src, rp_end + 1, "inout");
+
+    var errs: i64 = 0;
+    var ret_is_slice: bool = false;
+    if is_fn && tok_kind(toks, rp_end) == TOK_ARROW {
+        let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+        let rref: i64 = scan_type_for_bare_ref(toks, src, rp_end + 1, ret_end);
+        if rref >= 0 {
+            emit_diag_with_hint(
+                diag_out, src, toks, rref, "E1004", fn_name,
+                "function cannot return bare or `inout` reference type",
+                "return an owned value instead of a reference"
+            );
+            errs += 1;
+        }
+        if is_slice_type(toks, src, rp_end + 1) {
+            ret_is_slice = true;
+            emit_diag_with_hint(
+                diag_out, src, toks, rp_end + 1, "E1004", fn_name,
+                "non-escaping slice view type `[T]` cannot escape via function return type",
+                "pass an `inout [T]` output slice parameter or return an owned value instead"
+            );
+            errs += 1;
+        }
+    }
+
+    let inout_params: i64 = fmx_ast_new();
+    var ip_n: i64 = 0;
+    if !sink_handled_by_hir_cfg {
+        var pp: i64 = lp + 1;
+        while pp < rp_end - 1 {
+            if tok_is_kw(toks, src, pp, "inout") && tok_kind(toks, pp + 1) == TOK_IDENT && tok_kind(toks, pp + 2) == TOK_COLON {
+                fmx_ast_push(inout_params, 1, pp + 1, 0, 0);
+                ip_n += 1;
+            }
+            pp += 1;
+        }
+    }
+
+    var cur: i64 = skip_fn_ret(toks, src, rp_end);
+    cur = skip_using_clause(toks, src, cur);
+    cur = skip_where_clause(toks, src, cur);
+    if tok_kind(toks, cur) == TOK_LBRACE {
+        let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+        var saw_yield: bool = false;
+        var q: i64 = cur + 1;
+        while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
+            if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "asm") || tok_is_kw(toks, src, q + 1, "global_asm")) {
+                q += 2;
+                if tok_kind(toks, q) == TOK_LPAREN {
+                    q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                }
+                continue;
+            }
+            if tok_is_kw(toks, src, q, "yield") && (q == cur + 1 || tok_kind(toks, q - 1) != TOK_DOT) {
+                if !is_sub {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, q, "E1009", fn_name,
+                        "`yield` is only valid inside a `subscript` projection",
+                        "use `return` inside regular `fn` or declare a `subscript`"
+                    );
+                    errs += 1;
+                } else {
+                    saw_yield = true;
+                    let y_inout: bool = tok_is_kw(toks, src, q + 1, "inout");
+                    if expects_inout && !y_inout {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q, "E1009", fn_name,
+                            "`-> inout` subscript must project with `yield inout <place>`",
+                            "change `yield <expr>` to `yield inout <place>`"
+                        );
+                        errs += 1;
+                    } else if !expects_inout && y_inout {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q, "E1009", fn_name,
+                            "immutable subscript cannot use `yield inout`",
+                            "change `yield inout <place>` to `yield <expr>` or declare `-> inout T`"
+                        );
+                        errs += 1;
+                    }
+                }
+                q += 1;
+                continue;
+            }
+            if (tok_is_kw(toks, src, q, "let") || (tok_is_kw(toks, src, q, "var") && tok_kind(toks, q - 1) != TOK_STAR)) && tok_kind(toks, q + 1) == TOK_IDENT && (tok_kind(toks, q + 2) == TOK_COLON || tok_kind(toks, q + 2) == TOK_EQ) {
+                var scan_p: i64 = q + 2;
+                if tok_kind(toks, scan_p) == TOK_COLON {
+                    let ty_s: i64 = scan_p + 1;
+                    var ty_e: i64 = ty_s;
+                    while ty_e < body_end - 1 && tok_kind(toks, ty_e) != TOK_EQ && tok_kind(toks, ty_e) != TOK_SEMI {
+                        let tk: i64 = tok_kind(toks, ty_e);
+                        if tk == TOK_LPAREN {
+                            ty_e = skip_balanced(toks, ty_e, TOK_LPAREN, TOK_RPAREN);
+                        } else if tk == TOK_LBRACKET {
+                            ty_e = skip_balanced(toks, ty_e, TOK_LBRACKET, TOK_RBRACKET);
+                        } else {
+                            ty_e += 1;
+                        }
+                    }
+                    let bref: i64 = scan_type_for_bare_ref(toks, src, ty_s, ty_e);
+                    if bref >= 0 {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, bref, "E1004", fn_name,
+                            "local binding cannot have bare or `inout` reference type",
+                            "use an owned value type instead"
+                        );
+                        errs += 1;
+                    }
+                    scan_p = ty_e;
+                }
+                if tok_kind(toks, scan_p) == TOK_EQ {
+                    let rhs_p: i64 = scan_p + 1;
+                    if tok_is_kw(toks, src, rhs_p, "inout") {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, rhs_p, "E1004", fn_name,
+                            "cannot store `inout` borrow in local binding",
+                            "pass `inout` directly at the call site instead of binding it"
+                        );
+                        errs += 1;
+                    } else if check_v2_rhs_calls_mut_subscript(toks, src, rhs_p, mut_subs, ms_n) {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, rhs_p, "E1004", fn_name,
+                            "cannot store non-escaping `-> inout` subscript projection in local binding",
+                            "use the projected element directly in an expression instead of binding the reference"
+                        );
+                        errs += 1;
+                    }
+                    q = rhs_p;
+                    continue;
+                }
+            }
+            if tok_is_kw(toks, src, q, "return") {
+                if tok_is_kw(toks, src, q + 1, "inout") {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, q + 1, "E1004", fn_name,
+                        "cannot return an `inout` borrow from a function",
+                        "return an owned value instead of borrowing `inout`"
+                    );
+                    errs += 1;
+                } else if check_v2_rhs_calls_mut_subscript(toks, src, q + 1, mut_subs, ms_n) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, q + 1, "E1004", fn_name,
+                        "cannot return non-escaping `-> inout` subscript projection from function",
+                        "return an owned value instead of a `subscript` projection"
+                    );
+                    errs += 1;
+                } else if !ret_is_slice && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LBRACKET {
+                    let ret_rb: i64 = skip_balanced(toks, q + 2, TOK_LBRACKET, TOK_RBRACKET);
+                    var rscan: i64 = q + 3;
+                    var has_dd: bool = false;
+                    while rscan + 1 < ret_rb - 1 {
+                        if tok_kind(toks, rscan) == TOK_DOT && tok_kind(toks, rscan + 1) == TOK_DOT {
+                            has_dd = true;
+                            break;
+                        }
+                        rscan += 1;
+                    }
+                    if has_dd {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q + 1, "E1004", fn_name,
+                            "non-escaping slice view cannot escape function scope via `return`",
+                            "pass an `inout [T]` output slice parameter instead of returning a sub-slice"
+                        );
+                        errs += 1;
+                    }
+                }
+            }
+            if tok_kind(toks, q) == TOK_EQ && tok_is_kw(toks, src, q + 1, "inout") {
+                emit_diag_with_hint(
+                    diag_out, src, toks, q + 1, "E1004", fn_name,
+                    "cannot assign `inout` borrow to a variable or element",
+                    "assign an owned value instead of an `inout` reference"
+                );
+                errs += 1;
+            }
+            if !sink_handled_by_hir_cfg && ip_n > 0 && tok_is_kw(toks, src, q, "sink") && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) != TOK_COLON {
+                if check_v2_tok_in_list(inout_params, ip_n, toks, src, q + 1) {
+                    var reinit: bool = false;
+                    var r: i64 = q + 2;
+                    while r < body_end {
+                        if tok_is_kw(toks, src, r, "return") {
+                            break;
+                        }
+                        if tok_kind(toks, r) == TOK_IDENT
+                            && tok_eq_tok(toks, src, r, q + 1)
+                            && r + 1 < body_end
+                            && tok_kind(toks, r + 1) == TOK_EQ
+                        {
+                            if r == 0 || (tok_kind(toks, r - 1) != TOK_DOT && tok_kind(toks, r - 1) != TOK_COLON) {
+                                reinit = true;
+                                break;
+                            }
+                        }
+                        r += 1;
+                    }
+                    if !reinit {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, q, "E1004", fn_name,
+                            "cannot move `inout` parameter `", q + 1, "` via `sink`",
+                            "an `inout` parameter is borrowed and cannot escape via `sink`"
+                        );
+                        errs += 1;
+                    }
+                }
+            }
+            q += 1;
+        }
+        if is_sub && !saw_yield {
+            if expects_inout {
+                emit_diag_with_hint(
+                    diag_out, src, toks, fn_name, "E1009", fn_name,
+                    "subscript must yield a projected value",
+                    "add `yield inout <place>;` inside the subscript body"
+                );
+            } else {
+                emit_diag_with_hint(
+                    diag_out, src, toks, fn_name, "E1009", fn_name,
+                    "subscript must yield a projected value",
+                    "add `yield <expr>;` inside the subscript body"
+                );
+            }
+            errs += 1;
+        }
+    }
+    fmx_ast_free(inout_params);
+    return errs;
+}
+
+fn check_v2_inout_and_projection_safety(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let mut_subs: i64 = fmx_ast_new();
+    var ms_n: i64 = 0;
+
+    // 1. Collect all `-> inout` subscripts from structured `FcoreV2Module.decls`.
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        if dk == FC2_DECL_FN {
+            let dflags: i64 = fmx_ast_c(v2.decls, di);
+            if (dflags & FC2_DFLAG_SUBSCRIPT) != 0 {
+                check_v2_record_mut_sub_decl(toks, src, fmx_ast_b(v2.decls, di), mut_subs, inout ms_n);
+            }
+        } else if dk == FC2_DECL_IMPL {
+            var ip: i64 = fmx_ast_a(v2.decls, di);
+            while tok_kind(toks, ip) != TOK_LBRACE && tok_kind(toks, ip) != TOK_EOF {
+                ip += 1;
+            }
+            if tok_kind(toks, ip) == TOK_LBRACE {
+                let impl_end: i64 = skip_balanced(toks, ip, TOK_LBRACE, TOK_RBRACE);
+                check_v2_collect_mut_subs_in_range(toks, src, ip + 1, impl_end - 1, mut_subs, inout ms_n);
+            }
+        }
+        di += 1;
+    }
+
+    // 2. Run structured `HirCfg`-backed `inout` parameter `sink`-escape analysis
+    //    over every lowered non-generic function in `v2.fn_sigs`.
+    let empty_ns: i64 = fmx_ast_new();
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            var g: HirCfg = hir_cfg_lower_fn_from_fcore_v2(v2, fid, toks, src, ctx, diag_out, empty_ns, 0);
+            errs += check_v2_hir_cfg_inout_sink_escape(g, toks, src, diag_out);
+            hir_cfg_free(g);
+        }
+        fi += 1;
+    }
+    fmx_ast_free(empty_ns);
+
+    // 3. Check projection, escape, and `yield` invariants for every `fn`/`subscript`
+    //    in `v2.decls` and inside `FC2_DECL_IMPL` bodies.
+    di = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        if dk == FC2_DECL_FN {
+            let decl_kw_pos: i64 = fmx_ast_b(v2.decls, di);
+            let dflags: i64 = fmx_ast_c(v2.decls, di);
+            let is_non_generic_fn: bool = (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_GENERIC) == 0;
+            errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, decl_kw_pos, mut_subs, ms_n, is_non_generic_fn);
+        } else if dk == FC2_DECL_IMPL {
+            var ip: i64 = fmx_ast_a(v2.decls, di);
+            while tok_kind(toks, ip) != TOK_LBRACE && tok_kind(toks, ip) != TOK_EOF {
+                ip += 1;
+            }
+            if tok_kind(toks, ip) == TOK_LBRACE {
+                let impl_end: i64 = skip_balanced(toks, ip, TOK_LBRACE, TOK_RBRACE);
+                var mp: i64 = ip + 1;
+                while mp < impl_end - 1 && tok_kind(toks, mp) != TOK_EOF {
+                    if (tok_is_kw(toks, src, mp, "fn") || tok_is_kw(toks, src, mp, "subscript")) && tok_kind(toks, mp + 1) == TOK_IDENT {
+                        errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, mp, mut_subs, ms_n, false);
+                        var lp: i64 = mp + 2;
+                        if tok_kind(toks, lp) == TOK_LBRACKET {
+                            lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+                        }
+                        if tok_kind(toks, lp) == TOK_LPAREN {
+                            var bp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                            bp = skip_fn_ret(toks, src, bp);
+                            bp = skip_using_clause(toks, src, bp);
+                            bp = skip_where_clause(toks, src, bp);
+                            if tok_kind(toks, bp) == TOK_LBRACE {
+                                mp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                                continue;
+                            }
+                        }
+                    }
+                    mp += 1;
+                }
+            }
+        }
+        di += 1;
+    }
+
+    fmx_ast_free(mut_subs);
+    return errs;
+}
+
