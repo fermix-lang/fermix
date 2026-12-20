@@ -93,3 +93,10 @@
 - **决定**：依据 `SPEC.md` 设计原则 #8（E3）与第 3.7 节，将带括号的契约谓词——`where requires(<bool_expr>)`、`where static requires(<bool_expr>)`、`where ensures(<bool_expr>)`、`where static ensures(<bool_expr>)` 与 `invariant(<bool_expr>)`——确立为唯一规范写法，并由 `fermix-fmt` 将历史无括号形式机械归一化为规范写法；本条正式取代 [ADR-11](#adr-11) 第 5 项（**Superseded by ADR-14**）。
 - **原因**：无括号的 `where requires <expr>` 与 `invariant(...)`、`using(...)`、`raw(...)` 风格割裂，且在多子句串联或复杂表达式下削弱了 LL(k) 定界清晰度；统一加括号后，所有契约谓词与 Fermix 其余调用风格语法保持单一无歧义形态。
 - **禁止回退的方案**：禁止在 `SPEC.md`、示例或格式化器输出中重新将无括号 `where requires <expr>` 或 `where static requires <expr>` 设为规范写法。
+
+## ADR-15：确立两层 Core IR 契约（`FcoreV2Module` -> `HirCfg`）与非旁路不变量 {#adr-15}
+
+- **决定**：正式确立两层 Core IR 契约（详见 [CORE_IR.md](CORE_IR.md)，Refs: `#366`, `#121`）——**Tier 1（结构化 `FcoreV2Module`，`bootstrap/stage1/src/fcore_v2.fmx`）**作为中端单一事实来源（SSOT），采用编译期强类型 newtype 句柄（`TypeId`、`FnId`、`ExprId`、`DeclId`、`SymId` 等，`#395`），服务可读 ISO C23 输出与 Lean 4 形式化证明导出；**Tier 2（流敏感 SSA/CFG `HirCfg`，`bootstrap/stage1/src/hir_cfg.fmx`）**仅通过单一规范 lowering 接缝严格从 `FcoreV2Module` 降级而来，服务深度流敏感静态分析（别名/移动/逃逸检查）及 `backends/native/` 优化与寄存器分配（`#121`）；并按三阶段迁移：Step 1（建立 `FcoreV2Module -> HirCfg` lowering 接缝）→ Step 2（将 `checker.fmx` 别名/逃逸检查迁至 `FcoreV2Module` + `HirCfg`）→ Step 3（将 `backends/native/` 收敛至 `FcoreV2Module -> HirCfg`）。
+- **原因**：同时让单个 IR 兼顾可读 C23/Lean 4 结构化输出与 SSA/CFG 寄存器分配会导致关注点耦合、语义漂移与重复解析；将结构化 SSOT 与流敏感 CFG 明确分层并以单一 lowering 接缝衔接，可在保持 C23/Lean 4 验证可读性的同时为深度分析与原生后端提供唯一权威的数据流模型。
+- **禁止回退的方案**：禁止新增分析或后端 pass 绕过 `FcoreV2Module` 独立重扫原始 token 流，也禁止在 `hir_cfg.fmx` 之外引入重复的 CFG 表示。
+
