@@ -1587,8 +1587,7 @@ fn emit_for_stmt(
         // Range loop: `for i in lo..hi` (exclusive) or `for i in lo..=hi` (inclusive)
         let loop_var: i64 = idx_var_pos;
         let lo_pos: i64 = iter_pos;
-        let lo_is_zero: bool = tok_kind(toks, lo_pos) == TOK_INT && fmx_ast_c(toks, lo_pos) == 0;
-        // Pre-scan `lo..hi` / `lo..=hi` to determine `hi` span and whether `hi` has type `usize`
+        // Pre-scan `lo..hi` / `lo..=hi` to determine `lo`/`hi` spans and whether `hi` has type `usize`
         var pre_p: i64 = lo_pos;
         while tok_kind(toks, pre_p) != TOK_EOF && tok_kind(toks, pre_p) != TOK_LBRACE {
             let pk: i64 = tok_kind(toks, pre_p);
@@ -1601,6 +1600,25 @@ fn emit_for_stmt(
             } else {
                 pre_p += 1;
             }
+        }
+        var lo_is_nonneg: bool = false;
+        if pre_p == lo_pos + 1 && tok_kind(toks, lo_pos) == TOK_INT && fmx_ast_c(toks, lo_pos) >= 0 {
+            lo_is_nonneg = true;
+        } else if pre_p == lo_pos + 1 && tok_kind(toks, lo_pos) == TOK_IDENT && fc >= 0 {
+            if is_local_unsigned_int(toks, src, fc, locals_head, lo_pos)
+                || bounds_is_nonneg(fc_locals(fc), src, locals_head, fmx_ast_a(toks, lo_pos), fmx_ast_b(toks, lo_pos)) {
+                lo_is_nonneg = true;
+            }
+        }
+        if !lo_is_nonneg && fc >= 0 && pre_p > lo_pos
+            && !(pre_p == lo_pos + 1 && tok_kind(toks, lo_pos) == TOK_IDENT
+                && locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(toks, lo_pos), fmx_ast_b(toks, lo_pos)) >= 0) {
+            let lo_cscr: i64 = fmx_ast_new();
+            let lo_cev: i64 = core_eval_module_const_int(toks, src, lo_pos, pre_p, -1, lo_cscr);
+            if fmx_ast_tag(lo_cscr, lo_cev) != 0 && fmx_ast_a(lo_cscr, lo_cev) >= 0 {
+                lo_is_nonneg = true;
+            }
+            fmx_ast_free(lo_cscr);
         }
         var pre_hi_pos: i64 = pre_p;
         var pre_is_incl: bool = false;
@@ -1684,7 +1702,7 @@ fn emit_for_stmt(
             fmx_str_push_cstr(out, "(int64_t)(");
             p = emit_expr_ctx(toks, src, out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ")");
-            if lo_is_zero {
+            if lo_is_nonneg {
                 for_locals = push_bound_nonneg(fc_locals(fc), for_locals, fmx_ast_a(toks, loop_var), fmx_ast_b(toks, loop_var));
                 for_locals = push_bound_idx_lt(fc_locals(fc), for_locals, loop_var, fmx_ast_a(toks, hi_pos), fmx_ast_b(toks, hi_pos));
             }
@@ -1699,7 +1717,7 @@ fn emit_for_stmt(
             }
             var folded_hi_ok: bool = false;
             var folded_hi_val: i64 = 0;
-            if lo_is_zero && fc >= 0 {
+            if lo_is_nonneg && fc >= 0 {
                 if p == hi_pos + 1 && tok_kind(toks, hi_pos) == TOK_INT {
                     folded_hi_ok = true;
                     folded_hi_val = fmx_ast_c(toks, hi_pos);
@@ -1719,7 +1737,7 @@ fn emit_for_stmt(
                 } else if !is_inclusive && folded_hi_val > 0 {
                     for_locals = push_bound_bitmask_max(fc_locals(fc), for_locals, fmx_ast_a(toks, loop_var), fmx_ast_b(toks, loop_var), folded_hi_val - 1);
                 }
-            } else if lo_is_zero && !is_inclusive && fc >= 0 && tok_kind(toks, hi_pos) == TOK_IDENT
+            } else if lo_is_nonneg && !is_inclusive && fc >= 0 && tok_kind(toks, hi_pos) == TOK_IDENT
                 && (p == hi_pos + 1 || (p == hi_pos + 3 && tok_is_kw(toks, src, hi_pos + 1, "as"))) {
                 for_locals = push_bound_var_lt(fc_locals(fc), for_locals, loop_var, fmx_ast_a(toks, hi_pos), fmx_ast_b(toks, hi_pos));
                 for_locals = push_bound_nonneg(fc_locals(fc), for_locals, fmx_ast_a(toks, loop_var), fmx_ast_b(toks, loop_var));
