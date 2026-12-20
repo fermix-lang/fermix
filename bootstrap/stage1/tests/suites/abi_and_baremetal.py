@@ -471,9 +471,18 @@ def verify_bitfield_mmio_and_bounded_loops(
     )
     c99_text = (work / "p32_lib_fs_c99.c").read_text(encoding="utf-8")
     h99_text = (work / "p32_lib_fs_c99.h").read_text(encoding="utf-8")
-    for tok in ("fmx_bf_get(", "fmx_bf_set(", "volatile uint32_t *"):
+    for tok in ("fmx_bf_get(", "fmx_bf_set("):
         if tok not in c99_text:
             raise RuntimeError(f"Stage-1 freestanding C99 missing `{tok}`")
+    if (
+        "volatile uint32_t *" not in c99_text
+        and "FMX_DEFINE_VOLATILE_RW(u32, uint32_t" not in c99_text
+    ):
+        raise RuntimeError(
+            "Stage-1 freestanding C99 missing guarded volatile uint32_t helper"
+        )
+    if "fmx_vol_read_u32(" not in c99_text and "volatile uint32_t *" not in c99_text:
+        raise RuntimeError("Stage-1 freestanding C99 missing `fmx_vol_read_u32(`")
     if "#include <stdio.h>" in c99_text:
         raise RuntimeError("Stage-1 freestanding C99 leaked <stdio.h>")
     for tok in (
