@@ -153,7 +153,7 @@ fn is_subslice_proven_safe(
         let lv: i64 = fmx_ast_c(toks, lo_s);
         let hv: i64 = fmx_ast_c(toks, hi_s);
         if lv >= 0 && hv >= lv {
-            if arr_len > 0 && hv <= arr_len {
+            if arr_len >= 0 && hv <= arr_len {
                 return true;
             }
             if fc >= 0 {
@@ -167,7 +167,7 @@ fn is_subslice_proven_safe(
     if lo_empty && !hi_empty && hi_e == hi_s + 1 && tok_kind(toks, hi_s) == TOK_INT {
         let hv: i64 = fmx_ast_c(toks, hi_s);
         if hv >= 0 {
-            if arr_len > 0 && hv <= arr_len {
+            if arr_len >= 0 && hv <= arr_len {
                 return true;
             }
             if fc >= 0 {
@@ -187,7 +187,7 @@ fn is_subslice_proven_safe(
         let lv: i64 = fmx_ast_c(toks, lo_s);
         if lv >= 0 {
             if hi_is_base_len {
-                if lv == 0 || (arr_len > 0 && lv <= arr_len) {
+                if lv == 0 || (arr_len >= 0 && lv <= arr_len) {
                     return true;
                 }
                 if fc >= 0 && bounds_lookup_min_len(fc_locals(fc), src, locals_head, base_a, base_b) >= lv {
@@ -264,7 +264,7 @@ fn emit_subslice_bound_expr(
     if b_start >= b_end {
         if !is_hi {
             fmx_str_push_cstr(out, "0");
-        } else if arr_len > 0 {
+        } else if arr_len >= 0 {
             fmx_str_push_i64(out, arr_len);
         } else {
             emit_tok_text(toks, src, out, base_pos);
@@ -307,7 +307,7 @@ fn emit_subslice_call_pair(
         fmx_str_push_cstr(out, "((");
         emit_tok_text(toks, src, out, base_pos);
         fmx_str_push_cstr(out, ") + fmx_subslice_off(");
-        if arr_len > 0 {
+        if arr_len >= 0 {
             fmx_str_push_cstr(out, "(size_t)");
             fmx_str_push_i64(out, arr_len);
         } else {
@@ -319,7 +319,7 @@ fn emit_subslice_call_pair(
         fmx_str_push_cstr(out, "), (int64_t)(");
         emit_subslice_bound_expr(toks, src, out, ctx, fc, locals_head, cur_top, hi_s, hi_e, true, base_pos, arr_len);
         fmx_str_push_cstr(out, "))), fmx_subslice_len(");
-        if arr_len > 0 {
+        if arr_len >= 0 {
             fmx_str_push_cstr(out, "(size_t)");
             fmx_str_push_i64(out, arr_len);
         } else {
@@ -385,7 +385,7 @@ fn try_emit_slice_call_arg(
             let base_tp: i64 = local_tag_type(ltag);
             if base_tp >= 0 {
                 let field_arr_len: i64 = infer_struct_field_chain_array_len(ctx, toks, src, fc, base_tp, arg_p + 1, q);
-                if field_arr_len > 0 {
+                if field_arr_len >= 0 {
                     let emitted_end: i64 = emit_expr_ctx(toks, src, out, arg_p, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, ", (size_t)");
                     fmx_str_push_i64(out, field_arr_len);

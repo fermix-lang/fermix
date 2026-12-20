@@ -732,7 +732,7 @@ fn parse_fixed_array_len(toks: i64, lbrack_pos: i64) -> i64 using (FFI) {
     }
     if tok_kind(toks, ap) == TOK_SEMI && tok_kind(toks, ap + 1) == TOK_INT && tok_kind(toks, ap + 2) == TOK_RBRACKET {
         let n: i64 = fmx_ast_c(toks, ap + 1);
-        if n > 0 {
+        if n >= 0 {
             return n;
         }
     }

@@ -888,7 +888,7 @@ fn emit_for_stmt(
                 fmx_str_push_cstr(out, "(int64_t)(");
                 emit_tok_text(toks, src, out, iter_pos);
                 fmx_str_push_cstr(out, "_len)");
-            } else if fixed_arr_len > 0 {
+            } else if fixed_arr_len >= 0 {
                 fmx_str_push_i64(out, fixed_arr_len);
             } else {
                 fmx_str_push_cstr(out, "(int64_t)(sizeof(");
@@ -1993,7 +1993,7 @@ fn emit_block_body(
                 }
             } else if tok_kind(toks, p + 2) == TOK_COLON && tok_kind(toks, p + 3) == TOK_LBRACKET {
                 arr_len = resolve_fixed_array_len(toks, src, p + 3);
-                if arr_len > 0 {
+                if arr_len >= 0 {
                     arr_elem_tp = extract_index_elem_type_pos(toks, src, p + 3);
                 }
             } else if tok_kind(toks, p + 2) == TOK_EQ {
@@ -2164,7 +2164,7 @@ fn emit_block_body(
                 }
             } else if is_local_slice {
                 locals_head = fmx_ast_push(locals, encode_local_tag(local_slice_etp, PARAM_SLICE), fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), locals_head);
-            } else if arr_len > 0 {
+            } else if arr_len >= 0 {
                 locals_head = fmx_ast_push(locals, -10 - arr_len, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), locals_head);
                 if arr_elem_tp >= 0 {
                     locals_head = push_bound_arr_elem(locals, locals_head, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), arr_elem_tp);
