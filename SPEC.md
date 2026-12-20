@@ -5,6 +5,36 @@
 
 ---
 
+## 0. Language Constitution (`Auditable · Verifiable · Extensible`)
+
+Fermix 1.0 is governed by a three-pillar North Star constitution:
+
+> **Auditable · Verifiable · Extensible**  
+> *Concrete engineering mechanisms (compiler passes, IR encodings, diagnostic adapters, sandbox runtimes, and packaging formats) remain evolvable within major versions, provided every evolution preserves these three pillars and respects the sealed redlines below.*
+
+- **Auditable:** Source code expresses ownership, mutation (`inout`), ownership transfer (`sink`), effects (`using`), unsafe blocks (`raw(Cap)`), and ABI layouts explicitly with one canonical spelling. No hidden heap allocation, implicit control flow, or opaque syntactic sugar obscures program behavior during human or automated review.
+- **Verifiable:** Core semantics, bounds, contracts (`where requires` / `static requires`), effect usage, capability attenuation, and ABI boundaries are mechanically checkable by the compiler and exportable to machine-verified formal witnesses (`fmx-lean-v2`, `fmx-tv-v3`).
+- **Extensible:** Third-party tooling, domain analyzers, language-server integrations, and target ecosystems extend Fermix through narrow, versioned, capability-gated seams rather than by mutating the parser, type checker, or trusted computing base (TCB).
+
+### 0.1 Six First-Class Open Extension Seams
+
+1. **Versioned, Checksummed `FcoreV2` / `HirCfg` Wire Envelope:** External analyzers, proof exporters, and alternative backends consume canonical, schema-versioned, checksummed IR snapshots serialized at the `FcoreV2` and `HirCfg` boundaries. Consumers validate the version header and integrity digest before reading; unknown incompatible versions fail closed.
+2. **Namespaced Attributes (`@vendor.attr(...)`):** Vendor- and tool-specific annotations use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005` rather than `::`). Unrecognized namespaced attributes are preserved in AST/IR metadata for external tools without affecting core type-checking semantics unless explicitly registered in the compiler's attribute allowlist.
+3. **Canonical Diagnostic JSON + Thin SARIF Adapter:** All compiler diagnostics emit a single canonical JSON schema (Section 5) carrying stable `code`, `severity`, `span`, `labels`, `help`, and `fix_id` fields. SARIF 2.1.0 and editor-specific diagnostic formats are produced by thin, out-of-core adapters over that JSON stream.
+4. **Out-of-Process Pure IR Analyzers (and Optional Future Wasm-Sandboxed Lint Passes):** Custom lints, static audits, and domain verifiers execute out-of-process against read-only IR/diagnostic artifacts (with optional future Wasm-sandboxed lint passes restricted to deterministic, pure, side-effect-free execution). They never execute inside the compiler's address space.
+5. **`edition` & `fermix capabilities` Gating:** Breaking surface cleanups and opt-in language/tooling features are gated by explicit module/project editions and advertised via the machine-readable `fermix capabilities --format=json` manifest (`fmx-capabilities-v1`). Tools probe declared capabilities instead of sniffing compiler version strings.
+6. **`fermix-pkg` Build-Graph Separation:** Dependency resolution, container packaging (`FMXPKG1` `.fmxlib`), cryptographic envelope policy, and workspace build-graph orchestration live in `fermix-pkg` outside the core compiler (`fermix`), keeping the compiler TCB focused on single-unit checking, verification, and lowering.
+
+### 0.2 Three Hard Sealed Redlines
+
+The following boundaries are permanently sealed for the Fermix 1.x line and MUST NOT be weakened by extensions, flags, or profiles:
+
+1. **No Syntax, Token-Tree, or Procedural Macros:** Fermix strictly forbids C-style preprocessors, token-tree macros, and procedural macros that rewrite arbitrary syntax outside typed, fuel-bounded `comptime` evaluation and lexical `@name(...)` intrinsics.
+2. **No `dlopen` In-Process C/Rust Compiler Plugins:** The compiler MUST NOT dynamically load (`dlopen` / `LoadLibrary`) arbitrary native shared libraries into the compiler process to hook parsing, type checking, IR transformation, or codegen.
+3. **No `FcoreV2 -> HirCfg` Bypass:** Lowering to executable backends, verification witnesses, and ABI projections MUST traverse the canonical `FcoreV2 -> HirCfg` pipeline. Extensions and alternate frontends MUST NOT inject unchecked raw AST or target code directly into backends, bypassing semantic, effect, or contract verification.
+
+---
+
 ## 1. Design Principles
 
 1. **Strict Context-Free Grammar (LL(k) + Pratt Expressions):** Every syntactic form is unambiguous without symbol-table feedback. Type parameters and generic arguments use `[T, U]` in declaration/type positions and `.[T, U]` in expression positions (ADR-11), eliminating `< >` shift/comparison ambiguity.
@@ -29,7 +59,7 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 
 ### 2.2 Keywords
 **Reserved keywords:**
-`abi`, `as`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
+`abi`, `as`, `async`, `await`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `dyn`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
 
 **Primitive type keywords / predeclared identifiers:**
 `bool`, `char`, `str`, `unit`, `Never`, `Type`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`
@@ -268,7 +298,7 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
 
 2. **`frozen struct`, Standard C-Layout `struct`, & Fixed Arrays `[T; N]`:**
    - `frozen struct` (and `pub struct` exported across `export "C"`) emits a C `typedef struct` preserving exact declaration field order with target C ABI natural alignment and tail padding; `[T; N]` embeds inline as `C_T field[N]` (`[T; N]` in Rust `#[repr(C)]`), and in function parameter position emits `const C_T param[N]` (or `C_T param[N]` for `inout [T; N]`) with `N > 0` enforced at check time (`E1006`). Rust `unsafe extern "C"` declarations decay fixed-array parameters to `*const T` / `*mut T` while safe wrappers accept `[T; N]` / `&mut [T; N]`.
-   - `@packed` frozen structs project to `#[repr(C, packed)]` in `bindgen-rust`; empty frozen structs occupy 1 byte in both C (`uint8_t _empty;`) and Rust (`pub _empty: u8`), and `fn(...)` closure parameters project to the 16-byte `#[repr(C)] pub struct FmxClosure { pub fn_ptr: Option<unsafe extern "C" fn()>, pub env: *mut c_void }`.
+   - `@packed` frozen structs project to `#[repr(C, packed)]` in `bindgen-rust`; empty frozen structs occupy 1 byte in both C (`uint8_t _empty;`) and Rust (`pub _empty: u8`), and `fn(...)` closure parameters project to the target-pointer-dependent (`2 * sizeof(void *)`: `16 B` on `LP64`, `8 B` on `ILP32`/`wasm32`) `#[repr(C)] pub struct FmxClosure { pub fn_ptr: Option<unsafe extern "C" fn()>, pub env: *mut c_void }`.
    - Structs composed exclusively of naturally-aligned fixed-width scalars and fixed arrays are layout-invariant across `ILP32` and `LP64` (note: `alignof(int64_t/uint64_t/double)` follows the target C ABI — `8` on `LP64`, `AAPCS32`, `RV32`, and `wasm32`; `4` on `i386` SysV).
    - Structs containing pointer-width fields (`usize`, `isize`, `*T`, `*var T`, or slice views) scale deterministically with `sizeof(void *)` (`4` bytes on `ILP32`, `8` bytes on `LP64`).
 
@@ -359,19 +389,23 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
 ```ebnf
 SourceFile     = [ ModuleDecl ] { ImportDecl } { Item } EOF ;
 
-ModuleDecl     = [ "export" ] "module" Ident { "." Ident } [ "abi" "(" StringLit ")" ] ";" ;
+ModuleDecl     = [ "export" ] "module" Ident { "." Ident } [ "abi" "(" StringLit ")" ] [ "resilient" ] ";" ;
 
 ImportDecl     = "import" Ident { "." Ident } [ "." "{" ImportItem { "," ImportItem } [ "," ] "}" ] ";" ;
 ImportItem     = Ident [ "as" Ident ] ;
 
 Item           = { Attribute } [ Visibility ] ItemBody ;
-Attribute      = "@" Ident [ "(" [ AttributeArg { "," AttributeArg } [ "," ] ] ")" ] ;
+Attribute      = "@" Ident { "." Ident } [ "(" [ AttributeArg { "," AttributeArg } [ "," ] ] ")" ] ;
 AttributeArg   = Ident | IntLit | StringLit | Expr ;
-(* Covers @repr(C), @align(N), @section(".text.boot"), @interrupt, @packed, @must_use,
-   @bitfield(T), @bits(off, width), @mmio(addr, RO|WO|RW), @no_recursion. *)
+(* Covers core intrinsics/attributes (@repr(C), @align(N), @section(".text.boot"), @interrupt,
+   @packed, @must_use, @bitfield(T), @bits(off, width), @mmio(addr, RO|WO|RW), @no_recursion)
+   and dot-qualified vendor extension attributes (@vendor.attr(...), per Section 0.1 and 10.2). *)
 Visibility     = "pub" | "export" [ "abi" "(" StringLit ")" | StringLit ] ;
 
 ItemBody       = ExternFnDecl
+               | ExternStaticDecl
+               | StaticVarDecl
+               | GhostFnDecl
                | FnDecl
                | SubscriptDecl
                | StructDecl
@@ -383,9 +417,12 @@ ItemBody       = ExternFnDecl
                | "comptime" Block ;
 
 (* Declarations *)
-ExternFnDecl   = "extern" StringLit FnDecl ;
+ExternFnDecl     = "extern" StringLit FnDecl ;
+ExternStaticDecl = "extern" StringLit "static" [ "var" ] Ident ":" TypeExpr ";" ;
+StaticVarDecl    = "static" "var" Ident ":" TypeExpr [ "=" Expr ] ";" ;
+GhostFnDecl      = "ghost" FnDecl ;
 
-FnDecl         = [ "comptime" ] "fn" Ident [ GenericParams ]
+FnDecl         = [ "comptime" | "async" ] "fn" Ident [ GenericParams ]
                  "(" [ ParamList ] ")"
                  [ "->" TypeExpr ]
                  [ "!" TypeExpr ]
@@ -490,7 +527,7 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
   13. Multiplicative:   *  /  %                                       (left-assoc)
   14. Cast:             expr as TypeExpr                              (left-assoc)
   15. Prefix Unary:     -  !  ~  *                                    (right-assoc)
-  16. Postfix:          .field  .[TypeArgs]  .method.[..](args)  .inout.method(args)  .sink.method(args)  [idx]  (args)  ?   (left-assoc)
+  16. Postfix:          .field  .await  .[TypeArgs]  .method.[..](args)  .inout.method(args)  .sink.method(args)  [idx]  (args)  ?   (left-assoc)
   17. Primary:          literals, paths (Enum.Variant), StructLit, ArrayLit,
                         TupleLit, Block, If, While, For, Loop, Match,
                         With, Comptime, Raw, Parallel, ClosureExpr, Continue, @builtin(args)
@@ -558,11 +595,13 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | :--- | :--- | :--- |
 | `E00xx` | Lexer (`fermix-syntax`) | Invalid character, unterminated string/comment, or malformed numeric/escape literal |
 | `E01xx` | Parser (`fermix-syntax`) | Syntax error, unexpected token, missing delimiter/semicolon, or malformed declaration/clause |
-| `E0101` | Parser (`fermix-syntax`) | Expected token / syntax error (e.g. missing `;` after statement) *(Stage-0 only)* |
+| `E0101` | Parser (`fermix-syntax`) | Expected token / syntax error (e.g. missing `;` after statement) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
 | `E04xx` | Comptime (`fermix-comptime`) | Compile-time evaluation error (fuel/recursion limit exceeded, invalid comptime operation, or monomorphization failure) |
 | `E0401` | Comptime (`fermix-comptime` / Stage-1) | Compile-time evaluation fuel budget exhausted (configurable via `--comptime-fuel=<N>`) |
 
 ### Static Checker Codes (`fermix-check`)
+
+> **Stage-1 Parity Note:** Diagnostics `E0101`, `E2003`, `E3006`, `E3007`, and `E3008` are currently emitted by Stage-0 only and are tracked for Stage-1 parity prior to the 1.0 GA freeze.
 
 | Code | Category | Meaning |
 | :--- | :--- | :--- |
@@ -579,7 +618,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E1011` | Interfaces | Non-dyn-compatible `interface` used as `dyn Interface` (missing `self` receiver, method-level generics, or bare `Self` in non-receiver position) |
 | `E2001` | Effects | Missing required `using(...)` capability (including escaping `sink fn` capture boxing `Alloc` and contravariant `Drop`/closure/`dyn Interface` checks) |
 | `E2002` | Errors | Unhandled fallible value (`! E`) discarded |
-| `E2003` | Errors | Invalid `?` error propagation in non-fallible or incompatible function *(Stage-0 only)* |
+| `E2003` | Errors | Invalid `?` error propagation in non-fallible or incompatible function *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
 | `E2004` | Effects | Calling `extern "C"` without `using(FFI)` capability |
 | `E2005` | Resource Safety | Discarded `@must_use` return value |
 | `E2006` | Effects | Unscoped `raw { ... }` block or unknown raw capability in `raw(...)` (ADR-09, ADR-11) |
@@ -590,9 +629,9 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E3003` | Bounds | Invalid buffer operation, static out-of-bounds index, invalid bitfield range/constant, or non-positive `loop(max = N)` bound |
 | `E3004` | Contracts | `where` contract statically proven `Violated` or `@no_recursion` call-graph cycle detected |
 | `E3005` | Exhaustiveness | Non-exhaustive `match` on enum or `bool` |
-| `E3006` | Interfaces | `impl Interface for Type` missing required method or mismatched signature *(Stage-0 only)* |
-| `E3007` | Contracts | `where static requires` / `static ensures` could not be statically proven (`Unknown`) *(Stage-0 only)* |
-| `E3008` | Generics | Definition-site generic bound violation (method/interface not guaranteed by `where T: ...`) *(Stage-0 only)* |
+| `E3006` | Interfaces | `impl Interface for Type` missing required method or mismatched signature *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
+| `E3007` | Contracts | `where static requires` / `static ensures` could not be statically proven (`Unknown`) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
+| `E3008` | Generics | Definition-site generic bound violation (method/interface not guaranteed by `where T: ...`) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
 | `E4001` | ABI Boundary | Passing or returning a `resilient struct` or non-`frozen` `struct` by value across C ABI |
 | `E4002` | Verification / Purity | Ghost / observe purity violation (`ghost` or `observe` code mutated runtime state, used `raw(...)`, or called a non-pure/FFI function) |
 | `E5001` | Concurrency | Non-Send value transferred across thread boundary (ADR-12) |
@@ -602,3 +641,81 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E5005` | Async Safety | `@no_await` guard type (e.g. spinlock / DMA guard) held live across `.await` |
 | `E6001` | Zero-Cost Flatten | `@flatten` function violates zero-overhead flattening guarantee (address escape, raw pointer aliasing, indirect call, unguarded/wrapping interval, non-pure effect / residual runtime assert, >64B pass-by-value parameter, or mixing `@flatten` with cross-boundary ABI-erased resilient generics) |
 | `E6002` | SIMD ABI Boundary | By-value `Simd[T, N]` passed or returned across `@export` / `export "C"` / `extern "C"` boundary or stored directly as a field in a `resilient struct` |
+
+---
+
+## 6. Module Resolution, Visibility, Shadowing & Import Cycles *(1.0 Pre-Freeze, Normative)*
+
+- **Deterministic Module Resolution:** Module paths (`a.b.c`) resolve strictly against the explicit project/source root table provided by the build driver (`fermix-pkg` or CLI `-I` roots) with zero implicit current-working-directory scanning or search-order guessing. Path segments map uniquely to canonical UTF-8 lowercase identifiers (`a/b/c.fmx` or declared `module a.b.c;`); ambiguous matches fail closed at compile time.
+- **Visibility (`pub` vs. Module-Private):** Every top-level declaration and struct field is **module-private** by default. `pub` exposes an item to importing modules within the same compilation package/interface boundary; `export "C"` / `export abi("1.0")` additionally exposes the symbol across the external ABI boundary (subject to Section 3.12). Private items MUST NOT leak into `.fmxi`, `export-h`, or `bindgen-rust` outputs.
+- **Shadowing Rules:**
+  - Local `let`/`var` bindings in an inner lexical block may shadow bindings from an outer block only when explicitly declared; redeclaring the same identifier within the same block scope is a compile-time error (`E1005` / duplicate-binding diagnostic).
+  - Two distinct `import` declarations binding the same local identifier without an `as` alias are rejected at compile time (no silent last-import-wins override).
+- **Import Cycles:**
+  - The module dependency graph MUST be a directed acyclic graph (DAG) for value, type-layout, and `comptime` dependencies. Direct or mutual import cycles (`A -> B -> A`) are compile-time errors.
+  - Intra-module mutual recursion between functions (when not marked `@no_recursion`) and pointer-indirected recursive types are permitted within a single module.
+
+---
+
+## 7. Canonical Expression Evaluation Order *(1.0 Pre-Freeze, Normative)*
+
+All Fermix backends MUST preserve a single, deterministic **A-Normal Form (ANF) left-to-right evaluation order** for every expression, eliminating C-style unspecified argument/operand sequencing:
+
+- **Function & Method Calls (`f(a, b, c)` / `r.m(a, b)`):** Evaluate the callee/receiver first, then arguments strictly left-to-right (`a`, then `b`, then `c`). All side effects, `?` error propagations, and traps occur in this order before entering the callee.
+- **Binary Operators:** Evaluate LHS before RHS strictly left-to-right. Logical `&&` and `||` short-circuit (RHS is evaluated only if LHS does not determine the result).
+- **Assignments (`lhs = rhs`):** Evaluate the `lhs` target place and bounds checks before `rhs` (or hoist `rhs` to a fresh ANF temporary when required to prevent `inout` aliasing across C23 sequence points), never allowing observable reordering across `inout` or volatile MMIO accesses.
+- **Aggregate Literals (`Struct.{ a: e1, b: e2 }`, `[e1, e2]`, `(e1, e2)`):** Evaluate field/element initializer expressions strictly in **source declaration/textual order** left-to-right.
+- **Drop & Cleanup Ordering:** Temporaries created during ANF lowering are destroyed in exact LIFO reverse creation order at the end of the enclosing full expression (or scope exit for named bindings, interleaved with `defer`/`errdefer`).
+
+---
+
+## 8. Generic Monomorphization & Recursion/Fuel Limits *(1.0 Pre-Freeze, Normative)*
+
+- **Definition-Site Check First:** Generic declarations are type-checked against their `where` bounds once at definition site (Section 3.4) before any specialization occurs.
+- **Dual-Path Specialization:** Intra-module, static-link, and `@flatten` generic calls are monomorphized at compile time. Only explicit `@export` resilient generic functions use `"FMX1"` VWT dictionary erasure (Section 3.12).
+- **Deterministic Specialization Key:** Each monomorph is keyed canonically by `(module_path, item_name, normalized_type_args, normalized_comptime_args)`. Duplicate instantiations deduplicate deterministically; internal monomorphs carry `static` / `FMX_HIDDEN` linkage and are never exported as stable ABI symbols.
+- **Bounded Recursion & Fuel Limits:**
+  - Compilers MUST enforce explicit, deterministic bounds on `comptime` evaluation steps (`--comptime-fuel=<N>`, default `1_000_000`, emitting `E0401`), recursive `comptime` call depth, and recursive generic type/instantiation depth (preventing non-terminating polymorphic recursion `fn f[T](x: Wrap[T])`).
+  - Exceeding any specialization depth or fuel limit terminates compilation cleanly with a structured diagnostic and non-zero exit code—never a stack overflow or compiler hang.
+
+---
+
+## 9. Floating-Point Determinism (`f32` / `f64`) *(1.0 Pre-Freeze, Normative)*
+
+Fermix targets bit-reproducible numeric semantics across `x86_64`, `AArch64`, `RISC-V`, and `wasm32`:
+
+- **IEEE-754 Binary32 / Binary64:** `f32` and `f64` conform to IEEE-754 binary32 (`float`) and binary64 (`double`) with round-to-nearest-ties-to-even default rounding mode.
+- **Signed Zero (`-0.0`):** Signed zero values are preserved as distinct bit patterns (`to_bits`). Floating-point equality follows IEEE-754 (`-0.0 == +0.0` is `true`), while arithmetic sign propagation follows IEEE-754 rules (e.g., `1.0 / -0.0 == -inf`).
+- **`NaN` Canonicalization:**
+  - Any `NaN` produced by arithmetic or conversion in verified/deterministic contexts (`--profile=verify`, `comptime` evaluation, and canonical serialization) is normalized to the target-independent quiet canonical `NaN` bit pattern (`f32`: `0x7FC0_0000`, `f64`: `0x7FF8_0000_0000_0000`).
+  - Cross-target bit-level `NaN` payload preservation is implementation-defined in hosted native arithmetic unless explicitly canonicalized via stdlib intrinsics; `NaN != NaN` holds universally per IEEE-754.
+- **No Implicit FMA Contraction:** Compilers MUST NOT implicitly fuse `a * b + c` into a single fused multiply-add (`fma`) instruction (`-ffp-contract=off` baseline in generated C builds). Single-rounding FMA is available only through explicit opt-in intrinsics/stdlib calls.
+- **No Unsafe Fast-Math:** Global `-ffast-math` / reassociation / finite-math assumptions are forbidden in default compilation profiles; they break IEEE-754 contract proofs and determinism.
+
+---
+
+## 10. Extension Seams, Namespaced Attributes, Editions & Deprecation Lifecycle *(1.0 Pre-Freeze, Normative)*
+
+- **Open Extension Seams:** Third-party tools integrate strictly via the 6 seams in Section 0.1 (`FcoreV2`/`HirCfg` wire envelope, `@vendor.attr(...)`, canonical diagnostic JSON + SARIF adapter, out-of-process pure IR analyzers / optional future Wasm-sandboxed lint passes, `edition`/`fermix capabilities` gating, and `fermix-pkg` build-graph separation). Extensions MUST obey the 3 sealed redlines in Section 0.2.
+- **Namespaced Attributes (`@vendor.attr(...)`):**
+  - Core compiler attributes use single identifiers (`@packed`, `@must_use`, `@align(N)`).
+  - External/vendor attributes MUST use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005`, never `::`). Unrecognized `@vendor.*` attributes are syntax-checked as `Attribute` nodes (Section 4), preserved verbatim in AST/IR metadata, and MUST NOT alter core type-checking, ownership, or ABI layout semantics unless explicitly implemented by an opted-in compiler extension contract.
+- **Editions:**
+  - Breaking surface-syntax or default-policy changes are introduced only at named language editions (declared in `fermix.toml` / module metadata).
+  - All editions compile to the same canonical `FcoreV2 -> HirCfg` IR and `"FMX1"` ABI line within a major version so mixed-edition packages interoperate seamlessly.
+- **Deprecation Lifecycle:**
+  1. *Active:* Canonical documented spelling.
+  2. *Deprecated (Warning):* Emits structured deprecation diagnostic with `fix_id` and automated `fermix-fmt` / migration guidance for at least one full minor release cycle (minimum 2 beta/minor releases before 1.0 GA where applicable).
+  3. *Edition-Removed / Error:* Rejected deterministically with a clear diagnostic pointing to the canonical replacement (e.g. removed `@saturating_*` / `@wrapping_*` aliases under `E1005`).
+
+---
+
+## 11. Official Conformance Test Suite & Implementation-Defined vs. UB Boundary *(1.0 Pre-Freeze, Normative)*
+
+- **Official Conformance Test Suite:**
+  - A compiler implementation conforms to Fermix 1.0 iff it passes the canonical language conformance suite (`tests/` + `bootstrap/stage1/tests/`), the ABI v1 verification suites (`scripts/verify-abi-v1-rc.py`, `scripts/verify-abi-adversarial.py`), and repository governance gates (`scripts/verify-governance.py`), producing matching pass/fail outcomes, diagnostic codes (`E0xxx–E6xxx`), and deterministic outputs on `LP64` and `ILP32` targets.
+- **Defined, Implementation-Defined, and Undefined Behavior Boundary:**
+  - **Defined (Normative, Portable):** Two's-complement wrapping signed integer arithmetic (`fmx_wrap_*`), explicit `@sat_*`/`@wrap_*`/`@checked_*` intrinsics, default bounds-checked array/slice indexing, ANF left-to-right evaluation order (Section 7), LIFO `Drop`/`defer`/`errdefer` ordering, `T ! E` union layout, and `"FMX1"` wire headers.
+  - **Implementation-Defined (Must Be Documented by Target):** Pointer width (`sizeof(void *)` = 4 on `ILP32`/`wasm32`, 8 on `LP64`), `alignof(int64_t/uint64_t/double)` per target C ABI, internal field order/padding of non-`frozen` `struct`, exact quiet `NaN` payload bits outside canonicalized contexts, and stack-frame sizing.
+  - **Undefined Behavior (Restricted Strictly to `raw(...)` / FFI Contracts):** Safe Fermix code (free of `raw(Mem)`, `raw(Asm)`, and `raw(FFI)`) has **zero language-level undefined behavior**; out-of-bounds accesses, arithmetic domain violations (`MIN / -1`, div-by-zero where guarded), and failed `requires` traps fail deterministically via `fermix_trap_code`. Undefined behavior can arise **only** when user code violates hardware/C ABI invariants inside explicit `raw(Mem)`, `raw(Asm)`, or `extern "C"` (`raw(FFI)`) boundaries (e.g., dereferencing invalid/dangling/unaligned raw pointers, violating `restrict`/exclusivity behind raw pointers, writing invalid inline assembly clobbers, or supplying a mismatched C ABI declaration).
+

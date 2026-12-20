@@ -78,6 +78,7 @@ This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, bin
 - **Canonical `"FMX1"` VWT (B4, B13–B14, B17–B18)**:
   - Stored in `.rodata` via the module-namespaced symbol `FMX_EXPORT extern const fermix_vwt_t fmx_vwt_<module>_<Type>;` (auto-emitted by Stage-1 C23 codegen along with 6 static lifecycle witness trampolines) with zero hidden global or TLS state.
   - Fields (zero implicit padding between `flags` and `size`): `uint32_t magic` (`0x464D5831`, offset 0), `uint32_t vwt_size` (offset 4), `uint32_t flags` (offset 8), `uint16_t abi_minor` (offset 12, module ABI minor revision, `0` for `1.0`), `uint16_t proof_alg` (offset 14, `FERMIX_PROOF_ALG_NONE = 0U`, `FERMIX_PROOF_ALG_SHA256 = 1U`, `FERMIX_PROOF_ALG_BLAKE3 = 2U`), `uint64_t size` (offset 16), `uint64_t align`, `uint64_t stride` (`align_up(size, align)`), `uint8_t proof_hash[32]` (algorithm-agnostic), six lifecycle function pointers (`init_default`, `init_with_copy`, `assign_with_copy`, `destroy`, `init_with_take`, `assign_with_take`), and `uint64_t reserved[2]`.
+  - **Pointer-Dependent Table Size (`LP64` vs. `ILP32`/`wasm32`) — In-Memory Table vs. Fixed Wire Header:** Unlike fixed-width wire headers (such as the 40-byte `FmxPwtHeader` and 24-byte `FmxGenericBufHandle`), `fermix_vwt_t` is an **in-memory pointer table** containing 6 native function pointers (`offset 72..`): its total size is therefore `72 + 6 * sizeof(void *) + 16`, i.e., **`136 B` on `LP64`/`LLP64`** (`8`-byte pointers) and **`112 B` on `ILP32`/`wasm32`** (`4`-byte pointers, zero implicit padding on both). Producers MUST populate `vwt_size` with `sizeof(fermix_vwt_t)` for the target ABI, and consumers MUST validate `vwt_size` against the target's `sizeof(fermix_vwt_t)` rather than assuming a single cross-architecture constant.
   - **`reserved[2]` Contract**: v1.0 producers MUST zero-initialize `reserved[0] = 0; reserved[1] = 0;` and consumers MUST NOT read `reserved[2]` unless the corresponding feature flag is set.
   - Feature flags: low 16-bit `FERMIX_VWT_FLAG_COMPAT_MASK` (`0x0000FFFF`, including `FERMIX_VWT_FLAG_TRIVIAL = 1u << 0` and `FERMIX_VWT_FLAG_BITWISE_TAKABLE = 1u << 1`), high 16-bit `FERMIX_VWT_FLAG_INCOMPAT_MASK` (`0xFFFF0000`).
   - **Complete C `struct` Definition (as emitted by `export-h`)**:
@@ -234,7 +235,12 @@ Fermix ABI 1.0.0-beta.2 consolidates the shipped Stage-1 lowering contracts for 
 
 - **Library Profile (`--profile=library`) & Pluggable Trap Hook (`--trap=hook`)**:
   - `--profile=library` emits embeddable C library artifacts with zero `main()`, zero `<stdio.h>` I/O, and zero implicit `abort()`/`exit()` calls, safe for linking into host apps, mobile SDKs, browsers, and kernels.
-  - Under `--trap=hook` (and `--profile=freestanding` / `--profile=library`), unrecoverable faults invoke the host-supplied C ABI callback `FMX_NORETURN void fermix_trap_code(uint32_t trap_code);` (overridable at compile time via `FMX_TRAP(code)`), guaranteeing zero `stdio` / `abort` linkage in the emitted object file.
+  - **Unified 1.0 Freestanding Trap Target Contract:** For Fermix 1.0, the single canonical freestanding/host trap entry point is:
+    ```c
+    FMX_NORETURN void fermix_trap_code(uint32_t code);
+    ```
+    (overridable at compile time via `FMX_TRAP(code)`), replacing divergent legacy names (`fmx_trap_handler`, `fermix_os_trap`) across `--profile=freestanding`, `--profile=library`, and `--trap=hook` targets. Legacy `--profile=library` hook helpers (`fmx_trap_handler_t` / `fmx_set_trap_handler`) remain transitional compatibility shims pending 1.0 unification and MUST delegate to `fermix_trap_code`.
+  - Under `--trap=hook` (and `--profile=freestanding` / `--profile=library`), unrecoverable faults invoke the host-supplied C ABI callback `FMX_NORETURN void fermix_trap_code(uint32_t code);`, guaranteeing zero `stdio` / `abort` linkage in the emitted object file.
 - **Android API < 29 Runtime Compatibility (`#199`)**:
   - `runtime/fermix_std.c` (`fermix_os_time_ns`) uses POSIX `clock_gettime(CLOCK_MONOTONIC, ...)` on non-Windows targets and only calls C11 `timespec_get(&ts, TIME_UTC)` when `__ANDROID__` is undefined or `__ANDROID_API__ >= 29`, avoiding the Android API 29 `timespec_get` symbol on older NDK targets.
 
