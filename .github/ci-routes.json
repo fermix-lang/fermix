@@ -30,7 +30,8 @@
     "AGENTS.md",
     "LICENSE",
     "LICENSE-MULAN",
-    "docs/**"
+    "docs/**",
+    "CITATION.cff"
   ],
   "known_top_level_paths": [
     ".gitattributes",
@@ -39,6 +40,7 @@
     ".trae",
     "AGENTS.md",
     "CHANGELOG.md",
+    "CITATION.cff",
     "CONTRIBUTING.en.md",
     "CONTRIBUTING.md",
     "LICENSE",
