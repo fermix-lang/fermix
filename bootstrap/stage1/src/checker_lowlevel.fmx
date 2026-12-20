@@ -992,12 +992,69 @@ fn check_p32_p33_block(
                     errs += 1;
                 }
             }
+            if tok_is_kw(toks, src, q + 1, "volatile_read") || tok_is_kw(toks, src, q + 1, "volatile_write") {
+                if tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_LBRACKET {
+                    let vt: i64 = q + 4;
+                    let is_ok_w: bool = (tok_kind(toks, vt + 1) == TOK_RBRACKET) && (
+                        tok_is_kw(toks, src, vt, "u8") || tok_is_kw(toks, src, vt, "i8") || tok_is_kw(toks, src, vt, "bool")
+                        || tok_is_kw(toks, src, vt, "u16") || tok_is_kw(toks, src, vt, "i16")
+                        || tok_is_kw(toks, src, vt, "u32") || tok_is_kw(toks, src, vt, "i32") || tok_is_kw(toks, src, vt, "f32")
+                        || tok_is_kw(toks, src, vt, "u64") || tok_is_kw(toks, src, vt, "i64") || tok_is_kw(toks, src, vt, "f64")
+                        || tok_is_kw(toks, src, vt, "usize") || tok_is_kw(toks, src, vt, "isize")
+                    );
+                    if !is_ok_w {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires a non-tearing scalar width (1, 2, 4, or 8 bytes)");
+                        errs += 1;
+                    }
+                }
+            }
+            // `@checked_discriminant.[Enum](tag)` validation (fermix#432)
+            if tok_is_kw(toks, src, q + 1, "checked_discriminant") {
+                if raw_mem_depth == 0 {
+                    emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an enclosing `raw(Mem)` block");
+                    errs += 1;
+                }
+                if tok_kind(toks, q + 2) != TOK_DOT || tok_kind(toks, q + 3) != TOK_LBRACKET || tok_kind(toks, q + 4) != TOK_IDENT || tok_kind(toks, q + 5) != TOK_RBRACKET {
+                    emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an explicit enum type argument `.[Enum]`");
+                    errs += 1;
+                } else {
+                    let et: i64 = q + 4;
+                    var found_enum: bool = false;
+                    var ep: i64 = 0;
+                    while tok_kind(toks, ep) != TOK_EOF {
+                        if tok_is_kw(toks, src, ep, "enum") && tok_kind(toks, ep + 1) == TOK_IDENT
+                            && type_tok_eq(toks, src, ep + 1, et) {
+                            found_enum = true;
+                            break;
+                        }
+                        ep += 1;
+                    }
+                    if !found_enum {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@checked_discriminant` target `", et, "` is not a declared enum");
+                        errs += 1;
+                    }
+                }
+            }
             // `@mmio_read` / `@mmio_write` validation (#43 P3.2)
             if tok_is_kw(toks, src, q + 1, "mmio_read") || tok_is_kw(toks, src, q + 1, "mmio_write") {
                 let is_w: bool = tok_is_kw(toks, src, q + 1, "mmio_write");
                 if raw_mem_depth == 0 {
                     emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an enclosing `raw(Mem)` block");
                     errs += 1;
+                }
+                if tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_LBRACKET {
+                    let mt: i64 = q + 4;
+                    let is_ok_mw: bool = (tok_kind(toks, mt + 1) == TOK_RBRACKET) && (
+                        tok_is_kw(toks, src, mt, "u8") || tok_is_kw(toks, src, mt, "i8") || tok_is_kw(toks, src, mt, "bool")
+                        || tok_is_kw(toks, src, mt, "u16") || tok_is_kw(toks, src, mt, "i16")
+                        || tok_is_kw(toks, src, mt, "u32") || tok_is_kw(toks, src, mt, "i32") || tok_is_kw(toks, src, mt, "f32")
+                        || tok_is_kw(toks, src, mt, "u64") || tok_is_kw(toks, src, mt, "i64") || tok_is_kw(toks, src, mt, "f64")
+                        || tok_is_kw(toks, src, mt, "usize") || tok_is_kw(toks, src, mt, "isize")
+                    );
+                    if !is_ok_mw {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires a non-tearing scalar width (1, 2, 4, or 8 bytes)");
+                        errs += 1;
+                    }
                 }
                 var lp: i64 = q + 2;
                 if tok_kind(toks, lp) == TOK_DOT && tok_kind(toks, lp + 1) == TOK_LBRACKET {
