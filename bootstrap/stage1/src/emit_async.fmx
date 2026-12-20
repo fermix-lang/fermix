@@ -986,7 +986,7 @@ fn emit_async_struct_and_init(
     fmx_str_push_cstr(out, "\n");
 
     // 3. Emit fmx_future_<name>_init
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline FmxFuture_");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxFuture_");
     emit_tok_text(toks, src, out, name_pos);
     fmx_str_push_cstr(out, " fmx_future_");
     emit_tok_text(toks, src, out, name_pos);
@@ -1038,7 +1038,7 @@ fn emit_async_unwind_and_cancel(
     n_subs: i64
 ) using (FFI) {
     // 4. Emit fmx_future_<name>_unwind (strict LIFO reverse order)
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline void fmx_future_");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_future_");
     emit_tok_text(toks, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(FmxFuture_");
     emit_tok_text(toks, src, out, name_pos);
@@ -1068,7 +1068,7 @@ fn emit_async_unwind_and_cancel(
     fmx_str_push_cstr(out, "}\n\n");
 
     // 5. Emit fmx_future_<name>_cancel (idempotent + cascading child cancel)
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline void fmx_future_");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_future_");
     emit_tok_text(toks, src, out, name_pos);
     fmx_str_push_cstr(out, "_cancel(FmxFuture_");
     emit_tok_text(toks, src, out, name_pos);
@@ -1148,7 +1148,7 @@ fn emit_async_future_c23(
     emit_async_unwind_and_cancel(toks, src, out, ctx, name_pos, fields, n_fields, cleanups, n_cleanups, subs, n_subs);
 
     // 6. Emit fmx_future_<name>_poll
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline FmxPollI64 fmx_future_");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxPollI64 fmx_future_");
     emit_tok_text(toks, src, out, name_pos);
     fmx_str_push_cstr(out, "_poll(FmxFuture_");
     emit_tok_text(toks, src, out, name_pos);

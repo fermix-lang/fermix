@@ -2,6 +2,18 @@
 
 #include "fermix_std.h"
 
+#if FMX_STD_IS_FREESTANDING
+/* Freestanding runtime slice: zero hosted libc headers (<stdio.h>, <stdlib.h>,
+ * <stdatomic.h>, <pthread.h>, etc.). All traps delegate directly to the
+ * unified `fermix_trap_code(uint32_t code)` C ABI hook supplied by the embedder. */
+FERMIX_NORETURN void fermix_trap(const char *msg) {
+    (void)msg;
+    fermix_trap_code((uint32_t)FMX_TRAP_CONTRACT);
+    for (;;) {
+    }
+}
+#else
+
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -2290,3 +2302,4 @@ int64_t fmx_arc_ref_add(int64_t ref_addr, int64_t delta) {
     _Atomic int64_t *refs = (_Atomic int64_t *)(uintptr_t)ref_addr;
     return atomic_fetch_add_explicit(refs, delta, memory_order_acq_rel);
 }
+#endif /* !FMX_STD_IS_FREESTANDING */

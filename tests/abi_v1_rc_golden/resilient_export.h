@@ -142,8 +142,16 @@ _Static_assert(offsetof(fermix_vwt_t, align) == 24, "fermix_vwt_t align offset")
 _Static_assert(offsetof(fermix_vwt_t, stride) == 32, "fermix_vwt_t stride offset");
 _Static_assert(offsetof(fermix_vwt_t, proof_hash) == 40, "fermix_vwt_t proof_hash offset");
 _Static_assert(offsetof(fermix_vwt_t, init_default) == 72, "fermix_vwt_t init_default offset");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 72 + 6 * sizeof(void (*)(void)), "fermix_vwt_t reserved offset");
 _Static_assert(sizeof(fermix_vwt_t) == 72 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t), "fermix_vwt_t size");
 _Static_assert(_Alignof(fermix_vwt_t) == _Alignof(uint64_t), "fermix_vwt_t align");
+#if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 136, "fermix_vwt_t must be 136 bytes on LP64/LLP64");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 120, "fermix_vwt_t reserved offset on LP64/LLP64");
+#elif defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 112, "fermix_vwt_t must be 112 bytes on ILP32/wasm32");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 96, "fermix_vwt_t reserved offset on ILP32/wasm32");
+#endif
 #endif
 #endif
 

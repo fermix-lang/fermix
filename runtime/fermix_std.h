@@ -1,9 +1,22 @@
 #ifndef FERMIX_STD_H
 #define FERMIX_STD_H
 
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #include <stdbool.h>
+#elif !defined(__cplusplus) && !defined(bool)
+typedef unsigned char fmx_bool;
+#define bool fmx_bool
+#define true 1
+#define false 0
+#endif
 #include <stddef.h>
 #include <stdint.h>
+
+#if (defined(FMX_FREESTANDING) && FMX_FREESTANDING) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#define FMX_STD_IS_FREESTANDING 1
+#else
+#define FMX_STD_IS_FREESTANDING 0
+#endif
 
 /* Portable C11/C17/C23 and MSVC shims for C23-only syntax. */
 #if defined(_MSC_VER)
@@ -50,6 +63,26 @@
 #define FERMIX_STATIC_ASSERT(cond, msg) typedef char fermix_static_assert_t[(cond) ? 1 : -1]
 #endif
 
+#ifndef FMX_NORETURN
+#define FMX_NORETURN FERMIX_NORETURN
+#endif
+
+#ifndef FMX_TRAP_OOB
+#define FMX_TRAP_OOB 1
+#endif
+#ifndef FMX_TRAP_CONTRACT
+#define FMX_TRAP_CONTRACT 2
+#endif
+#ifndef FMX_TRAP_UNREACHABLE
+#define FMX_TRAP_UNREACHABLE 3
+#endif
+#ifndef FMX_TRAP_AUDIT
+#define FMX_TRAP_AUDIT 4
+#endif
+#ifndef FMX_TRAP_ARITH
+#define FMX_TRAP_ARITH 5
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -59,11 +92,18 @@ extern "C" {
  * ========================================================================= */
 
 /*
- * Managed runtime boundary: this header/library targets hosted C11+ runtimes.
- * `fermix_trap` is the terminal failure path; embedders that install a custom
- * trap hook (for example Stage-1 `--trap=hook` weak `fmx_trap_handler`) may
- * intercept diagnostics at the generated-code boundary before calling it.
+ * Unified Fermix trap contract:
+ *   - Freestanding/library/hook builds delegate unrecoverable faults to
+ *     `FMX_NORETURN void fermix_trap_code(uint32_t code);` with zero hosted
+ *     libc dependencies (`<stdio.h>`, `<stdlib.h>`, `<pthread.h>`, etc.).
+ *   - Hosted builds provide `fermix_trap(const char *msg)` for diagnostic
+ *     messages before aborting.
+ *   - Legacy `fmx_trap_handler` hooks are deprecated compatibility shims.
  */
+#ifndef FMX_TRAP_DECLARED
+#define FMX_TRAP_DECLARED
+FMX_NORETURN void fermix_trap_code(uint32_t code);
+#endif
 FERMIX_NORETURN void fermix_trap(const char *msg);
 
 /* =========================================================================
