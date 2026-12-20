@@ -5472,12 +5472,18 @@ fn is_bare_int_lit_range(toks: i64, start: i64, end: i64) -> bool using (FFI) {
     return false;
 }
 
-fn is_small_nonneg_lit_range(toks: i64, start: i64, end: i64) -> bool using (FFI) {
+fn small_nonneg_lit_val(toks: i64, start: i64, end: i64) -> i64 using (FFI) {
     if end == start + 1 && tok_kind(toks, start) == TOK_INT {
         let v: i64 = fmx_ast_c(toks, start);
-        return v >= 0 && v <= 1000000000;
+        if v >= 0 && v <= 1000000000 {
+            return v;
+        }
     }
-    return false;
+    return -1;
+}
+
+fn is_small_nonneg_lit_range(toks: i64, start: i64, end: i64) -> bool using (FFI) {
+    return small_nonneg_lit_val(toks, start, end) >= 0;
 }
 
 fn choose_signed_wrap_kind(toks: i64, src: i64, lhs_tp: i64, rhs_tp: i64, lhs_is_lit: bool, rhs_is_lit: bool) -> i64 using (FFI) {
@@ -5807,7 +5813,7 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
     var p: i64 = emit_cast_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
     var lhs_tp: i64 = infer_expr_type_range(toks, src, lhs_start, p, ctx, fc, locals_head);
     var lhs_is_lit: bool = is_bare_int_lit_range(toks, lhs_start, p);
-    var lhs_small_lit: bool = is_small_nonneg_lit_range(toks, lhs_start, p);
+    var lhs_safe_val: i64 = small_nonneg_lit_val(toks, lhs_start, p);
     while true {
         let k: i64 = tok_kind(toks, p);
         if k != TOK_STAR && k != TOK_SLASH && k != TOK_PERCENT {
@@ -5818,7 +5824,11 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         p = emit_cast_ctx(toks, src, rhs_buf, rhs_start, ctx, fc, locals_head, cur_top);
         let rhs_tp: i64 = infer_expr_type_range(toks, src, rhs_start, p, ctx, fc, locals_head);
         let rhs_is_lit: bool = is_bare_int_lit_range(toks, rhs_start, p);
-        let rhs_small_lit: bool = is_small_nonneg_lit_range(toks, rhs_start, p);
+        let rhs_safe_val: i64 = small_nonneg_lit_val(toks, rhs_start, p);
+        let mul_safe_lit: bool = k == TOK_STAR
+            && lhs_safe_val >= 0
+            && rhs_safe_val >= 0
+            && (lhs_safe_val == 0 || rhs_safe_val <= 1000000000 / lhs_safe_val);
         let simd_l: bool = is_simd_type_tok(toks, src, lhs_tp);
         let simd_r: bool = is_simd_type_tok(toks, src, rhs_tp);
         var wrapped: i64 = -1;
@@ -5843,7 +5853,7 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         } else if !is_primitive_value_type_name_tok(toks, src, lhs_tp)
             && find_operator_impl_type_pos(toks, src, lhs_tp, k) >= 0 {
             wrapped = wrap_user_operator(toks, src, lhs_tp, k, lhs_buf, rhs_buf);
-        } else if fc >= 0 && !(k == TOK_STAR && lhs_small_lit && rhs_small_lit) {
+        } else if fc >= 0 && !mul_safe_lit {
             let sk: i64 = choose_signed_wrap_kind(toks, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
             if sk > 0 {
                 if k == TOK_STAR { wrapped = wrap_signed_binop("mul", sk, lhs_buf, rhs_buf); }
@@ -5862,8 +5872,13 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         if lhs_is_lit && !rhs_is_lit {
             lhs_tp = rhs_tp;
         }
-        lhs_small_lit = k == TOK_STAR && lhs_small_lit && rhs_small_lit;
-        lhs_is_lit = lhs_small_lit;
+        if mul_safe_lit {
+            lhs_safe_val = lhs_safe_val * rhs_safe_val;
+            lhs_is_lit = true;
+        } else {
+            lhs_safe_val = -1;
+            lhs_is_lit = false;
+        }
         fmx_str_free(rhs_buf);
         fmx_str_free(lhs_buf);
         lhs_buf = wrapped;
@@ -5879,7 +5894,7 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
     var p: i64 = emit_mul_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
     var lhs_tp: i64 = infer_expr_type_range(toks, src, lhs_start, p, ctx, fc, locals_head);
     var lhs_is_lit: bool = is_bare_int_lit_range(toks, lhs_start, p);
-    var lhs_small_lit: bool = is_small_nonneg_lit_range(toks, lhs_start, p);
+    var lhs_safe_val: i64 = small_nonneg_lit_val(toks, lhs_start, p);
     while tok_kind(toks, p) == TOK_PLUS || tok_kind(toks, p) == TOK_MINUS {
         let k: i64 = tok_kind(toks, p);
         let rhs_start: i64 = p + 1;
@@ -5887,7 +5902,11 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         p = emit_mul_ctx(toks, src, rhs_buf, rhs_start, ctx, fc, locals_head, cur_top);
         let rhs_tp: i64 = infer_expr_type_range(toks, src, rhs_start, p, ctx, fc, locals_head);
         let rhs_is_lit: bool = is_bare_int_lit_range(toks, rhs_start, p);
-        let rhs_small_lit: bool = is_small_nonneg_lit_range(toks, rhs_start, p);
+        let rhs_safe_val: i64 = small_nonneg_lit_val(toks, rhs_start, p);
+        let add_safe_lit: bool = k == TOK_PLUS
+            && lhs_safe_val >= 0
+            && rhs_safe_val >= 0
+            && lhs_safe_val + rhs_safe_val <= 1000000000;
         let simd_l: bool = is_simd_type_tok(toks, src, lhs_tp);
         let simd_r: bool = is_simd_type_tok(toks, src, rhs_tp);
         var wrapped: i64 = -1;
@@ -5916,7 +5935,7 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         } else if !is_primitive_value_type_name_tok(toks, src, lhs_tp)
             && find_operator_impl_type_pos(toks, src, lhs_tp, k) >= 0 {
             wrapped = wrap_user_operator(toks, src, lhs_tp, k, lhs_buf, rhs_buf);
-        } else if fc >= 0 && !(k == TOK_PLUS && lhs_small_lit && rhs_small_lit) {
+        } else if fc >= 0 && !add_safe_lit {
             let sk: i64 = choose_signed_wrap_kind(toks, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
             if sk > 0 {
                 if k == TOK_PLUS { wrapped = wrap_signed_binop("add", sk, lhs_buf, rhs_buf); }
@@ -5933,8 +5952,13 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         if lhs_is_lit && !rhs_is_lit {
             lhs_tp = rhs_tp;
         }
-        lhs_small_lit = k == TOK_PLUS && lhs_small_lit && rhs_small_lit;
-        lhs_is_lit = lhs_small_lit;
+        if add_safe_lit {
+            lhs_safe_val = lhs_safe_val + rhs_safe_val;
+            lhs_is_lit = true;
+        } else {
+            lhs_safe_val = -1;
+            lhs_is_lit = false;
+        }
         fmx_str_free(rhs_buf);
         fmx_str_free(lhs_buf);
         lhs_buf = wrapped;
