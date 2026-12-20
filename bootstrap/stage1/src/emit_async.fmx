@@ -1,0 +1,1170 @@
+module emit_async;
+
+import runtime;
+import lexer;
+import prescan;
+import emit_expr;
+
+// ============================================================================
+// Stackless Coroutine (`async fn` / `.await`) State-Machine Emitter
+//
+// Supports:
+//   - Flat and control-flow `.await` inside `if`/`else if`/`else`, `while`,
+//     `loop` (with `break`/`continue`), and `match` arms.
+//   - Zero-heap statically embedded child futures (`FmxFuture_<child> _sub_N`)
+//     with cascading idempotent cancellation.
+//   - Fallible `T ! E` propagation via `fail`, `.await?`, and `expr?` with
+//     deterministic LIFO `errdefer`/`defer` unwinding via `cleanup_mask`.
+// ============================================================================
+
+fn infer_async_print_val_kind(
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    start: i64,
+    end: i64,
+    fields: i64,
+    n_fields: i64
+) -> i64 using (FFI) {
+    if end == start + 1 && tok_kind(toks, start) == TOK_IDENT {
+        var fi: i64 = 0;
+        while fi < n_fields {
+            if tok_eq_tok(toks, src, fmx_ast_a(fields, fi), start) {
+                let ftp: i64 = fmx_ast_b(fields, fi);
+                if ftp >= 0 {
+                    return classify_print_val_type(toks, src, ftp);
+                }
+                break;
+            }
+            fi += 1;
+        }
+    }
+    let vtp: i64 = infer_expr_type_range(toks, src, start, end, ctx, -1, -1);
+    return classify_print_val_type(toks, src, vtp);
+}
+
+fn emit_async_expr_range(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    start: i64,
+    end: i64,
+    fields: i64,
+    n_fields: i64
+) using (FFI) {
+    var i: i64 = start;
+    while i < end && tok_kind(toks, i) != TOK_EOF {
+        let k: i64 = tok_kind(toks, i);
+        if k == TOK_AT && i + 2 < end && tok_kind(toks, i + 2) == TOK_LPAREN && print_intrinsic_kind(toks, src, i + 1) > 0 {
+            let is_kv: bool = print_intrinsic_kind(toks, src, i + 1) == 2;
+            let rp_end: i64 = skip_balanced(toks, i + 2, TOK_LPAREN, TOK_RPAREN);
+            let lim: i64 = rp_end - 1;
+            let a0_s: i64 = i + 3;
+            let a0_e: i64 = find_expr_arg_end(toks, a0_s, lim);
+            let arg1_buf: i64 = fmx_str_new();
+            emit_async_expr_range(toks, src, arg1_buf, ctx, a0_s, a0_e, fields, n_fields);
+            if is_kv && a0_e < lim && tok_kind(toks, a0_e) == TOK_COMMA {
+                let a1_s: i64 = a0_e + 1;
+                let a1_e: i64 = find_expr_arg_end(toks, a1_s, lim);
+                let arg2_buf: i64 = fmx_str_new();
+                emit_async_expr_range(toks, src, arg2_buf, ctx, a1_s, a1_e, fields, n_fields);
+                let vkind: i64 = infer_async_print_val_kind(toks, src, ctx, a1_s, a1_e, fields, n_fields);
+                emit_print_dispatch(out, ctx, arg1_buf, arg2_buf, true, vkind);
+                fmx_str_free(arg2_buf);
+            } else {
+                let vkind: i64 = infer_async_print_val_kind(toks, src, ctx, a0_s, a0_e, fields, n_fields);
+                emit_print_dispatch(out, ctx, arg1_buf, -1, false, vkind);
+            }
+            fmx_str_free(arg1_buf);
+            i = rp_end;
+            continue;
+        }
+        if k == TOK_IDENT && (i == start || tok_kind(toks, i - 1) != TOK_DOT) {
+            var matched: bool = false;
+            var fi: i64 = 0;
+            while fi < n_fields {
+                if tok_eq_tok(toks, src, fmx_ast_a(fields, fi), i) {
+                    fmx_str_push_cstr(out, "self->");
+                    emit_tok_text(toks, src, out, i);
+                    matched = true;
+                    break;
+                }
+                fi += 1;
+            }
+            if !matched {
+                emit_tok_text(toks, src, out, i);
+            }
+        } else {
+            emit_tok_text(toks, src, out, i);
+        }
+        if i + 1 < end {
+            let nk: i64 = tok_kind(toks, i + 1);
+            if k != TOK_LPAREN && k != TOK_DOT && nk != TOK_RPAREN && nk != TOK_COMMA && nk != TOK_SEMI && nk != TOK_DOT {
+                fmx_str_push_byte(out, 32);
+            }
+        }
+        i += 1;
+    }
+}
+
+fn async_find_field(toks: i64, src: i64, fields: i64, n_fields: i64, ident_pos: i64) -> i64 using (FFI) {
+    var fi: i64 = 0;
+    while fi < n_fields {
+        if tok_eq_tok(toks, src, fmx_ast_a(fields, fi), ident_pos) {
+            return fi;
+        }
+        fi += 1;
+    }
+    return -1;
+}
+
+fn async_add_field_if_new(toks: i64, src: i64, fields: i64, n_fields: i64, tag: i64, ident_pos: i64, type_pos: i64) -> i64 using (FFI) {
+    if async_find_field(toks, src, fields, n_fields, ident_pos) >= 0 {
+        return n_fields;
+    }
+    fmx_ast_push(fields, tag, ident_pos, type_pos, 0);
+    return n_fields + 1;
+}
+
+fn async_is_defined_async_fn(toks: i64, src: i64, ident_pos: i64) -> bool using (FFI) {
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if is_async_fn_decl(toks, src, p) && tok_eq_tok(toks, src, p + 2, ident_pos) {
+            return true;
+        }
+        p += 1;
+    }
+    return false;
+}
+
+fn async_find_child_call(
+    toks: i64,
+    src: i64,
+    expr_s: i64,
+    expr_e: i64,
+    out_lp: i64
+) -> i64 using (FFI) {
+    var s: i64 = expr_s;
+    var e: i64 = expr_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN {
+        let rp_end: i64 = skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN);
+        if rp_end == e {
+            s += 1;
+            e -= 1;
+        } else {
+            break;
+        }
+    }
+    if s + 2 <= e && tok_kind(toks, s) == TOK_IDENT && tok_kind(toks, s + 1) == TOK_LPAREN {
+        let call_end: i64 = skip_balanced(toks, s + 1, TOK_LPAREN, TOK_RPAREN);
+        if call_end == e && async_is_defined_async_fn(toks, src, s) {
+            fmx_ast_push(out_lp, s + 1, call_end - 1, 0, 0);
+            return s;
+        }
+    }
+    return -1;
+}
+
+fn async_find_sub_for_await(subs: i64, n_subs: i64, aw_pos: i64) -> i64 using (FFI) {
+    var si: i64 = 0;
+    while si < n_subs {
+        if fmx_ast_tag(subs, si) == aw_pos {
+            return si;
+        }
+        si += 1;
+    }
+    return -1;
+}
+
+fn async_find_cleanup(cleanups: i64, n_cleanups: i64, cs: i64, ce: i64) -> i64 using (FFI) {
+    var ci: i64 = 0;
+    while ci < n_cleanups {
+        if fmx_ast_a(cleanups, ci) == cs && fmx_ast_b(cleanups, ci) == ce {
+            return ci;
+        }
+        ci += 1;
+    }
+    return -1;
+}
+
+fn async_scan_await_in_range(toks: i64, src: i64, start: i64, end: i64) -> i64 using (FFI) {
+    var p: i64 = start;
+    while p < end && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_DOT && p + 1 < end && tok_is_kw(toks, src, p + 1, "await") {
+            return p;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+fn async_try_record_sub(
+    toks: i64,
+    src: i64,
+    es: i64,
+    aw_pos: i64,
+    subs: i64,
+    n_subs: i64
+) -> i64 using (FFI) {
+    if aw_pos < 0 {
+        return n_subs;
+    }
+    let tmp: i64 = fmx_ast_new();
+    let cname: i64 = async_find_child_call(toks, src, es, aw_pos, tmp);
+    if cname >= 0 {
+        let lp: i64 = fmx_ast_tag(tmp, 0);
+        let rp: i64 = fmx_ast_a(tmp, 0);
+        fmx_ast_push(subs, aw_pos, cname, lp, rp);
+        fmx_ast_free(tmp);
+        return n_subs + 1;
+    }
+    fmx_ast_free(tmp);
+    return n_subs;
+}
+
+fn async_collect_body_v2(
+    toks: i64,
+    src: i64,
+    start: i64,
+    end: i64,
+    fields: i64,
+    cleanups: i64,
+    subs: i64,
+    inout n_fields: i64,
+    inout n_cleanups: i64,
+    inout n_subs: i64
+) using (FFI) {
+    var p: i64 = start;
+    while p < end && tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "defer") || tok_is_kw(toks, src, p, "errdefer") {
+            let ckind: i64 = if tok_is_kw(toks, src, p, "errdefer") { 1 } else { 0 };
+            var cs: i64 = p + 1;
+            var ce: i64 = cs;
+            if tok_kind(toks, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(toks, cs, TOK_LBRACE, TOK_RBRACE);
+                cs = cs + 1;
+                ce = crb - 1;
+                p = crb;
+                if tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            } else {
+                while tok_kind(toks, ce) != TOK_SEMI && ce < end {
+                    ce += 1;
+                }
+                p = ce;
+                if tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            }
+            fmx_ast_push(cleanups, ckind, cs, ce, n_cleanups);
+            n_cleanups += 1;
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            async_collect_body_v2(toks, src, p + 1, brb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
+            p = brb;
+            continue;
+        }
+        if (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var")) && tok_kind(toks, p + 1) == TOK_IDENT {
+            let tident: i64 = p + 1;
+            var cur: i64 = p + 2;
+            var ttype: i64 = -1;
+            if tok_kind(toks, cur) == TOK_COLON {
+                ttype = cur + 1;
+                cur = skip_c_type_tokens(toks, src, ttype);
+            }
+            n_fields = async_add_field_if_new(toks, src, fields, n_fields, 0, tident, ttype);
+            if tok_kind(toks, cur) == TOK_EQ {
+                let es: i64 = cur + 1;
+                var ee: i64 = es;
+                while tok_kind(toks, ee) != TOK_SEMI && ee < end {
+                    ee += 1;
+                }
+                let aw_pos: i64 = async_scan_await_in_range(toks, src, es, ee);
+                if aw_pos >= 0 {
+                    n_subs = async_try_record_sub(toks, src, es, aw_pos, subs, n_subs);
+                }
+                p = ee;
+                if tok_kind(toks, p) == TOK_SEMI { p += 1; }
+                continue;
+            }
+            p = cur;
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_DOT && p + 1 < end && tok_is_kw(toks, src, p + 1, "await") {
+            var bs: i64 = p;
+            while bs > start {
+                let pk: i64 = tok_kind(toks, bs - 1);
+                if pk == TOK_SEMI || pk == TOK_LBRACE || pk == TOK_RBRACE || pk == TOK_GT || pk == TOK_EQ || pk == TOK_COMMA {
+                    break;
+                }
+                bs -= 1;
+            }
+            n_subs = async_try_record_sub(toks, src, bs, p, subs, n_subs);
+            p += 2;
+            continue;
+        }
+        p += 1;
+    }
+}
+
+fn async_emit_jump(out: i64, target_state: i64) using (FFI) {
+    fmx_str_push_cstr(out, "        self->state = ");
+    fmx_str_push_i64(out, target_state);
+    fmx_str_push_cstr(out, "U;\n        continue;\n");
+}
+
+fn async_emit_case_label(out: i64, state_id: i64) using (FFI) {
+    fmx_str_push_cstr(out, "    case ");
+    fmx_str_push_i64(out, state_id);
+    fmx_str_push_cstr(out, "U:\n");
+}
+
+fn async_emit_await_action(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    es: i64,
+    aw_pos: i64,
+    target_ident: i64,
+    fields: i64,
+    n_fields: i64,
+    subs: i64,
+    n_subs: i64,
+    inout next_state: i64,
+    inout next_leaf: i64
+) using (FFI) {
+    let sub_idx: i64 = async_find_sub_for_await(subs, n_subs, aw_pos);
+    if sub_idx >= 0 {
+        let cname: i64 = fmx_ast_a(subs, sub_idx);
+        let arg_lp: i64 = fmx_ast_b(subs, sub_idx);
+        let arg_rp: i64 = fmx_ast_c(subs, sub_idx);
+        let poll_s: i64 = next_state;
+        let cont_s: i64 = next_state + 1;
+        next_state += 2;
+
+        fmx_str_push_cstr(out, "        self->_sub_");
+        fmx_str_push_i64(out, sub_idx);
+        fmx_str_push_cstr(out, " = fmx_future_");
+        emit_tok_text(toks, src, out, cname);
+        fmx_str_push_cstr(out, "_init(");
+        if arg_rp > arg_lp + 1 {
+            emit_async_expr_range(toks, src, out, ctx, arg_lp + 1, arg_rp, fields, n_fields);
+        }
+        fmx_str_push_cstr(out, ");\n        self->_active_sub = ");
+        fmx_str_push_i64(out, sub_idx + 1);
+        fmx_str_push_cstr(out, "U;\n");
+        async_emit_jump(out, poll_s);
+
+        async_emit_case_label(out, poll_s);
+        fmx_str_push_cstr(out, "        {\n            if (cx != NULL) { cx->poll_count -= 1; }\n            FmxPollI64 _sp = fmx_future_");
+        emit_tok_text(toks, src, out, cname);
+        fmx_str_push_cstr(out, "_poll(&self->_sub_");
+        fmx_str_push_i64(out, sub_idx);
+        fmx_str_push_cstr(out, ", cx);\n            if (_sp.tag == FMX_POLL_PENDING) {\n                return (FmxPollI64){ .tag = FMX_POLL_PENDING, .value = 0, .err = 0 };\n            }\n            self->_active_sub = 0U;\n            if (_sp.tag == FMX_POLL_READY_ERR) {\n                fmx_future_");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = _sp.err };\n            }\n");
+        if target_ident >= 0 {
+            fmx_str_push_cstr(out, "            self->");
+            emit_tok_text(toks, src, out, target_ident);
+            fmx_str_push_cstr(out, " = _sp.value;\n");
+        } else {
+            fmx_str_push_cstr(out, "            (void)_sp.value;\n");
+        }
+        fmx_str_push_cstr(out, "        }\n");
+        async_emit_jump(out, cont_s);
+        async_emit_case_label(out, cont_s);
+        return;
+    }
+
+    let aw_s: i64 = next_state;
+    let leaf_idx: i64 = next_leaf;
+    next_state += 1;
+    next_leaf += 1;
+
+    async_emit_jump(out, aw_s);
+    async_emit_case_label(out, aw_s);
+    fmx_str_push_cstr(out, "        if (cx != NULL) {\n            if (cx->poll_count < cx->step_ready_on_poll[");
+    fmx_str_push_i64(out, leaf_idx);
+    fmx_str_push_cstr(out, "]) {\n                return (FmxPollI64){ .tag = FMX_POLL_PENDING, .value = 0, .err = 0 };\n            }\n            if (cx->step_err[");
+    fmx_str_push_i64(out, leaf_idx);
+    fmx_str_push_cstr(out, "] != 0) {\n                fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = cx->step_err[");
+    fmx_str_push_i64(out, leaf_idx);
+    fmx_str_push_cstr(out, "] };\n            }\n        }\n");
+    if target_ident >= 0 {
+        fmx_str_push_cstr(out, "        self->");
+        emit_tok_text(toks, src, out, target_ident);
+        fmx_str_push_cstr(out, " = ");
+        emit_async_expr_range(toks, src, out, ctx, es, aw_pos, fields, n_fields);
+        fmx_str_push_cstr(out, ";\n");
+    } else {
+        fmx_str_push_cstr(out, "        (void)(");
+        emit_async_expr_range(toks, src, out, ctx, es, aw_pos, fields, n_fields);
+        fmx_str_push_cstr(out, ");\n");
+    }
+}
+
+fn async_emit_try_assign(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    es: i64,
+    q_pos: i64,
+    target_ident: i64,
+    fields: i64,
+    n_fields: i64
+) using (FFI) {
+    fmx_str_push_cstr(out, "        {\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L\n            auto _try = (");
+    emit_async_expr_range(toks, src, out, ctx, es, q_pos, fields, n_fields);
+    fmx_str_push_cstr(out, ");\n#else\n            __typeof__(");
+    emit_async_expr_range(toks, src, out, ctx, es, q_pos, fields, n_fields);
+    fmx_str_push_cstr(out, ") _try = (");
+    emit_async_expr_range(toks, src, out, ctx, es, q_pos, fields, n_fields);
+    fmx_str_push_cstr(out, ");\n#endif\n            if (!_try.is_ok) {\n                fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = (int32_t)_try.u.err };\n            }\n");
+    if target_ident >= 0 {
+        fmx_str_push_cstr(out, "            self->");
+        emit_tok_text(toks, src, out, target_ident);
+        fmx_str_push_cstr(out, " = _try.u.ok;\n");
+    } else {
+        fmx_str_push_cstr(out, "            (void)_try.u.ok;\n");
+    }
+    fmx_str_push_cstr(out, "        }\n");
+}
+
+fn async_emit_simple_stmt(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    es: i64,
+    ee: i64,
+    target_ident: i64,
+    fields: i64,
+    n_fields: i64,
+    subs: i64,
+    n_subs: i64,
+    inout next_state: i64,
+    inout next_leaf: i64
+) using (FFI) {
+    let aw_pos: i64 = async_scan_await_in_range(toks, src, es, ee);
+    if aw_pos >= 0 {
+        async_emit_await_action(toks, src, out, ctx, name_pos, es, aw_pos, target_ident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+        return;
+    }
+    if ee > es && tok_kind(toks, ee - 1) == TOK_QUESTION {
+        async_emit_try_assign(toks, src, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
+        return;
+    }
+    if target_ident >= 0 {
+        fmx_str_push_cstr(out, "        self->");
+        emit_tok_text(toks, src, out, target_ident);
+        fmx_str_push_cstr(out, " = ");
+        emit_async_expr_range(toks, src, out, ctx, es, ee, fields, n_fields);
+        fmx_str_push_cstr(out, ";\n");
+    } else if ee > es {
+        fmx_str_push_cstr(out, "        ");
+        emit_async_expr_range(toks, src, out, ctx, es, ee, fields, n_fields);
+        fmx_str_push_cstr(out, ";\n");
+    }
+}
+
+fn async_emit_if(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    if_pos: i64,
+    limit: i64,
+    fields: i64,
+    n_fields: i64,
+    cleanups: i64,
+    n_cleanups: i64,
+    subs: i64,
+    n_subs: i64,
+    break_s: i64,
+    cont_s: i64,
+    inout next_state: i64,
+    inout next_leaf: i64,
+    inout is_open: bool,
+    shared_after_s: i64
+) -> i64 using (FFI) {
+    let cs: i64 = if_pos + 1;
+    var lb: i64 = cs;
+    while lb < limit && tok_kind(toks, lb) != TOK_LBRACE {
+        lb += 1;
+    }
+    if lb >= limit {
+        return limit;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+    let then_s: i64 = next_state;
+    next_state += 1;
+    let has_else: bool = rb < limit && tok_is_kw(toks, src, rb, "else");
+    var after_s: i64 = shared_after_s;
+    if after_s < 0 {
+        after_s = next_state;
+        next_state += 1;
+    }
+    var else_s: i64 = after_s;
+    if has_else {
+        else_s = next_state;
+        next_state += 1;
+    }
+
+    fmx_str_push_cstr(out, "        if (");
+    emit_async_expr_range(toks, src, out, ctx, cs, lb, fields, n_fields);
+    fmx_str_push_cstr(out, ") {\n            self->state = ");
+    fmx_str_push_i64(out, then_s);
+    fmx_str_push_cstr(out, "U;\n            continue;\n        } else {\n            self->state = ");
+    fmx_str_push_i64(out, else_s);
+    fmx_str_push_cstr(out, "U;\n            continue;\n        }\n");
+
+    async_emit_case_label(out, then_s);
+    var then_open: bool = true;
+    async_emit_stmts(toks, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout then_open);
+    if then_open {
+        async_emit_jump(out, after_s);
+    }
+
+    var next_pos: i64 = rb;
+    if has_else {
+        async_emit_case_label(out, else_s);
+        var else_open: bool = true;
+        if rb + 1 < limit && tok_is_kw(toks, src, rb + 1, "if") {
+            next_pos = async_emit_if(toks, src, out, ctx, name_pos, rb + 1, limit, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open, after_s);
+        } else if rb + 1 < limit && tok_kind(toks, rb + 1) == TOK_LBRACE {
+            let erb: i64 = skip_balanced(toks, rb + 1, TOK_LBRACE, TOK_RBRACE);
+            async_emit_stmts(toks, src, out, ctx, name_pos, rb + 2, erb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open);
+            if else_open {
+                async_emit_jump(out, after_s);
+            }
+            next_pos = erb;
+        }
+    }
+
+    if shared_after_s < 0 {
+        async_emit_case_label(out, after_s);
+        is_open = true;
+    } else {
+        is_open = false;
+    }
+    return next_pos;
+}
+
+fn async_emit_match(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    match_pos: i64,
+    limit: i64,
+    fields: i64,
+    n_fields: i64,
+    cleanups: i64,
+    n_cleanups: i64,
+    subs: i64,
+    n_subs: i64,
+    break_s: i64,
+    cont_s: i64,
+    inout next_state: i64,
+    inout next_leaf: i64,
+    inout is_open: bool
+) -> i64 using (FFI) {
+    let ss: i64 = match_pos + 1;
+    var lb: i64 = ss;
+    while lb < limit && tok_kind(toks, lb) != TOK_LBRACE {
+        lb += 1;
+    }
+    if lb >= limit {
+        return limit;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+    let after_s: i64 = next_state;
+    next_state += 1;
+
+    // arms: tag=pat_s, a=pat_e, b=body_s, c=body_e
+    // arm_meta: tag=arm_state, a=is_block(1/0), b=is_wild(1/0), c=0
+    let arms: i64 = fmx_ast_new();
+    let arm_meta: i64 = fmx_ast_new();
+    var n_arms: i64 = 0;
+
+    var ap: i64 = lb + 1;
+    while ap < rb - 1 && tok_kind(toks, ap) != TOK_EOF {
+        let pat_s: i64 = ap;
+        var fa: i64 = ap;
+        while fa + 1 < rb - 1 && !(tok_kind(toks, fa) == TOK_EQ && tok_kind(toks, fa + 1) == TOK_GT) {
+            fa += 1;
+        }
+        if fa + 1 >= rb - 1 {
+            break;
+        }
+        let pat_e: i64 = fa;
+        let is_wild: i64 = if pat_e == pat_s + 1 && tok_is_kw(toks, src, pat_s, "_") { 1 } else { 0 };
+        var bs: i64 = fa + 2;
+        var be: i64 = bs;
+        var is_blk: i64 = 0;
+        if bs < rb - 1 && tok_kind(toks, bs) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(toks, bs, TOK_LBRACE, TOK_RBRACE);
+            bs = bs + 1;
+            be = brb - 1;
+            is_blk = 1;
+            ap = brb;
+            if ap < rb - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
+        } else {
+            var depth: i64 = 0;
+            while be < rb - 1 {
+                let bk: i64 = tok_kind(toks, be);
+                if bk == TOK_LPAREN || bk == TOK_LBRACKET || bk == TOK_LBRACE {
+                    depth += 1;
+                } else if bk == TOK_RPAREN || bk == TOK_RBRACKET || bk == TOK_RBRACE {
+                    if depth > 0 { depth -= 1; }
+                } else if bk == TOK_COMMA && depth == 0 {
+                    break;
+                }
+                be += 1;
+            }
+            ap = be;
+            if ap < rb - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
+        }
+        let arm_s: i64 = next_state;
+        next_state += 1;
+        fmx_ast_push(arms, pat_s, pat_e, bs, be);
+        fmx_ast_push(arm_meta, arm_s, is_blk, is_wild, 0);
+        n_arms += 1;
+    }
+
+    fmx_str_push_cstr(out, "        {\n            int64_t _ms = (int64_t)(");
+    emit_async_expr_range(toks, src, out, ctx, ss, lb, fields, n_fields);
+    fmx_str_push_cstr(out, ");\n");
+    var has_wild: bool = false;
+    var emitted_if: bool = false;
+    var ai: i64 = 0;
+    while ai < n_arms {
+        let arm_s: i64 = fmx_ast_tag(arm_meta, ai);
+        let is_wild: i64 = fmx_ast_b(arm_meta, ai);
+        if is_wild != 0 {
+            has_wild = true;
+            if emitted_if {
+                fmx_str_push_cstr(out, "            else { self->state = ");
+            } else {
+                fmx_str_push_cstr(out, "            { self->state = ");
+            }
+            fmx_str_push_i64(out, arm_s);
+            fmx_str_push_cstr(out, "U; continue; }\n");
+            break;
+        }
+        let pat_s: i64 = fmx_ast_tag(arms, ai);
+        let pat_e: i64 = fmx_ast_a(arms, ai);
+        if emitted_if {
+            fmx_str_push_cstr(out, "            else if (_ms == (int64_t)(");
+        } else {
+            fmx_str_push_cstr(out, "            if (_ms == (int64_t)(");
+        }
+        emit_async_expr_range(toks, src, out, ctx, pat_s, pat_e, fields, n_fields);
+        fmx_str_push_cstr(out, ")) { self->state = ");
+        fmx_str_push_i64(out, arm_s);
+        fmx_str_push_cstr(out, "U; continue; }\n");
+        emitted_if = true;
+        ai += 1;
+    }
+    if !has_wild {
+        if emitted_if {
+            fmx_str_push_cstr(out, "            else { self->state = ");
+        } else {
+            fmx_str_push_cstr(out, "            { self->state = ");
+        }
+        fmx_str_push_i64(out, after_s);
+        fmx_str_push_cstr(out, "U; continue; }\n");
+    }
+    fmx_str_push_cstr(out, "        }\n");
+
+    var ai2: i64 = 0;
+    while ai2 < n_arms {
+        let arm_s: i64 = fmx_ast_tag(arm_meta, ai2);
+        let is_blk: i64 = fmx_ast_a(arm_meta, ai2);
+        let bs: i64 = fmx_ast_b(arms, ai2);
+        let be: i64 = fmx_ast_c(arms, ai2);
+        async_emit_case_label(out, arm_s);
+        var arm_open: bool = true;
+        if is_blk != 0 {
+            async_emit_stmts(toks, src, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
+        } else if bs < be {
+            async_emit_stmts(toks, src, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
+        }
+        if arm_open {
+            async_emit_jump(out, after_s);
+        }
+        ai2 += 1;
+    }
+
+    fmx_ast_free(arm_meta);
+    fmx_ast_free(arms);
+    async_emit_case_label(out, after_s);
+    is_open = true;
+    return rb;
+}
+
+fn async_emit_stmts(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    start: i64,
+    end: i64,
+    fields: i64,
+    n_fields: i64,
+    cleanups: i64,
+    n_cleanups: i64,
+    subs: i64,
+    n_subs: i64,
+    break_s: i64,
+    cont_s: i64,
+    inout next_state: i64,
+    inout next_leaf: i64,
+    inout is_open: bool
+) using (FFI) {
+    var sp: i64 = start;
+    while sp < end && tok_kind(toks, sp) != TOK_EOF {
+        if !is_open {
+            return;
+        }
+        if tok_is_kw(toks, src, sp, "defer") || tok_is_kw(toks, src, sp, "errdefer") {
+            var cs: i64 = sp + 1;
+            var ce: i64 = cs;
+            if tok_kind(toks, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(toks, cs, TOK_LBRACE, TOK_RBRACE);
+                cs = cs + 1;
+                ce = crb - 1;
+                sp = crb;
+                if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            } else {
+                while tok_kind(toks, ce) != TOK_SEMI && ce < end {
+                    ce += 1;
+                }
+                sp = ce;
+                if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            }
+            let ci: i64 = async_find_cleanup(cleanups, n_cleanups, cs, ce);
+            if ci >= 0 {
+                fmx_str_push_cstr(out, "        self->cleanup_mask |= (1U << ");
+                fmx_str_push_i64(out, ci);
+                fmx_str_push_cstr(out, ");\n");
+            }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "if") {
+            sp = async_emit_if(toks, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open, -1);
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "while") {
+            let cs: i64 = sp + 1;
+            var lb: i64 = cs;
+            while lb < end && tok_kind(toks, lb) != TOK_LBRACE {
+                lb += 1;
+            }
+            if lb >= end {
+                return;
+            }
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let hdr_s: i64 = next_state;
+            let body_s: i64 = next_state + 1;
+            let after_s: i64 = next_state + 2;
+            next_state += 3;
+            async_emit_jump(out, hdr_s);
+            async_emit_case_label(out, hdr_s);
+            fmx_str_push_cstr(out, "        if (");
+            emit_async_expr_range(toks, src, out, ctx, cs, lb, fields, n_fields);
+            fmx_str_push_cstr(out, ") {\n            self->state = ");
+            fmx_str_push_i64(out, body_s);
+            fmx_str_push_cstr(out, "U;\n            continue;\n        } else {\n            self->state = ");
+            fmx_str_push_i64(out, after_s);
+            fmx_str_push_cstr(out, "U;\n            continue;\n        }\n");
+            async_emit_case_label(out, body_s);
+            var body_open: bool = true;
+            async_emit_stmts(toks, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, hdr_s, inout next_state, inout next_leaf, inout body_open);
+            if body_open {
+                async_emit_jump(out, hdr_s);
+            }
+            async_emit_case_label(out, after_s);
+            is_open = true;
+            sp = rb;
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "loop") && sp + 1 < end && tok_kind(toks, sp + 1) == TOK_LBRACE {
+            let lb: i64 = sp + 1;
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let body_s: i64 = next_state;
+            let after_s: i64 = next_state + 1;
+            next_state += 2;
+            async_emit_jump(out, body_s);
+            async_emit_case_label(out, body_s);
+            var body_open: bool = true;
+            async_emit_stmts(toks, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, body_s, inout next_state, inout next_leaf, inout body_open);
+            if body_open {
+                async_emit_jump(out, body_s);
+            }
+            async_emit_case_label(out, after_s);
+            is_open = true;
+            sp = rb;
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "match") {
+            sp = async_emit_match(toks, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open);
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "break") {
+            sp += 1;
+            if sp < end && tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            if break_s >= 0 {
+                async_emit_jump(out, break_s);
+                is_open = false;
+            }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "continue") {
+            sp += 1;
+            if sp < end && tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            if cont_s >= 0 {
+                async_emit_jump(out, cont_s);
+                is_open = false;
+            }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "fail") {
+            let es: i64 = sp + 1;
+            var ee: i64 = es;
+            while tok_kind(toks, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
+            fmx_str_push_cstr(out, "        {\n            int32_t _err = (int32_t)(");
+            if ee > es {
+                emit_async_expr_range(toks, src, out, ctx, es, ee, fields, n_fields);
+            } else {
+                fmx_str_push_cstr(out, "1");
+            }
+            fmx_str_push_cstr(out, ");\n            fmx_future_");
+            emit_tok_text(toks, src, out, name_pos);
+            fmx_str_push_cstr(out, "_unwind(self, true);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = _err };\n        }\n");
+            is_open = false;
+            sp = ee;
+            if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, sp, "return") {
+            let es: i64 = sp + 1;
+            var ee: i64 = es;
+            while tok_kind(toks, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
+            fmx_str_push_cstr(out, "        {\n            int64_t _ret = (int64_t)(");
+            if ee > es {
+                emit_async_expr_range(toks, src, out, ctx, es, ee, fields, n_fields);
+            } else {
+                fmx_str_push_cstr(out, "0");
+            }
+            fmx_str_push_cstr(out, ");\n            fmx_future_");
+            emit_tok_text(toks, src, out, name_pos);
+            fmx_str_push_cstr(out, "_unwind(self, false);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_OK, .value = _ret, .err = 0 };\n        }\n");
+            is_open = false;
+            sp = ee;
+            if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            continue;
+        }
+        if (tok_is_kw(toks, src, sp, "let") || tok_is_kw(toks, src, sp, "var")) && tok_kind(toks, sp + 1) == TOK_IDENT {
+            let tident: i64 = sp + 1;
+            var cur: i64 = sp + 2;
+            if tok_kind(toks, cur) == TOK_COLON {
+                cur = skip_c_type_tokens(toks, src, cur + 1);
+            }
+            if tok_kind(toks, cur) == TOK_EQ {
+                let es: i64 = cur + 1;
+                var ee: i64 = es;
+                while tok_kind(toks, ee) != TOK_SEMI && ee < end {
+                    ee += 1;
+                }
+                async_emit_simple_stmt(toks, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+                sp = ee;
+                if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+                continue;
+            }
+        }
+        if tok_kind(toks, sp) == TOK_IDENT && sp + 1 < end && tok_kind(toks, sp + 1) == TOK_EQ {
+            let tident: i64 = sp;
+            let es: i64 = sp + 2;
+            var ee: i64 = es;
+            while tok_kind(toks, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
+            async_emit_simple_stmt(toks, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+            sp = ee;
+            if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            continue;
+        }
+        let ss: i64 = sp;
+        var se: i64 = ss;
+        while tok_kind(toks, se) != TOK_SEMI && se < end {
+            se += 1;
+        }
+        async_emit_simple_stmt(toks, src, out, ctx, name_pos, ss, se, -1, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+        sp = se;
+        if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+    }
+}
+
+fn emit_async_struct_and_init(
+    toks: i64,
+    src: i64,
+    out: i64,
+    fn_kw_pos: i64,
+    name_pos: i64,
+    fields: i64,
+    n_fields: i64,
+    n_params: i64,
+    subs: i64,
+    n_subs: i64
+) using (FFI) {
+    // 1. Emit struct FmxFuture_<name>
+    fmx_str_push_cstr(out, "typedef struct FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " {\n    uint32_t state;\n    uint32_t cleanup_mask;\n");
+    if n_subs > 0 {
+        fmx_str_push_cstr(out, "    uint32_t _active_sub;\n");
+    }
+    var fi2: i64 = 0;
+    while fi2 < n_fields {
+        let fident: i64 = fmx_ast_a(fields, fi2);
+        let ftype: i64 = fmx_ast_b(fields, fi2);
+        fmx_str_push_cstr(out, "    ");
+        if ftype >= 0 {
+            emit_c_type(toks, src, out, ftype);
+        } else {
+            fmx_str_push_cstr(out, "int64_t");
+        }
+        fmx_str_push_byte(out, 32);
+        emit_tok_text(toks, src, out, fident);
+        fmx_str_push_cstr(out, ";\n");
+        fi2 += 1;
+    }
+    var si: i64 = 0;
+    while si < n_subs {
+        let cname: i64 = fmx_ast_a(subs, si);
+        fmx_str_push_cstr(out, "    FmxFuture_");
+        emit_tok_text(toks, src, out, cname);
+        fmx_str_push_cstr(out, " _sub_");
+        fmx_str_push_i64(out, si);
+        fmx_str_push_cstr(out, ";\n");
+        si += 1;
+    }
+    fmx_str_push_cstr(out, "} FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, ";\n");
+
+    // 2. Emit _Static_assert for @max_future_bytes(N)
+    let max_b: i64 = fn_max_future_bytes(toks, src, fn_kw_pos);
+    if max_b >= 0 {
+        fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxFuture_");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, ") <= ");
+        fmx_str_push_i64(out, max_b);
+        fmx_str_push_cstr(out, ", \"FmxFuture_");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, " exceeds @max_future_bytes(");
+        fmx_str_push_i64(out, max_b);
+        fmx_str_push_cstr(out, ")\");\n#endif\n");
+    }
+    fmx_str_push_cstr(out, "\n");
+
+    // 3. Emit fmx_future_<name>_init
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_init(");
+    if n_params == 0 {
+        fmx_str_push_cstr(out, "void");
+    } else {
+        var pi: i64 = 0;
+        while pi < n_params {
+            if pi > 0 { fmx_str_push_cstr(out, ", "); }
+            let pident: i64 = fmx_ast_a(fields, pi);
+            let ptype: i64 = fmx_ast_b(fields, pi);
+            emit_c_type(toks, src, out, ptype);
+            fmx_str_push_byte(out, 32);
+            emit_tok_text(toks, src, out, pident);
+            pi += 1;
+        }
+    }
+    fmx_str_push_cstr(out, ") {\n    FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " _fut = {0};\n    _fut.state = 0U;\n    _fut.cleanup_mask = 0U;\n");
+    if n_subs > 0 {
+        fmx_str_push_cstr(out, "    _fut._active_sub = 0U;\n");
+    }
+    var pi2: i64 = 0;
+    while pi2 < n_params {
+        let pident: i64 = fmx_ast_a(fields, pi2);
+        fmx_str_push_cstr(out, "    _fut.");
+        emit_tok_text(toks, src, out, pident);
+        fmx_str_push_cstr(out, " = ");
+        emit_tok_text(toks, src, out, pident);
+        fmx_str_push_cstr(out, ";\n");
+        pi2 += 1;
+    }
+    fmx_str_push_cstr(out, "    return _fut;\n}\n\n");
+}
+
+fn emit_async_unwind_and_cancel(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    fields: i64,
+    n_fields: i64,
+    cleanups: i64,
+    n_cleanups: i64,
+    subs: i64,
+    n_subs: i64
+) using (FFI) {
+    // 4. Emit fmx_future_<name>_unwind (strict LIFO reverse order)
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline void fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_unwind(FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " *self, bool is_error_or_cancel) {\n    (void)self;\n    (void)is_error_or_cancel;\n");
+    var ci: i64 = n_cleanups - 1;
+    while ci >= 0 {
+        let ckind: i64 = fmx_ast_tag(cleanups, ci);
+        let cs: i64 = fmx_ast_a(cleanups, ci);
+        let ce: i64 = fmx_ast_b(cleanups, ci);
+        fmx_str_push_cstr(out, "    if ((self->cleanup_mask & (1U << ");
+        fmx_str_push_i64(out, ci);
+        fmx_str_push_cstr(out, ")) != 0U) {\n");
+        if ckind == 1 {
+            fmx_str_push_cstr(out, "        if (is_error_or_cancel) {\n            ");
+            emit_async_expr_range(toks, src, out, ctx, cs, ce, fields, n_fields);
+            fmx_str_push_cstr(out, "\n        }\n");
+        } else {
+            fmx_str_push_cstr(out, "        ");
+            emit_async_expr_range(toks, src, out, ctx, cs, ce, fields, n_fields);
+            fmx_str_push_cstr(out, "\n");
+        }
+        fmx_str_push_cstr(out, "        self->cleanup_mask &= ~(1U << ");
+        fmx_str_push_i64(out, ci);
+        fmx_str_push_cstr(out, ");\n    }\n");
+        ci -= 1;
+    }
+    fmx_str_push_cstr(out, "}\n\n");
+
+    // 5. Emit fmx_future_<name>_cancel (idempotent + cascading child cancel)
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline void fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_cancel(FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " *self) {\n    if (self == NULL || self->state == 0xFFFFFFFEU || self->state == 0xFFFFFFFFU) {\n        return;\n    }\n");
+    if n_subs > 0 {
+        fmx_str_push_cstr(out, "    switch (self->_active_sub) {\n");
+        var si: i64 = 0;
+        while si < n_subs {
+            let cname: i64 = fmx_ast_a(subs, si);
+            fmx_str_push_cstr(out, "    case ");
+            fmx_str_push_i64(out, si + 1);
+            fmx_str_push_cstr(out, "U:\n        fmx_future_");
+            emit_tok_text(toks, src, out, cname);
+            fmx_str_push_cstr(out, "_cancel(&self->_sub_");
+            fmx_str_push_i64(out, si);
+            fmx_str_push_cstr(out, ");\n        break;\n");
+            si += 1;
+        }
+        fmx_str_push_cstr(out, "    default:\n        break;\n    }\n    self->_active_sub = 0U;\n");
+    }
+    fmx_str_push_cstr(out, "    fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_unwind(self, true);\n    self->state = 0xFFFFFFFFU;\n}\n\n");
+}
+
+fn emit_async_future_c23(
+    toks: i64,
+    src: i64,
+    out: i64,
+    ctx: i64,
+    fn_kw_pos: i64,
+    name_pos: i64
+) using (FFI) {
+    var lp: i64 = name_pos + 1;
+    if tok_kind(toks, lp) == TOK_LBRACKET {
+        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, lp) != TOK_LPAREN {
+        return;
+    }
+    let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    var lb: i64 = rp;
+    while tok_kind(toks, lb) != TOK_LBRACE && tok_kind(toks, lb) != TOK_SEMI && tok_kind(toks, lb) != TOK_EOF {
+        lb += 1;
+    }
+    if tok_kind(toks, lb) != TOK_LBRACE {
+        return;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+
+    // fields: tag=is_param(1)/local(0), a=ident_pos, b=type_pos, c=0
+    let fields: i64 = fmx_ast_new();
+    var n_fields: i64 = 0;
+    var n_params: i64 = 0;
+    var pp: i64 = lp + 1;
+    while pp < rp - 1 {
+        if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+            pp += 1;
+        }
+        if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+            fmx_ast_push(fields, 1, pp, pp + 2, 0);
+            n_fields += 1;
+            n_params += 1;
+            pp = skip_c_type_tokens(toks, src, pp + 2);
+        } else {
+            pp += 1;
+        }
+    }
+
+    let cleanups: i64 = fmx_ast_new();
+    var n_cleanups: i64 = 0;
+    let subs: i64 = fmx_ast_new();
+    var n_subs: i64 = 0;
+    async_collect_body_v2(toks, src, lb + 1, rb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
+
+    emit_async_struct_and_init(toks, src, out, fn_kw_pos, name_pos, fields, n_fields, n_params, subs, n_subs);
+    emit_async_unwind_and_cancel(toks, src, out, ctx, name_pos, fields, n_fields, cleanups, n_cleanups, subs, n_subs);
+
+    // 6. Emit fmx_future_<name>_poll
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static inline FmxPollI64 fmx_future_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, "_poll(FmxFuture_");
+    emit_tok_text(toks, src, out, name_pos);
+    fmx_str_push_cstr(out, " *self, FmxContext *cx) {\n    if (cx != NULL) {\n        cx->poll_count += 1;\n    }\n    for (;;) {\n        switch (self->state) {\n    case 0U:\n");
+    var next_state: i64 = 1;
+    var next_leaf: i64 = 0;
+    var is_open: bool = true;
+    async_emit_stmts(toks, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, -1, -1, inout next_state, inout next_leaf, inout is_open);
+    if is_open {
+        fmx_str_push_cstr(out, "        fmx_future_");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, "_unwind(self, false);\n        self->state = 0xFFFFFFFEU;\n        return (FmxPollI64){ .tag = FMX_POLL_READY_OK, .value = 0, .err = 0 };\n");
+    }
+    fmx_str_push_cstr(out, "    case 0xFFFFFFFEU:\n    case 0xFFFFFFFFU:\n    default:\n        return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = -99 };\n        }\n    }\n}\n\n");
+
+    fmx_ast_free(subs);
+    fmx_ast_free(cleanups);
+    fmx_ast_free(fields);
+}

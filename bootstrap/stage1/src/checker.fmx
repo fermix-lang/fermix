@@ -6098,6 +6098,13 @@ fn check_unhandled_fallible_calls(toks: i64, src: i64, diag_out: i64, ctx: i64) 
                                 if tok_kind(toks, after_ok) == TOK_BANG {
                                     let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
                                     var handled: bool = tok_kind(toks, call_rp) == TOK_QUESTION || tok_is_kw(toks, src, call_rp, "catch");
+                                    if !handled && tok_kind(toks, call_rp) == TOK_DOT && tok_kind(toks, call_rp + 1) == TOK_IDENT && tok_kind(toks, call_rp + 2) == TOK_QUESTION {
+                                        let aw_s: i64 = fmx_ast_a(toks, call_rp + 1);
+                                        let aw_e: i64 = fmx_ast_b(toks, call_rp + 1);
+                                        if fmx_str_slice_eq_cstr(src, aw_s, aw_e - aw_s, "await") != 0 {
+                                            handled = true;
+                                        }
+                                    }
                                     if !handled && q > cur + 1 && tok_kind(toks, q - 1) == TOK_LPAREN && tok_kind(toks, call_rp) == TOK_RPAREN {
                                         handled = tok_kind(toks, call_rp + 1) == TOK_QUESTION || tok_is_kw(toks, src, call_rp + 1, "catch");
                                     }
