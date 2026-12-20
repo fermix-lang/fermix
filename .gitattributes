@@ -11,3 +11,5 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
+bootstrap/seed/fermix1.c text eol=lf linguist-generated=true -diff
+
