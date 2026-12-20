@@ -1,12 +1,10 @@
 name: Seed · Refresh Stage-1 C23 Seed
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "bootstrap/stage1/**"
   schedule:
     - cron: "30 20 * * *"
+  release:
+    types: [published]
   workflow_dispatch:
 
 concurrency:

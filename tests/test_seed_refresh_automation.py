@@ -265,8 +265,12 @@ class SeedRefreshWorkflowTests(unittest.TestCase):
         seed_errors = [e for e in errors if "seed-refresh.yml" in e]
         self.assertEqual(seed_errors, [])
 
-        self.assertIn("bootstrap/stage1/**", text)
+        self.assertNotIn("  push:", text)
+        self.assertNotIn("bootstrap/stage1/**", text)
+        self.assertIn("schedule:", text)
         self.assertIn('cron: "30 20 * * *"', text)
+        self.assertIn("release:", text)
+        self.assertIn("types: [published]", text)
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("group: seed-refresh-main", text)
         self.assertIn("cancel-in-progress: true", text)
