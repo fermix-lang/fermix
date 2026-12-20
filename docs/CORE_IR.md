@@ -103,3 +103,26 @@ fermix emit-core --no-opt path/to/input.fmx path/to/output.fcore
 | Capability / CPU dispatch | Capability effects are `Mem`, `Asm`, `FFI`, `IO`, `Alloc`, `Spawn` declared via `using (...)` and tracked in `eff_mask`. | Enforces `using (Avx2)` propagation and `if @cpu_has(Avx2)` resolution with always-correct scalar fallback. |
 | Translation-validation witnesses | `fmx-tv-v3` modes `cfg`, `core-ir`, `c23-refinement`, `flatten-audit`; deterministic JSON, schema-locked offline tests. | Extended v3/new schema revision recording type/layout IDs, vector block widths, tail splits, and resolved CPU capability branches. |
 | Implementation status | **Delivered** (v1 primitives, optimizer, dump, `emit-core`, TV v3; default output). | **Delivered / shipped (`#167`, `#171`–`#173`)** — covered by `SPEC.md` and tests via `emit-core --version=2`; governed by the current `<= 8 MiB` (`8,388,608` bytes) stripped core binary budget in `docs/BINARY_SIZE_BUDGET.md` (v4). |
+
+## 9. Two-Tier Core IR Contract: `FcoreV2Module` -> `HirCfg` ([ADR-15](DECISIONS.md#adr-15), `#366`, `#121`)
+
+Fermix ratifies an explicit **two-tier Core IR contract** separating structured semantic representation from flow-sensitive control-flow/dataflow representation:
+
+| Dimension | Tier 1 — Structured `FcoreV2Module` | Tier 2 — Flow-Sensitive SSA/CFG `HirCfg` |
+| --- | --- | --- |
+| Primary module | `bootstrap/stage1/src/fcore_v2.fmx` | `bootstrap/stage1/src/hir_cfg.fmx` |
+| Role | Canonical mid-end Semantic Single Source of Truth (SSOT) | Canonical control-flow and dataflow IR |
+| Representation & handles | Four flat arena tables (`types`/`layouts`, `fn_sigs`/`params`, `exprs`/`loads`/`stores`, `globals`/`data_blob`), converging from dense 0-based `i64` IDs to compile-time strongly-typed newtype handles (`TypeId`, `FnId`, `ExprId`, `DeclId`, `SymId`, etc., `#395`) | Basic blocks (`CfgBlock`), directed edges, explicit terminators, lexical symbol tables, and SSA/dataflow fixpoint lattices lowered strictly from `FcoreV2Module` |
+| Primary consumers | Readable ISO C23 emission (`bootstrap/stage1/src/emit_c23.fmx`) and Lean 4 formal proof export (`bootstrap/stage1/src/emit_lean.fmx`) | Deep flow-sensitive static analysis (alias/`inout`, `sink` move, `Drop`, `UninitBuf`, escape, `Send`/`Spawn`) and `backends/native/` optimization & register allocation (`#121`) |
+| Tracking issues | `#366`, `#395` | `#366`, `#121` |
+
+### Non-Bypass Invariant
+
+New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to independently re-scan raw token streams or introduce duplicate CFG representations. All control-flow/dataflow consumers must enter through the single canonical `FcoreV2Module -> HirCfg` lowering seam.
+
+### Staged Migration Plan
+
+1. **Step 1 (`FcoreV2Module -> HirCfg` lowering seam)**: Introduce and lock the single canonical lowering seam from `FcoreV2Module` into `HirCfg`, eliminating ad-hoc token-stream re-scanning during CFG construction.
+2. **Step 2 (`checker.fmx` convergence)**: Migrate alias, move, and escape checking passes in `bootstrap/stage1/src/checker.fmx` onto `FcoreV2Module` + `HirCfg`.
+3. **Step 3 (`backends/native/` convergence)**: Converge `backends/native/` (`fcore_to_x86_64.fmx`, optimization, instruction selection, and register allocation) strictly onto `FcoreV2Module -> HirCfg` (`#121`).
+
