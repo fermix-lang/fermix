@@ -374,5 +374,336 @@ class TraeHookGuardTest(unittest.TestCase):
         self.assertIn([sys.executable, "scripts/verify-bootstrap.py", "--decoupled"], recorded)
 
 
+class NightRelayHookTest(unittest.TestCase):
+    def _state_file(self) -> Path:
+        import tempfile
+
+        fd, raw_path = tempfile.mkstemp(prefix="fermix_relay_test_", suffix=".json")
+        os.close(fd)
+        path = Path(raw_path)
+        path.unlink(missing_ok=True)
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        return path
+
+    def test_disabled_by_default(self) -> None:
+        state_path = self._state_file()
+        ready_called = False
+
+        def fake_ready(_cwd: str) -> list[dict[str, object]]:
+            nonlocal ready_called
+            ready_called = True
+            return [{"number": 304, "title": "next task", "body": "", "labels": []}]
+
+        for env_val in ("", "0", "false"):
+            with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": env_val}, clear=False):
+                verdict = guard.evaluate_night_relay(
+                    str(ROOT),
+                    git_state={"dirty": False, "unpushed": False},
+                    current_issue="303",
+                    state_path=str(state_path),
+                    ready_issues_fn=fake_ready,
+                    open_prs_fn=lambda _cwd: [],
+                )
+            self.assertEqual(verdict, {"decision": "allow"})
+        self.assertFalse(ready_called)
+
+    def test_immediate_dispatch_prefers_no_seed_and_skips_claimed(self) -> None:
+        state_path = self._state_file()
+        ready = [
+            {"number": 401, "title": "claimed issue", "body": "", "labels": [{"name": "track:no-seed"}]},
+            {"number": 402, "title": "regular ready", "body": "", "labels": [{"name": "agent:ready"}]},
+            {
+                "number": 403,
+                "title": "fast no-seed",
+                "body": "",
+                "labels": [{"name": "agent:ready"}, {"name": "track:no-seed"}],
+            },
+        ]
+        open_prs = [
+            {
+                "number": 500,
+                "body": "Closes #401",
+                "headRefName": "feat/issue-401",
+                "state": "OPEN",
+            }
+        ]
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": False, "unpushed": False},
+                current_issue="303",
+                state_path=str(state_path),
+                max_chain=3,
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: open_prs,
+                head_sha_fn=lambda _cwd: "aaaa1111",
+            )
+        self.assertEqual(verdict["decision"], "block")
+        self.assertIn("Issue #403", verdict["reason"])
+        self.assertIn("git checkout -b feat/issue-403 origin/main", verdict["reason"])
+        saved = guard.load_relay_state(str(state_path))
+        self.assertEqual(saved["completed_issues"], [303])
+        self.assertEqual(saved["attempted_issues"], [403])
+        self.assertEqual(saved["last_head"], "aaaa1111")
+
+    def test_healthy_automerge_wait_merges_syncs_and_dispatches(self) -> None:
+        state_path = self._state_file()
+        ready = [
+            {
+                "number": 410,
+                "title": "downstream task",
+                "body": "Depends on #409",
+                "labels": [{"name": "agent:ready"}],
+            }
+        ]
+        open_prs = [
+            {
+                "number": 609,
+                "body": "Closes #409",
+                "headRefName": "feat/issue-409",
+                "state": "OPEN",
+                "isDraft": False,
+                "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                "mergeStateStatus": "BLOCKED",
+                "labels": [],
+                "statusCheckRollup": [{"name": "CI", "status": "IN_PROGRESS", "conclusion": ""}],
+            }
+        ]
+        poll_responses = [
+            {
+                "number": 609,
+                "state": "OPEN",
+                "isDraft": False,
+                "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                "mergeStateStatus": "BLOCKED",
+                "labels": [],
+                "statusCheckRollup": [{"name": "CI", "status": "IN_PROGRESS", "conclusion": ""}],
+            },
+            {
+                "number": 609,
+                "state": "MERGED",
+                "mergeCommit": {"oid": "deadbeef1234567890"},
+                "isDraft": False,
+                "labels": [],
+            },
+        ]
+        now_t = [0.0]
+        sleeps: list[float] = []
+        synced: list[str] = []
+
+        def fake_fetch(_cwd: str, pr_num: int) -> dict[str, object]:
+            self.assertEqual(pr_num, 609)
+            return poll_responses.pop(0)
+
+        def fake_sleep(secs: float) -> None:
+            sleeps.append(secs)
+            now_t[0] += secs
+
+        def fake_sync(_cwd: str, merge_sha: str) -> bool:
+            synced.append(merge_sha)
+            return True
+
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": False, "unpushed": False},
+                current_issue="303",
+                state_path=str(state_path),
+                max_chain=2,
+                wait_timeout_seconds=120.0,
+                poll_interval_seconds=20.0,
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: open_prs,
+                fetch_pr_fn=fake_fetch,
+                sync_fn=fake_sync,
+                head_sha_fn=lambda _cwd: "bbbb2222",
+                sleep_fn=fake_sleep,
+                monotonic_fn=lambda: now_t[0],
+            )
+        self.assertEqual(verdict["decision"], "block")
+        self.assertIn("PR #609 已 MERGED", verdict["reason"])
+        self.assertIn("Issue #410", verdict["reason"])
+        self.assertEqual(sleeps, [20.0])
+        self.assertEqual(synced, ["deadbeef1234567890"])
+
+    def test_ineligible_upstream_pr_exits_cleanly_without_sleeping(self) -> None:
+        bad_prs: list[tuple[str, dict[str, object]]] = [
+            (
+                "draft",
+                {"number": 700, "state": "OPEN", "isDraft": True, "autoMergeRequest": {}},
+            ),
+            (
+                "non-automerge",
+                {"number": 700, "state": "OPEN", "isDraft": False, "autoMergeRequest": None, "labels": []},
+            ),
+            (
+                "failing-ci",
+                {
+                    "number": 700,
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                    "statusCheckRollup": [{"name": "Test", "status": "COMPLETED", "conclusion": "FAILURE"}],
+                },
+            ),
+            (
+                "blocking-label",
+                {
+                    "number": 700,
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                    "labels": [{"name": "needs-human"}],
+                },
+            ),
+            (
+                "conflict",
+                {
+                    "number": 700,
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                    "mergeStateStatus": "DIRTY",
+                },
+            ),
+        ]
+        ready = [{"number": 701, "title": "blocked child", "body": "Depends on #699", "labels": []}]
+        open_prs = [{"number": 700, "body": "Closes #699", "headRefName": "feat/issue-699", "state": "OPEN"}]
+
+        for label, bad_pr in bad_prs:
+            state_path = self._state_file()
+            sleeps: list[float] = []
+            with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+                verdict = guard.evaluate_night_relay(
+                    str(ROOT),
+                    git_state={"dirty": False, "unpushed": False},
+                    current_issue="303",
+                    state_path=str(state_path),
+                    wait_timeout_seconds=60.0,
+                    poll_interval_seconds=20.0,
+                    ready_issues_fn=lambda _cwd: ready,
+                    open_prs_fn=lambda _cwd: open_prs,
+                    fetch_pr_fn=lambda _cwd, _num, pr=bad_pr: pr,
+                    sleep_fn=lambda s: sleeps.append(s),
+                    monotonic_fn=lambda: 0.0,
+                )
+            self.assertEqual(verdict["decision"], "allow", f"Expected clean exit for {label}")
+            self.assertEqual(sleeps, [], f"Should not sleep for {label}")
+
+    def test_timeout_exits_cleanly(self) -> None:
+        state_path = self._state_file()
+        ready = [{"number": 801, "title": "waiting child", "body": "Depends on #800", "labels": []}]
+        open_prs = [{"number": 800, "body": "Closes #800", "headRefName": "feat/issue-800", "state": "OPEN"}]
+        pending_pr = {
+            "number": 800,
+            "state": "OPEN",
+            "isDraft": False,
+            "autoMergeRequest": {"mergeMethod": "SQUASH"},
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [{"name": "CI", "status": "IN_PROGRESS", "conclusion": ""}],
+        }
+        now_t = [0.0]
+        sleeps: list[float] = []
+
+        def fake_sleep(secs: float) -> None:
+            sleeps.append(secs)
+            now_t[0] += secs
+
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": False, "unpushed": False},
+                current_issue="303",
+                state_path=str(state_path),
+                wait_timeout_seconds=50.0,
+                poll_interval_seconds=20.0,
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: open_prs,
+                fetch_pr_fn=lambda _cwd, _num: pending_pr,
+                sleep_fn=fake_sleep,
+                monotonic_fn=lambda: now_t[0],
+            )
+        self.assertEqual(verdict["decision"], "allow")
+        self.assertEqual(sleeps, [20.0, 20.0, 10.0])
+
+    def test_max_chain_dirty_workspace_and_retry_fuse(self) -> None:
+        ready = [{"number": 901, "title": "next", "body": "", "labels": []}]
+
+        # Dirty workspace never relays
+        state_dirty = self._state_file()
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict_dirty = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": True, "unpushed": False},
+                current_issue="303",
+                state_path=str(state_dirty),
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: [],
+            )
+        self.assertEqual(verdict_dirty["decision"], "allow")
+
+        # Max-chain cap stops chaining
+        state_cap = self._state_file()
+        guard.save_relay_state(
+            str(state_cap),
+            {"completed_issues": [100], "attempted_issues": [200], "last_head": "old", "consecutive_retries": 0},
+        )
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict_cap = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": False, "unpushed": False},
+                current_issue="200",
+                state_path=str(state_cap),
+                max_chain=2,
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: [],
+                head_sha_fn=lambda _cwd: "new",
+            )
+        self.assertEqual(verdict_cap["decision"], "allow")
+
+        # Infinite-loop / no-new-commit fuse allows stop immediately
+        state_loop = self._state_file()
+        guard.save_relay_state(
+            str(state_loop),
+            {"completed_issues": [100], "attempted_issues": [901], "last_head": "same_sha", "consecutive_retries": 0},
+        )
+        with mock.patch.dict(os.environ, {"FERMIX_NIGHT_RELAY": "1"}, clear=False):
+            verdict_loop = guard.evaluate_night_relay(
+                str(ROOT),
+                git_state={"dirty": False, "unpushed": False},
+                current_issue="100",
+                state_path=str(state_loop),
+                max_chain=5,
+                max_retries=2,
+                ready_issues_fn=lambda _cwd: ready,
+                open_prs_fn=lambda _cwd: [],
+                head_sha_fn=lambda _cwd: "same_sha",
+            )
+        self.assertEqual(verdict_loop["decision"], "allow")
+        self.assertEqual(guard.load_relay_state(str(state_loop))["consecutive_retries"], 1)
+
+    def test_dependency_parsing_and_sync_origin_main(self) -> None:
+        self.assertEqual(
+            guard.parse_issue_dependencies("Some text\nDepends on #12, #34\nBlocked by: #12 and #56"),
+            [12, 34, 56],
+        )
+        recorded: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            recorded.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(guard.subprocess, "run", side_effect=fake_run):
+            ok = guard.sync_origin_main(str(ROOT), "abc123")
+        self.assertTrue(ok)
+        self.assertEqual(
+            recorded,
+            [
+                ["git", "-C", str(ROOT), "fetch", "origin"],
+                ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", "abc123", "origin/main"],
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

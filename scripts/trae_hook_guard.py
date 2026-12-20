@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time as _time
 import urllib.error
 import urllib.parse
@@ -755,6 +756,516 @@ def evaluate_stop_hook(
     return {"decision": "allow"}
 
 
+# ---------------------------------------------------------------------------
+# Night Relay Mode (FERMIX_NIGHT_RELAY=1, opt-in Stop-hook DAG relay)
+# ---------------------------------------------------------------------------
+
+RELAY_BLOCKING_LABELS: frozenset[str] = frozenset(
+    {"blocked", "needs-human", "do-not-merge", "wip", "hold"}
+)
+RELAY_AUTOMERGE_LABELS: frozenset[str] = frozenset(
+    {"auto-merge", "automerge", "ci:auto-merge"}
+)
+DEPENDS_ON_RE = re.compile(
+    r"(?:depends\s+on|blocked\s+by|requires)\s*:?\s*((?:#\d+(?:\s*,\s*|\s+and\s+|\s+)*)+)",
+    re.IGNORECASE,
+)
+LINKED_ISSUE_RE = re.compile(
+    r"(?:closes|fixes|resolves|refs?)\s*:?\s*#(\d+)",
+    re.IGNORECASE,
+)
+ISSUE_NUM_RE = re.compile(r"#(\d+)")
+
+
+def is_night_relay_enabled() -> bool:
+    return os.environ.get("FERMIX_NIGHT_RELAY", "").strip() == "1"
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, float(raw))
+    except ValueError:
+        return default
+
+
+def get_relay_state_path(cwd: str) -> str:
+    override = os.environ.get("FERMIX_HOOK_STATE_FILE", "").strip()
+    if override:
+        return override
+    session_key = (
+        os.environ.get("TRAE_SESSION_ID")
+        or os.environ.get("SESSION_ID")
+        or str(os.getppid())
+    ).strip()
+    safe_cwd = re.sub(r"[^a-zA-Z0-9_.-]+", "_", os.path.abspath(cwd))[-40:]
+    safe_sess = re.sub(r"[^a-zA-Z0-9_.-]+", "_", session_key)[:32]
+    return os.path.join(tempfile.gettempdir(), f"fermix_night_relay_{safe_cwd}_{safe_sess}.json")
+
+
+def load_relay_state(state_path: str) -> dict[str, Any]:
+    default_state: dict[str, Any] = {
+        "completed_issues": [],
+        "attempted_issues": [],
+        "last_head": "",
+        "consecutive_retries": 0,
+    }
+    try:
+        with open(state_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return default_state
+        return {
+            "completed_issues": [int(x) for x in data.get("completed_issues", []) if str(x).isdigit()],
+            "attempted_issues": [int(x) for x in data.get("attempted_issues", []) if str(x).isdigit()],
+            "last_head": str(data.get("last_head") or ""),
+            "consecutive_retries": max(0, int(data.get("consecutive_retries") or 0)),
+        }
+    except (OSError, ValueError, TypeError):
+        return default_state
+
+
+def save_relay_state(state_path: str, state: dict[str, Any]) -> None:
+    try:
+        parent = os.path.dirname(state_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(state_path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def _extract_label_names(item: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for lbl in item.get("labels") or []:
+        if isinstance(lbl, dict):
+            name = str(lbl.get("name") or "").strip().lower()
+        else:
+            name = str(lbl).strip().lower()
+        if name:
+            names.add(name)
+    return names
+
+
+def parse_issue_dependencies(body: str) -> list[int]:
+    deps: list[int] = []
+    seen: set[int] = set()
+    for match in DEPENDS_ON_RE.finditer(body or ""):
+        for num_match in ISSUE_NUM_RE.finditer(match.group(1)):
+            num = int(num_match.group(1))
+            if num not in seen:
+                seen.add(num)
+                deps.append(num)
+    return deps
+
+
+def extract_linked_issue_numbers(pr_data: dict[str, Any]) -> set[int]:
+    linked: set[int] = set()
+    body = str(pr_data.get("body") or "")
+    for match in LINKED_ISSUE_RE.finditer(body):
+        linked.add(int(match.group(1)))
+    branch = str(pr_data.get("headRefName") or "")
+    if branch:
+        bmatch = re.search(r"(?:^|[/-])issue[/-]?(\d+)\b", branch, re.IGNORECASE)
+        if bmatch:
+            linked.add(int(bmatch.group(1)))
+    return linked
+
+
+def extract_claimed_issue_numbers(open_prs: list[dict[str, Any]]) -> set[int]:
+    claimed: set[int] = set()
+    for pr in open_prs:
+        if isinstance(pr, dict):
+            claimed.update(extract_linked_issue_numbers(pr))
+    return claimed
+
+
+def find_upstream_pr_for_issue(
+    dep_issue: int, open_prs: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    for pr in open_prs:
+        if not isinstance(pr, dict):
+            continue
+        if dep_issue in extract_linked_issue_numbers(pr):
+            return pr
+    return None
+
+
+def evaluate_upstream_automerge_eligibility(pr_data: dict[str, Any]) -> dict[str, str]:
+    """Classify an upstream PR as `merged`, `wait`, or `abort`."""
+    state = str(pr_data.get("state") or "").strip().upper()
+    if state == "MERGED":
+        return {"status": "merged", "reason": "upstream PR already merged"}
+    if state == "CLOSED":
+        return {"status": "abort", "reason": "upstream PR closed without merge"}
+
+    if bool(pr_data.get("isDraft")):
+        return {"status": "abort", "reason": "upstream PR is draft"}
+
+    labels = _extract_label_names(pr_data)
+    blocking = sorted(labels & RELAY_BLOCKING_LABELS)
+    if blocking:
+        return {
+            "status": "abort",
+            "reason": f"upstream PR has blocking label(s): {', '.join(blocking)}",
+        }
+
+    merge_state = str(pr_data.get("mergeStateStatus") or "").strip().upper()
+    mergeable = str(pr_data.get("mergeable") or "").strip().upper()
+    if merge_state in ("DIRTY", "CONFLICTING") or mergeable == "CONFLICTING":
+        return {"status": "abort", "reason": "upstream PR has merge conflicts"}
+
+    has_auto_merge = bool(pr_data.get("autoMergeRequest")) or bool(
+        labels & RELAY_AUTOMERGE_LABELS
+    )
+    if not has_auto_merge:
+        return {"status": "abort", "reason": "upstream PR does not have auto-merge enabled"}
+
+    rollup = pr_data.get("statusCheckRollup")
+    if isinstance(rollup, list):
+        failed, _pending = classify_ci_rollup([r for r in rollup if isinstance(r, dict)])
+        if failed:
+            return {
+                "status": "abort",
+                "reason": f"upstream PR has failing CI checks: {', '.join(failed[:3])}",
+            }
+
+    return {"status": "wait", "reason": "upstream PR eligible for auto-merge wait"}
+
+
+def fetch_ready_issues(cwd: str) -> list[dict[str, Any]]:
+    try:
+        res = subprocess.run(
+            [
+                "gh",
+                "issue",
+                "list",
+                "--label",
+                "agent:ready",
+                "--state",
+                "open",
+                "--json",
+                "number,title,body,labels",
+            ],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        data = json.loads(res.stdout)
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return []
+
+
+def fetch_open_prs(cwd: str) -> list[dict[str, Any]]:
+    try:
+        res = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "list",
+                "--state",
+                "open",
+                "--json",
+                "number,title,body,headRefName,state,isDraft,autoMergeRequest,mergeStateStatus,labels,statusCheckRollup",
+            ],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        data = json.loads(res.stdout)
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return []
+
+
+def fetch_pr_by_number(cwd: str, pr_number: int) -> dict[str, Any] | None:
+    try:
+        res = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "view",
+                str(pr_number),
+                "--json",
+                "number,state,isDraft,autoMergeRequest,mergeStateStatus,mergeable,mergeCommit,labels,statusCheckRollup",
+            ],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        data = json.loads(res.stdout)
+        return data if isinstance(data, dict) else None
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return None
+
+
+def wait_for_upstream_pr_merge(
+    cwd: str,
+    pr_number: int,
+    *,
+    timeout_seconds: float | None = None,
+    poll_interval_seconds: float | None = None,
+    fetch_pr_fn: Callable[[str, int], dict[str, Any] | None] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    monotonic_fn: Callable[[], float] | None = None,
+) -> dict[str, Any]:
+    """Poll an upstream PR in Python until MERGED, ineligible, or timeout."""
+    timeout = (
+        _env_float("FERMIX_HOOK_WAIT_TIMEOUT", 600.0)
+        if timeout_seconds is None
+        else max(0.0, timeout_seconds)
+    )
+    interval = (
+        _env_float("FERMIX_HOOK_POLL_INTERVAL", 20.0)
+        if poll_interval_seconds is None
+        else max(0.0, poll_interval_seconds)
+    )
+    fetcher = fetch_pr_fn or fetch_pr_by_number
+    sleeper = sleep_fn or _time.sleep
+    clock = monotonic_fn or _time.monotonic
+    deadline = clock() + timeout
+
+    while True:
+        pr_data = fetcher(cwd, pr_number)
+        if not isinstance(pr_data, dict):
+            return {"merged": False, "reason": f"unable to inspect upstream PR #{pr_number}"}
+
+        elig = evaluate_upstream_automerge_eligibility(pr_data)
+        if elig["status"] == "merged":
+            merge_commit = pr_data.get("mergeCommit")
+            merge_sha = ""
+            if isinstance(merge_commit, dict):
+                merge_sha = str(merge_commit.get("oid") or "").strip()
+            return {
+                "merged": True,
+                "pr_number": pr_number,
+                "merge_commit": merge_sha,
+                "reason": elig["reason"],
+            }
+        if elig["status"] == "abort":
+            return {"merged": False, "pr_number": pr_number, "reason": elig["reason"]}
+
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return {
+                "merged": False,
+                "pr_number": pr_number,
+                "reason": f"timeout waiting for upstream PR #{pr_number} auto-merge ({timeout:.0f}s)",
+            }
+        sleeper(min(interval, remaining))
+
+
+def sync_origin_main(cwd: str, merge_commit_sha: str = "") -> bool:
+    """Fetch origin and optionally verify origin/main contains merge_commit_sha."""
+    try:
+        subprocess.run(
+            ["git", "-C", cwd, "fetch", "origin"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        if merge_commit_sha:
+            subprocess.run(
+                ["git", "-C", cwd, "merge-base", "--is-ancestor", merge_commit_sha, "origin/main"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+        return True
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def select_next_relay_candidate(
+    ready_issues: list[dict[str, Any]],
+    open_prs: list[dict[str, Any]],
+    *,
+    excluded_issues: set[int] | None = None,
+) -> dict[str, Any] | None:
+    """Pick the best next `agent:ready` issue: immediate no-dep first, then wait-on-PR."""
+    excluded = excluded_issues or set()
+    claimed = extract_claimed_issue_numbers(open_prs)
+
+    immediate: list[tuple[int, int, dict[str, Any]]] = []
+    waiting: list[tuple[int, int, dict[str, Any], list[dict[str, Any]]]] = []
+
+    for issue in ready_issues:
+        num = issue.get("number")
+        if not isinstance(num, int) or num in excluded or num in claimed:
+            continue
+        labels = _extract_label_names(issue)
+        no_seed_priority = 0 if "track:no-seed" in labels else 1
+        deps = parse_issue_dependencies(str(issue.get("body") or ""))
+        upstream_prs: list[dict[str, Any]] = []
+        for dep in deps:
+            pr = find_upstream_pr_for_issue(dep, open_prs)
+            if pr is not None:
+                upstream_prs.append(pr)
+
+        if not upstream_prs:
+            immediate.append((no_seed_priority, num, issue))
+        else:
+            waiting.append((no_seed_priority, num, issue, upstream_prs))
+
+    if immediate:
+        immediate.sort(key=lambda item: (item[0], item[1]))
+        return {"issue": immediate[0][2], "upstream_prs": []}
+
+    if waiting:
+        waiting.sort(key=lambda item: (item[0], item[1]))
+        return {"issue": waiting[0][2], "upstream_prs": waiting[0][3]}
+
+    return None
+
+
+def _get_head_sha(cwd: str) -> str:
+    try:
+        return _run_git(cwd, ["rev-parse", "HEAD"])
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def evaluate_night_relay(
+    cwd: str,
+    *,
+    git_state: dict[str, bool],
+    current_issue: str = "",
+    state_path: str | None = None,
+    max_chain: int | None = None,
+    max_retries: int | None = None,
+    wait_timeout_seconds: float | None = None,
+    poll_interval_seconds: float | None = None,
+    ready_issues_fn: Callable[[str], list[dict[str, Any]]] | None = None,
+    open_prs_fn: Callable[[str], list[dict[str, Any]]] | None = None,
+    fetch_pr_fn: Callable[[str, int], dict[str, Any] | None] | None = None,
+    sync_fn: Callable[[str, str], bool] | None = None,
+    head_sha_fn: Callable[[str], str] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    monotonic_fn: Callable[[], float] | None = None,
+) -> dict[str, str]:
+    """Run opt-in night relay selection, optional auto-merge wait, and safety fuses."""
+    if not is_night_relay_enabled():
+        return {"decision": "allow"}
+
+    if git_state.get("dirty") or git_state.get("unpushed"):
+        return {"decision": "allow"}
+
+    resolved_max_chain = (
+        _env_int("FERMIX_HOOK_MAX_CHAIN", 2) if max_chain is None else max(0, max_chain)
+    )
+    resolved_max_retries = (
+        _env_int("FERMIX_HOOK_MAX_RETRIES", 2) if max_retries is None else max(0, max_retries)
+    )
+    resolved_state_path = state_path or get_relay_state_path(cwd)
+    state = load_relay_state(resolved_state_path)
+
+    completed: list[int] = list(state["completed_issues"])
+    attempted: list[int] = list(state["attempted_issues"])
+    if current_issue and current_issue.isdigit():
+        cur_num = int(current_issue)
+        if cur_num not in completed:
+            completed.append(cur_num)
+
+    if len(completed) >= resolved_max_chain:
+        state["completed_issues"] = completed
+        save_relay_state(resolved_state_path, state)
+        return {"decision": "allow"}
+
+    current_head = (head_sha_fn or _get_head_sha)(cwd)
+    if state["last_head"] and current_head and current_head == state["last_head"]:
+        state["consecutive_retries"] += 1
+        state["completed_issues"] = completed
+        save_relay_state(resolved_state_path, state)
+        if state["consecutive_retries"] >= resolved_max_retries or attempted:
+            return {"decision": "allow"}
+
+    if state["consecutive_retries"] >= resolved_max_retries:
+        return {"decision": "allow"}
+
+    ready_issues = (ready_issues_fn or fetch_ready_issues)(cwd)
+    open_prs = (open_prs_fn or fetch_open_prs)(cwd)
+
+    excluded = set(completed) | set(attempted)
+    candidate = select_next_relay_candidate(ready_issues, open_prs, excluded_issues=excluded)
+    if candidate is None:
+        return {"decision": "allow"}
+
+    next_issue = candidate["issue"]
+    next_num = int(next_issue["number"])
+    next_title = str(next_issue.get("title") or "").strip()
+    upstream_prs: list[dict[str, Any]] = candidate["upstream_prs"]
+
+    waited_notes: list[str] = []
+    if upstream_prs:
+        syncer = sync_fn or sync_origin_main
+        for upr in upstream_prs:
+            upr_num = upr.get("number")
+            if not isinstance(upr_num, int):
+                return {"decision": "allow"}
+            wait_res = wait_for_upstream_pr_merge(
+                cwd,
+                upr_num,
+                timeout_seconds=wait_timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+                fetch_pr_fn=fetch_pr_fn,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+            )
+            if not wait_res.get("merged"):
+                return {"decision": "allow"}
+            merge_sha = str(wait_res.get("merge_commit") or "")
+            if not syncer(cwd, merge_sha):
+                return {"decision": "allow"}
+            waited_notes.append(f"PR #{upr_num}")
+
+    if next_num not in attempted:
+        attempted.append(next_num)
+    state["completed_issues"] = completed
+    state["attempted_issues"] = attempted
+    state["last_head"] = current_head
+    state["consecutive_retries"] = 0
+    save_relay_state(resolved_state_path, state)
+
+    branch_name = f"feat/issue-{next_num}"
+    sync_note = (
+        f"上游 {', '.join(waited_notes)} 已 MERGED 并已同步 origin/main。"
+        if waited_notes
+        else "当前工作区干净且无阻塞上游 PR。"
+    )
+    title_suffix = f"（{next_title}）" if next_title else ""
+    return {
+        "decision": "block",
+        "reason": (
+            f"[Night Relay] {sync_note} "
+            f"请认领下一项 agent:ready Issue #{next_num}{title_suffix}，"
+            f"基于最新 origin/main 切新分支（`git checkout -b {branch_name} origin/main`），"
+            "完成后按正常门禁提 PR。"
+        ),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fermix Trae unattended supervisor hook")
     parser.add_argument("--event", default="")
@@ -794,6 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         cwd = os.getcwd()
+        ctx = resolve_tracking_context(cwd)
         tracker = fetch_github_tracker(cwd)
         body = str(tracker.get("body") or "") if tracker else ""
         source = str(tracker.get("source") or "") if tracker else ""
@@ -801,11 +1313,19 @@ def main(argv: list[str] | None = None) -> int:
         pr_state = str(tracker.get("state") or "").upper() if tracker else ""
         is_draft = bool(tracker.get("is_draft", False)) if tracker else False
 
+        git_state = get_git_sync_state(cwd)
+
         if pr_state in ("MERGED", "CLOSED"):
+            if window["mode"] == "off_peak" and is_night_relay_enabled():
+                relay_verdict = evaluate_night_relay(
+                    cwd,
+                    git_state=git_state,
+                    current_issue=ctx["issue_num"],
+                )
+                sys.stdout.write(json.dumps(format_stop_output(relay_verdict)) + "\n")
+                return 0
             sys.stdout.write(json.dumps(format_stop_output({"decision": "allow"})) + "\n")
             return 0
-
-        git_state = get_git_sync_state(cwd)
 
         if window["mode"] == "wrap_up":
             ci_state = check_pr_ci_status(cwd, block_on_pending=False)
@@ -852,6 +1372,12 @@ def main(argv: list[str] | None = None) -> int:
             pr_state=pr_state,
             is_draft=is_draft,
         )
+        if final_verdict["decision"] == "allow" and is_night_relay_enabled():
+            final_verdict = evaluate_night_relay(
+                cwd,
+                git_state=git_state,
+                current_issue=ctx["issue_num"],
+            )
         sys.stdout.write(json.dumps(format_stop_output(final_verdict)) + "\n")
         return 0
 
