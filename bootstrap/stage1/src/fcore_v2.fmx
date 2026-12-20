@@ -156,6 +156,211 @@ pub struct FcoreV2Module {
     pub n_interval_fns: i64,
 }
 
+// ---- Strongly-Typed F-Core v2 Handle Newtypes ----
+pub struct TypeId {
+    pub idx: i64,
+}
+
+pub struct LayoutId {
+    pub idx: i64,
+}
+
+pub struct FnId {
+    pub idx: i64,
+}
+
+pub struct GlobalId {
+    pub idx: i64,
+}
+
+pub struct ExprId {
+    pub idx: i64,
+}
+
+pub struct LoadId {
+    pub idx: i64,
+}
+
+pub struct StoreId {
+    pub idx: i64,
+}
+
+pub struct DeclId {
+    pub idx: i64,
+}
+
+pub struct SymId {
+    pub idx: i64,
+}
+
+fn type_id_new(v: i64) -> TypeId { return TypeId.{ idx: v }; }
+fn type_id_none() -> TypeId { return TypeId.{ idx: -1 }; }
+fn type_id_is_valid(id: TypeId) -> bool { return id.idx >= 0; }
+fn type_id_idx(id: TypeId) -> i64 { return id.idx; }
+
+fn layout_id_new(v: i64) -> LayoutId { return LayoutId.{ idx: v }; }
+fn layout_id_none() -> LayoutId { return LayoutId.{ idx: -1 }; }
+fn layout_id_is_valid(id: LayoutId) -> bool { return id.idx >= 0; }
+fn layout_id_idx(id: LayoutId) -> i64 { return id.idx; }
+
+fn fn_id_new(v: i64) -> FnId { return FnId.{ idx: v }; }
+fn fn_id_none() -> FnId { return FnId.{ idx: -1 }; }
+fn fn_id_is_valid(id: FnId) -> bool { return id.idx >= 0; }
+fn fn_id_idx(id: FnId) -> i64 { return id.idx; }
+
+fn global_id_new(v: i64) -> GlobalId { return GlobalId.{ idx: v }; }
+fn global_id_none() -> GlobalId { return GlobalId.{ idx: -1 }; }
+fn global_id_is_valid(id: GlobalId) -> bool { return id.idx >= 0; }
+fn global_id_idx(id: GlobalId) -> i64 { return id.idx; }
+
+fn expr_id_new(v: i64) -> ExprId { return ExprId.{ idx: v }; }
+fn expr_id_none() -> ExprId { return ExprId.{ idx: -1 }; }
+fn expr_id_is_valid(id: ExprId) -> bool { return id.idx >= 0; }
+fn expr_id_idx(id: ExprId) -> i64 { return id.idx; }
+
+fn load_id_new(v: i64) -> LoadId { return LoadId.{ idx: v }; }
+fn load_id_none() -> LoadId { return LoadId.{ idx: -1 }; }
+fn load_id_is_valid(id: LoadId) -> bool { return id.idx >= 0; }
+fn load_id_idx(id: LoadId) -> i64 { return id.idx; }
+
+fn store_id_new(v: i64) -> StoreId { return StoreId.{ idx: v }; }
+fn store_id_none() -> StoreId { return StoreId.{ idx: -1 }; }
+fn store_id_is_valid(id: StoreId) -> bool { return id.idx >= 0; }
+fn store_id_idx(id: StoreId) -> i64 { return id.idx; }
+
+fn decl_id_new(v: i64) -> DeclId { return DeclId.{ idx: v }; }
+fn decl_id_none() -> DeclId { return DeclId.{ idx: -1 }; }
+fn decl_id_is_valid(id: DeclId) -> bool { return id.idx >= 0; }
+fn decl_id_idx(id: DeclId) -> i64 { return id.idx; }
+
+fn sym_id_new(v: i64) -> SymId { return SymId.{ idx: v }; }
+fn sym_id_none() -> SymId { return SymId.{ idx: -1 }; }
+fn sym_id_is_valid(id: SymId) -> bool { return id.idx >= 0; }
+fn sym_id_idx(id: SymId) -> i64 { return id.idx; }
+
+// ---- Typed Table Accessors (prevent cross-category handle confusion) ----
+fn fc2_type_is_valid(m: FcoreV2Module, tid: TypeId) -> bool {
+    return tid.idx >= 0 && tid.idx < m.n_types;
+}
+
+fn fc2_type_layout(m: FcoreV2Module, tid: TypeId) -> LayoutId using (FFI) {
+    if !fc2_type_is_valid(m, tid) { return layout_id_none(); }
+    return layout_id_new(fmx_ast_c(m.types, tid.idx));
+}
+
+fn fc2_type_elem(m: FcoreV2Module, tid: TypeId) -> TypeId using (FFI) {
+    if !fc2_type_is_valid(m, tid) { return type_id_none(); }
+    return type_id_new(fmx_ast_a(m.types, tid.idx));
+}
+
+fn fc2_fn_is_valid(m: FcoreV2Module, fid: FnId) -> bool {
+    return fid.idx >= 0 && fid.idx < m.n_fn_sigs;
+}
+
+fn fc2_fn_name_sym(m: FcoreV2Module, fid: FnId) -> SymId using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return sym_id_none(); }
+    return sym_id_new(fmx_ast_tag(m.fn_sigs, fid.idx));
+}
+
+fn fc2_fn_ret_type(m: FcoreV2Module, fid: FnId) -> TypeId using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return type_id_none(); }
+    return type_id_new(fmx_ast_a(m.fn_sigs, fid.idx));
+}
+
+fn fc2_fn_err_type(m: FcoreV2Module, fid: FnId) -> TypeId using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return type_id_none(); }
+    return type_id_new(fmx_ast_tag(m.fn_sig_aux, fid.idx));
+}
+
+fn fc2_fn_param_count(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return 0; }
+    return fmx_ast_c(m.fn_sigs, fid.idx);
+}
+
+fn fc2_fn_param_type(m: FcoreV2Module, fid: FnId, pi: i64) -> TypeId using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return type_id_none(); }
+    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
+    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+    if pi < 0 || pi >= pcount || pstart + pi >= m.n_fn_params {
+        return type_id_none();
+    }
+    return type_id_new(fmx_ast_tag(m.fn_params, pstart + pi));
+}
+
+fn fc2_fn_param_mode(m: FcoreV2Module, fid: FnId, pi: i64) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return -1; }
+    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
+    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+    if pi < 0 || pi >= pcount || pstart + pi >= m.n_fn_params {
+        return -1;
+    }
+    return fmx_ast_a(m.fn_params, pstart + pi);
+}
+
+fn fc2_fn_eff_mask(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return 0; }
+    return fmx_ast_a(m.fn_sig_aux, fid.idx);
+}
+
+fn fc2_fn_abi_flags(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return 0; }
+    return fmx_ast_b(m.fn_sig_aux, fid.idx);
+}
+
+fn fc2_decl_is_valid(m: FcoreV2Module, did: DeclId) -> bool {
+    return did.idx >= 0 && did.idx < m.n_decls;
+}
+
+fn fc2_decl_kind(m: FcoreV2Module, did: DeclId) -> i64 using (FFI) {
+    if !fc2_decl_is_valid(m, did) { return -1; }
+    return fmx_ast_tag(m.decls, did.idx);
+}
+
+fn fc2_decl_sym(m: FcoreV2Module, did: DeclId) -> SymId using (FFI) {
+    if !fc2_decl_is_valid(m, did) { return sym_id_none(); }
+    return sym_id_new(fmx_ast_a(m.decls, did.idx));
+}
+
+fn fc2_global_type(m: FcoreV2Module, gid: GlobalId) -> TypeId using (FFI) {
+    if gid.idx < 0 || gid.idx >= m.n_globals { return type_id_none(); }
+    return type_id_new(fmx_ast_a(m.globals, gid.idx));
+}
+
+fn fc2_expr_type(m: FcoreV2Module, eid: ExprId) -> TypeId using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs { return type_id_none(); }
+    return type_id_new(fmx_ast_a(m.exprs, eid.idx));
+}
+
+fn fc2_expr_lhs(m: FcoreV2Module, eid: ExprId) -> ExprId using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs { return expr_id_none(); }
+    return expr_id_new(fmx_ast_b(m.exprs, eid.idx));
+}
+
+fn fc2_expr_rhs(m: FcoreV2Module, eid: ExprId) -> ExprId using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs { return expr_id_none(); }
+    return expr_id_new(fmx_ast_c(m.exprs, eid.idx));
+}
+
+fn fc2_load_type(m: FcoreV2Module, lid: LoadId) -> TypeId using (FFI) {
+    if lid.idx < 0 || lid.idx >= m.n_loads { return type_id_none(); }
+    return type_id_new(fmx_ast_b(m.loads, lid.idx));
+}
+
+fn fc2_load_base(m: FcoreV2Module, lid: LoadId) -> ExprId using (FFI) {
+    if lid.idx < 0 || lid.idx >= m.n_loads { return expr_id_none(); }
+    return expr_id_new(fmx_ast_tag(m.loads, lid.idx));
+}
+
+fn fc2_store_type(m: FcoreV2Module, sid: StoreId) -> TypeId using (FFI) {
+    if sid.idx < 0 || sid.idx >= m.n_stores { return type_id_none(); }
+    return type_id_new(fmx_ast_c(m.stores, sid.idx));
+}
+
+fn fc2_store_val(m: FcoreV2Module, sid: StoreId) -> ExprId using (FFI) {
+    if sid.idx < 0 || sid.idx >= m.n_stores { return expr_id_none(); }
+    return expr_id_new(fmx_ast_b(m.stores, sid.idx));
+}
+
 fn fc2_module_new() -> FcoreV2Module using (FFI) {
     let m: FcoreV2Module = FcoreV2Module.{
         types: fmx_ast_new(),
@@ -563,18 +768,18 @@ fn fc2_emit_prim_c_type(out: i64, prim: i64) using (FFI) {
     else { fmx_str_push_cstr(out, "int64_t"); }
 }
 
-fn fc2_emit_vector_suffix(m: FcoreV2Module, out: i64, tid: i64) using (FFI) {
-    let elem_tid: i64 = fmx_ast_a(m.types, tid);
-    let lanes: i64 = fmx_ast_b(m.types, tid);
-    let elem_prim: i64 = fmx_ast_a(m.types, elem_tid);
+fn fc2_emit_vector_suffix(m: FcoreV2Module, out: i64, tid: TypeId) using (FFI) {
+    let elem_tid: TypeId = fc2_type_elem(m, tid);
+    let lanes: i64 = fmx_ast_b(m.types, tid.idx);
+    let elem_prim: i64 = fmx_ast_a(m.types, elem_tid.idx);
     fc2_dump_prim_name(out, elem_prim);
     fmx_str_push_cstr(out, "_");
     fmx_str_push_i64(out, lanes);
 }
 
-fn fc2_emit_vector_elem_c_type(m: FcoreV2Module, out: i64, tid: i64) using (FFI) {
-    let elem_tid: i64 = fmx_ast_a(m.types, tid);
-    let elem_prim: i64 = fmx_ast_a(m.types, elem_tid);
+fn fc2_emit_vector_elem_c_type(m: FcoreV2Module, out: i64, tid: TypeId) using (FFI) {
+    let elem_tid: TypeId = fc2_type_elem(m, tid);
+    let elem_prim: i64 = fmx_ast_a(m.types, elem_tid.idx);
     fc2_emit_prim_c_type(out, elem_prim);
 }
 
@@ -975,6 +1180,10 @@ fn fc2_find_fn_idx(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> i64
         fi += 1;
     }
     return -1;
+}
+
+fn fc2_find_fn_id(v2: FcoreV2Module, toks: i64, src: i64, name: SymId) -> FnId using (FFI) {
+    return fn_id_new(fc2_find_fn_idx(v2, toks, src, name.idx));
 }
 
 // ============================================================================

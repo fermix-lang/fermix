@@ -167,6 +167,43 @@ pub struct CoreModule {
     pub abi_mode: i64,
 }
 
+// ---- Strongly-Typed Core IR Handle Newtypes ----
+pub struct CoreNodeId {
+    pub idx: i64,
+}
+
+pub struct CoreLinkId {
+    pub idx: i64,
+}
+
+pub struct CoreFnId {
+    pub idx: i64,
+}
+
+pub struct CoreExtraId {
+    pub idx: i64,
+}
+
+fn core_node_id_new(v: i64) -> CoreNodeId { return CoreNodeId.{ idx: v }; }
+fn core_node_id_none() -> CoreNodeId { return CoreNodeId.{ idx: -1 }; }
+fn core_node_id_is_valid(id: CoreNodeId) -> bool { return id.idx >= 0; }
+fn core_node_id_idx(id: CoreNodeId) -> i64 { return id.idx; }
+
+fn core_link_id_new(v: i64) -> CoreLinkId { return CoreLinkId.{ idx: v }; }
+fn core_link_id_none() -> CoreLinkId { return CoreLinkId.{ idx: -1 }; }
+fn core_link_id_is_valid(id: CoreLinkId) -> bool { return id.idx >= 0; }
+fn core_link_id_idx(id: CoreLinkId) -> i64 { return id.idx; }
+
+fn core_fn_id_new(v: i64) -> CoreFnId { return CoreFnId.{ idx: v }; }
+fn core_fn_id_none() -> CoreFnId { return CoreFnId.{ idx: -1 }; }
+fn core_fn_id_is_valid(id: CoreFnId) -> bool { return id.idx >= 0; }
+fn core_fn_id_idx(id: CoreFnId) -> i64 { return id.idx; }
+
+fn core_extra_id_new(v: i64) -> CoreExtraId { return CoreExtraId.{ idx: v }; }
+fn core_extra_id_none() -> CoreExtraId { return CoreExtraId.{ idx: -1 }; }
+fn core_extra_id_is_valid(id: CoreExtraId) -> bool { return id.idx >= 0; }
+fn core_extra_id_idx(id: CoreExtraId) -> i64 { return id.idx; }
+
 // ---- Exhaustive CoreNodeKind <-> Integer Tag Mapping ----
 fn core_node_kind_to_id(kind: CoreNodeKind) -> i64 {
     while true {

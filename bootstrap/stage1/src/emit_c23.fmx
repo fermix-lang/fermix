@@ -5553,7 +5553,7 @@ fn emit_lifted_closures_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV
 fn emit_simd_vec_loop(
     v2: FcoreV2Module,
     out: i64,
-    tid: i64,
+    tid: TypeId,
     lanes: i64,
     elem_bytes: i64,
     vec_bytes: i64,
@@ -5594,10 +5594,10 @@ fn emit_simd_vec_loop(
     }
 }
 
-fn emit_simd_binop_fn(v2: FcoreV2Module, out: i64, tid: i64, lanes: i64, elem_bytes: i64, op_name: str, op_sym: str) using (FFI) {
+fn emit_simd_binop_fn(v2: FcoreV2Module, out: i64, tid: TypeId, lanes: i64, elem_bytes: i64, op_name: str, op_sym: str) using (FFI) {
     let total_bytes: i64 = elem_bytes * lanes;
-    let elem_tid: i64 = fmx_ast_a(v2.types, tid);
-    let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid);
+    let elem_tid: TypeId = fc2_type_elem(v2, tid);
+    let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid.idx);
     let is_flt: bool = elem_prim == ABI_PRIM_F32 || elem_prim == ABI_PRIM_F64;
     fmx_str_push_cstr(out, "static inline FmxSimd_");
     fc2_emit_vector_suffix(v2, out, tid);
@@ -5663,22 +5663,23 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     var ti: i64 = 0;
     while ti < v2.n_types {
         if fmx_ast_tag(v2.types, ti) == FC2_TY_VECTOR {
-            let elem_tid: i64 = fmx_ast_a(v2.types, ti);
-            let lanes: i64 = fmx_ast_b(v2.types, ti);
-            let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid);
+            let tid: TypeId = type_id_new(ti);
+            let elem_tid: TypeId = fc2_type_elem(v2, tid);
+            let lanes: i64 = fmx_ast_b(v2.types, tid.idx);
+            let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid.idx);
             let elem_bytes: i64 = fc2_prim_size(elem_prim);
             let total_bytes: i64 = elem_bytes * lanes;
             let is_flt: bool = elem_prim == ABI_PRIM_F32 || elem_prim == ABI_PRIM_F64;
             fmx_str_push_cstr(out, "#ifndef FMX_SIMD_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "\n#define FMX_SIMD_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "\ntypedef struct { ");
-            fc2_emit_vector_elem_c_type(v2, out, ti);
+            fc2_emit_vector_elem_c_type(v2, out, tid);
             fmx_str_push_cstr(out, " lanes[");
             fmx_str_push_i64(out, lanes);
             fmx_str_push_cstr(out, "]; } FmxSimd_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, ";\n");
             if total_bytes >= 32 {
                 if is_flt {
@@ -5686,47 +5687,47 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
                 } else {
                     fmx_str_push_cstr(out, "#if defined(__AVX2__)\ntypedef ");
                 }
-                fc2_emit_vector_elem_c_type(v2, out, ti);
+                fc2_emit_vector_elem_c_type(v2, out, tid);
                 fmx_str_push_cstr(out, " fmx_v32_");
-                fc2_emit_vector_suffix(v2, out, ti);
+                fc2_emit_vector_suffix(v2, out, tid);
                 fmx_str_push_cstr(out, " __attribute__((vector_size(32)));\n#endif\n");
             }
             if total_bytes >= 16 {
                 fmx_str_push_cstr(out, "#if defined(__SSE2__)\ntypedef ");
-                fc2_emit_vector_elem_c_type(v2, out, ti);
+                fc2_emit_vector_elem_c_type(v2, out, tid);
                 fmx_str_push_cstr(out, " fmx_v16_");
-                fc2_emit_vector_suffix(v2, out, ti);
+                fc2_emit_vector_suffix(v2, out, tid);
                 fmx_str_push_cstr(out, " __attribute__((vector_size(16)));\n#endif\n");
             }
             fmx_str_push_cstr(out, "static inline FmxSimd_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, " fmx_simd_splat_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "(");
-            fc2_emit_vector_elem_c_type(v2, out, ti);
+            fc2_emit_vector_elem_c_type(v2, out, tid);
             fmx_str_push_cstr(out, " x) { FmxSimd_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, " r; for (size_t i = 0; i < ");
             fmx_str_push_i64(out, lanes);
             fmx_str_push_cstr(out, "; i++) { r.lanes[i] = x; } return r; }\n");
             fmx_str_push_cstr(out, "static inline ");
-            fc2_emit_vector_elem_c_type(v2, out, ti);
+            fc2_emit_vector_elem_c_type(v2, out, tid);
             fmx_str_push_cstr(out, " fmx_simd_reduce_add_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "(FmxSimd_");
-            fc2_emit_vector_suffix(v2, out, ti);
+            fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, " a) { ");
-            fc2_emit_vector_elem_c_type(v2, out, ti);
+            fc2_emit_vector_elem_c_type(v2, out, tid);
             fmx_str_push_cstr(out, " r = 0; for (size_t i = 0; i < ");
             fmx_str_push_i64(out, lanes);
             fmx_str_push_cstr(out, "; i++) { r += a.lanes[i]; } return r; }\n");
-            emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "add", "+");
-            emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "sub", "-");
-            emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "mul", "*");
+            emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "add", "+");
+            emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "sub", "-");
+            emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "mul", "*");
             if !is_flt {
-                emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "xor", "^");
-                emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "and", "&");
-                emit_simd_binop_fn(v2, out, ti, lanes, elem_bytes, "or", "|");
+                emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "xor", "^");
+                emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "and", "&");
+                emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "or", "|");
             }
             fmx_str_push_cstr(out, "#endif\n\n");
         }
@@ -5789,15 +5790,15 @@ fn emit_declarations_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Mo
 // Seed function-entry BCE bounds directly from F-Core v2 `v2.intervals` IR (#85, #365).
 fn core_seed_fn_bounds_into_locals(v2: FcoreV2Module, name_pos: i64, fn_body_lbrace: i64, toks: i64, src: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
     while true {
-        let fi: i64 = fc2_find_fn_idx(v2, toks, src, name_pos);
-        if fi < 0 || fc < 0 {
+        let fid: FnId = fc2_find_fn_id(v2, toks, src, sym_id_new(name_pos));
+        if !fn_id_is_valid(fid) || fc < 0 {
             return locals_head;
         }
         let locals: i64 = fc_locals(fc);
         var head: i64 = locals_head;
         var ii: i64 = 0;
         while ii < v2.n_intervals {
-            if fmx_ast_a(v2.intervals, ii) == fi {
+            if fmx_ast_a(v2.intervals, ii) == fid.idx {
                 let scope_tok: i64 = fmx_ast_c(v2.intervals, ii);
                 if fn_body_lbrace < 0 || scope_tok < fn_body_lbrace {
                     let gk: i64 = fmx_ast_tag(v2.intervals, ii);

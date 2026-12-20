@@ -8464,23 +8464,25 @@ fn check_fcore_v2_module(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     var errs: i64 = 0;
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
-        let _fn_name: i64 = check_v2_fn_name_pos(v2, fi);
-        let _ret_tid: i64 = check_v2_fn_ret_tid(v2, fi);
-        let _eff_mask: i64 = check_v2_fn_eff_mask(v2, fi);
-        let _abi_flags: i64 = check_v2_fn_abi_flags(v2, fi);
-        let pcount: i64 = check_v2_fn_param_count(v2, fi);
+        let fid: FnId = fn_id_new(fi);
+        let _fn_name: SymId = fc2_fn_name_sym(v2, fid);
+        let _ret_tid: TypeId = fc2_fn_ret_type(v2, fid);
+        let _eff_mask: i64 = fc2_fn_eff_mask(v2, fid);
+        let _abi_flags: i64 = fc2_fn_abi_flags(v2, fid);
+        let pcount: i64 = fc2_fn_param_count(v2, fid);
         var pi: i64 = 0;
         while pi < pcount {
-            let _ptid: i64 = check_v2_fn_param_tid(v2, fi, pi);
-            let _pmode: i64 = check_v2_fn_param_mode(v2, fi, pi);
+            let _ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+            let _pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
             pi += 1;
         }
         fi += 1;
     }
     var di: i64 = 0;
     while di < v2.n_decls {
-        let _dk: i64 = check_v2_decl_kind(v2, di);
-        let _dp: i64 = check_v2_decl_pos(v2, di);
+        let did: DeclId = decl_id_new(di);
+        let _dk: i64 = fc2_decl_kind(v2, did);
+        let _dp: SymId = fc2_decl_sym(v2, did);
         di += 1;
     }
     return errs;
