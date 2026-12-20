@@ -420,7 +420,17 @@ def check_stage1_runtime_abi_contract(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     src_dir = root / "bootstrap" / "stage1" / "src"
     runtime_hdr = root / "runtime" / "fermix_std.h"
-    emit_paths = [src_dir / name for name in STAGE1_C23_EMIT_SOURCES if (src_dir / name).is_file()]
+    emit_paths = sorted(
+        {
+            p
+            for name in STAGE1_C23_EMIT_SOURCES
+            for p in (
+                ([src_dir / name] if (src_dir / name).is_file() else [])
+                + list(src_dir.glob(f"{Path(name).stem}_*.fmx"))
+            )
+            if p.is_file()
+        }
+    )
     if not emit_paths or not runtime_hdr.is_file():
         return ["Missing emit_c23.fmx/emit_expr.fmx or fermix_std.h for Stage-1 runtime ABI contract check."]
 
