@@ -100,6 +100,7 @@ SPEC_PARAM_MODE_RE = re.compile(r"(?m)^ParamMode\s*=\s*([^;]+);")
 ORG_PINNED_WORKFLOWS: tuple[str, ...] = (
     ".github/workflows/ci.yml",
     ".github/workflows/ci-refresh-open-prs.yml",
+    ".github/workflows/domino-leaf-batch.yml",
     ".github/workflows/mirror-cn.yml",
     ".github/workflows/pr-auto-merge.yml",
     ".github/workflows/pr-governance.yml",
