@@ -1187,7 +1187,7 @@ fn emit_slice_binding_stmt(
                     fmx_str_push_cstr(out, "const size_t __fmx_soff_");
                     emit_tok_text(toks, src, out, name_pos);
                     fmx_str_push_cstr(out, " = fmx_subslice_off(");
-                    if arr_len > 0 {
+                    if arr_len >= 0 {
                         fmx_str_push_cstr(out, "(size_t)");
                         fmx_str_push_i64(out, arr_len);
                     } else {
@@ -1217,7 +1217,7 @@ fn emit_slice_binding_stmt(
         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
         emit_tok_text(toks, src, out, name_pos);
         fmx_str_push_cstr(out, "_len = ");
-        if arr_len > 0 {
+        if arr_len >= 0 {
             fmx_str_push_cstr(out, "(size_t)");
             fmx_str_push_i64(out, arr_len);
         } else {
@@ -1242,6 +1242,7 @@ fn emit_array_binding_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
+    let decl_arr_len: i64 = resolve_fixed_array_len(toks, src, pos);
     var p: i64 = pos + 1;
     emit_indent(out, depth);
     if tok_starts_with_underscore(toks, src, name_pos) {
@@ -1254,7 +1255,14 @@ fn emit_array_binding_stmt(
     if tok_kind(toks, p) == TOK_SEMI {
         p += 1;
     }
-    p = emit_expr_ctx(toks, src, out, p, ctx, fc, locals_head, cur_top);
+    if decl_arr_len == 0 {
+        // ISO C23 forbids zero-length arrays; emit 1-element placeholder while keeping ltag = -10.
+        fmx_str_push_cstr(out, "1");
+        let rb_dim: i64 = skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
+        p = rb_dim - 1;
+    } else {
+        p = emit_expr_ctx(toks, src, out, p, ctx, fc, locals_head, cur_top);
+    }
     fmx_str_push_cstr(out, "]");
     if tok_kind(toks, p) == TOK_RBRACKET {
         p += 1;
@@ -1310,6 +1318,9 @@ fn emit_array_binding_stmt(
                     if tok_kind(toks, ep) == TOK_COMMA {
                         ep += 1;
                     }
+                }
+                if first_el {
+                    fmx_str_push_cstr(out, "0");
                 }
                 fmx_str_push_cstr(out, "}");
                 p = rb;

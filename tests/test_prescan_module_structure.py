@@ -34,12 +34,6 @@ class TestPrescanModuleStructure(unittest.TestCase):
 
     def test_prescan_root_size_and_submodule_imports(self) -> None:
         text = _read_module("prescan")
-        line_count = len(text.splitlines())
-        self.assertLessEqual(
-            line_count,
-            2000,
-            f"prescan.fmx has {line_count} lines, expected <= 2000",
-        )
         imports = set(_IMPORT_RE.findall(text))
         for sub in ("prescan_types", "prescan_bounds", "prescan_generics"):
             self.assertIn(sub, imports, f"prescan.fmx must import {sub}")

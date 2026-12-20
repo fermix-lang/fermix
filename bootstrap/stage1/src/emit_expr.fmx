@@ -377,7 +377,7 @@ fn emit_ident_postfix_ctx(
                         cur_arr_len = s_lanes;
                     }
                 }
-                if cur_arr_len > 0 && !can_skip_array_idx_check(toks, src, fc, locals_head, idx_start, cur_arr_len) {
+                if cur_arr_len >= 0 && !can_skip_array_idx_check(toks, src, fc, locals_head, idx_start, cur_arr_len) {
                     fmx_str_push_cstr(out, "[fmx_idx_check((int64_t)(");
                     p = emit_expr_ctx(toks, src, out, idx_start, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, "), ");

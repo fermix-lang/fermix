@@ -888,7 +888,7 @@ fn emit_for_stmt(
                 fmx_str_push_cstr(out, "(int64_t)(");
                 emit_tok_text(toks, src, out, iter_pos);
                 fmx_str_push_cstr(out, "_len)");
-            } else if fixed_arr_len > 0 {
+            } else if fixed_arr_len >= 0 {
                 fmx_str_push_i64(out, fixed_arr_len);
             } else {
                 fmx_str_push_cstr(out, "(int64_t)(sizeof(");
@@ -1396,6 +1396,17 @@ fn emit_let_var_stmt(
             return consume_opt_semi(toks, p);
         }
     }
+    if tok_kind(toks, p) == TOK_EQ && anf_call_ends_stmt(toks, src, ctx, p + 1) {
+        let pfx_buf: i64 = fmx_str_new();
+        fmx_str_push_handle(pfx_buf, type_buf);
+        fmx_str_free(type_buf);
+        fmx_str_push_cstr(pfx_buf, " ");
+        emit_tok_text(toks, src, pfx_buf, name_pos);
+        fmx_str_push_cstr(pfx_buf, " = ");
+        let next_p: i64 = emit_anf_call_seq(toks, src, out, p + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
+        fmx_str_free(pfx_buf);
+        return consume_opt_semi(toks, next_p);
+    }
     if tok_kind(toks, p) == TOK_EQ && struct_lit_has_array_var_field(toks, src, ctx, p + 1) {
         let tgt_buf: i64 = fmx_str_new();
         emit_tok_text(toks, src, tgt_buf, name_pos);
@@ -1641,6 +1652,13 @@ fn emit_return_or_fail_stmt(
         p = emit_if_value_stmt(toks, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, true, -1);
         return consume_opt_semi(toks, p);
     }
+    if cur_top < 0 && anf_call_ends_stmt(toks, src, ctx, p) {
+        let pfx_buf: i64 = fmx_str_new();
+        fmx_str_push_cstr(pfx_buf, "return ");
+        let next_p: i64 = emit_anf_call_seq(toks, src, out, p, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
+        fmx_str_free(pfx_buf);
+        return consume_opt_semi(toks, next_p);
+    }
     p = emit_return_value_expr(toks, src, out, p, ctx, fc, locals_head, cur_top, depth, false);
     return consume_opt_semi(toks, p);
 }
@@ -1796,6 +1814,20 @@ fn emit_assign_or_expr_stmt(
         }
     }
     if !wrapped_compound {
+        if !is_assign_op && anf_call_ends_stmt(toks, src, ctx, lhs_start_pos) {
+            fmx_str_free(lhs_tmp_buf);
+            let next_p: i64 = emit_anf_call_seq(toks, src, out, lhs_start_pos, ctx, fc, locals_head, cur_top, depth, -1, -1);
+            return consume_opt_semi(toks, next_p);
+        }
+        if is_assign_op && anf_call_ends_stmt(toks, src, ctx, lhs_end_pos + 1) {
+            let pfx_buf: i64 = fmx_str_new();
+            fmx_str_push_handle(pfx_buf, lhs_tmp_buf);
+            fmx_str_free(lhs_tmp_buf);
+            emit_assign_op_str(pfx_buf, assign_op);
+            let next_p: i64 = emit_anf_call_seq(toks, src, out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
+            fmx_str_free(pfx_buf);
+            return consume_opt_semi(toks, next_p);
+        }
         emit_indent(out, depth);
         fmx_str_push_handle(out, lhs_tmp_buf);
         p = lhs_end_pos;
@@ -1993,7 +2025,7 @@ fn emit_block_body(
                 }
             } else if tok_kind(toks, p + 2) == TOK_COLON && tok_kind(toks, p + 3) == TOK_LBRACKET {
                 arr_len = resolve_fixed_array_len(toks, src, p + 3);
-                if arr_len > 0 {
+                if arr_len >= 0 {
                     arr_elem_tp = extract_index_elem_type_pos(toks, src, p + 3);
                 }
             } else if tok_kind(toks, p + 2) == TOK_EQ {
@@ -2164,7 +2196,7 @@ fn emit_block_body(
                 }
             } else if is_local_slice {
                 locals_head = fmx_ast_push(locals, encode_local_tag(local_slice_etp, PARAM_SLICE), fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), locals_head);
-            } else if arr_len > 0 {
+            } else if arr_len >= 0 {
                 locals_head = fmx_ast_push(locals, -10 - arr_len, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), locals_head);
                 if arr_elem_tp >= 0 {
                     locals_head = push_bound_arr_elem(locals, locals_head, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), arr_elem_tp);

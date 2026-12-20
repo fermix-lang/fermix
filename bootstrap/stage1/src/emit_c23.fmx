@@ -595,8 +595,108 @@ fn emit_declarations_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Mo
     emit_c_preamble_helpers(out, ctx, v2, emit_os_args);
     emit_simd_typedefs_v2(v2, out);
     emit_types_pass_v2(toks, src, out, ctx, v2, true);
+    emit_checked_discriminant_helpers(toks, src, out, ctx);
     emit_protos_pass(toks, src, out, ctx, v2, false);
     emit_lifted_closures_pass(toks, src, out, ctx, v2);
+}
+
+fn emit_checked_discriminant_helpers(toks: i64, src: i64, out: i64, ctx: i64) using (FFI) {
+    let seen: i64 = fmx_ast_new();
+    var seen_n: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT && tok_is_kw(toks, src, p + 1, "checked_discriminant") {
+            var tp: i64 = -1;
+            let _lp: i64 = skip_opt_type_arg(toks, p + 2, inout tp);
+            if tp >= 0 && tok_kind(toks, tp) == TOK_IDENT {
+                var dup: bool = false;
+                var si: i64 = 0;
+                while si < seen_n {
+                    if type_tok_eq(toks, src, fmx_ast_c(seen, si), tp) {
+                        dup = true;
+                        break;
+                    }
+                    si += 1;
+                }
+                if !dup {
+                    fmx_ast_push(seen, 0, 0, 0, tp);
+                    seen_n += 1;
+                    // Locate `enum <Name> { ... }`
+                    var ep: i64 = 0;
+                    var enum_lb: i64 = -1;
+                    while tok_kind(toks, ep) != TOK_EOF {
+                        if tok_is_kw(toks, src, ep, "enum") && tok_kind(toks, ep + 1) == TOK_IDENT
+                            && type_tok_eq(toks, src, ep + 1, tp) {
+                            var bp: i64 = ep + 2;
+                            while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF {
+                                bp += 1;
+                            }
+                            if tok_kind(toks, bp) == TOK_LBRACE {
+                                enum_lb = bp;
+                                break;
+                            }
+                        }
+                        ep += 1;
+                    }
+                    if enum_lb >= 0 {
+                        let enum_end: i64 = skip_balanced(toks, enum_lb, TOK_LBRACE, TOK_RBRACE) - 1;
+                        let is_payload: bool = ctx >= 0 && ctx_is_payload_enum(ctx, toks, src, tp);
+                        var first_var: i64 = -1;
+                        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
+                        emit_tok_text(toks, src, out, tp);
+                        if is_payload {
+                            fmx_str_push_cstr(out, "_Tag");
+                        }
+                        fmx_str_push_cstr(out, " __fmx_checked_disc_");
+                        emit_tok_text(toks, src, out, tp);
+                        fmx_str_push_cstr(out, "(int64_t __t) {\n    switch (__t) {\n");
+                        var vp: i64 = enum_lb + 1;
+                        while vp < enum_end {
+                            if tok_kind(toks, vp) == TOK_IDENT {
+                                if first_var < 0 { first_var = vp; }
+                                fmx_str_push_cstr(out, "        case (int64_t)");
+                                emit_tok_text(toks, src, out, tp);
+                                if is_payload {
+                                    fmx_str_push_cstr(out, "_Tag_");
+                                } else {
+                                    fmx_str_push_cstr(out, "_");
+                                }
+                                emit_tok_text(toks, src, out, vp);
+                                fmx_str_push_cstr(out, ":\n");
+                            }
+                            while vp < enum_end && tok_kind(toks, vp) != TOK_COMMA {
+                                if tok_kind(toks, vp) == TOK_LPAREN {
+                                    vp = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                                } else if tok_kind(toks, vp) == TOK_LBRACE {
+                                    vp = skip_balanced(toks, vp, TOK_LBRACE, TOK_RBRACE);
+                                } else {
+                                    vp += 1;
+                                }
+                            }
+                            if tok_kind(toks, vp) == TOK_COMMA { vp += 1; }
+                        }
+                        fmx_str_push_cstr(out, "            return (");
+                        emit_tok_text(toks, src, out, tp);
+                        if is_payload { fmx_str_push_cstr(out, "_Tag"); }
+                        fmx_str_push_cstr(out, ")__t;\n        default:\n            FMX_TRAP(FMX_TRAP_CONTRACT);\n            return (");
+                        emit_tok_text(toks, src, out, tp);
+                        if is_payload { fmx_str_push_cstr(out, "_Tag"); }
+                        fmx_str_push_cstr(out, ")");
+                        if first_var >= 0 {
+                            emit_tok_text(toks, src, out, tp);
+                            if is_payload { fmx_str_push_cstr(out, "_Tag_"); } else { fmx_str_push_cstr(out, "_"); }
+                            emit_tok_text(toks, src, out, first_var);
+                        } else {
+                            fmx_str_push_cstr(out, "0");
+                        }
+                        fmx_str_push_cstr(out, ";\n    }\n}\n\n");
+                    }
+                }
+            }
+        }
+        p += 1;
+    }
+    fmx_ast_free(seen);
 }
 
 // Seed function-entry BCE bounds directly from F-Core v2 `v2.intervals` IR (#85, #365).

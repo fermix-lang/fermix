@@ -992,12 +992,69 @@ fn check_p32_p33_block(
                     errs += 1;
                 }
             }
+            if tok_is_kw(toks, src, q + 1, "volatile_read") || tok_is_kw(toks, src, q + 1, "volatile_write") {
+                if tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_LBRACKET {
+                    let vt: i64 = q + 4;
+                    let is_ok_w: bool = (tok_kind(toks, vt + 1) == TOK_RBRACKET) && (
+                        tok_is_kw(toks, src, vt, "u8") || tok_is_kw(toks, src, vt, "i8") || tok_is_kw(toks, src, vt, "bool")
+                        || tok_is_kw(toks, src, vt, "u16") || tok_is_kw(toks, src, vt, "i16")
+                        || tok_is_kw(toks, src, vt, "u32") || tok_is_kw(toks, src, vt, "i32") || tok_is_kw(toks, src, vt, "f32")
+                        || tok_is_kw(toks, src, vt, "u64") || tok_is_kw(toks, src, vt, "i64") || tok_is_kw(toks, src, vt, "f64")
+                        || tok_is_kw(toks, src, vt, "usize") || tok_is_kw(toks, src, vt, "isize")
+                    );
+                    if !is_ok_w {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires a non-tearing scalar width (1, 2, 4, or 8 bytes)");
+                        errs += 1;
+                    }
+                }
+            }
+            // `@checked_discriminant.[Enum](tag)` validation (fermix#432)
+            if tok_is_kw(toks, src, q + 1, "checked_discriminant") {
+                if raw_mem_depth == 0 {
+                    emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an enclosing `raw(Mem)` block");
+                    errs += 1;
+                }
+                if tok_kind(toks, q + 2) != TOK_DOT || tok_kind(toks, q + 3) != TOK_LBRACKET || tok_kind(toks, q + 4) != TOK_IDENT || tok_kind(toks, q + 5) != TOK_RBRACKET {
+                    emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an explicit enum type argument `.[Enum]`");
+                    errs += 1;
+                } else {
+                    let et: i64 = q + 4;
+                    var found_enum: bool = false;
+                    var ep: i64 = 0;
+                    while tok_kind(toks, ep) != TOK_EOF {
+                        if tok_is_kw(toks, src, ep, "enum") && tok_kind(toks, ep + 1) == TOK_IDENT
+                            && type_tok_eq(toks, src, ep + 1, et) {
+                            found_enum = true;
+                            break;
+                        }
+                        ep += 1;
+                    }
+                    if !found_enum {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@checked_discriminant` target `", et, "` is not a declared enum");
+                        errs += 1;
+                    }
+                }
+            }
             // `@mmio_read` / `@mmio_write` validation (#43 P3.2)
             if tok_is_kw(toks, src, q + 1, "mmio_read") || tok_is_kw(toks, src, q + 1, "mmio_write") {
                 let is_w: bool = tok_is_kw(toks, src, q + 1, "mmio_write");
                 if raw_mem_depth == 0 {
                     emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires an enclosing `raw(Mem)` block");
                     errs += 1;
+                }
+                if tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_LBRACKET {
+                    let mt: i64 = q + 4;
+                    let is_ok_mw: bool = (tok_kind(toks, mt + 1) == TOK_RBRACKET) && (
+                        tok_is_kw(toks, src, mt, "u8") || tok_is_kw(toks, src, mt, "i8") || tok_is_kw(toks, src, mt, "bool")
+                        || tok_is_kw(toks, src, mt, "u16") || tok_is_kw(toks, src, mt, "i16")
+                        || tok_is_kw(toks, src, mt, "u32") || tok_is_kw(toks, src, mt, "i32") || tok_is_kw(toks, src, mt, "f32")
+                        || tok_is_kw(toks, src, mt, "u64") || tok_is_kw(toks, src, mt, "i64") || tok_is_kw(toks, src, mt, "f64")
+                        || tok_is_kw(toks, src, mt, "usize") || tok_is_kw(toks, src, mt, "isize")
+                    );
+                    if !is_ok_mw {
+                        emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q + 1, "` requires a non-tearing scalar width (1, 2, 4, or 8 bytes)");
+                        errs += 1;
+                    }
                 }
                 var lp: i64 = q + 2;
                 if tok_kind(toks, lp) == TOK_DOT && tok_kind(toks, lp + 1) == TOK_LBRACKET {
@@ -1532,5 +1589,394 @@ fn check_syntax_ergonomics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
         p += 1;
     }
     return errs;
+}
+
+
+// ============================================================================
+// Check 15: `Simd[T, N]` Surface Bounds & `E6002` ABI Boundary Guard (#167)
+// ============================================================================
+fn simd_is_valid_elem_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    return tok_is_kw(toks, src, pos, "i8")
+        || tok_is_kw(toks, src, pos, "i16")
+        || tok_is_kw(toks, src, pos, "i32")
+        || tok_is_kw(toks, src, pos, "i64")
+        || tok_is_kw(toks, src, pos, "u8")
+        || tok_is_kw(toks, src, pos, "u16")
+        || tok_is_kw(toks, src, pos, "u32")
+        || tok_is_kw(toks, src, pos, "u64")
+        || tok_is_kw(toks, src, pos, "isize")
+        || tok_is_kw(toks, src, pos, "usize")
+        || tok_is_kw(toks, src, pos, "f32")
+        || tok_is_kw(toks, src, pos, "f64");
+}
+
+fn simd_lookup_const_int(consts: i64, n_consts: i64, toks: i64, src: i64, name_pos: i64, inout out_val: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < n_consts {
+        if tok_eq_tok(toks, src, fmx_ast_a(consts, i), name_pos) {
+            out_val = fmx_ast_b(consts, i);
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn simd_is_generic_const_param(toks: i64, src: i64, gen_lb: i64, gen_rb: i64, name_pos: i64) -> bool using (FFI) {
+    if gen_lb < 0 || gen_rb <= gen_lb {
+        return false;
+    }
+    var q: i64 = gen_lb + 1;
+    while q < gen_rb - 1 && tok_kind(toks, q) != TOK_EOF {
+        if tok_is_kw(toks, src, q, "const") && tok_kind(toks, q + 1) == TOK_IDENT {
+            if tok_eq_tok(toks, src, q + 1, name_pos) {
+                return true;
+            }
+            q += 2;
+            continue;
+        }
+        if tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_COLON {
+            if tok_eq_tok(toks, src, q, name_pos) {
+                return true;
+            }
+        }
+        q += 1;
+    }
+    return false;
+}
+
+fn check_simd_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    while true {
+    let mod_resilient: bool = module_decl_is_resilient(toks, src);
+    let consts: i64 = fmx_ast_new();
+    var n_consts: i64 = 0;
+
+    // Pass 1: Collect top-level integer `const` declarations.
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let cname: i64 = p + 1;
+            var q: i64 = p + 2;
+            while tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
+                q += 1;
+            }
+            if tok_kind(toks, q) == TOK_EQ {
+                if tok_kind(toks, q + 1) == TOK_INT && tok_kind(toks, q + 2) == TOK_SEMI {
+                    fmx_ast_push(consts, 1, cname, fmx_ast_c(toks, q + 1), 0);
+                    n_consts += 1;
+                } else if tok_kind(toks, q + 1) == TOK_MINUS && tok_kind(toks, q + 2) == TOK_INT && tok_kind(toks, q + 3) == TOK_SEMI {
+                    fmx_ast_push(consts, 1, cname, -fmx_ast_c(toks, q + 2), 0);
+                    n_consts += 1;
+                }
+            }
+        }
+        p += 1;
+    }
+
+    var errs: i64 = 0;
+
+    // Pass 2: Validate every `Simd[T, N]` surface occurrence (element type, 1 <= N <= 64, zero type-level arithmetic).
+    var cur_gen_lb: i64 = -1;
+    var cur_gen_rb: i64 = -1;
+    var gen_scope_end: i64 = -1;
+    p = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if gen_scope_end >= 0 && p >= gen_scope_end {
+            cur_gen_lb = -1;
+            cur_gen_rb = -1;
+            gen_scope_end = -1;
+        }
+        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "struct")) && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LBRACKET {
+            cur_gen_lb = p + 2;
+            cur_gen_rb = skip_balanced(toks, p + 2, TOK_LBRACKET, TOK_RBRACKET);
+            var sb: i64 = cur_gen_rb;
+            while tok_kind(toks, sb) != TOK_LBRACE && tok_kind(toks, sb) != TOK_SEMI && tok_kind(toks, sb) != TOK_EOF {
+                sb += 1;
+            }
+            if tok_kind(toks, sb) == TOK_LBRACE {
+                gen_scope_end = skip_balanced(toks, sb, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                gen_scope_end = sb + 1;
+            }
+        }
+        if tok_is_kw(toks, src, p, "Simd") && tok_kind(toks, p + 1) == TOK_LBRACKET {
+            let rb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
+            let elem_pos: i64 = p + 2;
+            if !simd_is_valid_elem_type(toks, src, elem_pos) {
+                emit_diag_with_hint(
+                    diag_out, src, toks, elem_pos, "E1006", -1,
+                    "invalid `Simd[T, N]` element type: `T` must be a scalar numeric primitive (`i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `f32`, `f64`)",
+                    "use a scalar numeric lane type such as `f32`, `f64`, `i32`, or `u8`"
+                );
+                errs += 1;
+            } else if tok_kind(toks, elem_pos + 1) != TOK_COMMA {
+                emit_diag_with_hint(
+                    diag_out, src, toks, elem_pos + 1, "E1006", -1,
+                    "malformed `Simd[T, N]` type: expected `,` followed by lane count `N`",
+                    "write `Simd[T, N]` with `1 <= N <= 64`"
+                );
+                errs += 1;
+            } else {
+                let n_pos: i64 = elem_pos + 2;
+                let nk: i64 = tok_kind(toks, n_pos);
+                if nk == TOK_MINUS && tok_kind(toks, n_pos + 1) == TOK_INT && n_pos + 2 == rb - 1 {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, n_pos, "E3003", -1,
+                        "`Simd[T, N]` lane count `N` must be in range `1 <= N <= 64`",
+                        "choose a positive constant lane count between 1 and 64"
+                    );
+                    errs += 1;
+                } else if n_pos + 1 != rb - 1 {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, n_pos, "E1006", -1,
+                        "type-level arithmetic is forbidden in `Simd[T, N]` lane count",
+                        "`N` must be a single integer literal, top-level `const`, or generic const parameter (zero arithmetic)"
+                    );
+                    errs += 1;
+                } else if nk == TOK_INT {
+                    let nv: i64 = fmx_ast_c(toks, n_pos);
+                    if nv < 1 || nv > 64 {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, n_pos, "E3003", -1,
+                            "`Simd[T, N]` lane count `N` is out of bounds (must satisfy `1 <= N <= 64`)",
+                            "choose a lane count between 1 and 64 (non-power-of-two widths like 3 or 9 are allowed)"
+                        );
+                        errs += 1;
+                    }
+                } else if nk == TOK_IDENT {
+                    var cval: i64 = 0;
+                    if simd_lookup_const_int(consts, n_consts, toks, src, n_pos, inout cval) {
+                        if cval < 1 || cval > 64 {
+                            emit_diag_with_hint(
+                                diag_out, src, toks, n_pos, "E3003", -1,
+                                "`Simd[T, N]` constant lane count `N` is out of bounds (must satisfy `1 <= N <= 64`)",
+                                "set the top-level integer `const` to a value between 1 and 64"
+                            );
+                            errs += 1;
+                        }
+                    } else if !simd_is_generic_const_param(toks, src, cur_gen_lb, cur_gen_rb, n_pos) {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, n_pos, "E1006", -1,
+                            "`Simd[T, N]` lane count `N` must be an integer literal, top-level integer `const`, or generic const parameter",
+                            "define `const N: usize = ...;` at module scope or bind `N` as a generic const parameter"
+                        );
+                        errs += 1;
+                    }
+                } else {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, n_pos, "E1006", -1,
+                        "invalid `Simd[T, N]` lane count `N`",
+                        "`N` must be a positive integer literal, top-level `const`, or generic const parameter"
+                    );
+                    errs += 1;
+                }
+            }
+            p = rb;
+            continue;
+        }
+        p += 1;
+    }
+
+    // Pass 3: `E6002` Hard Guard — reject by-value `Simd[T, N]` in `resilient struct` fields
+    //         and across `@export` / `@export("C")` / `export "C"` / `extern "C"` signatures.
+    p = 0;
+    var pending_at_export: bool = false;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT {
+            if tok_is_kw(toks, src, p + 1, "export") {
+                pending_at_export = true;
+            }
+            p = skip_decorator(toks, p);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
+            pending_at_export = false;
+            p = skip_extern_decl(toks, p + 2);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "ghost") {
+            pending_at_export = false;
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+
+        var is_pub: bool = false;
+        var is_c_abi_fn: bool = pending_at_export;
+        pending_at_export = false;
+        var is_explicit_resilient: bool = false;
+        var is_explicit_frozen: bool = false;
+
+        if tok_is_kw(toks, src, p, "pub") {
+            is_pub = true;
+            p += 1;
+        }
+        if tok_is_kw(toks, src, p, "export") {
+            is_pub = true;
+            if tok_kind(toks, p + 1) == TOK_STR {
+                is_c_abi_fn = true;
+                p += 2;
+            } else {
+                p += 1;
+            }
+        } else if tok_is_kw(toks, src, p, "extern") {
+            if tok_kind(toks, p + 1) == TOK_STR {
+                is_c_abi_fn = true;
+                p += 2;
+            } else {
+                is_c_abi_fn = true;
+                p += 1;
+            }
+        }
+        if tok_is_kw(toks, src, p, "frozen") {
+            is_explicit_frozen = true;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "resilient") {
+            is_explicit_resilient = true;
+            p += 1;
+        }
+
+        // Check `resilient struct` fields for by-value `Simd[T, N]`
+        if tok_is_kw(toks, src, p, "struct") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let sname_pos: i64 = p + 1;
+            let is_res: bool = is_explicit_resilient || (mod_resilient && is_pub && !is_explicit_frozen);
+            var lb: i64 = sname_pos + 1;
+            while tok_kind(toks, lb) != TOK_LBRACE && tok_kind(toks, lb) != TOK_EOF {
+                lb += 1;
+            }
+            if tok_kind(toks, lb) == TOK_LBRACE {
+                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                if is_res {
+                    var fp: i64 = lb + 1;
+                    while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
+                        while tok_kind(toks, fp) == TOK_AT {
+                            fp = skip_decorator(toks, fp);
+                        }
+                        if tok_is_kw(toks, src, fp, "pub") {
+                            fp += 1;
+                        }
+                        if fp < rb - 1 && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
+                            let fty: i64 = fp + 2;
+                            if tok_is_kw(toks, src, fty, "Simd") && tok_kind(toks, fty + 1) == TOK_LBRACKET {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, fty, "E6002", sname_pos,
+                                    "cannot store by-value `Simd[T, N]` field in `resilient struct` `", sname_pos, "` (violates VWT/C89 ABI hygiene)",
+                                    "store a pointer/slice or wrap in a `frozen struct` with a fixed layout instead"
+                                );
+                                errs += 1;
+                            }
+                        }
+                        while fp < rb - 1 && tok_kind(toks, fp) != TOK_COMMA && tok_kind(toks, fp) != TOK_SEMI && tok_kind(toks, fp) != TOK_EOF {
+                            if tok_kind(toks, fp) == TOK_LBRACKET {
+                                fp = skip_balanced(toks, fp, TOK_LBRACKET, TOK_RBRACKET);
+                            } else if tok_kind(toks, fp) == TOK_LPAREN {
+                                fp = skip_balanced(toks, fp, TOK_LPAREN, TOK_RPAREN);
+                            } else {
+                                fp += 1;
+                            }
+                        }
+                        if tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI {
+                            fp += 1;
+                        }
+                    }
+                }
+                p = rb;
+                continue;
+            }
+        }
+
+        // Check `@export` / `export "C"` / `extern "C"` function signatures for by-value `Simd[T, N]`
+        if is_c_abi_fn && tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let fn_pos: i64 = p + 1;
+            var lp: i64 = fn_pos + 1;
+            if tok_kind(toks, lp) == TOK_LBRACKET {
+                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp) == TOK_LPAREN {
+                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                var pp: i64 = lp + 1;
+                while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+                    var is_indirect: bool = false;
+                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
+                        is_indirect = true;
+                        pp += 1;
+                    } else if tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                        pp += 1;
+                    }
+                    if pp < rp_end - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                        let ty_pos: i64 = pp + 2;
+                        if !is_indirect && tok_is_kw(toks, src, ty_pos, "Simd") && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, ty_pos, "E6002", fn_pos,
+                                "cannot pass `Simd[T, N]` by value across C ABI boundary in `", fn_pos, "` (avoids `-Wpsabi` and preserves FMX1 C89 header hygiene)",
+                                "pass via `in`, `inout`, pointer, slice, or a `frozen struct` wrapper instead"
+                            );
+                            errs += 1;
+                        }
+                    }
+                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_COMMA && tok_kind(toks, pp) != TOK_EOF {
+                        if tok_kind(toks, pp) == TOK_LPAREN {
+                            pp = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN);
+                        } else if tok_kind(toks, pp) == TOK_LBRACKET {
+                            pp = skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET);
+                        } else {
+                            pp += 1;
+                        }
+                    }
+                    if tok_kind(toks, pp) == TOK_COMMA {
+                        pp += 1;
+                    }
+                }
+                if tok_kind(toks, rp_end) == TOK_ARROW {
+                    let ret_ty: i64 = rp_end + 1;
+                    if tok_is_kw(toks, src, ret_ty, "Simd") && tok_kind(toks, ret_ty + 1) == TOK_LBRACKET {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, ret_ty, "E6002", fn_pos,
+                            "cannot return `Simd[T, N]` by value across C ABI boundary in `", fn_pos, "` (avoids `-Wpsabi` and preserves FMX1 C89 header hygiene)",
+                            "write into an `inout` out-parameter or return a `frozen struct` wrapper instead"
+                        );
+                        errs += 1;
+                    }
+                    let after_ok: i64 = skip_type_simple(toks, ret_ty);
+                    if tok_kind(toks, after_ok) == TOK_BANG {
+                        let err_ty: i64 = after_ok + 1;
+                        if tok_is_kw(toks, src, err_ty, "Simd") && tok_kind(toks, err_ty + 1) == TOK_LBRACKET {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, err_ty, "E6002", fn_pos,
+                                "cannot return `Simd[T, N]` error payload by value across C ABI boundary in `", fn_pos, "`",
+                                "use an integer, enum, or `frozen struct` error type instead"
+                            );
+                            errs += 1;
+                        }
+                    }
+                }
+                var cur: i64 = skip_fn_ret(toks, src, rp_end);
+                cur = skip_using_clause(toks, src, cur);
+                cur = skip_where_clause(toks, src, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                    continue;
+                }
+            }
+        }
+
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        p += 1;
+    }
+
+    fmx_ast_free(consts);
+    return errs;
+    break;
+    }
+    return 0;
 }
 
