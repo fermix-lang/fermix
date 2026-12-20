@@ -271,6 +271,49 @@ class Stage1CheckTypesAndCapsTests(Stage1TestCase):
         res = self.check_fmx("valid_caps", src)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_inout_aliasing_emits_e1003(self) -> None:
+        cases = [
+            (
+                "duplicate_inout_scalar",
+                (
+                    "module dup_inout;\n"
+                    "fn swap_both(inout a: i64, inout b: i64) {\n"
+                    "    let tmp: i64 = a;\n"
+                    "    a = b;\n"
+                    "    b = tmp;\n"
+                    "}\n"
+                    "fn main() -> i32 {\n"
+                    "    var x: i64 = 1;\n"
+                    "    swap_both(inout x, inout x);\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            ),
+            (
+                "overlapping_inout_field",
+                (
+                    "module overlap_inout;\n"
+                    "struct Pair { a: i64, b: i64 }\n"
+                    "fn touch(inout p: Pair, inout field: i64) {\n"
+                    "    field = field + 1;\n"
+                    "    p.b = p.b + 1;\n"
+                    "}\n"
+                    "fn main() -> i32 {\n"
+                    "    var p: Pair = Pair { a: 1, b: 2 };\n"
+                    "    touch(inout p, inout p.a);\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            ),
+        ]
+        for name, src in cases:
+            with self.subTest(case=name):
+                res = self.check_fmx(name, src)
+                combined = res.stdout + res.stderr
+                self.assertNotEqual(res.returncode, 0, f"[{name}] unexpectedly passed:\n{combined}")
+                self.assertIn("E1003", combined, f"[{name}] expected E1003:\n{combined}")
+                self.assertNotIn("E1002", combined, f"[{name}] must not emit legacy E1002:\n{combined}")
+
 
 if __name__ == "__main__":
     unittest.main()

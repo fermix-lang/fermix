@@ -2,7 +2,7 @@ module test_checker;
 
 // Test fixture for Stage-1 semantic checker (`bootstrap/stage1/checker.fmx`).
 // Contains both valid functions (0 diagnostics expected) and intentionally
-// invalid functions covering E1010, E2006, E2007, E2004, E1008, and E1002.
+// invalid functions covering E1010, E2006, E2007, E2004, E1008, and E1003.
 
 extern "C" fn c_ping(x: i64) -> i64;
 
@@ -105,7 +105,7 @@ fn bad_ffi_caller() -> i64 {
     return c_ping(1);
 }
 
-// E1008 & E1002: mutating immutable `let` binding and duplicate `inout` aliasing
+// E1008 & E1003: mutating immutable `let` binding and duplicate `inout` aliasing
 fn bad_mvs_and_aliasing() {
     let immut: i64 = 10;
     immut = 20;
