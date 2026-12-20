@@ -7,6 +7,7 @@ import fcore_v2;
 import core_ir;
 import lower_core;
 import hir_cfg;
+import checker_v2;
 import flatten_audit;
 
 // ============================================================================
@@ -8457,6 +8458,33 @@ fn check_v2_decl_pos(v2: FcoreV2Module, di: i64) -> i64 using (FFI) {
     return fmx_ast_a(v2.decls, di);
 }
 
+fn check_v2_nominal_struct_call_args(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    let mismatches: i64 = fmx_ast_new();
+    let count: i64 = check_v2_collect_nominal_struct_mismatches(v2, toks, src, mismatches);
+    var i: i64 = 0;
+    while i < count {
+        let arg_s: i64 = fmx_ast_tag(mismatches, i);
+        let callee_pos: i64 = fmx_ast_a(mismatches, i);
+        let exp_sname: i64 = fmx_ast_b(mismatches, i);
+        let act_sname: i64 = fmx_ast_c(mismatches, i);
+        let hbuf: i64 = fmx_str_new();
+        fmx_str_push_cstr(hbuf, "expected `");
+        emit_tok_text(toks, src, hbuf, exp_sname);
+        fmx_str_push_cstr(hbuf, "`, got `");
+        emit_tok_text(toks, src, hbuf, act_sname);
+        fmx_str_push_cstr(hbuf, "`");
+        emit_diag_core(
+            diag_out, src, toks, arg_s, "error", "E1006", callee_pos,
+            "nominal struct argument type mismatch: expected `", exp_sname, "`",
+            "", hbuf
+        );
+        fmx_str_free(hbuf);
+        i += 1;
+    }
+    fmx_ast_free(mismatches);
+    return count;
+}
+
 fn check_fcore_v2_module(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     if toks < 0 || src < 0 || diag_out < 0 || ctx < 0 {
         return 0;
@@ -8485,6 +8513,7 @@ fn check_fcore_v2_module(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
         let _dp: SymId = fc2_decl_sym(v2, did);
         di += 1;
     }
+    errs += check_v2_nominal_struct_call_args(v2, toks, src, diag_out);
     return errs;
 }
 
@@ -8507,7 +8536,7 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         errs += check_capability_propagation(toks, src, diag_out);
         errs += check_unused_capabilities(toks, src, diag_out);
         errs += check_mvs_immutability_and_aliasing(toks, src, diag_out, ctx);
-        errs += check_hir_cfg_module(toks, src, diag_out, ctx);
+        errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
         errs += check_flatten_audit_module(toks, src, diag_out, ctx);
         errs += check_narrow_int_types(toks, src, diag_out, ctx);
         errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
