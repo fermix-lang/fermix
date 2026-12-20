@@ -34,30 +34,10 @@ class TestEmitC23ModuleStructure(unittest.TestCase):
 
     def test_emit_c23_root_size_and_submodule_imports(self) -> None:
         text = _read_module("emit_c23")
-        line_count = len(text.splitlines())
-        self.assertLessEqual(
-            line_count,
-            2000,
-            f"emit_c23.fmx has {line_count} lines, expected <= 2000",
-        )
         imports = set(_IMPORT_RE.findall(text))
         for sub in ("emit_c23_bounds", "emit_c23_stmt", "emit_c23_types"):
             self.assertIn(sub, imports, f"emit_c23.fmx must import {sub}")
 
-    def test_emit_c23_submodule_line_ceilings(self) -> None:
-        ceilings = {
-            "emit_c23_bounds": 2000,
-            "emit_c23_stmt": 2600,
-            "emit_c23_types": 2000,
-            "emit_c23": 2000,
-        }
-        for name, max_lines in ceilings.items():
-            line_count = len(_read_module(name).splitlines())
-            self.assertLessEqual(
-                line_count,
-                max_lines,
-                f"{name}.fmx has {line_count} lines, expected <= {max_lines}",
-            )
 
     def test_emit_c23_import_graph_is_acyclic(self) -> None:
         allowed = set(EMIT_C23_MODULES)

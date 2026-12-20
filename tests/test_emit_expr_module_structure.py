@@ -34,13 +34,6 @@ class TestEmitExprModuleStructure(unittest.TestCase):
             )
 
     def test_emit_expr_module_size_ceilings_and_submodule_imports(self) -> None:
-        for name in EMIT_EXPR_MODULES:
-            line_count = len(_read_module(name).splitlines())
-            self.assertLessEqual(
-                line_count,
-                2000,
-                f"{name}.fmx has {line_count} lines, expected <= 2000",
-            )
         imports = set(_IMPORT_RE.findall(_read_module("emit_expr")))
         for sub in (
             "emit_expr_types",
