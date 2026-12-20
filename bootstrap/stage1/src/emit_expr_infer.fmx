@@ -131,7 +131,7 @@ fn is_fixed_arith_tok_or_infer(toks: i64, src: i64, tp: i64) -> bool using (FFI)
 fn resolve_fixed_array_len(toks: i64, src: i64, lbrack_pos: i64) -> i64 using (FFI) {
     while true {
         let n: i64 = parse_fixed_array_len(toks, lbrack_pos);
-        if n > 0 {
+        if n >= 0 {
             return n;
         }
         if tok_kind(toks, lbrack_pos) != TOK_LBRACKET {
@@ -154,7 +154,7 @@ fn resolve_fixed_array_len(toks: i64, src: i64, lbrack_pos: i64) -> i64 using (F
                 val = fmx_ast_a(scratch, ev);
             }
             fmx_ast_free(scratch);
-            if val > 0 {
+            if val >= 0 {
                 return val;
             }
         }
