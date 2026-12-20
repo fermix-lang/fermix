@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml/badge.svg)](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml)
 [![License: Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0](https://img.shields.io/badge/License-Apache--2.0%20WITH%20LLVM--exception%20OR%20MulanPSL--2.0-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25446058.svg)](https://doi.org/10.5281/zenodo.25446058)
 
 **Fermix** is a systems programming language for kernels, embedded firmware, and cross-language core libraries that want memory safety without garbage collection or `'a` lifetime annotations. Its self-hosted, single-file compiler (`fermix`) stays compact (`<= 8 MiB` stripped budget), emits readable ISO C23/C99/C89, and ships C headers, zero-unsafe Rust bindings, a native x86_64/ELF64 backend, a formatter, a language server, and a VS Code extension.
 
