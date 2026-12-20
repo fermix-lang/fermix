@@ -324,6 +324,7 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
             )
             for wf in (
                 "ci-refresh-open-prs.yml",
+                "domino-leaf-batch.yml",
                 "pr-auto-merge.yml",
                 "pr-governance.yml",
                 "sync-agent-labels.yml",

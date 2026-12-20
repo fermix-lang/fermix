@@ -1,0 +1,31 @@
+name: CI · Domino v2.5 Leaf Batch
+run-name: CI Domino v2.5 Leaf Batch · ${{ github.sha }}
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: domino-leaf-batch
+  cancel-in-progress: false
+
+jobs:
+  leaf-batch:
+    name: Validate & Dispatch Orthogonal Leaf Batch
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: fermix-lang/.github/.github/workflows/_reusable-domino-leaf-batch.yml@92b4c58f525be9cd5b410cf62d8d5210278f1311 # main
+    with:
+      base_branch: main
+      ci_workflow: ci.yml
+      max_batch_size: 4
+      ci_routes_path: .github/ci-routes.json
+      control_plane_ref: 92b4c58f525be9cd5b410cf62d8d5210278f1311
+    secrets:
+      ci_bot_token: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}
