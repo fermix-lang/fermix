@@ -59,7 +59,7 @@ EXPECTED_DIAG_CODES: tuple[str, ...] = (
     "E2007",
     "E2004",
     "E1008",
-    "E1002",
+    "E1003",
 )
 
 EMIT_TARGETS: tuple[EmitTarget, ...] = (
