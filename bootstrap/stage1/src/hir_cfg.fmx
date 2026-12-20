@@ -3538,82 +3538,22 @@ fn emit_hir_cfg_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: str, ou
     fmx_str_push_cstr(out, ",\"functions\":[");
 
     var first_fn: bool = true;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
+    var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            var g: HirCfg = hir_cfg_lower_fn_from_fcore_v2(v2, fid, toks, src, ctx, diag_out, ns_arr, 0);
+            if !first_fn {
+                fmx_str_push_byte(out, 44);
+            }
+            first_fn = false;
+            hir_cfg_solve_and_emit_tv(inout g, out);
+            hir_cfg_free(g);
         }
-        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lparen_pos: i64 = name_pos + 1;
-            if tok_kind(toks, lparen_pos) == TOK_LBRACKET {
-                lparen_pos = skip_balanced(toks, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lparen_pos) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            p = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
-            p = skip_fn_ret(toks, src, p);
-            let cap_flags: i64 = parse_using_flags(toks, src, p);
-            p = skip_using_clause(toks, src, p);
-            p = skip_where_clause(toks, src, p);
-            if tok_kind(toks, p) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                var g: HirCfg = HirCfg.{
-                    toks: toks,
-                    src: src,
-                    ctx: ctx,
-                    diag_out: diag_out,
-                    fn_pos: name_pos,
-                    has_spawn: has_flag_spawn(cap_flags),
-                    ns_arr: ns_arr,
-                    ns_count: 0,
-                    syms: fmx_ast_new(),
-                    sym_meta: fmx_ast_new(),
-                    n_syms: 0,
-                    n_bufs: 0,
-                    scopes: fmx_ast_new(),
-                    stmts: fmx_ast_new(),
-                    stmt_extra: fmx_ast_new(),
-                    n_stmts: 0,
-                    n_blocks: 0,
-                    bb_seals: fmx_ast_new(),
-                    n_seals: 0,
-                    edges: fmx_ast_new(),
-                    n_edges: 0,
-                    cur_bb: -1,
-                    cur_stmt_start: 0,
-                    errs: 0,
-                };
-                let entry_bb: i64 = hir_cfg_alloc_bb(inout g);
-                hir_cfg_start_bb(inout g, entry_bb);
-                let param_scope: i64 = hir_bind_fn_params(inout g, lparen_pos);
-                hir_lower_block(inout g, p + 1, body_end - 1, param_scope, 1, -1, -1);
-                if g.cur_bb >= 0 {
-                    hir_cfg_seal_cur(inout g, CFG_TERM_RETURN);
-                }
-                if !first_fn {
-                    fmx_str_push_byte(out, 44);
-                }
-                first_fn = false;
-                hir_cfg_solve_and_emit_tv(inout g, out);
-
-                fmx_ast_free(g.syms);
-                fmx_ast_free(g.sym_meta);
-                fmx_ast_free(g.scopes);
-                fmx_ast_free(g.stmts);
-                fmx_ast_free(g.stmt_extra);
-                fmx_ast_free(g.bb_seals);
-                fmx_ast_free(g.edges);
-
-                p = body_end;
-                continue;
-            }
-        }
-        p += 1;
+        fi += 1;
     }
+    fc2_module_free(v2);
 
     fmx_str_push_cstr(out, "]}");
     fmx_ast_free(ns_arr);
