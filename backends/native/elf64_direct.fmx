@@ -9,7 +9,8 @@ extern "C" fn write(fd: i32, buf: *u8, count: u64) -> i64;
 extern "C" fn close(fd: i32) -> i32;
 extern "C" fn chmod(path: str, mode: u32) -> i32;
 
-const BUF_CAP: i64 = 4096;
+const BUF_INIT_CAP: i64 = 4096;
+const BUF_MAX_CAP: i64 = 16777216; // 16 MiB safe upper bound
 const ELF_EHDR_SIZE: i64 = 64;
 const ELF_PHDR_SIZE: i64 = 56;
 const ELF_PHNUM: i64 = 1;
@@ -39,75 +40,165 @@ const CC_LE: u8 = 14; // JLE
 const CC_G: u8 = 15;  // JG
 
 struct CodeBuf {
-    data: [u8; 4096],
+    data: *var u8,
     len: i64,
+    cap: i64,
     overflow: i64,
 }
 
-fn buf_new() -> CodeBuf {
-    let empty: [u8; 4096] = @zeroed();
+fn buf_new() -> CodeBuf using (Mem) {
+    let init_cap: i64 = BUF_INIT_CAP;
+    if init_cap <= 0 || init_cap > BUF_MAX_CAP {
+        return CodeBuf.{
+            data: @null_ptr.[u8](),
+            len: 0,
+            cap: 0,
+            overflow: 1,
+        };
+    }
+    var ptr: *var u8 = @null_ptr.[u8]();
+    raw(Mem) {
+        ptr = @heap_alloc.[u8](init_cap);
+    }
+    if ptr == @null_ptr.[u8]() {
+        return CodeBuf.{
+            data: @null_ptr.[u8](),
+            len: 0,
+            cap: 0,
+            overflow: 1,
+        };
+    }
     return CodeBuf.{
-        data: empty,
+        data: ptr,
         len: 0,
+        cap: init_cap,
         overflow: 0,
     };
 }
 
-fn emit_u8(inout b: CodeBuf, v: u8) {
+fn buf_free(inout b: CodeBuf) using (Mem) {
+    if b.data != @null_ptr.[u8]() {
+        raw(Mem) {
+            @heap_free(b.data);
+        }
+        b.data = @null_ptr.[u8]();
+    }
+    b.len = 0;
+    b.cap = 0;
+}
+
+fn buf_ensure_cap(inout b: CodeBuf, needed: i64) -> i32 using (Mem) {
+    if b.overflow != 0 {
+        return -1;
+    }
+    if needed < 0 || needed > BUF_MAX_CAP {
+        b.overflow = 1;
+        return -1;
+    }
+    if needed <= b.cap && b.data != @null_ptr.[u8]() {
+        return 0;
+    }
+    var new_cap: i64 = b.cap;
+    if new_cap <= 0 {
+        new_cap = BUF_INIT_CAP;
+        if new_cap <= 0 {
+            new_cap = 1;
+        }
+        if new_cap > BUF_MAX_CAP {
+            new_cap = BUF_MAX_CAP;
+        }
+    }
+    while new_cap < needed {
+        if new_cap > BUF_MAX_CAP / 2 {
+            new_cap = BUF_MAX_CAP;
+        } else {
+            new_cap = new_cap * 2;
+        }
+    }
+    var new_data: *var u8 = @null_ptr.[u8]();
+    if b.data == @null_ptr.[u8]() {
+        raw(Mem) {
+            new_data = @heap_alloc.[u8](new_cap);
+        }
+    } else {
+        raw(Mem) {
+            new_data = @heap_realloc.[u8](b.data, new_cap);
+        }
+    }
+    if new_data == @null_ptr.[u8]() {
+        b.overflow = 1;
+        return -1;
+    }
+    b.data = new_data;
+    b.cap = new_cap;
+    return 0;
+}
+
+fn emit_u8(inout b: CodeBuf, v: u8) using (Mem) {
     if b.overflow != 0 {
         return;
     }
-    if b.len >= BUF_CAP {
+    if b.len < 0 || b.len >= BUF_MAX_CAP {
         b.overflow = 1;
         return;
     }
-    b.data[b.len] = v;
+    if b.len >= b.cap {
+        let needed: i64 = b.len + 1;
+        if buf_ensure_cap(inout b, needed) != 0 {
+            return;
+        }
+    }
+    raw(Mem) {
+        b.data[b.len] = v;
+    }
     b.len += 1;
 }
 
-fn emit_u16_le(inout b: CodeBuf, v: u16) {
+fn emit_u16_le(inout b: CodeBuf, v: u16) using (Mem) {
     emit_u8(inout b, (v & 255) as u8);
     emit_u8(inout b, ((v >> 8) & 255) as u8);
 }
 
-fn emit_u32_le(inout b: CodeBuf, v: u32) {
+fn emit_u32_le(inout b: CodeBuf, v: u32) using (Mem) {
     emit_u8(inout b, (v & 255) as u8);
     emit_u8(inout b, ((v >> 8) & 255) as u8);
     emit_u8(inout b, ((v >> 16) & 255) as u8);
     emit_u8(inout b, ((v >> 24) & 255) as u8);
 }
 
-fn emit_i32_le(inout b: CodeBuf, v: i32) {
+fn emit_i32_le(inout b: CodeBuf, v: i32) using (Mem) {
     let u: u32 = v as u32;
     emit_u32_le(inout b, u);
 }
 
-fn emit_u64_le(inout b: CodeBuf, v: u64) {
+fn emit_u64_le(inout b: CodeBuf, v: u64) using (Mem) {
     emit_u32_le(inout b, (v & 4294967295) as u32);
     emit_u32_le(inout b, ((v >> 32) & 4294967295) as u32);
 }
 
-fn emit_i64_le(inout b: CodeBuf, v: i64) {
+fn emit_i64_le(inout b: CodeBuf, v: i64) using (Mem) {
     emit_u64_le(inout b, v as u64);
 }
 
-fn patch_u64_le(inout b: CodeBuf, offset: i64, v: u64) {
-    if b.overflow != 0 || offset < 0 || offset + 8 > b.len || offset + 8 > BUF_CAP {
+fn patch_u64_le(inout b: CodeBuf, offset: i64, v: u64) using (Mem) {
+    if b.overflow != 0 || b.data == @null_ptr.[u8]() || offset < 0 || offset + 8 > b.len || offset + 8 > b.cap || offset + 8 > BUF_MAX_CAP {
         b.overflow = 1;
         return;
     }
-    b.data[offset] = (v & 255) as u8;
-    b.data[offset + 1] = ((v >> 8) & 255) as u8;
-    b.data[offset + 2] = ((v >> 16) & 255) as u8;
-    b.data[offset + 3] = ((v >> 24) & 255) as u8;
-    b.data[offset + 4] = ((v >> 32) & 255) as u8;
-    b.data[offset + 5] = ((v >> 40) & 255) as u8;
-    b.data[offset + 6] = ((v >> 48) & 255) as u8;
-    b.data[offset + 7] = ((v >> 56) & 255) as u8;
+    raw(Mem) {
+        b.data[offset] = (v & 255) as u8;
+        b.data[offset + 1] = ((v >> 8) & 255) as u8;
+        b.data[offset + 2] = ((v >> 16) & 255) as u8;
+        b.data[offset + 3] = ((v >> 24) & 255) as u8;
+        b.data[offset + 4] = ((v >> 32) & 255) as u8;
+        b.data[offset + 5] = ((v >> 40) & 255) as u8;
+        b.data[offset + 6] = ((v >> 48) & 255) as u8;
+        b.data[offset + 7] = ((v >> 56) & 255) as u8;
+    }
 }
 
-fn patch_rel8(inout b: CodeBuf, disp_offset: i64, target_offset: i64) {
-    if b.overflow != 0 || disp_offset < 0 || disp_offset >= b.len || target_offset < 0 || target_offset > b.len {
+fn patch_rel8(inout b: CodeBuf, disp_offset: i64, target_offset: i64) using (Mem) {
+    if b.overflow != 0 || b.data == @null_ptr.[u8]() || disp_offset < 0 || disp_offset >= b.len || disp_offset >= b.cap || target_offset < 0 || target_offset > b.len {
         b.overflow = 1;
         return;
     }
@@ -116,11 +207,13 @@ fn patch_rel8(inout b: CodeBuf, disp_offset: i64, target_offset: i64) {
         b.overflow = 1;
         return;
     }
-    b.data[disp_offset] = (rel & 255) as u8;
+    raw(Mem) {
+        b.data[disp_offset] = (rel & 255) as u8;
+    }
 }
 
-fn patch_rel32(inout b: CodeBuf, disp_offset: i64, target_offset: i64) {
-    if b.overflow != 0 || disp_offset < 0 || disp_offset + 4 > b.len || target_offset < 0 || target_offset > b.len {
+fn patch_rel32(inout b: CodeBuf, disp_offset: i64, target_offset: i64) using (Mem) {
+    if b.overflow != 0 || b.data == @null_ptr.[u8]() || disp_offset < 0 || disp_offset + 4 > b.len || disp_offset + 4 > b.cap || target_offset < 0 || target_offset > b.len {
         b.overflow = 1;
         return;
     }
@@ -130,10 +223,12 @@ fn patch_rel32(inout b: CodeBuf, disp_offset: i64, target_offset: i64) {
         return;
     }
     let u: u32 = (rel as i32) as u32;
-    b.data[disp_offset] = (u & 255) as u8;
-    b.data[disp_offset + 1] = ((u >> 8) & 255) as u8;
-    b.data[disp_offset + 2] = ((u >> 16) & 255) as u8;
-    b.data[disp_offset + 3] = ((u >> 24) & 255) as u8;
+    raw(Mem) {
+        b.data[disp_offset] = (u & 255) as u8;
+        b.data[disp_offset + 1] = ((u >> 8) & 255) as u8;
+        b.data[disp_offset + 2] = ((u >> 16) & 255) as u8;
+        b.data[disp_offset + 3] = ((u >> 24) & 255) as u8;
+    }
 }
 
 // --- x86_64 Machine-Code Encoder ---
@@ -149,14 +244,14 @@ fn modrm_reg(reg: u8, rm: u8) -> u8 {
 }
 
 // mov r64, imm64
-fn x64_mov_r64_imm64(inout b: CodeBuf, dst: u8, imm: i64) {
+fn x64_mov_r64_imm64(inout b: CodeBuf, dst: u8, imm: i64) using (Mem) {
     emit_u8(inout b, rex(1, 0, dst));
     emit_u8(inout b, 184 + (dst & 7)); // 0xB8 + reg
     emit_i64_le(inout b, imm);
 }
 
 // mov r32, imm32 (zero-extends to 64-bit)
-fn x64_mov_r32_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
+fn x64_mov_r32_imm32(inout b: CodeBuf, dst: u8, imm: i32) using (Mem) {
     if dst >= 8 {
         emit_u8(inout b, 65); // REX.B = 0x41
     }
@@ -165,7 +260,7 @@ fn x64_mov_r32_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
 }
 
 // mov r64, imm32 (sign-extended)
-fn x64_mov_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
+fn x64_mov_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) using (Mem) {
     emit_u8(inout b, rex(1, 0, dst));
     emit_u8(inout b, 199); // 0xC7
     emit_u8(inout b, modrm_reg(0, dst));
@@ -173,21 +268,21 @@ fn x64_mov_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
 }
 
 // mov r64, r64
-fn x64_mov_r64_r64(inout b: CodeBuf, dst: u8, src: u8) {
+fn x64_mov_r64_r64(inout b: CodeBuf, dst: u8, src: u8) using (Mem) {
     emit_u8(inout b, rex(1, src, dst));
     emit_u8(inout b, 137); // 0x89
     emit_u8(inout b, modrm_reg(src, dst));
 }
 
 // add r64, r64
-fn x64_add_r64_r64(inout b: CodeBuf, dst: u8, src: u8) {
+fn x64_add_r64_r64(inout b: CodeBuf, dst: u8, src: u8) using (Mem) {
     emit_u8(inout b, rex(1, src, dst));
     emit_u8(inout b, 1); // 0x01
     emit_u8(inout b, modrm_reg(src, dst));
 }
 
 // add r64, imm32
-fn x64_add_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
+fn x64_add_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) using (Mem) {
     emit_u8(inout b, rex(1, 0, dst));
     if imm >= -128 && imm <= 127 {
         emit_u8(inout b, 131); // 0x83
@@ -201,14 +296,14 @@ fn x64_add_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
 }
 
 // sub r64, r64
-fn x64_sub_r64_r64(inout b: CodeBuf, dst: u8, src: u8) {
+fn x64_sub_r64_r64(inout b: CodeBuf, dst: u8, src: u8) using (Mem) {
     emit_u8(inout b, rex(1, src, dst));
     emit_u8(inout b, 41); // 0x29
     emit_u8(inout b, modrm_reg(src, dst));
 }
 
 // sub r64, imm32
-fn x64_sub_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
+fn x64_sub_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) using (Mem) {
     emit_u8(inout b, rex(1, 0, dst));
     if imm >= -128 && imm <= 127 {
         emit_u8(inout b, 131); // 0x83
@@ -222,7 +317,7 @@ fn x64_sub_r64_imm32(inout b: CodeBuf, dst: u8, imm: i32) {
 }
 
 // imul r64, r64
-fn x64_imul_r64_r64(inout b: CodeBuf, dst: u8, src: u8) {
+fn x64_imul_r64_r64(inout b: CodeBuf, dst: u8, src: u8) using (Mem) {
     emit_u8(inout b, rex(1, dst, src));
     emit_u8(inout b, 15);  // 0x0F
     emit_u8(inout b, 175); // 0xAF
@@ -230,7 +325,7 @@ fn x64_imul_r64_r64(inout b: CodeBuf, dst: u8, src: u8) {
 }
 
 // imul r64, r64, imm32
-fn x64_imul_r64_r64_imm32(inout b: CodeBuf, dst: u8, src: u8, imm: i32) {
+fn x64_imul_r64_r64_imm32(inout b: CodeBuf, dst: u8, src: u8, imm: i32) using (Mem) {
     emit_u8(inout b, rex(1, dst, src));
     emit_u8(inout b, 105); // 0x69
     emit_u8(inout b, modrm_reg(dst, src));
@@ -238,14 +333,14 @@ fn x64_imul_r64_r64_imm32(inout b: CodeBuf, dst: u8, src: u8, imm: i32) {
 }
 
 // cmp r64, r64
-fn x64_cmp_r64_r64(inout b: CodeBuf, lhs: u8, rhs: u8) {
+fn x64_cmp_r64_r64(inout b: CodeBuf, lhs: u8, rhs: u8) using (Mem) {
     emit_u8(inout b, rex(1, rhs, lhs));
     emit_u8(inout b, 57); // 0x39
     emit_u8(inout b, modrm_reg(rhs, lhs));
 }
 
 // cmp r64, imm32
-fn x64_cmp_r64_imm32(inout b: CodeBuf, lhs: u8, imm: i32) {
+fn x64_cmp_r64_imm32(inout b: CodeBuf, lhs: u8, imm: i32) using (Mem) {
     emit_u8(inout b, rex(1, 0, lhs));
     if imm >= -128 && imm <= 127 {
         emit_u8(inout b, 131); // 0x83
@@ -259,7 +354,7 @@ fn x64_cmp_r64_imm32(inout b: CodeBuf, lhs: u8, imm: i32) {
 }
 
 // jcc rel8 (returns displacement offset for backpatching)
-fn x64_jcc_rel8(inout b: CodeBuf, cc: u8) -> i64 {
+fn x64_jcc_rel8(inout b: CodeBuf, cc: u8) -> i64 using (Mem) {
     emit_u8(inout b, 112 + (cc & 15)); // 0x70 + cc
     let disp_pos: i64 = b.len;
     emit_u8(inout b, 0);
@@ -267,7 +362,7 @@ fn x64_jcc_rel8(inout b: CodeBuf, cc: u8) -> i64 {
 }
 
 // jcc rel32 (returns displacement offset for backpatching)
-fn x64_jcc_rel32(inout b: CodeBuf, cc: u8) -> i64 {
+fn x64_jcc_rel32(inout b: CodeBuf, cc: u8) -> i64 using (Mem) {
     emit_u8(inout b, 15); // 0x0F
     emit_u8(inout b, 128 + (cc & 15)); // 0x80 + cc
     let disp_pos: i64 = b.len;
@@ -276,7 +371,7 @@ fn x64_jcc_rel32(inout b: CodeBuf, cc: u8) -> i64 {
 }
 
 // jmp rel8 (returns displacement offset for backpatching)
-fn x64_jmp_rel8(inout b: CodeBuf) -> i64 {
+fn x64_jmp_rel8(inout b: CodeBuf) -> i64 using (Mem) {
     emit_u8(inout b, 235); // 0xEB
     let disp_pos: i64 = b.len;
     emit_u8(inout b, 0);
@@ -284,7 +379,7 @@ fn x64_jmp_rel8(inout b: CodeBuf) -> i64 {
 }
 
 // jmp rel32 (returns displacement offset for backpatching)
-fn x64_jmp_rel32(inout b: CodeBuf) -> i64 {
+fn x64_jmp_rel32(inout b: CodeBuf) -> i64 using (Mem) {
     emit_u8(inout b, 233); // 0xE9
     let disp_pos: i64 = b.len;
     emit_i32_le(inout b, 0);
@@ -292,7 +387,7 @@ fn x64_jmp_rel32(inout b: CodeBuf) -> i64 {
 }
 
 // call rel32 (returns displacement offset for backpatching)
-fn x64_call_rel32(inout b: CodeBuf) -> i64 {
+fn x64_call_rel32(inout b: CodeBuf) -> i64 using (Mem) {
     emit_u8(inout b, 232); // 0xE8
     let disp_pos: i64 = b.len;
     emit_i32_le(inout b, 0);
@@ -300,18 +395,18 @@ fn x64_call_rel32(inout b: CodeBuf) -> i64 {
 }
 
 // ret
-fn x64_ret(inout b: CodeBuf) {
+fn x64_ret(inout b: CodeBuf) using (Mem) {
     emit_u8(inout b, 195); // 0xC3
 }
 
 // syscall
-fn x64_syscall(inout b: CodeBuf) {
+fn x64_syscall(inout b: CodeBuf) using (Mem) {
     emit_u8(inout b, 15); // 0x0F
     emit_u8(inout b, 5);  // 0x05
 }
 
 // Linux x86_64 sys_exit(reg_code): mov rdi, reg_code; mov eax, 60; syscall
-fn x64_sys_exit_reg(inout b: CodeBuf, reg_code: u8) {
+fn x64_sys_exit_reg(inout b: CodeBuf, reg_code: u8) using (Mem) {
     if reg_code != RDI {
         x64_mov_r64_r64(inout b, RDI, reg_code);
     }
@@ -321,7 +416,7 @@ fn x64_sys_exit_reg(inout b: CodeBuf, reg_code: u8) {
 
 // --- ELF64 Static Executable Emitter ---
 
-fn emit_elf64_headers(inout b: CodeBuf) {
+fn emit_elf64_headers(inout b: CodeBuf) using (Mem) {
     // Elf64_Ehdr (64 bytes)
     emit_u8(inout b, 127); // 0x7F
     emit_u8(inout b, 69);  // 'E'
@@ -359,36 +454,56 @@ fn emit_elf64_headers(inout b: CodeBuf) {
     emit_u64_le(inout b, 4096);       // p_align = 0x1000
 }
 
-fn read_u16_le(in b: CodeBuf, offset: i64) -> u16 {
-    let b0: u16 = b.data[offset] as u16;
-    let b1: u16 = b.data[offset + 1] as u16;
+fn read_u16_le(in b: CodeBuf, offset: i64) -> u16 using (Mem) {
+    var b0: u16 = 0;
+    var b1: u16 = 0;
+    raw(Mem) {
+        b0 = b.data[offset] as u16;
+        b1 = b.data[offset + 1] as u16;
+    }
     return b0 | (b1 << 8);
 }
 
-fn read_u32_le(in b: CodeBuf, offset: i64) -> u32 {
+fn read_u32_le(in b: CodeBuf, offset: i64) -> u32 using (Mem) {
     let lo: u32 = read_u16_le(in b, offset) as u32;
     let hi: u32 = read_u16_le(in b, offset + 2) as u32;
     return lo | (hi << 16);
 }
 
-fn read_u64_le(in b: CodeBuf, offset: i64) -> u64 {
+fn read_u64_le(in b: CodeBuf, offset: i64) -> u64 using (Mem) {
     let lo: u64 = read_u32_le(in b, offset) as u64;
     let hi: u64 = read_u32_le(in b, offset + 4) as u64;
     return lo | (hi << 32);
 }
 
-fn validate_elf64_buf(in b: CodeBuf) -> i32 {
-    if b.overflow != 0 {
+fn validate_elf64_buf(in b: CodeBuf) -> i32 using (Mem) {
+    if b.overflow != 0 || b.data == @null_ptr.[u8]() {
         return -1;
     }
-    if b.len < ELF_HDR_SIZE || b.len > BUF_CAP {
+    if b.len < ELF_HDR_SIZE || b.len > b.cap || b.len > BUF_MAX_CAP {
         return -2;
     }
     // ELF magic + 64-bit little-endian version 1
-    if b.data[0] != 127 || b.data[1] != 69 || b.data[2] != 76 || b.data[3] != 70 {
+    var m0: u8 = 0;
+    var m1: u8 = 0;
+    var m2: u8 = 0;
+    var m3: u8 = 0;
+    var m4: u8 = 0;
+    var m5: u8 = 0;
+    var m6: u8 = 0;
+    raw(Mem) {
+        m0 = b.data[0];
+        m1 = b.data[1];
+        m2 = b.data[2];
+        m3 = b.data[3];
+        m4 = b.data[4];
+        m5 = b.data[5];
+        m6 = b.data[6];
+    }
+    if m0 != 127 || m1 != 69 || m2 != 76 || m3 != 70 {
         return -3;
     }
-    if b.data[4] != 2 || b.data[5] != 1 || b.data[6] != 1 {
+    if m4 != 2 || m5 != 1 || m6 != 1 {
         return -4;
     }
     let e_type: u16 = read_u16_le(in b, 16);
@@ -433,8 +548,8 @@ fn validate_elf64_buf(in b: CodeBuf) -> i32 {
     return 0;
 }
 
-fn finalize_elf64_sizes(inout b: CodeBuf) {
-    if b.overflow != 0 || b.len < ELF_HDR_SIZE || b.len > BUF_CAP {
+fn finalize_elf64_sizes(inout b: CodeBuf) using (Mem) {
+    if b.overflow != 0 || b.data == @null_ptr.[u8]() || b.len < ELF_HDR_SIZE || b.len > b.cap || b.len > BUF_MAX_CAP {
         b.overflow = 1;
         return;
     }
@@ -443,7 +558,7 @@ fn finalize_elf64_sizes(inout b: CodeBuf) {
     patch_u64_le(inout b, PHDR_MEMSZ_OFF, total);  // p_memsz
 }
 
-fn write_elf64_file(path: str, in b: CodeBuf) -> i32 using (FFI) {
+fn write_elf64_file(path: str, in b: CodeBuf) -> i32 using (FFI, Mem) {
     if validate_elf64_buf(in b) != 0 {
         return -1;
     }
@@ -463,7 +578,7 @@ fn write_elf64_file(path: str, in b: CodeBuf) -> i32 using (FFI) {
 }
 
 // Sample 1: Loop sum 1..9 = 45 (exercises call rel32, ret, mov, cmp, jcc rel8, add, jmp rel8, sys_exit)
-fn build_loop_sum_elf() -> CodeBuf {
+fn build_loop_sum_elf() -> CodeBuf using (Mem) {
     var b: CodeBuf = buf_new();
     emit_elf64_headers(inout b);
 
@@ -493,7 +608,7 @@ fn build_loop_sum_elf() -> CodeBuf {
 }
 
 // Sample 2: Arithmetic (10 + 32) * 2 - 42 = 42 (exercises mov, add, imul, sub, jcc rel32, sys_exit)
-fn build_arith_elf() -> CodeBuf {
+fn build_arith_elf() -> CodeBuf using (Mem) {
     var b: CodeBuf = buf_new();
     emit_elf64_headers(inout b);
 
@@ -1427,12 +1542,14 @@ fn build_multisec_o0_elf() -> MultiImgBuf {
     return finalize_multi_elf64(inout ctx);
 }
 
-fn main() -> i32 using (FFI) {
-    let elf_sum: CodeBuf = build_loop_sum_elf();
-    let elf_arith: CodeBuf = build_arith_elf();
+fn main() -> i32 using (FFI, Mem) {
+    var elf_sum: CodeBuf = build_loop_sum_elf();
+    var elf_arith: CodeBuf = build_arith_elf();
     let elf_o0: MultiImgBuf = build_multisec_o0_elf();
 
     if elf_sum.overflow != 0 || elf_arith.overflow != 0 || elf_o0.overflow != 0 {
+        buf_free(inout elf_sum);
+        buf_free(inout elf_arith);
         raw(FFI) {
             let _w: i64 = write(2, "error: ELF64 code buffer overflow (fail-closed)\n" as *u8, 48);
         }
@@ -1442,6 +1559,8 @@ fn main() -> i32 using (FFI) {
     if validate_elf64_buf(in elf_sum) != 0 ||
        validate_elf64_buf(in elf_arith) != 0 ||
        validate_multi_elf64_buf(in elf_o0) != 0 {
+        buf_free(inout elf_sum);
+        buf_free(inout elf_arith);
         raw(FFI) {
             let _w: i64 = write(2, "error: ELF64 validation failed (fail-closed)\n" as *u8, 45);
         }
@@ -1455,6 +1574,8 @@ fn main() -> i32 using (FFI) {
     @print_kv("out_sum45_bytes", elf_sum.len);
     @print_kv("out_arith42_bytes", elf_arith.len);
     @print_kv("out_o0_multisec56_bytes", elf_o0.len);
+    buf_free(inout elf_sum);
+    buf_free(inout elf_arith);
     if rc1 != 0 || rc2 != 0 || rc3 != 0 {
         raw(FFI) {
             let _w: i64 = write(2, "error: ELF64 validation or write failed (fail-closed)\n" as *u8, 54);
