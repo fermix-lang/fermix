@@ -1332,3 +1332,578 @@ fn check_operator_overloads(toks: i64, src: i64, diag_out: i64) -> i64 using (FF
 // instead of adding flat token-stream scans (`tok_is_kw` / `skip_balanced`).
 // ============================================================================
 
+fn e0101_is_top_decl_start(toks: i64, src: i64, p: i64) -> bool using (FFI) {
+    let k: i64 = tok_kind(toks, p);
+    if k == TOK_AT {
+        return true;
+    }
+    return tok_is_kw(toks, src, p, "module")
+        || tok_is_kw(toks, src, p, "import")
+        || tok_is_kw(toks, src, p, "pub")
+        || tok_is_kw(toks, src, p, "fn")
+        || tok_is_kw(toks, src, p, "struct")
+        || tok_is_kw(toks, src, p, "enum")
+        || tok_is_kw(toks, src, p, "interface")
+        || tok_is_kw(toks, src, p, "impl")
+        || tok_is_kw(toks, src, p, "const")
+        || tok_is_kw(toks, src, p, "type")
+        || tok_is_kw(toks, src, p, "extern")
+        || tok_is_kw(toks, src, p, "export")
+        || tok_is_kw(toks, src, p, "comptime")
+        || tok_is_kw(toks, src, p, "ghost")
+        || tok_is_kw(toks, src, p, "async")
+        || tok_is_kw(toks, src, p, "frozen")
+        || tok_is_kw(toks, src, p, "resilient")
+        || tok_is_kw(toks, src, p, "static");
+}
+
+fn e0101_span_has_newline(src: i64, start_off: i64, end_off: i64) -> bool using (FFI) {
+    var i: i64 = start_off;
+    while i < end_off {
+        if fmx_str_byte_at(src, i) == 10 {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let stack: i64 = fmx_ast_new();
+    var top: i64 = -1;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            top = fmx_ast_push(stack, k, p, top, 0);
+            p += 1;
+            continue;
+        }
+        if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            var expected_open: i64 = TOK_LPAREN;
+            if k == TOK_RBRACKET {
+                expected_open = TOK_LBRACKET;
+            } else if k == TOK_RBRACE {
+                expected_open = TOK_LBRACE;
+            }
+            if top < 0 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E0101", -1,
+                    "unexpected closing delimiter with no matching opening delimiter",
+                    "remove the stray closing delimiter or add the matching opening delimiter"
+                );
+                errs += 1;
+            } else {
+                let open_k: i64 = fmx_ast_tag(stack, top);
+                if open_k != expected_open {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p, "E0101", -1,
+                        "mismatched closing delimiter",
+                        "match opening and closing delimiters `()`, `[]`, `{}`"
+                    );
+                    errs += 1;
+                }
+                top = fmx_ast_b(stack, top);
+            }
+            p += 1;
+            continue;
+        }
+        // Top-level `module ...` / `import ...` missing trailing `;`
+        if top < 0 && (tok_is_kw(toks, src, p, "module") || tok_is_kw(toks, src, p, "import")) {
+            let decl_kw: i64 = p;
+            var q: i64 = p + 1;
+            var seen_nl: bool = false;
+            while tok_kind(toks, q) != TOK_EOF && tok_kind(toks, q) != TOK_SEMI {
+                if !seen_nl && e0101_span_has_newline(src, fmx_ast_b(toks, q - 1), fmx_ast_a(toks, q)) {
+                    seen_nl = true;
+                }
+                if seen_nl && e0101_is_top_decl_start(toks, src, q) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, q - 1, "E0101", -1,
+                        "expected `;` after declaration",
+                        "add a trailing `;` at the end of the `module`/`import` declaration"
+                    );
+                    errs += 1;
+                    break;
+                }
+                if tok_kind(toks, q) == TOK_LBRACE {
+                    break;
+                }
+                q += 1;
+            }
+            if tok_kind(toks, q) == TOK_EOF && q > decl_kw + 1 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, q - 1, "E0101", -1,
+                    "expected `;` after declaration",
+                    "add a trailing `;` at the end of the `module`/`import` declaration"
+                );
+                errs += 1;
+            }
+            p = q;
+            if tok_kind(toks, p) == TOK_SEMI {
+                p += 1;
+            }
+            continue;
+        }
+        // Inside function body: `return <expr>` or `let`/`var` missing `;` before next line statement keyword
+        if top >= 0 && fmx_ast_tag(stack, top) == TOK_LBRACE && (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "return")) {
+            let st_kw: i64 = p;
+            var q: i64 = p + 1;
+            var nd: i64 = 0;
+            while tok_kind(toks, q) != TOK_EOF {
+                let qk: i64 = tok_kind(toks, q);
+                if nd == 0 && (qk == TOK_SEMI || qk == TOK_RBRACE) {
+                    if qk == TOK_RBRACE && tok_is_kw(toks, src, st_kw, "return") {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q - 1, "E0101", -1,
+                            "expected `;` after `return` statement",
+                            "add a trailing `;` after the statement"
+                        );
+                        errs += 1;
+                    }
+                    break;
+                }
+                if nd == 0 && e0101_span_has_newline(src, fmx_ast_b(toks, q - 1), fmx_ast_a(toks, q)) {
+                    let prev_k: i64 = tok_kind(toks, q - 1);
+                    let prev_continues: bool = prev_k == TOK_EQ || prev_k == TOK_PLUS || prev_k == TOK_MINUS
+                        || prev_k == TOK_STAR || prev_k == TOK_SLASH || prev_k == TOK_PERCENT
+                        || prev_k == TOK_ANDAND || prev_k == TOK_OROR || prev_k == TOK_AMP
+                        || prev_k == TOK_PIPE || prev_k == TOK_CARET || prev_k == TOK_DOT
+                        || prev_k == TOK_COMMA || prev_k == TOK_COLON || prev_k == TOK_ARROW
+                        || prev_k == TOK_SHL || prev_k == TOK_SHR || prev_k == TOK_LT
+                        || prev_k == TOK_LE || prev_k == TOK_GT || prev_k == TOK_GE
+                        || prev_k == TOK_EQEQ || prev_k == TOK_NE || prev_k == TOK_PLUS_EQ
+                        || prev_k == TOK_MINUS_EQ || prev_k == TOK_AMP_EQ || prev_k == TOK_PIPE_EQ
+                        || prev_k == TOK_CARET_EQ || prev_k == TOK_SHL_EQ || prev_k == TOK_SHR_EQ;
+                    if !prev_continues && (
+                        tok_is_kw(toks, src, q, "let")
+                        || tok_is_kw(toks, src, q, "var")
+                        || tok_is_kw(toks, src, q, "return")
+                        || tok_is_kw(toks, src, q, "while")
+                        || tok_is_kw(toks, src, q, "for")
+                        || tok_is_kw(toks, src, q, "loop")
+                        || tok_is_kw(toks, src, q, "defer")
+                        || tok_is_kw(toks, src, q, "errdefer")
+                        || tok_is_kw(toks, src, q, "break")
+                        || tok_is_kw(toks, src, q, "continue")
+                    ) {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q - 1, "E0101", -1,
+                            "expected `;` after statement",
+                            "add a trailing `;` at the end of the statement"
+                        );
+                        errs += 1;
+                        break;
+                    }
+                }
+                if qk == TOK_LPAREN || qk == TOK_LBRACKET || qk == TOK_LBRACE {
+                    nd += 1;
+                } else if qk == TOK_RPAREN || qk == TOK_RBRACKET || qk == TOK_RBRACE {
+                    if nd > 0 { nd -= 1; }
+                }
+                q += 1;
+            }
+        }
+        p += 1;
+    }
+    while top >= 0 {
+        let open_pos: i64 = fmx_ast_a(stack, top);
+        emit_diag_with_hint(
+            diag_out, src, toks, open_pos, "E0101", -1,
+            "unclosed delimiter; expected matching closing delimiter before EOF",
+            "add the matching closing delimiter `)`, `]`, or `}`"
+        );
+        errs += 1;
+        top = fmx_ast_b(stack, top);
+    }
+    fmx_ast_free(stack);
+    return errs;
+}
+
+// ============================================================================
+// E3006: `impl Interface for Type` missing required method or signature mismatch
+// ============================================================================
+fn count_fn_sig_params(toks: i64, lp: i64, rp: i64) -> i64 using (FFI) {
+    var p: i64 = lp + 1;
+    if p >= rp - 1 {
+        return 0;
+    }
+    var count: i64 = 1;
+    var depth: i64 = 0;
+    while p < rp - 1 && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth > 0 { depth -= 1; }
+        } else if k == TOK_COMMA && depth == 0 {
+            // Ignore trailing comma before `)`
+            if p + 1 < rp - 1 {
+                count += 1;
+            }
+        }
+        p += 1;
+    }
+    return count;
+}
+
+fn iface_find_method_in_body(toks: i64, src: i64, lb: i64, rb: i64, target_name: i64) -> i64 using (FFI) {
+    var p: i64 = lb + 1;
+    while p < rb - 1 && tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let mname: i64 = p + 1;
+            if tok_eq_tok(toks, src, mname, target_name) {
+                return mname;
+            }
+            var cur: i64 = mname + 1;
+            if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
+            if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
+            cur = skip_fn_ret(toks, src, cur);
+            cur = skip_using_clause(toks, src, cur);
+            cur = skip_where_clause(toks, src, cur);
+            if tok_kind(toks, cur) == TOK_LBRACE {
+                p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
+            if tok_kind(toks, cur) == TOK_SEMI {
+                p = cur + 1;
+                continue;
+            }
+            p = cur;
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+fn check_impl_interface_conformance(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let ifaces: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n_ifaces: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    if n_ifaces == 0 {
+        return 0;
+    }
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if !tok_is_kw(toks, src, p, "impl") {
+            p += 1;
+            continue;
+        }
+        var trait_pos: i64 = -1;
+        var itype: i64 = -1;
+        var impl_lb: i64 = -1;
+        if !impl_parse_header(toks, src, p, inout trait_pos, inout itype, inout impl_lb) {
+            p += 1;
+            continue;
+        }
+        let impl_rb: i64 = skip_balanced(toks, impl_lb, TOK_LBRACE, TOK_RBRACE);
+        if trait_pos >= 0 {
+            var ii: i64 = 0;
+            var iface_lb: i64 = -1;
+            while ii < n_ifaces {
+                let iname: i64 = fmx_ast_a(ifaces, ii);
+                if tok_eq_tok(toks, src, trait_pos, iname) {
+                    iface_lb = fmx_ast_b(ifaces, ii);
+                    break;
+                }
+                ii += 1;
+            }
+            if iface_lb >= 0 {
+                let iface_rb: i64 = skip_balanced(toks, iface_lb, TOK_LBRACE, TOK_RBRACE);
+                var ip: i64 = iface_lb + 1;
+                while ip < iface_rb - 1 && tok_kind(toks, ip) != TOK_EOF {
+                    if tok_is_kw(toks, src, ip, "fn") && tok_kind(toks, ip + 1) == TOK_IDENT {
+                        let req_mname: i64 = ip + 1;
+                        var req_lp: i64 = req_mname + 1;
+                        if tok_kind(toks, req_lp) == TOK_LBRACKET {
+                            req_lp = skip_balanced(toks, req_lp, TOK_LBRACKET, TOK_RBRACKET);
+                        }
+                        var req_rp: i64 = req_lp;
+                        var req_arity: i64 = 0;
+                        if tok_kind(toks, req_lp) == TOK_LPAREN {
+                            req_rp = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
+                            req_arity = count_fn_sig_params(toks, req_lp, req_rp);
+                        }
+                        let req_ret_is_arrow: bool = tok_kind(toks, req_rp) == TOK_ARROW;
+                        let req_ret_pos: i64 = if req_ret_is_arrow { req_rp + 1 } else { -1 };
+                        var cur_after: i64 = skip_fn_ret(toks, src, req_rp);
+                        cur_after = skip_using_clause(toks, src, cur_after);
+                        cur_after = skip_where_clause(toks, src, cur_after);
+                        // Skip default methods that have a body `{ ... }` in the interface itself
+                        if tok_kind(toks, cur_after) == TOK_LBRACE {
+                            ip = skip_balanced(toks, cur_after, TOK_LBRACE, TOK_RBRACE);
+                            continue;
+                        }
+
+                        let found_mname: i64 = iface_find_method_in_body(toks, src, impl_lb, impl_rb, req_mname);
+                        if found_mname < 0 {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, itype, "E3006", trait_pos,
+                                "`impl` is missing required interface method `", req_mname, "`",
+                                "implement all required methods declared by the interface"
+                            );
+                            errs += 1;
+                        } else {
+                            var imp_lp: i64 = found_mname + 1;
+                            if tok_kind(toks, imp_lp) == TOK_LBRACKET {
+                                imp_lp = skip_balanced(toks, imp_lp, TOK_LBRACKET, TOK_RBRACKET);
+                            }
+                            if tok_kind(toks, imp_lp) == TOK_LPAREN {
+                                let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
+                                let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
+                                if imp_arity != req_arity {
+                                    emit_diag_ident_with_hint(
+                                        diag_out, src, toks, found_mname, "E3006", trait_pos,
+                                        "method `", found_mname, "` in `impl` has mismatched parameter count compared to interface signature",
+                                        "match the parameter list of the interface method declaration"
+                                    );
+                                    errs += 1;
+                                }
+                                let imp_ret_is_arrow: bool = tok_kind(toks, imp_rp) == TOK_ARROW;
+                                if req_ret_is_arrow != imp_ret_is_arrow {
+                                    emit_diag_ident_with_hint(
+                                        diag_out, src, toks, found_mname, "E3006", trait_pos,
+                                        "method `", found_mname, "` in `impl` has mismatched return type compared to interface signature",
+                                        "match the return type of the interface method declaration"
+                                    );
+                                    errs += 1;
+                                } else if req_ret_is_arrow && imp_ret_is_arrow {
+                                    let imp_ret_pos: i64 = imp_rp + 1;
+                                    if tok_kind(toks, req_ret_pos) == TOK_IDENT && tok_kind(toks, imp_ret_pos) == TOK_IDENT {
+                                        let req_is_self: bool = tok_is_kw(toks, src, req_ret_pos, "Self");
+                                        if req_is_self {
+                                            if !tok_eq_tok(toks, src, imp_ret_pos, itype) && !tok_is_kw(toks, src, imp_ret_pos, "Self") {
+                                                emit_diag_ident_with_hint(
+                                                    diag_out, src, toks, imp_ret_pos, "E3006", trait_pos,
+                                                    "method `", found_mname, "` return type does not match implementing type `Self`",
+                                                    "return the implementing type or `Self`"
+                                                );
+                                                errs += 1;
+                                            }
+                                        } else if !tok_eq_tok(toks, src, req_ret_pos, imp_ret_pos) {
+                                            emit_diag_ident_with_hint(
+                                                diag_out, src, toks, imp_ret_pos, "E3006", trait_pos,
+                                                "method `", found_mname, "` in `impl` has mismatched return type compared to interface signature",
+                                                "match the return type declared by the interface"
+                                            );
+                                            errs += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if tok_kind(toks, cur_after) == TOK_SEMI {
+                            ip = cur_after + 1;
+                        } else {
+                            ip = cur_after;
+                        }
+                        continue;
+                    }
+                    ip += 1;
+                }
+            }
+        }
+        p = impl_rb;
+    }
+    return errs;
+}
+
+// ============================================================================
+// E3008: Definition-site generic bound verification (prior to monomorphization)
+// ============================================================================
+fn gds_list_find_tok(arr: i64, n: i64, toks: i64, src: i64, target: i64) -> i64 using (FFI) {
+    var i: i64 = 0;
+    while i < n {
+        if tok_eq_tok(toks, src, fmx_ast_tag(arr, i), target) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let ifaces: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n_ifaces: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "extern") {
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LBRACKET {
+            let fn_pos: i64 = p + 1;
+            let gb_lp: i64 = p + 2;
+            let gb_rp: i64 = skip_balanced(toks, gb_lp, TOK_LBRACKET, TOK_RBRACKET);
+
+            // Collect generic type parameter names (skip `comptime N: usize`)
+            let tparams: i64 = fmx_ast_new();
+            var n_tp: i64 = 0;
+            var gp: i64 = gb_lp + 1;
+            while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_EOF {
+                if tok_is_kw(toks, src, gp, "comptime") {
+                    while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_COMMA { gp += 1; }
+                    if tok_kind(toks, gp) == TOK_COMMA { gp += 1; }
+                    continue;
+                }
+                if tok_kind(toks, gp) == TOK_IDENT {
+                    fmx_ast_push(tparams, gp, 0, 0, 0);
+                    n_tp += 1;
+                    gp += 1;
+                    while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_COMMA { gp += 1; }
+                }
+                if tok_kind(toks, gp) == TOK_COMMA { gp += 1; } else { gp += 1; }
+            }
+
+            if n_tp == 0 || tok_kind(toks, gb_rp) != TOK_LPAREN {
+                fmx_ast_free(tparams);
+                p = gb_rp;
+                continue;
+            }
+            let plp: i64 = gb_rp;
+            let prp: i64 = skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
+
+            // Collect `(param_name_tok, tparam_idx)` for parameters typed as a bare generic `T`
+            let gvars: i64 = fmx_ast_new();
+            var n_gv: i64 = 0;
+            var pp: i64 = plp + 1;
+            while pp < prp - 1 && tok_kind(toks, pp) != TOK_EOF {
+                if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "comptime") || tok_is_kw(toks, src, pp, "let") {
+                    pp += 1;
+                    continue;
+                }
+                if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                    let pname: i64 = pp;
+                    let ptype: i64 = pp + 2;
+                    if tok_kind(toks, ptype) == TOK_IDENT {
+                        let tp_idx: i64 = gds_list_find_tok(tparams, n_tp, toks, src, ptype);
+                        if tp_idx >= 0 {
+                            fmx_ast_push(gvars, pname, tp_idx, 0, 0);
+                            n_gv += 1;
+                        }
+                    }
+                    pp = ptype + 1;
+                    while pp < prp - 1 && tok_kind(toks, pp) != TOK_COMMA {
+                        if tok_kind(toks, pp) == TOK_LBRACKET { pp = skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET); }
+                        else if tok_kind(toks, pp) == TOK_LPAREN { pp = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN); }
+                        else { pp += 1; }
+                    }
+                    if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+                    continue;
+                }
+                pp += 1;
+            }
+
+            var cur: i64 = skip_fn_ret(toks, src, prp);
+            cur = skip_using_clause(toks, src, cur);
+
+            // Collect `where T: Iface1 + Iface2, ...` bounds
+            let bounds: i64 = fmx_ast_new();
+            var n_bounds: i64 = 0;
+            while tok_is_kw(toks, src, cur, "where") {
+                cur += 1;
+                while tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
+                    if tok_is_kw(toks, src, cur, "static") || tok_is_kw(toks, src, cur, "requires") || tok_is_kw(toks, src, cur, "ensures") {
+                        while tok_kind(toks, cur) != TOK_COMMA && tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
+                            if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
+                            else { cur += 1; }
+                        }
+                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                        continue;
+                    }
+                    if tok_kind(toks, cur) == TOK_IDENT && tok_kind(toks, cur + 1) == TOK_COLON {
+                        let tp_idx: i64 = gds_list_find_tok(tparams, n_tp, toks, src, cur);
+                        cur += 2;
+                        while tok_kind(toks, cur) != TOK_COMMA && tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
+                            if tok_kind(toks, cur) == TOK_IDENT && tp_idx >= 0 {
+                                fmx_ast_push(bounds, tp_idx, cur, 0, 0);
+                                n_bounds += 1;
+                            }
+                            cur += 1;
+                            if tok_kind(toks, cur) == TOK_PLUS {
+                                cur += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                        continue;
+                    }
+                    cur += 1;
+                }
+            }
+
+            if n_gv > 0 && tok_kind(toks, cur) == TOK_LBRACE {
+                let body_rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                var bp: i64 = cur + 1;
+                while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
+                    if tok_kind(toks, bp) == TOK_IDENT && tok_kind(toks, bp + 1) == TOK_DOT && tok_kind(toks, bp + 2) == TOK_IDENT && tok_kind(toks, bp + 3) == TOK_LPAREN {
+                        let gv_idx: i64 = gds_list_find_tok(gvars, n_gv, toks, src, bp);
+                        if gv_idx >= 0 {
+                            let tp_idx: i64 = fmx_ast_a(gvars, gv_idx);
+                            let mtok: i64 = bp + 2;
+                            var tp_bound_count: i64 = 0;
+                            var all_bounds_known: bool = true;
+                            var method_ok: bool = false;
+                            var bi: i64 = 0;
+                            while bi < n_bounds {
+                                if fmx_ast_tag(bounds, bi) == tp_idx {
+                                    tp_bound_count += 1;
+                                    let bname: i64 = fmx_ast_a(bounds, bi);
+                                    var iface_lb: i64 = -1;
+                                    var ii: i64 = 0;
+                                    while ii < n_ifaces {
+                                        if tok_eq_tok(toks, src, bname, fmx_ast_a(ifaces, ii)) {
+                                            iface_lb = fmx_ast_b(ifaces, ii);
+                                            break;
+                                        }
+                                        ii += 1;
+                                    }
+                                    if iface_lb < 0 {
+                                        all_bounds_known = false;
+                                    } else {
+                                        let iface_rb: i64 = skip_balanced(toks, iface_lb, TOK_LBRACE, TOK_RBRACE);
+                                        if iface_find_method_in_body(toks, src, iface_lb, iface_rb, mtok) >= 0 {
+                                            method_ok = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                bi += 1;
+                            }
+                            if !method_ok && (tp_bound_count == 0 || all_bounds_known) {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, mtok, "E3008", fn_pos,
+                                    "method `", mtok, "` is not guaranteed by the generic type parameter's `where` interface bounds",
+                                    "add the interface declaring this method to the `where T: Interface` clause"
+                                );
+                                errs += 1;
+                            }
+                        }
+                    }
+                    bp += 1;
+                }
+                fmx_ast_free(bounds);
+                fmx_ast_free(gvars);
+                fmx_ast_free(tparams);
+                p = body_rb;
+                continue;
+            }
+            fmx_ast_free(bounds);
+            fmx_ast_free(gvars);
+            fmx_ast_free(tparams);
+            p = cur;
+            continue;
+        }
+        p += 1;
+    }
+    return errs;
+}
+

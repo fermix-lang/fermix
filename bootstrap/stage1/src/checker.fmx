@@ -172,6 +172,7 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
         var errs: i64 = 0;
         errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
+        errs += check_missing_syntax_tokens(toks, src, diag_out);
         errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
         errs += check_syntax_ergonomics(toks, src, diag_out);
         errs += check_print_intrinsics(toks, src, diag_out);
@@ -195,14 +196,18 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         errs += check_if_expr_validity(toks, src, diag_out);
         errs += check_core_lowering_and_exprs(toks, src, diag_out);
         errs += check_unhandled_fallible_calls(toks, src, diag_out, ctx);
+        errs += check_invalid_try_propagation(toks, src, diag_out);
         errs += check_resilient_c_abi(toks, src, diag_out);
         errs += check_simd_surface_and_abi(toks, src, diag_out);
         errs += check_operator_overloads(toks, src, diag_out);
         errs += check_dyn_interfaces(toks, src, diag_out, ctx);
+        errs += check_impl_interface_conformance(toks, src, diag_out, ctx);
+        errs += check_generic_def_site_bounds(toks, src, diag_out, ctx);
         errs += check_owned_closures(toks, src, diag_out);
         errs += check_async_futures(toks, src, diag_out);
         errs += check_ghost_purity(toks, src, diag_out);
         errs += check_embed_bytes(toks, src, base_path, diag_out);
+        errs += check_static_contracts(toks, src, diag_out);
         errs += check_comptime_fuel(toks, src, diag_out, fuel_limit);
         fc2_module_free(v2);
         ctx_free(ctx);
