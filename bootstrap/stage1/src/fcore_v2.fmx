@@ -123,6 +123,8 @@ pub struct FcoreV2Module {
     // fn_params[id]: (type_id, param_mode, name_pos, 0)
     pub fn_params: i64,
     pub n_fn_params: i64,
+    // fn_spans[id]: (lparen_pos, body_lb, body_end, flags)
+    pub fn_spans: i64,
     // globals[id]: (name_pos, type_id, init_kind, flags)
     // global_aux[id]: (init_val_or_offset, init_len, linkage, 0)
     pub globals: i64,
@@ -307,6 +309,38 @@ fn fc2_fn_abi_flags(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
     return fmx_ast_b(m.fn_sig_aux, fid.idx);
 }
 
+fn fc2_fn_param_name_sym(m: FcoreV2Module, fid: FnId, pi: i64) -> SymId using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return sym_id_none(); }
+    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
+    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+    if pi < 0 || pi >= pcount || pstart + pi >= m.n_fn_params {
+        return sym_id_none();
+    }
+    return sym_id_new(fmx_ast_b(m.fn_params, pstart + pi));
+}
+
+fn fc2_fn_lparen_pos(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return -1; }
+    return fmx_ast_tag(m.fn_spans, fid.idx);
+}
+
+fn fc2_fn_body_start(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return -1; }
+    return fmx_ast_a(m.fn_spans, fid.idx);
+}
+
+fn fc2_fn_body_end(m: FcoreV2Module, fid: FnId) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return -1; }
+    return fmx_ast_b(m.fn_spans, fid.idx);
+}
+
+fn fc2_fn_has_body(m: FcoreV2Module, fid: FnId) -> bool using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return false; }
+    let lb: i64 = fmx_ast_a(m.fn_spans, fid.idx);
+    let be: i64 = fmx_ast_b(m.fn_spans, fid.idx);
+    return lb >= 0 && be > lb;
+}
+
 fn fc2_decl_is_valid(m: FcoreV2Module, did: DeclId) -> bool {
     return did.idx >= 0 && did.idx < m.n_decls;
 }
@@ -375,6 +409,7 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_fn_sigs: 0,
         fn_params: fmx_ast_new(),
         n_fn_params: 0,
+        fn_spans: fmx_ast_new(),
         globals: fmx_ast_new(),
         global_aux: fmx_ast_new(),
         n_globals: 0,
@@ -412,6 +447,7 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.fn_sigs);
     fmx_ast_free(m.fn_sig_aux);
     fmx_ast_free(m.fn_params);
+    fmx_ast_free(m.fn_spans);
     fmx_ast_free(m.globals);
     fmx_ast_free(m.global_aux);
     fmx_str_free(m.data_blob);
@@ -1119,9 +1155,24 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 }
 
                 let eff_mask: i64 = fc2_parse_using_mask(toks, src, after);
+                var bp: i64 = after;
+                while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF {
+                    bp += 1;
+                }
+                var body_lb: i64 = -1;
+                var body_end: i64 = -1;
+                if tok_kind(toks, bp) == TOK_LBRACE {
+                    body_lb = bp;
+                    body_end = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                }
                 fmx_ast_push(m.fn_sigs, fn_name, ret_tid, pstart, pcount);
                 fmx_ast_push(m.fn_sig_aux, err_tid, eff_mask, abi_flags, 0);
+                fmx_ast_push(m.fn_spans, lp, body_lb, body_end, 0);
                 m.n_fn_sigs += 1;
+                if body_end > p {
+                    p = body_end;
+                    continue;
+                }
             }
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
                 p += 1;
