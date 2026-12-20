@@ -5,6 +5,7 @@ import lexer;
 import prescan;
 import core_ir;
 import lower_core;
+import fcore_v2;
 
 // ============================================================================
 // Stage-1 Typed HIR + Explicit CFG Basic-Block Semantic Checker (Issue #34 G6)
@@ -96,6 +97,34 @@ const BUF_INIT: i64 = 3;
 const HIR_MAX_BLOCKS: i64 = 2048;
 const HIR_MAX_MOVE_WORDS: i64 = 32;   // 32 * 30 = 960 symbols per function
 const HIR_MAX_BUFS: i64 = 32;         // up to 32 UninitBuf locals per function
+
+// ---- Strongly-Typed HIR/CFG Handle Newtypes ----
+pub struct HirBlockId {
+    pub idx: i64,
+}
+
+pub struct HirSymId {
+    pub idx: i64,
+}
+
+pub struct HirStmtId {
+    pub idx: i64,
+}
+
+fn hir_block_id_new(v: i64) -> HirBlockId { return HirBlockId.{ idx: v }; }
+fn hir_block_id_none() -> HirBlockId { return HirBlockId.{ idx: -1 }; }
+fn hir_block_id_is_valid(id: HirBlockId) -> bool { return id.idx >= 0; }
+fn hir_block_id_idx(id: HirBlockId) -> i64 { return id.idx; }
+
+fn hir_sym_id_new(v: i64) -> HirSymId { return HirSymId.{ idx: v }; }
+fn hir_sym_id_none() -> HirSymId { return HirSymId.{ idx: -1 }; }
+fn hir_sym_id_is_valid(id: HirSymId) -> bool { return id.idx >= 0; }
+fn hir_sym_id_idx(id: HirSymId) -> i64 { return id.idx; }
+
+fn hir_stmt_id_new(v: i64) -> HirStmtId { return HirStmtId.{ idx: v }; }
+fn hir_stmt_id_none() -> HirStmtId { return HirStmtId.{ idx: -1 }; }
+fn hir_stmt_id_is_valid(id: HirStmtId) -> bool { return id.idx >= 0; }
+fn hir_stmt_id_idx(id: HirStmtId) -> i64 { return id.idx; }
 
 pub struct HirTypeInfo {
     pub kind: i64,
@@ -2418,6 +2447,178 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
 // ============================================================================
 // Module Entry Point: `check_hir_cfg_module`
 // ============================================================================
+
+// ============================================================================
+// Typed CFG Handle Wrappers & Canonical FcoreV2Module -> HirCfg Lowering Seam
+// ============================================================================
+
+fn hir_cfg_alloc_bb_id(inout g: HirCfg) -> HirBlockId {
+    return hir_block_id_new(hir_cfg_alloc_bb(inout g));
+}
+
+fn hir_cfg_start_bb_id(inout g: HirCfg, bb: HirBlockId) {
+    hir_cfg_start_bb(inout g, bb.idx);
+}
+
+fn hir_cfg_add_edge_id(inout g: HirCfg, from_bb: HirBlockId, to_bb: HirBlockId, edge_kind: i64) using (FFI) {
+    if !hir_block_id_is_valid(from_bb) || !hir_block_id_is_valid(to_bb) {
+        return;
+    }
+    hir_cfg_add_edge(inout g, from_bb.idx, to_bb.idx, edge_kind);
+}
+
+fn hir_cfg_block_id_valid(g: HirCfg, bid: HirBlockId) -> bool {
+    return bid.idx >= 0 && bid.idx < g.n_blocks;
+}
+
+fn hir_cfg_sym_id_valid(g: HirCfg, sid: HirSymId) -> bool {
+    return sid.idx >= 0 && sid.idx < g.n_syms;
+}
+
+fn hir_cfg_free(g: HirCfg) using (FFI) {
+    fmx_ast_free(g.syms);
+    fmx_ast_free(g.sym_meta);
+    fmx_ast_free(g.scopes);
+    fmx_ast_free(g.stmts);
+    fmx_ast_free(g.stmt_extra);
+    fmx_ast_free(g.bb_seals);
+    fmx_ast_free(g.edges);
+}
+
+fn hir_cfg_init_from_fcore_v2(
+    v2: FcoreV2Module,
+    fn_id: FnId,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    ns_arr: i64,
+    ns_count: i64
+) -> HirCfg using (FFI) {
+    let fn_sym: SymId = fc2_fn_name_sym(v2, fn_id);
+    let eff_mask: i64 = fc2_fn_eff_mask(v2, fn_id);
+    let has_spawn: bool = (eff_mask & CORE_EFF_SPAWN) != 0;
+    return HirCfg.{
+        toks: toks,
+        src: src,
+        ctx: ctx,
+        diag_out: diag_out,
+        fn_pos: fn_sym.idx,
+        has_spawn: has_spawn,
+        ns_arr: ns_arr,
+        ns_count: ns_count,
+        syms: fmx_ast_new(),
+        sym_meta: fmx_ast_new(),
+        n_syms: 0,
+        n_bufs: 0,
+        scopes: fmx_ast_new(),
+        stmts: fmx_ast_new(),
+        stmt_extra: fmx_ast_new(),
+        n_stmts: 0,
+        n_blocks: 0,
+        bb_seals: fmx_ast_new(),
+        n_seals: 0,
+        edges: fmx_ast_new(),
+        n_edges: 0,
+        cur_bb: -1,
+        cur_stmt_start: 0,
+        errs: 0,
+    };
+}
+
+fn hir_cfg_bind_fn_params_from_fcore_v2(
+    inout g: HirCfg,
+    v2: FcoreV2Module,
+    fn_id: FnId
+) -> HirSymId using (FFI) {
+    var head: i64 = -1;
+    let pcount: i64 = fc2_fn_param_count(v2, fn_id);
+    var pi: i64 = 0;
+    while pi < pcount {
+        let pname_sym: SymId = fc2_fn_param_name_sym(v2, fn_id, pi);
+        let pmode: i64 = fc2_fn_param_mode(v2, fn_id, pi);
+        let _ptid: TypeId = fc2_fn_param_type(v2, fn_id, pi);
+        var extra_fl: i64 = HIR_SYM_PARAM;
+        if pmode == FC2_PM_INOUT {
+            extra_fl = extra_fl | HIR_SYM_MUT;
+        }
+        var tinfo: HirTypeInfo = HirTypeInfo.{ kind: HIR_TY_UNKNOWN, tok: -1, flags: 0, buf_len: -1 };
+        let pname_pos: i64 = pname_sym.idx;
+        if pname_pos >= 0 && tok_kind(g.toks, pname_pos) == TOK_IDENT {
+            var tp: i64 = pname_pos + 1;
+            if tok_kind(g.toks, tp) == TOK_COLON {
+                tp += 1;
+                tinfo = hir_classify_type_pos(g.toks, g.src, g.ctx, g.ns_arr, g.ns_count, tp);
+            }
+            head = hir_bind_sym(inout g, head, 0, pname_pos, tinfo, extra_fl, pname_pos);
+        }
+        pi += 1;
+    }
+    return hir_sym_id_new(head);
+}
+
+fn hir_cfg_lower_fn_from_fcore_v2(
+    v2: FcoreV2Module,
+    fn_id: FnId,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    ns_arr: i64,
+    ns_count: i64
+) -> HirCfg using (FFI) {
+    var g: HirCfg = hir_cfg_init_from_fcore_v2(v2, fn_id, toks, src, ctx, diag_out, ns_arr, ns_count);
+    if !fc2_fn_is_valid(v2, fn_id) || !fc2_fn_has_body(v2, fn_id) {
+        return g;
+    }
+    let body_lb: i64 = fc2_fn_body_start(v2, fn_id);
+    let body_end: i64 = fc2_fn_body_end(v2, fn_id);
+    let entry_bb: HirBlockId = hir_cfg_alloc_bb_id(inout g);
+    hir_cfg_start_bb_id(inout g, entry_bb);
+    let param_scope: HirSymId = hir_cfg_bind_fn_params_from_fcore_v2(inout g, v2, fn_id);
+    hir_lower_block(inout g, body_lb + 1, body_end - 1, param_scope.idx, 1, -1, -1);
+    if g.cur_bb >= 0 {
+        hir_cfg_seal_cur(inout g, CFG_TERM_RETURN);
+    }
+    return g;
+}
+
+fn hir_cfg_lower_module_from_fcore_v2(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    ns_arr: i64,
+    ns_count: i64
+) -> i64 using (FFI) {
+    var total_errs: i64 = 0;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            var g: HirCfg = hir_cfg_lower_fn_from_fcore_v2(v2, fid, toks, src, ctx, diag_out, ns_arr, ns_count);
+            hir_cfg_solve_and_check(inout g);
+            total_errs += g.errs;
+            hir_cfg_free(g);
+        }
+        fi += 1;
+    }
+    return total_errs;
+}
+
+fn hir_cfg_validate_fcore_v2_module(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64
+) -> i64 using (FFI) {
+    let ns_arr: i64 = fmx_ast_new();
+    let errs: i64 = hir_cfg_lower_module_from_fcore_v2(v2, toks, src, ctx, diag_out, ns_arr, 0);
+    fmx_ast_free(ns_arr);
+    return errs;
+}
 
 fn check_hir_cfg_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     // 1. Collect module struct & enum declarations and compute transitive non-Send closure
