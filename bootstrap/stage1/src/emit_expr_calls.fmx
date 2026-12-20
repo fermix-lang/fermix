@@ -375,6 +375,25 @@ fn try_emit_slice_call_arg(
             }
         }
     }
+    if fc >= 0 && ctx >= 0 && tok_kind(toks, arg_p) == TOK_IDENT && tok_kind(toks, arg_p + 1) == TOK_DOT && tok_kind(toks, arg_p + 2) == TOK_IDENT {
+        var q: i64 = arg_p + 1;
+        while tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_IDENT {
+            q += 2;
+        }
+        if tok_kind(toks, q) == TOK_COMMA || tok_kind(toks, q) == TOK_RPAREN {
+            let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(toks, arg_p), fmx_ast_b(toks, arg_p));
+            let base_tp: i64 = local_tag_type(ltag);
+            if base_tp >= 0 {
+                let field_arr_len: i64 = infer_struct_field_chain_array_len(ctx, toks, src, fc, base_tp, arg_p + 1, q);
+                if field_arr_len > 0 {
+                    let emitted_end: i64 = emit_expr_ctx(toks, src, out, arg_p, ctx, fc, locals_head, cur_top);
+                    fmx_str_push_cstr(out, ", (size_t)");
+                    fmx_str_push_i64(out, field_arr_len);
+                    return emitted_end;
+                }
+            }
+        }
+    }
     return -1;
 }
 

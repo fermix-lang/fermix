@@ -859,3 +859,41 @@ fn lookup_struct_field_array_len(ctx: i64, toks: i64, src: i64, struct_type_pos:
     }
     return -1;
 }
+
+fn infer_struct_field_chain_array_len(
+    ctx: i64,
+    toks: i64,
+    src: i64,
+    fc: i64,
+    init_tp: i64,
+    start_q: i64,
+    end_q: i64
+) -> i64 using (FFI) {
+    while true {
+        var cur_tp: i64 = init_tp;
+        var q: i64 = start_q;
+        while q < end_q && cur_tp >= 0 {
+            if tok_kind(toks, q) == TOK_DOT && q + 1 < end_q && tok_kind(toks, q + 1) == TOK_IDENT {
+                let ftp: i64 = ctx_find_struct_field_type_pos(ctx, toks, src, cur_tp, q + 1);
+                if ftp < 0 {
+                    return -1;
+                }
+                let rftp: i64 = resolve_type_pos(toks, src, fc, ftp);
+                if q + 2 == end_q {
+                    if rftp >= 0 && tok_kind(toks, rftp) == TOK_LBRACKET {
+                        return resolve_fixed_array_len(toks, src, rftp);
+                    }
+                    return -1;
+                }
+                cur_tp = rftp;
+                q += 2;
+            } else {
+                return -1;
+            }
+        }
+        return -1;
+        break;
+    }
+    return -1;
+}
+
