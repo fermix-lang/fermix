@@ -8,6 +8,7 @@ import unittest
 from tests._stage1_harness import REPO_ROOT, Stage1TestCase
 
 CHECKER_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "checker.fmx"
+CHECKER_V2_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "checker_v2.fmx"
 
 
 class CheckerFcoreV2HirCfgTests(Stage1TestCase):
@@ -17,10 +18,12 @@ class CheckerFcoreV2HirCfgTests(Stage1TestCase):
 
     def test_checker_routes_hir_cfg_through_fcore_v2_seam(self) -> None:
         src = CHECKER_FMX.read_text(encoding="utf-8")
-        self.assertIn("hir_cfg_validate_fcore_v2_module(", src)
-        self.assertIn("hir_cfg_lower_module_from_fcore_v2(", src)
+        v2_src = CHECKER_V2_FMX.read_text(encoding="utf-8")
+        self.assertIn("import checker_v2;", src)
         self.assertIn("check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);", src)
         self.assertNotIn("errs += check_hir_cfg_module(toks, src, diag_out, ctx);", src)
+        self.assertIn("hir_cfg_validate_fcore_v2_module(", v2_src)
+        self.assertIn("hir_cfg_lower_module_from_fcore_v2(", v2_src)
 
     def test_nominal_struct_argument_mismatch_rejected(self) -> None:
         bad_path = self.write_file(
