@@ -126,7 +126,8 @@ class TestNativeGuards(unittest.TestCase):
         out_dir = self.work / "elf64_out"
         out_dir.mkdir()
         src = (NATIVE_DIR / "elf64_direct.fmx").read_text(encoding="utf-8")
-        src = src.replace("const BUF_CAP: i64 = 4096;", "const BUF_CAP: i64 = 128;")
+        src = src.replace("const BUF_INIT_CAP: i64 = 4096;", "const BUF_INIT_CAP: i64 = 64;")
+        src = src.replace("const BUF_MAX_CAP: i64 = 16777216;", "const BUF_MAX_CAP: i64 = 128;")
         src = src.replace("/tmp/fermix-verify", str(out_dir))
         src_path = self.work / "elf64_direct_overflow.fmx"
         src_path.write_text(src, encoding="utf-8")
@@ -218,6 +219,29 @@ class TestNativeGuards(unittest.TestCase):
         self._assert_valid_elf64_header(sum_elf.read_bytes(), expected_phnum=1)
         self._assert_valid_elf64_header(arith_elf.read_bytes(), expected_phnum=1)
         self.assertEqual(_run([str(sum_elf)]).returncode, 45)
+        self.assertEqual(_run([str(arith_elf)]).returncode, 42)
+
+    def test_elf64_direct_dynamic_growth_above_4096(self) -> None:
+        def _patch(src: str) -> str:
+            nop_sled = (
+                "    for _pad in 0..5000 {\n"
+                "        emit_u8(inout b, 144); // x86_64 NOP (0x90)\n"
+                "    }\n"
+            )
+            # Emit >4096 bytes in build_arith_elf so it grows past the initial 4 KiB
+            # page and exercises multiple doubling reallocations from BUF_INIT_CAP=64.
+            src = src.replace("const BUF_INIT_CAP: i64 = 4096;", "const BUF_INIT_CAP: i64 = 64;")
+            target = "    x64_mov_r64_imm64(inout b, RAX, 10);\n"
+            self.assertIn(target, src)
+            return src.replace(target, nop_sled + target, 1)
+
+        rc, stderr, out_dir = self._run_elf64_direct_variant("large_buf", _patch)
+        self.assertEqual(rc, 0, stderr)
+        arith_elf = out_dir / "out_arith42"
+        self.assertTrue(arith_elf.is_file())
+        data = arith_elf.read_bytes()
+        self.assertGreater(len(data), 4096, "emitted ELF64 payload must exceed 4096 bytes")
+        self._assert_valid_elf64_header(data, expected_phnum=1)
         self.assertEqual(_run([str(arith_elf)]).returncode, 42)
 
     def test_elf64_direct_rel8_overflow_fails_closed(self) -> None:
