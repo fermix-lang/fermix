@@ -1744,8 +1744,11 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
             let gb_rp: i64 = skip_balanced(toks, gb_lp, TOK_LBRACKET, TOK_RBRACKET);
 
             // Collect generic type parameter names (skip `comptime N: usize`)
+            // and inline interface bounds `[T: Iface1 + Iface2, ...]`.
             let tparams: i64 = fmx_ast_new();
+            let bounds: i64 = fmx_ast_new();
             var n_tp: i64 = 0;
+            var n_bounds: i64 = 0;
             var gp: i64 = gb_lp + 1;
             while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_EOF {
                 if tok_is_kw(toks, src, gp, "comptime") {
@@ -1754,15 +1757,32 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
                     continue;
                 }
                 if tok_kind(toks, gp) == TOK_IDENT {
+                    let tp_idx: i64 = n_tp;
                     fmx_ast_push(tparams, gp, 0, 0, 0);
                     n_tp += 1;
                     gp += 1;
+                    if gp < gb_rp - 1 && tok_kind(toks, gp) == TOK_COLON {
+                        gp += 1;
+                        while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_COMMA && tok_kind(toks, gp) != TOK_EOF {
+                            if tok_kind(toks, gp) == TOK_IDENT {
+                                fmx_ast_push(bounds, tp_idx, gp, 0, 0);
+                                n_bounds += 1;
+                            }
+                            gp += 1;
+                            if gp < gb_rp - 1 && tok_kind(toks, gp) == TOK_PLUS {
+                                gp += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
                     while gp < gb_rp - 1 && tok_kind(toks, gp) != TOK_COMMA { gp += 1; }
                 }
                 if tok_kind(toks, gp) == TOK_COMMA { gp += 1; } else { gp += 1; }
             }
 
             if n_tp == 0 || tok_kind(toks, gb_rp) != TOK_LPAREN {
+                fmx_ast_free(bounds);
                 fmx_ast_free(tparams);
                 p = gb_rp;
                 continue;
@@ -1804,9 +1824,7 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
             var cur: i64 = skip_fn_ret(toks, src, prp);
             cur = skip_using_clause(toks, src, cur);
 
-            // Collect `where T: Iface1 + Iface2, ...` bounds
-            let bounds: i64 = fmx_ast_new();
-            var n_bounds: i64 = 0;
+            // Append `where T: Iface1 + Iface2, ...` bounds
             while tok_is_kw(toks, src, cur, "where") {
                 cur += 1;
                 while tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
