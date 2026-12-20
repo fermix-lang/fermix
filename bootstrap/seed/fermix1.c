@@ -43253,7 +43253,7 @@ FMX_MAYBE_UNUSED static int64_t check_call_inout_args(int64_t toks, int64_t src,
                         cur = fmx_ast_c(inout_list, cur);
                     }
                     if (overlap_kind == 1) {
-                        emit_diag_ident(diag_out, src, toks, arg_pos, "E1002", fn_pos, "duplicate `inout` aliasing of `", arg_pos, "` in a single call");
+                        emit_diag_ident(diag_out, src, toks, arg_pos, "E1003", fn_pos, "duplicate `inout` aliasing of `", arg_pos, "` in a single call");
                         errs = fmx_wrap_add_i64(errs, 1);
                     } else if (overlap_kind == 2) {
                         emit_diag_ident(diag_out, src, toks, arg_pos, "E1003", fn_pos, "overlapping `inout` borrow of `", arg_pos, "` in a single call");
@@ -52248,7 +52248,7 @@ FMX_MAYBE_UNUSED static bool print_subcmd_help(const char * sub) {
             return true;
         }
         if (cstr_eq(sub, "emit")) {
-            puts("Usage: fermix emit [options] <in.fmx> <out>\n\nEmit ISO C23/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out>.h and <out>.c library pair\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+            puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
             return true;
         }
         if (cstr_eq(sub, "emit-lean")) {
