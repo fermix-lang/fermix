@@ -122,7 +122,7 @@ New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to ind
 
 ### Staged Migration Plan
 
-1. **Step 1 (`FcoreV2Module -> HirCfg` lowering seam)**: Introduce and lock the single canonical lowering seam from `FcoreV2Module` into `HirCfg`, eliminating ad-hoc token-stream re-scanning during CFG construction.
-2. **Step 2 (`checker.fmx` convergence)**: Migrate alias, move, and escape checking passes in `bootstrap/stage1/src/checker.fmx` onto `FcoreV2Module` + `HirCfg`.
-3. **Step 3 (`backends/native/` convergence)**: Converge `backends/native/` (`fcore_to_x86_64.fmx`, optimization, instruction selection, and register allocation) strictly onto `FcoreV2Module -> HirCfg` (`#121`).
+1. **Step 1 (`FcoreV2Module -> HirCfg` lowering seam) — Converged (`ADR-15` implemented)**: Locked the single canonical lowering seam from `FcoreV2Module` into `HirCfg` (`bootstrap/stage1/src/fcore_v2.fmx`, `bootstrap/stage1/src/hir_cfg.fmx`), eliminating ad-hoc token-stream re-scanning during CFG construction.
+2. **Step 2 (`checker.fmx` convergence) — Converged (`ADR-15` implemented)**: Migrated alias, move, and escape checking passes in `bootstrap/stage1/src/checker.fmx` onto `FcoreV2Module` + `HirCfg`.
+3. **Step 3 (`backends/native/` convergence) — Converged (`ADR-15` implemented)**: Formalized and enforced the single canonical `FcoreV2Module -> HirCfg -> backends/native/` lowering boundary via `lower_fcore_v2_via_hir_cfg` and `native_ir_validate_header_contract` in `backends/native/native_core.fmx`, consumed by both `backends/native/fermix_native.fmx` and `backends/native/fcore_to_x86_64.fmx` with fail-closed schema version and non-bypass guards (`#121`).
 

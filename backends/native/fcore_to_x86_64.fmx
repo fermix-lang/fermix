@@ -655,7 +655,7 @@ fn main() -> i32 using (FFI) {
         count_top_level_fns_overflow(inout c);
     }
     if c.overflow == 0 {
-        parse_tables_and_scan_fns(inout c, 1);
+        let _bc: i64 = lower_fcore_v2_via_hir_cfg(inout c, 1);
     }
     if c.has_error == 0 && c.overflow == 0 {
         compile_all(inout c);
@@ -670,6 +670,14 @@ fn main() -> i32 using (FFI) {
     }
     if c.has_error == 4 {
         err_stdout_stderr("error: malformed or unsupported F-Core IR in x86_64 native backend (fail-closed)\n");
+        return 1;
+    }
+    if c.has_error == NATIVE_IR_ERR_BAD_SCHEMA {
+        err_stdout_stderr("error: unsupported F-Core IR schema version at native lowering boundary (fail-closed)\n");
+        return 1;
+    }
+    if c.has_error == NATIVE_IR_ERR_BYPASS {
+        err_stdout_stderr("error: canonical FcoreV2Module -> HirCfg lowering boundary bypass rejected (fail-closed)\n");
         return 1;
     }
     if c.has_error != 0 {
