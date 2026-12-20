@@ -97,5 +97,15 @@ class TestEmitExprModuleStructure(unittest.TestCase):
                 seen_consts[const_name] = name
 
 
+
+    def test_u_arith_macro_no_sign_compare_warnings(self) -> None:
+        """FMX_DEF_U_ARITH must cast overflow comparisons to uint64_t so GCC 12 -Werror=sign-compare passes on u8/u16."""
+        contracts = (SRC_DIR / "emit_expr_contracts.fmx").read_text(encoding="utf-8")
+        self.assertIn("((uint64_t)a > ((uint64_t)(UMAX) - (uint64_t)b))", contracts)
+        self.assertIn("(uint64_t)a <= ((uint64_t)(UMAX) - (uint64_t)b)", contracts)
+        self.assertIn("(uint64_t)b > ((uint64_t)(UMAX) / (uint64_t)a)", contracts)
+        self.assertIn("(uint64_t)b <= ((uint64_t)(UMAX) / (uint64_t)a)", contracts)
+
+
 if __name__ == "__main__":
     unittest.main()
