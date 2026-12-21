@@ -165,10 +165,24 @@ class CliContractMatrixTests(unittest.TestCase):
         self.assertEqual(manifest["abi_protocol"], "FMX1")
         self.assertEqual(manifest["tv_schema"], "fmx-tv-v3")
 
-        # Known host-lane residue: `fermix --help` still advertises the legacy
-        # `fmx-lean-v1` wording while `ssot/manifest.json` declares
-        # `lean_schema: fmx-lean-v2`; kept untouched here and flagged for the
-        # host compiler lane (`cli.fmx`) to fix.
+        # Split Lean schema contract in `ssot/manifest.json`:
+        # `lean_obligation_schema` (`fmx-lean-v1`, emitted by `emit-lean`) vs
+        # `lean_bridge_schema` / `lean_schema` (`fmx-lean-v2`, formal bridge).
+        self.assertEqual(manifest["lean_obligation_schema"], "fmx-lean-v1")
+        self.assertEqual(manifest["lean_bridge_schema"], "fmx-lean-v2")
+        self.assertEqual(manifest["lean_schema"], "fmx-lean-v2")
+
+        cli_src = (REPO_ROOT / "bootstrap" / "stage1" / "src" / "cli.fmx").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("  emit-core      ", cli_src)
+        self.assertIn("  emit-fcore-v2  ", cli_src)
+        self.assertEqual(
+            cli_src.count(
+                "Compilation profile: hosted|freestanding|audit|verify|library|kernel"
+            ),
+            3,
+        )
 
     def test_export_h_standards_determinism_and_c89_hygiene(self) -> None:
         for std in ("c89", "c99", "c23"):

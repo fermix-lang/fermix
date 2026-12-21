@@ -13,7 +13,7 @@ Fermix 1.0 is governed by a three-pillar North Star constitution:
 > *Concrete engineering mechanisms (compiler passes, IR encodings, diagnostic adapters, sandbox runtimes, and packaging formats) remain evolvable within major versions, provided every evolution preserves these three pillars and respects the sealed redlines below.*
 
 - **Auditable:** Source code expresses ownership, mutation (`inout`), ownership transfer (`sink`), effects (`using`), unsafe blocks (`raw(Cap)`), and ABI layouts explicitly with one canonical spelling. No hidden heap allocation, implicit control flow, or opaque syntactic sugar obscures program behavior during human or automated review.
-- **Verifiable:** Core semantics, bounds, contracts (`where requires` / `static requires`), effect usage, capability attenuation, and ABI boundaries are mechanically checkable by the compiler and exportable to machine-verified formal witnesses (`fmx-lean-v2`, `fmx-tv-v3`).
+- **Verifiable:** Core semantics, bounds, contracts (`where requires` / `static requires`), effect usage, capability attenuation, and ABI boundaries are mechanically checkable by the compiler and exportable to machine-verified formal witnesses (obligation schema `fmx-lean-v1` / bridge schema `fmx-lean-v2`, `fmx-tv-v3`).
 - **Extensible:** Third-party tooling, domain analyzers, language-server integrations, and target ecosystems extend Fermix through narrow, versioned, capability-gated seams rather than by mutating the parser, type checker, or trusted computing base (TCB).
 
 ### 0.1 Six First-Class Open Extension Seams
@@ -275,7 +275,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
   - `--profile=hosted` (default) emits standard hosted C with diagnostic trap messages.
   - `--profile=freestanding` omits `<stdio.h>`/`<stdlib.h>`/`<string.h>`, exposes the pluggable C ABI symbol `void fermix_trap_code(uint32_t trap_code)` (distinct from hosted `fermix_std.h` `void fermix_trap(const char *msg)`) (with compile-time `FMX_TRAP(code)` macro override support), and defines canonical trap codes `FMX_TRAP_OOB = 1`, `FMX_TRAP_CONTRACT = 2`, `FMX_TRAP_UNREACHABLE = 3`, `FMX_TRAP_AUDIT = 4`, and `FMX_TRAP_ARITH = 5`.
   - `--profile=audit` injects non-elidable boundary checks (null pointers/slices, unsigned enum discriminant bounds, and `where requires`/`static requires` assertions trapping with `FMX_TRAP_AUDIT = 4`) at every `export "C"` entry point.
-  - `--profile=verify` (and `emit-lean`) projects `AbiModule` data models, `where` contracts, arithmetic/bitfield invariants, and bounded-loop termination theorems into standalone zero-dependency Lean 4 files conforming to `fermix-formal` schema `fmx-lean-v2`.
+  - `--profile=verify` (and `emit-lean`) projects `AbiModule` data models, `where` contracts, arithmetic/bitfield invariants, and bounded-loop termination theorems into standalone zero-dependency Lean 4 files emitting `lean_obligation_schema` (`fmx-lean-v1`) obligations bridged under `fermix-formal` `lean_bridge_schema` (`fmx-lean-v2`).
   - `--c-std=c23 | c99 | c89` selects orthogonal C emission compatibility (`FMX_RESTRICT`, `FMX_INLINE`, `FMX_MAYBE_UNUSED`, `FMX_ALIGNOF`, C89 declaration hoisting, and `<stdbool.h>` C89 guard).
 
 ### 3.12 ABI v1.0.0-beta.2 (`1.0.0-beta.2`) Contract Specification
