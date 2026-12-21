@@ -31,7 +31,7 @@ RUNTIME_DIR = REPO_ROOT / "runtime"
 RUNTIME_C = RUNTIME_DIR / "fermix_std.c"
 
 FERMIX_FORMAL_REPO = "https://github.com/fermix-lang/fermix-formal.git"
-FERMIX_FORMAL_SHA = "d182815f7063565267fd1e72f505d3f89b6d2de2"
+FERMIX_FORMAL_SHA = "71c19eb3f18cdf931a383f63f463a5e24f152be7"
 
 DISALLOWED_CORE_OPS = frozenset({"block", "defer", "errdefer"})
 
