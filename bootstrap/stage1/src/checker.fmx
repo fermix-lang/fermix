@@ -4,8 +4,6 @@ import runtime;
 import lexer;
 import prescan;
 import fcore_v2;
-import core_ir;
-import lower_core;
 import hir_cfg;
 import checker_v2;
 import flatten_audit;
@@ -436,7 +434,7 @@ fn check_ghost_span_purity(
                 n_gl += 1;
                 p += 2;
                 if p < span_e && tok_kind(toks, p) == TOK_COLON {
-                    p = core_skip_type(toks, src, p + 1);
+                    p = chk_skip_type(toks, src, p + 1);
                 }
                 if p < span_e && tok_kind(toks, p) == TOK_EQ {
                     p += 1;
@@ -638,11 +636,588 @@ fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
 // ============================================================================
 // Structured JSON Contract Diagnostics (`fermix1 check --json-contracts`)
 // ============================================================================
+const CHK_PROOF_UNKNOWN: i64 = 0;
+const CHK_PROOF_PROVEN: i64 = 1;
+const CHK_PROOF_VIOLATED: i64 = 2;
+
+const CHK_BCE_MIN_LEN: i64 = 1;
+const CHK_BCE_BITMASK: i64 = 4;
+const CHK_BCE_WINDOW: i64 = 7;
+
+const CHK_CONTRACT_REQUIRES: i64 = 1;
+const CHK_CONTRACT_STATIC_REQUIRES: i64 = 2;
+const CHK_CONTRACT_ENSURES: i64 = 3;
+const CHK_CONTRACT_OBSERVE: i64 = 4;
+const CHK_CONTRACT_GHOST_ASSERT: i64 = 5;
+const CHK_CONTRACT_BOUNDS: i64 = 6;
+
+fn chk_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    while true {
+        var p: i64 = pos;
+        if tok_kind(toks, p) == TOK_STAR {
+            p += 1;
+            if tok_is_kw(toks, src, p, "var") {
+                p += 1;
+            }
+            return chk_skip_type(toks, src, p);
+        }
+        if tok_kind(toks, p) == TOK_LBRACKET {
+            return skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        }
+        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+            return chk_skip_type(toks, src, p + 1);
+        }
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if tok_kind(toks, p) == TOK_ARROW {
+                p = chk_skip_type(toks, src, p + 1);
+            }
+            return p;
+        }
+        if tok_kind(toks, p) == TOK_IDENT {
+            p += 1;
+            while tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
+                p += 2;
+            }
+            if tok_kind(toks, p) == TOK_LBRACKET {
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            }
+        }
+        return p;
+    }
+    return pos;
+}
+
+fn chk_dump_bce_kind(out: i64, gk: i64) using (FFI) {
+    if gk == 1 { fmx_str_push_cstr(out, "min_len"); }
+    else if gk == 2 { fmx_str_push_cstr(out, "idx_lt"); }
+    else if gk == 3 { fmx_str_push_cstr(out, "interval_sum"); }
+    else if gk == 4 { fmx_str_push_cstr(out, "bitmask"); }
+    else if gk == 5 { fmx_str_push_cstr(out, "slice_le"); }
+    else if gk == 6 { fmx_str_push_cstr(out, "nonneg"); }
+    else if gk == 7 { fmx_str_push_cstr(out, "window"); }
+    else if gk == 8 { fmx_str_push_cstr(out, "var_le_slice"); }
+    else { fmx_str_push_cstr(out, "unknown"); }
+}
+
+fn chk_dump_contract_kind(out: i64, ck: i64) using (FFI) {
+    if ck == CHK_CONTRACT_REQUIRES { fmx_str_push_cstr(out, "requires"); }
+    else if ck == CHK_CONTRACT_STATIC_REQUIRES { fmx_str_push_cstr(out, "static_requires"); }
+    else if ck == CHK_CONTRACT_ENSURES { fmx_str_push_cstr(out, "ensures"); }
+    else if ck == CHK_CONTRACT_OBSERVE { fmx_str_push_cstr(out, "observe"); }
+    else if ck == CHK_CONTRACT_GHOST_ASSERT { fmx_str_push_cstr(out, "ghost_assert"); }
+    else if ck == CHK_CONTRACT_BOUNDS { fmx_str_push_cstr(out, "bounds"); }
+    else { fmx_str_push_cstr(out, "contract"); }
+}
+
+fn chk_parse_signed_int(toks: i64, s: i64, e: i64, inout out_val: i64) -> bool using (FFI) {
+    if s >= e { return false; }
+    var p: i64 = s;
+    var neg: bool = false;
+    if tok_kind(toks, p) == TOK_MINUS {
+        neg = true;
+        p += 1;
+    }
+    if p + 1 != e || tok_kind(toks, p) != TOK_INT {
+        return false;
+    }
+    let v: i64 = fmx_ast_c(toks, p);
+    if neg { out_val = 0 - v; } else { out_val = v; }
+    return true;
+}
+
+fn chk_iv_find(iv: i64, n_iv: i64, toks: i64, src: i64, var_tok: i64) -> i64 using (FFI) {
+    var i: i64 = n_iv - 1;
+    while i >= 0 {
+        let name_tok: i64 = fmx_ast_tag(iv, i);
+        if name_tok == var_tok || tok_eq_tok(toks, src, name_tok, var_tok) {
+            return i;
+        }
+        i -= 1;
+    }
+    return -1;
+}
+
+fn chk_iv_narrow(
+    iv: i64,
+    n_iv: i64,
+    toks: i64,
+    src: i64,
+    var_tok: i64,
+    has_lo: bool,
+    lo: i64,
+    has_hi: bool,
+    hi: i64
+) -> i64 using (FFI) {
+    let idx: i64 = chk_iv_find(iv, n_iv, toks, src, var_tok);
+    if idx < 0 {
+        var flags: i64 = 0;
+        if has_lo { flags = flags | 1; }
+        if has_hi { flags = flags | 2; }
+        fmx_ast_push(iv, var_tok, lo, hi, flags);
+        return n_iv + 1;
+    }
+    let old_lo: i64 = fmx_ast_a(iv, idx);
+    let old_hi: i64 = fmx_ast_b(iv, idx);
+    let old_flags: i64 = fmx_ast_c(iv, idx);
+    var new_lo: i64 = old_lo;
+    var new_hi: i64 = old_hi;
+    var new_flags: i64 = old_flags;
+    if has_lo {
+        if (old_flags & 1) == 0 || lo > old_lo {
+            new_lo = lo;
+        }
+        new_flags = new_flags | 1;
+    }
+    if has_hi {
+        if (old_flags & 2) == 0 || hi < old_hi {
+            new_hi = hi;
+        }
+        new_flags = new_flags | 2;
+    }
+    fmx_ast_push(iv, var_tok, new_lo, new_hi, new_flags);
+    return n_iv + 1;
+}
+
+fn chk_assume_conj(iv: i64, n_iv: i64, toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
+    var cur_n: i64 = n_iv;
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    var seg_s: i64 = s;
+    while seg_s < e {
+        var seg_e: i64 = seg_s;
+        while seg_e < e {
+            let ck: i64 = tok_kind(toks, seg_e);
+            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
+            else if ck == TOK_ANDAND { break; }
+            else { seg_e += 1; }
+        }
+        var as: i64 = seg_s;
+        var ae: i64 = seg_e;
+        while as < ae && tok_kind(toks, as) == TOK_LPAREN && skip_balanced(toks, as, TOK_LPAREN, TOK_RPAREN) == ae {
+            as += 1;
+            ae -= 1;
+        }
+        if ae - as >= 3 && tok_kind(toks, as) == TOK_IDENT {
+            let op: i64 = tok_kind(toks, as + 1);
+            var rhs: i64 = 0;
+            if chk_parse_signed_int(toks, as + 2, ae, inout rhs) {
+                if op == TOK_GE { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs, false, 0); }
+                else if op == TOK_GT { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs + 1, false, 0); }
+                else if op == TOK_LE { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, false, 0, true, rhs); }
+                else if op == TOK_LT { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, false, 0, true, rhs - 1); }
+                else if op == TOK_EQEQ { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs, true, rhs); }
+            }
+        }
+        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
+            seg_s = seg_e + 1;
+        } else {
+            break;
+        }
+    }
+    return cur_n;
+}
+
+fn chk_eval_atom_with_iv(
+    toks: i64,
+    src: i64,
+    raw_s: i64,
+    raw_e: i64,
+    iv: i64,
+    n_iv: i64,
+    inout w_var: i64,
+    inout w_val: i64,
+    inout w_op: i64,
+    inout w_rhs: i64
+) -> i64 using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    if s + 1 == e {
+        if tok_is_kw(toks, src, s, "true") { return CHK_PROOF_PROVEN; }
+        if tok_is_kw(toks, src, s, "false") {
+            w_var = -1; w_val = 0; w_op = TOK_EQEQ; w_rhs = 1;
+            return CHK_PROOF_VIOLATED;
+        }
+    }
+    var op_pos: i64 = -1;
+    var op_k: i64 = 0;
+    var p: i64 = s;
+    while p < e {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE {
+            op_pos = p;
+            op_k = k;
+            break;
+        }
+        p += 1;
+    }
+    if op_pos < 0 { return CHK_PROOF_UNKNOWN; }
+    var lhs: i64 = 0;
+    var rhs: i64 = 0;
+    if chk_parse_signed_int(toks, s, op_pos, inout lhs) && chk_parse_signed_int(toks, op_pos + 1, e, inout rhs) {
+        var ok: bool = false;
+        if op_k == TOK_LT { ok = lhs < rhs; }
+        else if op_k == TOK_LE { ok = lhs <= rhs; }
+        else if op_k == TOK_GT { ok = lhs > rhs; }
+        else if op_k == TOK_GE { ok = lhs >= rhs; }
+        else if op_k == TOK_EQEQ { ok = lhs == rhs; }
+        else if op_k == TOK_NE { ok = lhs != rhs; }
+        if ok { return CHK_PROOF_PROVEN; }
+        w_var = -1; w_val = lhs; w_op = op_k; w_rhs = rhs;
+        return CHK_PROOF_VIOLATED;
+    }
+    if op_pos == s + 1 && tok_kind(toks, s) == TOK_IDENT && chk_parse_signed_int(toks, op_pos + 1, e, inout rhs) {
+        let idx: i64 = chk_iv_find(iv, n_iv, toks, src, s);
+        w_var = s;
+        w_op = op_k;
+        w_rhs = rhs;
+        if idx >= 0 {
+            let lo: i64 = fmx_ast_a(iv, idx);
+            let hi: i64 = fmx_ast_b(iv, idx);
+            let flags: i64 = fmx_ast_c(iv, idx);
+            let has_lo: bool = (flags & 1) != 0;
+            let has_hi: bool = (flags & 2) != 0;
+            if op_k == TOK_GE {
+                if has_lo && lo >= rhs { return CHK_PROOF_PROVEN; }
+                if has_hi && hi < rhs { w_val = hi; return CHK_PROOF_VIOLATED; }
+                w_val = rhs - 1;
+            } else if op_k == TOK_GT {
+                if has_lo && lo > rhs { return CHK_PROOF_PROVEN; }
+                if has_hi && hi <= rhs { w_val = hi; return CHK_PROOF_VIOLATED; }
+                w_val = rhs;
+            } else if op_k == TOK_LE {
+                if has_hi && hi <= rhs { return CHK_PROOF_PROVEN; }
+                if has_lo && lo > rhs { w_val = lo; return CHK_PROOF_VIOLATED; }
+                w_val = rhs + 1;
+            } else if op_k == TOK_LT {
+                if has_hi && hi < rhs { return CHK_PROOF_PROVEN; }
+                if has_lo && lo >= rhs { w_val = lo; return CHK_PROOF_VIOLATED; }
+                w_val = rhs;
+            } else if op_k == TOK_EQEQ {
+                if has_lo && has_hi && lo == rhs && hi == rhs { return CHK_PROOF_PROVEN; }
+                if (has_lo && lo > rhs) || (has_hi && hi < rhs) {
+                    if has_lo { w_val = lo; } else { w_val = hi; }
+                    return CHK_PROOF_VIOLATED;
+                }
+                w_val = rhs + 1;
+            } else if op_k == TOK_NE {
+                if (has_lo && lo > rhs) || (has_hi && hi < rhs) { return CHK_PROOF_PROVEN; }
+                if has_lo && has_hi && lo == rhs && hi == rhs { w_val = rhs; return CHK_PROOF_VIOLATED; }
+                w_val = rhs;
+            }
+            return CHK_PROOF_UNKNOWN;
+        }
+        if op_k == TOK_GE { w_val = rhs - 1; }
+        else if op_k == TOK_GT { w_val = rhs; }
+        else if op_k == TOK_LE { w_val = rhs + 1; }
+        else if op_k == TOK_LT { w_val = rhs; }
+        else if op_k == TOK_EQEQ { w_val = rhs + 1; }
+        else { w_val = rhs; }
+        return CHK_PROOF_UNKNOWN;
+    }
+    return CHK_PROOF_UNKNOWN;
+}
+
+fn chk_eval_pred_with_iv(
+    toks: i64,
+    src: i64,
+    raw_s: i64,
+    raw_e: i64,
+    iv: i64,
+    n_iv: i64,
+    inout w_var: i64,
+    inout w_val: i64,
+    inout w_op: i64,
+    inout w_rhs: i64
+) -> i64 using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    var overall: i64 = CHK_PROOF_PROVEN;
+    var seg_s: i64 = s;
+    while seg_s < e {
+        var seg_e: i64 = seg_s;
+        while seg_e < e {
+            let ck: i64 = tok_kind(toks, seg_e);
+            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
+            else if ck == TOK_ANDAND { break; }
+            else { seg_e += 1; }
+        }
+        var av: i64 = -1;
+        var aval: i64 = 0;
+        var aop: i64 = 0;
+        var arhs: i64 = 0;
+        let st: i64 = chk_eval_atom_with_iv(toks, src, seg_s, seg_e, iv, n_iv, inout av, inout aval, inout aop, inout arhs);
+        if st == CHK_PROOF_VIOLATED {
+            w_var = av; w_val = aval; w_op = aop; w_rhs = arhs;
+            return CHK_PROOF_VIOLATED;
+        }
+        if st == CHK_PROOF_UNKNOWN && overall == CHK_PROOF_PROVEN {
+            overall = CHK_PROOF_UNKNOWN;
+            w_var = av; w_val = aval; w_op = aop; w_rhs = arhs;
+        }
+        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
+            seg_s = seg_e + 1;
+        } else {
+            break;
+        }
+    }
+    return overall;
+}
+
+fn chk_collect_contracts_and_ghosts(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    contracts: i64,
+    contract_extras: i64,
+    inout n_contracts: i64,
+    inout n_ghosts: i64
+) using (FFI) {
+    // Count top-level `ghost` items
+    var gp: i64 = 0;
+    while tok_kind(toks, gp) != TOK_EOF {
+        if tok_kind(toks, gp) == TOK_AT {
+            gp += 1;
+            if tok_kind(toks, gp) == TOK_IDENT { gp += 1; }
+            if tok_kind(toks, gp) == TOK_LPAREN { gp = skip_balanced(toks, gp, TOK_LPAREN, TOK_RPAREN); }
+            continue;
+        }
+        if tok_is_kw(toks, src, gp, "raw") && tok_kind(toks, gp + 1) == TOK_LPAREN {
+            gp = skip_balanced(toks, gp + 1, TOK_LPAREN, TOK_RPAREN);
+            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
+            continue;
+        }
+        if tok_is_kw(toks, src, gp, "comptime") && tok_kind(toks, gp + 1) == TOK_LBRACE {
+            gp = skip_balanced(toks, gp + 1, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if tok_is_kw(toks, src, gp, "pub") || tok_is_kw(toks, src, gp, "export") {
+            gp += 1;
+            if tok_kind(toks, gp) == TOK_STR { gp += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, gp, "ghost") {
+            n_ghosts += 1;
+            gp += 1;
+            while tok_kind(toks, gp) != TOK_LBRACE && tok_kind(toks, gp) != TOK_SEMI && tok_kind(toks, gp) != TOK_EOF {
+                gp += 1;
+            }
+            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
+            else if tok_kind(toks, gp) == TOK_SEMI { gp += 1; }
+            continue;
+        }
+        if tok_kind(toks, gp) == TOK_LBRACE {
+            gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        gp += 1;
+    }
+
+    // Collect per-function contracts and body ghost/observe entries using v2.interval_fns
+    var fi: i64 = 0;
+    while fi < v2.n_interval_fns {
+        let name_pos: i64 = fmx_ast_tag(v2.interval_fns, fi);
+        if name_pos > 0 && tok_is_kw(toks, src, name_pos - 1, "fn") {
+            var p: i64 = name_pos + 1;
+            if tok_kind(toks, p) == TOK_LBRACKET {
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, p) == TOK_LPAREN {
+                let iv: i64 = fmx_ast_new();
+                var n_iv: i64 = 0;
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                if tok_kind(toks, p) == TOK_ARROW {
+                    p = chk_skip_type(toks, src, p + 1);
+                    if tok_kind(toks, p) == TOK_BANG {
+                        p = chk_skip_type(toks, src, p + 1);
+                    }
+                }
+                if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+                    p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+                }
+                while tok_is_kw(toks, src, p, "where") {
+                    p += 1;
+                    while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                        var is_static: bool = false;
+                        if tok_is_kw(toks, src, p, "static") { is_static = true; p += 1; }
+                        if tok_is_kw(toks, src, p, "requires") || tok_is_kw(toks, src, p, "ensures") {
+                            let is_req: bool = tok_is_kw(toks, src, p, "requires");
+                            let kw_tok: i64 = p;
+                            p += 1;
+                            var cs: i64 = p;
+                            var ce: i64 = p;
+                            if tok_kind(toks, p) == TOK_LPAREN {
+                                let ap: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                                cs = p + 1;
+                                ce = ap - 1;
+                                p = ap;
+                            } else {
+                                while tok_kind(toks, ce) != TOK_COMMA && tok_kind(toks, ce) != TOK_LBRACE && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                                    else { ce += 1; }
+                                }
+                                p = ce;
+                            }
+                            if is_req && ce > cs {
+                                if is_static {
+                                    var wv: i64 = -1;
+                                    var wval: i64 = 0;
+                                    var wop: i64 = 0;
+                                    var wrhs: i64 = 0;
+                                    let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                                    var wex: i64 = -1;
+                                    if st != CHK_PROOF_PROVEN {
+                                        wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
+                                    }
+                                    let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                                    fmx_ast_push(contracts, CHK_CONTRACT_STATIC_REQUIRES, fi, cex, kw_tok);
+                                } else {
+                                    let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_PROVEN, -1);
+                                    fmx_ast_push(contracts, CHK_CONTRACT_REQUIRES, fi, cex, kw_tok);
+                                }
+                                n_iv = chk_assume_conj(iv, n_iv, toks, src, cs, ce);
+                                n_contracts += 1;
+                            } else if !is_req && ce > cs {
+                                let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_UNKNOWN, -1);
+                                fmx_ast_push(contracts, CHK_CONTRACT_ENSURES, fi, cex, kw_tok);
+                                n_contracts += 1;
+                            }
+                        } else {
+                            while tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                                if tok_kind(toks, p) == TOK_LPAREN { p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); }
+                                else { p += 1; }
+                            }
+                        }
+                        if tok_kind(toks, p) == TOK_COMMA { p += 1; } else { break; }
+                    }
+                }
+                if tok_kind(toks, p) == TOK_LBRACE {
+                    let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                    var bp: i64 = p + 1;
+                    while bp < body_end - 1 && tok_kind(toks, bp) != TOK_EOF {
+                        if tok_is_kw(toks, src, bp, "ghost") {
+                            let gtok: i64 = bp;
+                            bp += 1;
+                            if tok_is_kw(toks, src, bp, "assert") {
+                                bp += 1;
+                                let cs: i64 = bp;
+                                var ce: i64 = bp;
+                                while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                                    else { ce += 1; }
+                                }
+                                var wv: i64 = -1;
+                                var wval: i64 = 0;
+                                var wop: i64 = 0;
+                                var wrhs: i64 = 0;
+                                let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                                var wex: i64 = -1;
+                                if st != CHK_PROOF_PROVEN {
+                                    wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
+                                }
+                                let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                                fmx_ast_push(contracts, CHK_CONTRACT_GHOST_ASSERT, fi, cex, gtok);
+                                n_contracts += 1;
+                                n_ghosts += 1;
+                                bp = ce;
+                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                                continue;
+                            }
+                            if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
+                                let gname: i64 = bp + 1;
+                                var gp2: i64 = gname + 1;
+                                if tok_kind(toks, gp2) == TOK_COLON { gp2 = chk_skip_type(toks, src, gp2 + 1); }
+                                if tok_kind(toks, gp2) == TOK_EQ { gp2 += 1; }
+                                let rs: i64 = gp2;
+                                var re: i64 = rs;
+                                while re < body_end - 1 && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF { re += 1; }
+                                var kv: i64 = 0;
+                                if chk_parse_signed_int(toks, rs, re, inout kv) {
+                                    n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
+                                }
+                                n_ghosts += 1;
+                                bp = re;
+                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                                continue;
+                            }
+                            if tok_kind(toks, bp) == TOK_LBRACE {
+                                bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                                continue;
+                            }
+                            while bp < body_end - 1 && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF { bp += 1; }
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                            continue;
+                        }
+                        if tok_is_kw(toks, src, bp, "observe") {
+                            let otok: i64 = bp;
+                            bp += 1;
+                            let cs: i64 = bp;
+                            var ce: i64 = bp;
+                            while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                                else { ce += 1; }
+                            }
+                            var wv: i64 = -1;
+                            var wval: i64 = 0;
+                            var wop: i64 = 0;
+                            var wrhs: i64 = 0;
+                            let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                            var wex: i64 = -1;
+                            if st != CHK_PROOF_PROVEN {
+                                wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
+                            }
+                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                            fmx_ast_push(contracts, CHK_CONTRACT_OBSERVE, fi, cex, otok);
+                            n_contracts += 1;
+                            n_ghosts += 1;
+                            bp = ce;
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                            continue;
+                        }
+                        if tok_kind(toks, bp) == TOK_LBRACE {
+                            bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                            continue;
+                        }
+                        bp += 1;
+                    }
+                }
+                fmx_ast_free(iv);
+            }
+        }
+        fi += 1;
+    }
+}
+
 fn emit_json_tok_span(toks: i64, src: i64, out: i64, start_pos: i64, end_pos: i64) using (FFI) {
     while true {
 
         let tmp: i64 = fmx_str_new();
-        core_dump_tok_span(toks, src, tmp, start_pos, end_pos);
+        var sp: i64 = start_pos;
+        var first: bool = true;
+        while sp < end_pos && tok_kind(toks, sp) != TOK_EOF {
+            if !first {
+                fmx_str_push_cstr(tmp, " ");
+            }
+            first = false;
+            emit_tok_text(toks, src, tmp, sp);
+            sp += 1;
+        }
         emit_json_escaped_range(tmp, out, 0, fmx_str_len(tmp));
         fmx_str_free(tmp);
         break;
@@ -667,17 +1242,23 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
     while true {
         let diag_json: i64 = fmx_str_new();
         let errs: i64 = check_module_json_with_fuel(toks, src, file_path, diag_json, fuel_limit);
-        let cmod: CoreModule = core_lower_module(toks, src);
+        let ctx: i64 = prescan_module_with_path(toks, src, false, PROFILE_HOSTED, C_STD_C23, file_path);
+        let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        let contracts: i64 = fmx_ast_new();
+        let contract_extras: i64 = fmx_ast_new();
+        var n_contracts: i64 = 0;
+        var n_ghosts: i64 = 0;
+        chk_collect_contracts_and_ghosts(v2, toks, src, contracts, contract_extras, inout n_contracts, inout n_ghosts);
 
         var n_proven: i64 = 0;
         var n_unknown: i64 = 0;
         var n_refuted: i64 = 0;
         var ci: i64 = 0;
-        while ci < cmod.n_contracts {
-            let cex: i64 = fmx_ast_b(cmod.contracts, ci);
-            let cst: i64 = fmx_ast_b(cmod.extras, cex);
-            if cst == CORE_PROOF_PROVEN { n_proven += 1; }
-            else if cst == CORE_PROOF_VIOLATED { n_refuted += 1; }
+        while ci < n_contracts {
+            let cex: i64 = fmx_ast_b(contracts, ci);
+            let cst: i64 = fmx_ast_b(contract_extras, cex);
+            if cst == CHK_PROOF_PROVEN { n_proven += 1; }
+            else if cst == CHK_PROOF_VIOLATED { n_refuted += 1; }
             else { n_unknown += 1; }
             ci += 1;
         }
@@ -693,13 +1274,13 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
         fmx_str_push_cstr(json_out, "\",\n  \"file\": \"");
         emit_json_escaped_cstr(json_out, file_path);
         fmx_str_push_cstr(json_out, "\",\n  \"abi_mode\": \"");
-        if cmod.abi_mode == CORE_ABI_RESILIENT {
+        if module_decl_is_resilient(toks, src) {
             fmx_str_push_cstr(json_out, "resilient");
         } else {
             fmx_str_push_cstr(json_out, "static");
         }
         fmx_str_push_cstr(json_out, "\",\n  \"summary\": {\"total_contracts\": ");
-        fmx_str_push_i64(json_out, cmod.n_contracts);
+        fmx_str_push_i64(json_out, n_contracts);
         fmx_str_push_cstr(json_out, ", \"proven\": ");
         fmx_str_push_i64(json_out, n_proven);
         fmx_str_push_cstr(json_out, ", \"unknown\": ");
@@ -707,44 +1288,44 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
         fmx_str_push_cstr(json_out, ", \"refuted\": ");
         fmx_str_push_i64(json_out, n_refuted);
         fmx_str_push_cstr(json_out, ", \"bce_proofs\": ");
-        fmx_str_push_i64(json_out, cmod.n_intervals);
+        fmx_str_push_i64(json_out, v2.n_intervals);
         fmx_str_push_cstr(json_out, ", \"ghost_items\": ");
-        fmx_str_push_i64(json_out, cmod.n_ghosts);
+        fmx_str_push_i64(json_out, n_ghosts);
         fmx_str_push_cstr(json_out, ", \"errors\": ");
         fmx_str_push_i64(json_out, errs);
         fmx_str_push_cstr(json_out, "},\n  \"contracts\": [");
 
         ci = 0;
-        while ci < cmod.n_contracts {
-            let ck: i64 = fmx_ast_tag(cmod.contracts, ci);
-            let fi: i64 = fmx_ast_a(cmod.contracts, ci);
-            let cex: i64 = fmx_ast_b(cmod.contracts, ci);
-            let ctok: i64 = fmx_ast_c(cmod.contracts, ci);
-            let cs: i64 = fmx_ast_tag(cmod.extras, cex);
-            let ce: i64 = fmx_ast_a(cmod.extras, cex);
-            let cst: i64 = fmx_ast_b(cmod.extras, cex);
-            let wex: i64 = fmx_ast_c(cmod.extras, cex);
+        while ci < n_contracts {
+            let ck: i64 = fmx_ast_tag(contracts, ci);
+            let fi: i64 = fmx_ast_a(contracts, ci);
+            let cex: i64 = fmx_ast_b(contracts, ci);
+            let ctok: i64 = fmx_ast_c(contracts, ci);
+            let cs: i64 = fmx_ast_tag(contract_extras, cex);
+            let ce: i64 = fmx_ast_a(contract_extras, cex);
+            let cst: i64 = fmx_ast_b(contract_extras, cex);
+            let wex: i64 = fmx_ast_c(contract_extras, cex);
             if ci > 0 { fmx_str_push_cstr(json_out, ","); }
             fmx_str_push_cstr(json_out, "\n    {\"function\": \"");
-            if fi >= 0 && fi < cmod.n_fns {
-                emit_tok_text(toks, src, json_out, fmx_ast_tag(cmod.fns, fi));
+            if fi >= 0 && fi < v2.n_interval_fns {
+                emit_tok_text(toks, src, json_out, fmx_ast_tag(v2.interval_fns, fi));
             }
             fmx_str_push_cstr(json_out, "\", \"kind\": \"");
-            core_dump_contract_kind(json_out, ck);
+            chk_dump_contract_kind(json_out, ck);
             fmx_str_push_cstr(json_out, "\", \"line\": ");
             fmx_str_push_i64(json_out, line_of_offset(src, fmx_ast_a(toks, ctok)));
             fmx_str_push_cstr(json_out, ", \"expr\": \"");
             emit_json_tok_span(toks, src, json_out, cs, ce);
             fmx_str_push_cstr(json_out, "\", \"status\": \"");
-            if cst == CORE_PROOF_PROVEN { fmx_str_push_cstr(json_out, "proven"); }
-            else if cst == CORE_PROOF_VIOLATED { fmx_str_push_cstr(json_out, "refuted"); }
+            if cst == CHK_PROOF_PROVEN { fmx_str_push_cstr(json_out, "proven"); }
+            else if cst == CHK_PROOF_VIOLATED { fmx_str_push_cstr(json_out, "refuted"); }
             else { fmx_str_push_cstr(json_out, "unknown"); }
             fmx_str_push_cstr(json_out, "\", \"counterexample\": ");
-            if wex >= 0 && cst != CORE_PROOF_PROVEN {
-                let wv: i64 = fmx_ast_tag(cmod.extras, wex);
-                let wval: i64 = fmx_ast_a(cmod.extras, wex);
-                let wop: i64 = fmx_ast_b(cmod.extras, wex);
-                let wrhs: i64 = fmx_ast_c(cmod.extras, wex);
+            if wex >= 0 && cst != CHK_PROOF_PROVEN {
+                let wv: i64 = fmx_ast_tag(contract_extras, wex);
+                let wval: i64 = fmx_ast_a(contract_extras, wex);
+                let wop: i64 = fmx_ast_b(contract_extras, wex);
+                let wrhs: i64 = fmx_ast_c(contract_extras, wex);
                 fmx_str_push_cstr(json_out, "{\"var\": \"");
                 if wv >= 0 {
                     emit_tok_text(toks, src, json_out, wv);
@@ -768,25 +1349,25 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
             fmx_str_push_cstr(json_out, "}");
             ci += 1;
         }
-        if cmod.n_contracts > 0 { fmx_str_push_cstr(json_out, "\n  "); }
+        if n_contracts > 0 { fmx_str_push_cstr(json_out, "\n  "); }
         fmx_str_push_cstr(json_out, "],\n  \"bce_proofs\": [");
 
         var ii: i64 = 0;
-        while ii < cmod.n_intervals {
-            let gk: i64 = fmx_ast_tag(cmod.intervals, ii);
-            let fi: i64 = fmx_ast_a(cmod.intervals, ii);
-            let iex: i64 = fmx_ast_b(cmod.intervals, ii);
-            let sl_t: i64 = fmx_ast_tag(cmod.extras, iex);
-            let bs_t: i64 = fmx_ast_a(cmod.extras, iex);
-            let ln_t: i64 = fmx_ast_b(cmod.extras, iex);
-            let nn: i64 = fmx_ast_c(cmod.extras, iex);
+        while ii < v2.n_intervals {
+            let gk: i64 = fmx_ast_tag(v2.intervals, ii);
+            let fi: i64 = fmx_ast_a(v2.intervals, ii);
+            let iex: i64 = fmx_ast_b(v2.intervals, ii);
+            let sl_t: i64 = fmx_ast_tag(v2.interval_extras, iex);
+            let bs_t: i64 = fmx_ast_a(v2.interval_extras, iex);
+            let ln_t: i64 = fmx_ast_b(v2.interval_extras, iex);
+            let nn: i64 = fmx_ast_c(v2.interval_extras, iex);
             if ii > 0 { fmx_str_push_cstr(json_out, ","); }
             fmx_str_push_cstr(json_out, "\n    {\"function\": \"");
-            if fi >= 0 && fi < cmod.n_fns {
-                emit_tok_text(toks, src, json_out, fmx_ast_tag(cmod.fns, fi));
+            if fi >= 0 && fi < v2.n_interval_fns {
+                emit_tok_text(toks, src, json_out, fmx_ast_tag(v2.interval_fns, fi));
             }
             fmx_str_push_cstr(json_out, "\", \"kind\": \"");
-            core_dump_bce_kind(json_out, gk);
+            chk_dump_bce_kind(json_out, gk);
             fmx_str_push_cstr(json_out, "\", \"slice\": ");
             if sl_t >= 0 {
                 fmx_str_push_cstr(json_out, "\"");
@@ -805,7 +1386,7 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
             }
             fmx_str_push_cstr(json_out, ", \"len\": ");
             if ln_t >= 0 {
-                if gk == CORE_BCE_MIN_LEN || gk == CORE_BCE_BITMASK || gk == CORE_BCE_WINDOW {
+                if gk == CHK_BCE_MIN_LEN || gk == CHK_BCE_BITMASK || gk == CHK_BCE_WINDOW {
                     fmx_str_push_i64(json_out, ln_t);
                 } else {
                     fmx_str_push_cstr(json_out, "\"");
@@ -820,12 +1401,15 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
             fmx_str_push_cstr(json_out, "}");
             ii += 1;
         }
-        if cmod.n_intervals > 0 { fmx_str_push_cstr(json_out, "\n  "); }
+        if v2.n_intervals > 0 { fmx_str_push_cstr(json_out, "\n  "); }
         fmx_str_push_cstr(json_out, "],\n  \"diagnostics\": ");
         fmx_str_push_handle(json_out, diag_json);
         fmx_str_push_cstr(json_out, "\n}");
 
-        core_module_free(cmod);
+        fmx_ast_free(contracts);
+        fmx_ast_free(contract_extras);
+        fc2_module_free(v2);
+        ctx_free(ctx);
         fmx_str_free(diag_json);
         return errs;
     }
