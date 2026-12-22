@@ -166,6 +166,33 @@ class TestNativeIrLoweringBoundary(unittest.TestCase):
                 self.assertNotEqual(elf_proc.returncode, 0)
                 self.assertIn("bypass", elf_proc.stderr.lower())
 
+    def test_tab_delimited_ir_schema_v2_accepted(self) -> None:
+        tagged_ir = (
+            "; ir_schema=2\tcanonical\n"
+            "; lowering_boundary=fcore_v2->hir_cfg\n"
+            "; hir_cfg_lowered=1\n"
+            + self.sample_fcore2
+        )
+        asm_p = _run([str(self.asm_bin), "--O2"], input_text=tagged_ir)
+        self.assertEqual(asm_p.returncode, 0, asm_p.stderr)
+
+        out_elf = self.work / "tab_delimited_v2.elf"
+        elf_p = _run([str(self.elf_bin), "--O2", "-", "-o", str(out_elf)], input_text=tagged_ir)
+        self.assertEqual(elf_p.returncode, 0, elf_p.stderr)
+        run_p = _run([str(out_elf)])
+        self.assertEqual(run_p.returncode, EXPECTED_CF_ARITH_RC)
+
+    def test_untagged_ir_schema_v2_fails_closed(self) -> None:
+        untagged_ir = "; ir_schema=2\n" + self.sample_fcore2
+        asm_proc = _run([str(self.asm_bin), "--O2"], input_text=untagged_ir)
+        self.assertNotEqual(asm_proc.returncode, 0)
+        self.assertIn("bypass", asm_proc.stderr.lower())
+
+        out_elf = self.work / "untagged_v2.elf"
+        elf_proc = _run([str(self.elf_bin), "--O2", "-", "-o", str(out_elf)], input_text=untagged_ir)
+        self.assertNotEqual(elf_proc.returncode, 0)
+        self.assertIn("bypass", elf_proc.stderr.lower())
+
     def test_canonical_boundary_control_flow_and_arithmetic_end_to_end(self) -> None:
         tagged_ir = (
             "; ir_schema=2\n"

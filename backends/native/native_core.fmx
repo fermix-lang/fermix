@@ -1699,6 +1699,7 @@ fn native_ir_validate_header_contract(inout c: Compiler) -> i64 {
     c.ir_schema_ver = NATIVE_IR_SCHEMA_V1;
     c.ir_via_hir_cfg = 0;
     c.ir_boundary_checked = 1;
+    var explicit_ir_schema_v2: i64 = 0;
 
     var pos: i64 = 0;
     var at_line_start: i64 = 1;
@@ -1722,10 +1723,12 @@ fn native_ir_validate_header_contract(inout c: Compiler) -> i64 {
                     return NATIVE_IR_ERR_BAD_SCHEMA;
                 }
                 let d: i64 = c.src[vpos] as i64;
-                if d == 49 && (vpos + 1 >= c.src_len || (c.src[vpos + 1] as i64) == 10 || (c.src[vpos + 1] as i64) == 13 || (c.src[vpos + 1] as i64) == 32) {
+                if d == 49 && (vpos + 1 >= c.src_len || (c.src[vpos + 1] as i64) == 10 || (c.src[vpos + 1] as i64) == 13 || (c.src[vpos + 1] as i64) == 32 || (c.src[vpos + 1] as i64) == 9) {
                     c.ir_schema_ver = NATIVE_IR_SCHEMA_V1;
-                } else if d == 50 && (vpos + 1 >= c.src_len || (c.src[vpos + 1] as i64) == 10 || (c.src[vpos + 1] as i64) == 13 || (c.src[vpos + 1] as i64) == 32) {
+                    explicit_ir_schema_v2 = 0;
+                } else if d == 50 && (vpos + 1 >= c.src_len || (c.src[vpos + 1] as i64) == 10 || (c.src[vpos + 1] as i64) == 13 || (c.src[vpos + 1] as i64) == 32 || (c.src[vpos + 1] as i64) == 9) {
                     c.ir_schema_ver = NATIVE_IR_SCHEMA_V2;
+                    explicit_ir_schema_v2 = 1;
                 } else {
                     c.has_error = NATIVE_IR_ERR_BAD_SCHEMA;
                     return NATIVE_IR_ERR_BAD_SCHEMA;
@@ -1745,6 +1748,10 @@ fn native_ir_validate_header_contract(inout c: Compiler) -> i64 {
             break;
         }
         pos += 1;
+    }
+    if explicit_ir_schema_v2 != 0 && c.ir_via_hir_cfg == 0 {
+        c.has_error = NATIVE_IR_ERR_BYPASS;
+        return NATIVE_IR_ERR_BYPASS;
     }
     return NATIVE_IR_BOUNDARY_OK;
 }
