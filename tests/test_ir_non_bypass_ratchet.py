@@ -31,13 +31,13 @@ _V1_SYMBOL_RE = re.compile(
     r")\b"
 )
 
-# Baseline `\btoks\b` ceilings captured on origin/main @ d774441.
+# Baseline `\btoks\b` ceilings tightened post-#452/#454.
 # Target for all entries is 0.
 RAW_TOKS_CEILINGS: dict[str, int] = {
-    "emit_c23.fmx": 206,
-    "emit_c23_stmt.fmx": 791,
-    "emit_c23_types.fmx": 491,
-    "emit_c23_bounds.fmx": 440,
+    "emit_c23.fmx": 105,
+    "emit_c23_stmt.fmx": 322,
+    "emit_c23_types.fmx": 324,
+    "emit_c23_bounds.fmx": 191,
     "emit_lean.fmx": 583,
 }
 
@@ -45,7 +45,6 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
 # New modules MUST NOT be added here; remove entries as callers migrate.
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
     {
-        "checker.fmx",
         "checker_effects.fmx",
         "checker_lowlevel.fmx",
         "checker_syntax.fmx",
