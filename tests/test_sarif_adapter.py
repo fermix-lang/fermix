@@ -121,6 +121,7 @@ class TestSarifAdapter(unittest.TestCase):
             {"startLine": 3, "startColumn": 15, "endLine": 3, "endColumn": 16},
         )
         self.assertEqual(result["properties"], {"hint": "insert `;`"})
+        self.assertNotIn("relatedLocations", result)
 
     def test_empty_diagnostics_list(self) -> None:
         for payload in ([], {"file": "empty.fmx", "diagnostics": []}):
@@ -220,6 +221,144 @@ class TestSarifAdapter(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["ruleId"], "E3001")
         self.assertEqual(results[0]["properties"]["fix_id"], "add_cap")
+
+
+    def test_spec_labels_emit_related_locations_and_uri_fallback(self) -> None:
+        payload = {
+            "file": "memory.fmx",
+            "diagnostics": [
+                {
+                    "code": "E1004",
+                    "severity": "error",
+                    "message": "conflicting borrow",
+                    "span": {
+                        "start_line": 10,
+                        "start_col": 5,
+                        "end_line": 10,
+                        "end_col": 12,
+                    },
+                    "labels": [
+                        {
+                            "span": {
+                                "start_line": 4,
+                                "start_col": 9,
+                                "end_line": 4,
+                                "end_col": 15,
+                            },
+                            "message": "first borrow occurs here",
+                        },
+                        {
+                            "span": {
+                                "file": "span_file.fmx",
+                                "start_line": 7,
+                                "start_col": 2,
+                            },
+                            "message": "",
+                        },
+                        {
+                            "file": "override.fmx",
+                            "span": {
+                                "file": "ignored.fmx",
+                                "start_line": 2,
+                                "start_col": 1,
+                            },
+                            "message": "cross-file alias",
+                        },
+                    ],
+                    "help": "shorten first borrow",
+                    "fix_id": "none",
+                }
+            ],
+        }
+        proc = _run_adapter(json.dumps(payload))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sarif = json.loads(proc.stdout)
+        result = sarif["runs"][0]["results"][0]
+        self.assertEqual(result["properties"], {"hint": "shorten first borrow"})
+        related = result["relatedLocations"]
+        self.assertEqual(len(related), 3)
+        self.assertEqual([r["id"] for r in related], [1, 2, 3])
+        self.assertEqual(
+            [r["physicalLocation"]["artifactLocation"]["uri"] for r in related],
+            ["memory.fmx", "span_file.fmx", "override.fmx"],
+        )
+        self.assertEqual(
+            related[0]["physicalLocation"]["region"],
+            {"startLine": 4, "startColumn": 9, "endLine": 4, "endColumn": 15},
+        )
+        self.assertEqual(related[0]["message"], {"text": "first borrow occurs here"})
+        self.assertNotIn("message", related[1])
+        self.assertEqual(related[2]["message"], {"text": "cross-file alias"})
+
+    def test_region_rejects_bool_and_inverted_end_line_column_leak(self) -> None:
+        payload = [
+            {
+                "file": "bad_span.fmx",
+                "severity": "error",
+                "code": "E2001",
+                "message": "inverted multi-line span",
+                "span": {
+                    "start_line": 5,
+                    "start_col": 1,
+                    "end_line": 3,
+                    "end_col": 10,
+                },
+            },
+            {
+                "file": "bool_span.fmx",
+                "severity": "warning",
+                "code": "W0001",
+                "message": "boolean line should be ignored",
+                "span": {
+                    "start_line": True,
+                    "start_col": False,
+                },
+            },
+        ]
+        proc = _run_adapter(json.dumps(payload))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        results = json.loads(proc.stdout)["runs"][0]["results"]
+        self.assertEqual(
+            results[0]["locations"][0]["physicalLocation"]["region"],
+            {"startLine": 5, "startColumn": 1},
+        )
+        self.assertNotIn("region", results[1]["locations"][0]["physicalLocation"])
+
+    def test_invalid_labels_and_spans_fail_closed(self) -> None:
+        bad_payloads = [
+            {"file": "a.fmx", "diagnostics": [{"code": "E1", "labels": "nope"}]},
+            {"file": "a.fmx", "diagnostics": [{"code": "E1", "labels": ["bad"]}]},
+            {"file": "a.fmx", "diagnostics": [{"code": "E1", "labels": [{"message": "no span"}]}]},
+            {"file": "a.fmx", "diagnostics": [{"code": "E1", "labels": [{"span": {"start_line": 0}}]}]},
+            {"file": "a.fmx", "diagnostics": [{"code": "E1", "labels": [{"span": {"start_line": True}}]}]},
+            {
+                "file": "a.fmx",
+                "diagnostics": [
+                    {"code": "E1", "labels": [{"span": {"start_line": 5, "end_line": 4}}]}
+                ],
+            },
+            {
+                "file": "a.fmx",
+                "diagnostics": [
+                    {
+                        "code": "E1",
+                        "labels": [
+                            {"span": {"start_line": 3, "start_col": 10, "end_line": 3, "end_col": 5}}
+                        ],
+                    }
+                ],
+            },
+            {
+                "file": "a.fmx",
+                "diagnostics": [
+                    {"code": "E1", "labels": [{"span": {"start_line": 1}, "message": 42}]}
+                ],
+            },
+        ]
+        for payload in bad_payloads:
+            proc = _run_adapter(json.dumps(payload))
+            self.assertNotEqual(proc.returncode, 0, f"expected fail-closed for {payload!r}")
+            self.assertTrue(proc.stderr.strip(), f"expected stderr for {payload!r}")
 
 
 if __name__ == "__main__":
