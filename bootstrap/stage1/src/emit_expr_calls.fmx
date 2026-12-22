@@ -3,7 +3,6 @@ module emit_expr_calls;
 import runtime;
 import lexer;
 import prescan;
-import core_ir;
 import lower_core;
 import emit_expr_types;
 import emit_expr_contracts;

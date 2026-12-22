@@ -46,7 +46,6 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
     {
         "checker.fmx",
-        "checker_caps.fmx",
         "checker_effects.fmx",
         "checker_lowlevel.fmx",
         "checker_syntax.fmx",
@@ -61,7 +60,6 @@ ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
         "emit_expr_contracts.fmx",
         "emit_expr_infer.fmx",
         "emit_expr_types.fmx",
-        "emit_lean.fmx",
         "emit_tv.fmx",
         "fcore_v2.fmx",
         "flatten_audit.fmx",
