@@ -31,14 +31,14 @@ _V1_SYMBOL_RE = re.compile(
     r")\b"
 )
 
-# Baseline `\btoks\b` ceilings tightened post-#452/#454.
+# Baseline `\btoks\b` ceilings tightened post-#452/#454/#457.
 # Target for all entries is 0.
 RAW_TOKS_CEILINGS: dict[str, int] = {
     "emit_c23.fmx": 105,
     "emit_c23_stmt.fmx": 322,
     "emit_c23_types.fmx": 324,
     "emit_c23_bounds.fmx": 191,
-    "emit_lean.fmx": 583,
+    "emit_lean.fmx": 4,
 }
 
 # Non-v1 modules in bootstrap/stage1/src/ that currently reference F-Core v1.
