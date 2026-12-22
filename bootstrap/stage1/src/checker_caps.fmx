@@ -4,8 +4,6 @@ import runtime;
 import lexer;
 import prescan;
 import fcore_v2;
-import core_ir;
-import lower_core;
 import hir_cfg;
 import checker_v2;
 import flatten_audit;
