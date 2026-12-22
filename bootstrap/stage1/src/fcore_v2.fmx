@@ -2129,8 +2129,11 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
         var ok_verify: bool = true;
 
         if tok_count >= 0 {
-            let raw_mod: CoreModule = core_lower_module(toks, src);
             if version == 2 {
+                // Note: CoreModule is retained solely to populate Table 3 links and
+                // emit the `fn ... { ... }` body section (including CORE_ASSERT /
+                // CORE_DROP) consumed by the native backends (`n1`/`n4`).
+                let raw_mod: CoreModule = core_lower_module(toks, src);
                 let ctx: i64 = prescan_module(toks, src, false);
                 var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
                 if run_opt {
@@ -2146,14 +2149,10 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
                 }
                 fc2_module_free(v2);
                 ctx_free(ctx);
-            } else if run_opt {
-                let opt_mod: CoreModule = core_optimize_module(raw_mod, toks, src);
-                core_ir_dump(opt_mod, toks, src, out);
-                core_module_free(opt_mod);
+                core_module_free(raw_mod);
             } else {
-                core_ir_dump(raw_mod, toks, src, out);
+                core_emit_v1_to_buf(toks, src, run_opt, out);
             }
-            core_module_free(raw_mod);
         }
 
         let wr: i64 = fmx_file_write(out_path, out);

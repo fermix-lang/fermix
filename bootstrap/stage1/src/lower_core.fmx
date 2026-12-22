@@ -1685,15 +1685,7 @@ fn run_emit_core_cmd(argc: i64) -> i32 using (FFI) {
         let out: i64 = fmx_str_new();
 
         if tok_count >= 0 {
-            let raw_mod: CoreModule = core_lower_module(toks, src);
-            if run_opt {
-                let opt_mod: CoreModule = core_optimize_module(raw_mod, toks, src);
-                core_ir_dump(opt_mod, toks, src, out);
-                core_module_free(opt_mod);
-            } else {
-                core_ir_dump(raw_mod, toks, src, out);
-            }
-            core_module_free(raw_mod);
+            core_emit_v1_to_buf(toks, src, run_opt, out);
         }
 
         let wr: i64 = fmx_file_write(out_path, out);
@@ -1707,3 +1699,16 @@ fn run_emit_core_cmd(argc: i64) -> i32 using (FFI) {
     }
     return 0;
 }
+
+fn core_emit_v1_to_buf(toks: i64, src: i64, run_opt: bool, out: i64) using (FFI) {
+    let raw_mod: CoreModule = core_lower_module(toks, src);
+    if run_opt {
+        let opt_mod: CoreModule = core_optimize_module(raw_mod, toks, src);
+        core_ir_dump(opt_mod, toks, src, out);
+        core_module_free(opt_mod);
+    } else {
+        core_ir_dump(raw_mod, toks, src, out);
+    }
+    core_module_free(raw_mod);
+}
+
