@@ -86,6 +86,54 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "mismatch"):
             crypto_registry.resolve_algorithm(sig_alg="ml-dsa-65", alg_id=0x0003)
 
+    def test_rfc_crypto_registry_ssot_parity(self) -> None:
+        rfc_path = (
+            Path(__file__).resolve().parents[3]
+            / "docs"
+            / "specs"
+            / "FMXLIB_AND_MANIFEST_RFC.md"
+        )
+        rfc_text = rfc_path.read_text(encoding="utf-8")
+
+        core_ids = sorted(
+            alg.alg_id
+            for alg in crypto_registry.CORE_ALGORITHMS.values()
+            if alg.band == "core"
+        )
+        legacy_ids = sorted(
+            alg.alg_id
+            for alg in crypto_registry.LEGACY_INTEROP_ALGORITHMS.values()
+            if alg.band == "legacy_interop"
+        )
+        self.assertTrue(core_ids, "Expected non-empty core algorithm registry")
+        self.assertTrue(legacy_ids, "Expected non-empty legacy_interop algorithm registry")
+        expected_plain = f"0x{core_ids[0]:04x}–0x{core_ids[-1]:04x}"
+        expected_code = f"`{expected_plain}`"
+        expected_bt = f"`0x{core_ids[0]:04x}`–`0x{core_ids[-1]:04x}`"
+
+        self.assertTrue(
+            f"已分配 {expected_code}" in rfc_text
+            or f"已分配 {expected_plain}" in rfc_text
+            or f"已分配 {expected_bt}" in rfc_text,
+            f"Chinese RFC summary does not match live SSOT core range {expected_plain}",
+        )
+        self.assertTrue(
+            f"assigned {expected_code}" in rfc_text
+            or f"assigned {expected_plain}" in rfc_text
+            or f"assigned {expected_bt}" in rfc_text,
+            f"English RFC summary does not match live SSOT core range {expected_plain}",
+        )
+        self.assertNotIn("0x0002–0x0006", rfc_text)
+        self.assertNotIn("`0x0002`–`0x0006`", rfc_text)
+
+        for alg_id in (*core_ids, *legacy_ids):
+            hex_id = f"`0x{alg_id:04x}`"
+            self.assertIn(
+                hex_id,
+                rfc_text,
+                f"Algorithm {hex_id} from crypto_registry.py missing in FMXLIB_AND_MANIFEST_RFC.md",
+            )
+
     def test_legacy_classical_low_privilege_interop_band(self) -> None:
         # 0x0101 (ECDSA-P256-Raw) is deprecated and fails closed by default
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "deprecated"):
