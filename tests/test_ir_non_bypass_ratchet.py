@@ -1,0 +1,141 @@
+"""Monotonic ratchet guards for the F-Core v2 Non-Bypass Invariant (#447).
+
+These tests prevent regression while `emit_c23*.fmx` and `emit_lean.fmx` are
+migrated off raw `toks` streams and while F-Core v1 (`core_ir.fmx` and
+`lower_core*.fmx`) is retired onto the single `FcoreV2Module -> HirCfg` track.
+
+Reductions are always allowed; when a migration PR lowers a count, tighten
+the corresponding ceiling in this file in the same PR.
+"""
+
+import re
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "bootstrap" / "stage1" / "src"
+
+_TOKS_WORD_RE = re.compile(r"\btoks\b")
+_V1_SYMBOL_RE = re.compile(
+    r"\b("
+    r"core_ir"
+    r"|lower_core"
+    r"|lower_core_closures"
+    r"|lower_core_const"
+    r"|lower_core_facts"
+    r"|lower_core_intervals"
+    r"|CoreModule"
+    r"|core_lower_module"
+    r"|core_optimize_module"
+    r"|core_ir_dump"
+    r")\b"
+)
+
+# Baseline `\btoks\b` ceilings captured on origin/main @ d774441.
+# Target for all entries is 0.
+RAW_TOKS_CEILINGS: dict[str, int] = {
+    "emit_c23.fmx": 206,
+    "emit_c23_stmt.fmx": 791,
+    "emit_c23_types.fmx": 491,
+    "emit_c23_bounds.fmx": 440,
+    "emit_lean.fmx": 583,
+}
+
+# Non-v1 modules in bootstrap/stage1/src/ that currently reference F-Core v1.
+# New modules MUST NOT be added here; remove entries as callers migrate.
+ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
+    {
+        "checker.fmx",
+        "checker_caps.fmx",
+        "checker_effects.fmx",
+        "checker_lowlevel.fmx",
+        "checker_syntax.fmx",
+        "checker_types.fmx",
+        "cli.fmx",
+        "emit_c23.fmx",
+        "emit_c23_bounds.fmx",
+        "emit_c23_stmt.fmx",
+        "emit_c23_types.fmx",
+        "emit_expr.fmx",
+        "emit_expr_calls.fmx",
+        "emit_expr_contracts.fmx",
+        "emit_expr_infer.fmx",
+        "emit_expr_types.fmx",
+        "emit_lean.fmx",
+        "emit_tv.fmx",
+        "fcore_v2.fmx",
+        "flatten_audit.fmx",
+        "hir_cfg.fmx",
+    }
+)
+
+
+def _count_toks(filename: str) -> int:
+    text = (SRC_DIR / filename).read_text(encoding="utf-8")
+    return len(_TOKS_WORD_RE.findall(text))
+
+
+class TestIrNonBypassRatchet(unittest.TestCase):
+    def test_emitter_raw_toks_do_not_increase(self) -> None:
+        total = 0
+        for filename, ceiling in RAW_TOKS_CEILINGS.items():
+            path = SRC_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing emitter file: {path}")
+            count = _count_toks(filename)
+            total += count
+            self.assertLessEqual(
+                count,
+                ceiling,
+                (
+                    f"Raw `toks` bypass increased in {filename}: "
+                    f"{count} > ceiling {ceiling}. "
+                    "Route new logic through FcoreV2Module instead of scanning raw tokens (#447)."
+                ),
+            )
+        self.assertLessEqual(
+            total,
+            sum(RAW_TOKS_CEILINGS.values()),
+            "Total raw `toks` references across primary emitters exceeded baseline.",
+        )
+
+    def test_emit_c23_no_fcore_v1_core_module_regression(self) -> None:
+        for filename in (
+            "emit_c23.fmx",
+            "emit_c23_stmt.fmx",
+            "emit_c23_types.fmx",
+            "emit_c23_bounds.fmx",
+        ):
+            text = (SRC_DIR / filename).read_text(encoding="utf-8")
+            self.assertNotIn(
+                "CoreModule",
+                text,
+                f"{filename} must not reintroduce F-Core v1 CoreModule (#447).",
+            )
+            self.assertNotIn(
+                "core_lower_module(",
+                text,
+                f"{filename} must not reintroduce F-Core v1 core_lower_module() (#447).",
+            )
+
+    def test_no_new_fcore_v1_callers(self) -> None:
+        actual_callers: set[str] = set()
+        for path in sorted(SRC_DIR.glob("*.fmx")):
+            if path.name.startswith(("core_ir", "lower_core")):
+                continue
+            text = path.read_text(encoding="utf-8")
+            if _V1_SYMBOL_RE.search(text):
+                actual_callers.add(path.name)
+
+        unexpected = sorted(actual_callers - ALLOWED_FCORE_V1_CALLERS)
+        self.assertEqual(
+            unexpected,
+            [],
+            (
+                f"New F-Core v1 caller(s) introduced: {unexpected}. "
+                "Use FcoreV2Module / HirCfg instead of core_ir / lower_core (#447)."
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
