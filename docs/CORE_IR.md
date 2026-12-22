@@ -48,6 +48,18 @@
 6. **Effect & TCB Boundary Isolation**:
    - `raw(Mem|Asm|FFI) { B }`, `@asm(...)`, `@print(...)`, and `parallel { B }` lower strictly into `CORE_EFFECT_CALL[mask]`.
    - All remaining 8 primitives are guaranteed side-effect free (`core_node_is_pure(tag) == true`).
+7. **Top-Level `const` Calling `comptime fn` (Constant Evaluation Boundary)**:
+   - Surface `const NAME: T = comptime_fn(args...);` lowers in `FcoreV2Module` to a `globals` entry initialized by a **folded literal/constant record** in `data_blob` (`const_i64` / `const_bool` / constant aggregate), **never** an unevaluated call node.
+   - Compile-time evaluation runs in the middle-end with bounded step/recursion limits and must be pure (zero `CORE_EFFECT_CALL` / TCB effects).
+   - **Fail-closed rule**: If a top-level `const` initializer cannot be folded to a target-independent constant expression during lowering, the middle-end MUST emit a compile-time diagnostic and reject compilation rather than forwarding a function call expression to ISO C23 or Lean 4.
+8. **`subscript` Accessors & `yield inout` Projections**:
+   - Surface `subscript[params] -> T { get { ... } set { ... } }` or `subscript[params] { yield inout place; }` lowers in `FcoreV2Module` to ordinary functions in `fn_sigs` returning a projected value (for reads) or an exclusive mutable projection/handle (`ParamMode::Inout` / `CORE_INOUT` target) for `yield inout`, with bounds assertions attached as `CORE_ASSERT[bounds]` before the projection.
+   - At call sites, `let v = container[i];` lowers to a read-accessor call (`load` / value return), while `container[i] = rhs;` or `modify(inout container[i]);` lowers to the mutable projection (`CORE_INOUT` / setter call) with strict MVS exclusivity checks performed in `HirCfg`.
+   - **Fail-closed rule**: The surface keywords `subscript`, `yield`, and `inout` MUST NOT leak as raw types, identifiers, or return tokens into `emit_c23` or `emit_lean` outputs.
+9. **`with (name = expr)` & Named `using (name: Cap)` Bindings**:
+   - Surface named capability requirements `fn f(...) using (log: Logger)` lower in `FcoreV2Module` `fn_sigs` / `params` to an explicit synthetic capability parameter carrying the resolved `type_id`, `ParamMode`, and capability bit in `eff_mask`.
+   - Surface `with (log = logger) { body }` lowers to a lexical `CORE_LET` binding for `log` spanning `body` (with LIFO `CORE_DROP` if the bound capability handle owns resources) and passes that binding explicitly as the corresponding synthetic argument at every downstream callee requiring `using (log: Logger)`.
+   - **Fail-closed rule**: Unlowered `with(...)` call-like forms or unbound named capability identifiers MUST be rejected in the middle-end before emission.
 
 ## 4. Constant Folding & Tautological `CORE_ASSERT` Elimination
 
@@ -120,9 +132,25 @@ Fermix ratifies an explicit **two-tier Core IR contract** separating structured 
 
 New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to independently re-scan raw token streams or introduce duplicate CFG representations. All control-flow/dataflow consumers must enter through the single canonical `FcoreV2Module -> HirCfg` lowering seam.
 
-### Staged Migration Plan
+### Staged Migration Plan & Current Enforcement Status (`#447`, `origin/main` @ `d774441`)
 
 1. **Step 1 (`FcoreV2Module -> HirCfg` lowering seam) — Converged (`ADR-15` implemented)**: Locked the single canonical lowering seam from `FcoreV2Module` into `HirCfg` (`bootstrap/stage1/src/fcore_v2.fmx`, `bootstrap/stage1/src/hir_cfg.fmx`), eliminating ad-hoc token-stream re-scanning during CFG construction.
 2. **Step 2 (`checker.fmx` convergence) — Converged (`ADR-15` implemented)**: Migrated alias, move, and escape checking passes in `bootstrap/stage1/src/checker.fmx` onto `FcoreV2Module` + `HirCfg`.
 3. **Step 3 (`backends/native/` convergence) — Converged (`ADR-15` implemented)**: Formalized and enforced the single canonical `FcoreV2Module -> HirCfg -> backends/native/` lowering boundary via `lower_fcore_v2_via_hir_cfg` and `native_ir_validate_header_contract` in `backends/native/native_core.fmx`, consumed by both `backends/native/fermix_native.fmx` and `backends/native/fcore_to_x86_64.fmx` with fail-closed schema version and non-bypass guards (`#121`).
+4. **Step 4 (`emit_c23*.fmx` & `emit_lean.fmx` `toks` elimination) — Ratchet-Tracked (`#447`, Pending)**: While `emit_c23.fmx` and `emit_c23_types.fmx` already consume `FcoreV2Module` auxiliary tables, both the C23 and Lean 4 emitters still scan raw `toks` streams directly. `tests/test_ir_non_bypass_ratchet.py` enforces a monotonically non-increasing `\btoks\b` ceiling across the five primary emitter files until all counts reach `0`:
 
+| Emitter File | Current `\btoks\b` Ceiling | `FcoreV2` Refs | `CoreModule` (v1) Refs | Status |
+| --- | ---: | ---: | ---: | --- |
+| `bootstrap/stage1/src/emit_c23.fmx` | `206` | `12` | `0` | Ratchet-locked |
+| `bootstrap/stage1/src/emit_c23_stmt.fmx` | `791` | `0` | `0` | Ratchet-locked |
+| `bootstrap/stage1/src/emit_c23_types.fmx` | `491` | `5` | `0` | Ratchet-locked |
+| `bootstrap/stage1/src/emit_c23_bounds.fmx` | `440` | `0` | `0` | Ratchet-locked |
+| `bootstrap/stage1/src/emit_lean.fmx` | `583` | `0` | `1` | Ratchet-locked |
+| **Total** | **`2,511`** | **`17`** | **`1`** | **Target: `0` raw `toks`** |
+
+5. **Step 5 (F-Core v1 retirement) — Inventoried & Ratchet-Locked (`#447`, Pending)**:
+   - F-Core v1 consists of `core_ir.fmx` plus 5 `lower_core*.fmx` files (`lower_core.fmx`, `lower_core_closures.fmx`, `lower_core_const.fmx`, `lower_core_facts.fmx`, `lower_core_intervals.fmx`).
+   - Across `bootstrap/stage1/src/` (excluding the 6 v1 files themselves), **21** `.fmx` modules currently reference `core_ir` / `lower_core`:
+     - **Active `CoreModule` / lowering callers (5)**: `checker.fmx` (`core_lower_module`), `cli.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`), `emit_lean.fmx` (`core_lower_module`, `intervals`, `contracts`), `emit_tv.fmx` (`core_lower_module`), and `fcore_v2.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`).
+     - **Import-only / helper callers (16)**: `checker_caps.fmx`, `checker_effects.fmx`, `checker_lowlevel.fmx`, `checker_syntax.fmx`, `checker_types.fmx`, `emit_c23.fmx`, `emit_c23_bounds.fmx` (3 `lower_core` refs), `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_expr.fmx`, `emit_expr_calls.fmx`, `emit_expr_contracts.fmx`, `emit_expr_infer.fmx`, `emit_expr_types.fmx`, `flatten_audit.fmx`, `hir_cfg.fmx`.
+   - **Retirement sequence**: (i) migrate `emit_lean.fmx` interval/contract reads from `CoreModule` to `FcoreV2Module`; (ii) migrate `checker.fmx`, `emit_tv.fmx`, and `fcore_v2.fmx` wrappers; (iii) switch default `emit-core` in `cli.fmx` to F-Core v2; (iv) prune the 16 import-only references and delete `core_ir.fmx` + `lower_core*.fmx`.
