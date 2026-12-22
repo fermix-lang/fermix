@@ -1633,7 +1633,16 @@ fn emit_return_or_fail_stmt(
     scope_depth: i64,
     depth: i64
 ) -> i64 using (FFI) {
+    let is_yield: bool = tok_is_kw(toks, src, pos, "yield");
     var p: i64 = pos + 1;
+    if is_yield && tok_is_kw(toks, src, p, "inout") {
+        p += 1;
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "return &(");
+        p = emit_expr_ctx(toks, src, out, p, ctx, fc, locals_head, cur_top);
+        fmx_str_push_cstr(out, ");\n");
+        return consume_opt_semi(toks, p);
+    }
     if is_fail {
         p = emit_return_value_expr(toks, src, out, p, ctx, fc, locals_head, cur_top, depth, true);
         return consume_opt_semi(toks, p);
@@ -1921,6 +1930,75 @@ fn emit_stmt(
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
         return np;
+    }
+    if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        let lp: i64 = p + 1;
+        let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "{\n");
+        var w_locals: i64 = locals_head;
+        let locals: i64 = fc_locals(fc);
+        var bp: i64 = lp + 1;
+        while bp < rp - 1 && tok_kind(toks, bp) != TOK_EOF {
+            if tok_kind(toks, bp) == TOK_IDENT && tok_kind(toks, bp + 1) == TOK_EQ {
+                let bname: i64 = bp;
+                let rhs_s: i64 = bp + 2;
+                let rhs_e: i64 = find_expr_arg_end(toks, rhs_s, rp - 1);
+                var rhs_tp: i64 = -1;
+                var rhs_kind: i64 = PARAM_VAL;
+                var is_ident_rhs: bool = false;
+                if rhs_e == rhs_s + 1 && tok_kind(toks, rhs_s) == TOK_IDENT {
+                    is_ident_rhs = true;
+                    let rtag: i64 = locals_lookup(locals, src, w_locals, fmx_ast_a(toks, rhs_s), fmx_ast_b(toks, rhs_s));
+                    rhs_tp = local_tag_type(rtag);
+                    rhs_kind = local_tag_kind(rtag);
+                }
+                if rhs_tp < 0 {
+                    rhs_tp = infer_expr_type_range(toks, src, rhs_s, rhs_e, ctx, fc, w_locals);
+                }
+                emit_indent(out, depth + 1);
+                if rhs_tp >= 0 {
+                    emit_c_type_subst(toks, src, out, rhs_tp, fc);
+                    fmx_str_push_cstr(out, " *");
+                    emit_c_ident(toks, src, out, bname);
+                    fmx_str_push_cstr(out, " = ");
+                    if is_ident_rhs && (rhs_kind == PARAM_INOUT || rhs_kind == PARAM_CONST_PTR) {
+                        emit_c_ident(toks, src, out, rhs_s);
+                    } else if is_ident_rhs {
+                        fmx_str_push_cstr(out, "&");
+                        emit_c_ident(toks, src, out, rhs_s);
+                    } else {
+                        fmx_str_push_cstr(out, "&(");
+                        emit_expr_ctx(toks, src, out, rhs_s, ctx, fc, w_locals, cur_top);
+                        fmx_str_push_cstr(out, ")");
+                    }
+                    fmx_str_push_cstr(out, ";\n");
+                    w_locals = fmx_ast_push(locals, encode_local_tag(rhs_tp, PARAM_INOUT), fmx_ast_a(toks, bname), fmx_ast_b(toks, bname), w_locals);
+                } else {
+                    fmx_str_push_cstr(out, "#error \"fermix: unable to resolve type for with(...) capability binding\"\n");
+                }
+                bp = rhs_e;
+                if tok_kind(toks, bp) == TOK_COMMA {
+                    bp += 1;
+                }
+                continue;
+            }
+            while bp < rp - 1 && tok_kind(toks, bp) != TOK_COMMA && tok_kind(toks, bp) != TOK_EOF {
+                bp += 1;
+            }
+            if tok_kind(toks, bp) == TOK_COMMA {
+                bp += 1;
+            }
+        }
+        var body_p: i64 = rp;
+        if tok_kind(toks, body_p) == TOK_LBRACE {
+            body_p = emit_block_body(toks, src, out, body_p, ctx, fc, w_locals, cur_top, scope_depth + 1, depth + 1);
+        } else {
+            body_p = emit_stmt(toks, src, out, body_p, ctx, fc, w_locals, cur_top, scope_depth + 1, depth + 1);
+        }
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "}\n");
+        return body_p;
     }
     let is_brk: bool = tok_is_kw(toks, src, p, "break");
     if is_brk || tok_is_kw(toks, src, p, "continue") {

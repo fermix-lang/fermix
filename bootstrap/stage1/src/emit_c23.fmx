@@ -885,7 +885,7 @@ fn emit_definitions_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Mod
                 let rb: i64 = skip_balanced(toks, impl_lb, TOK_LBRACE, TOK_RBRACE);
                 var cur: i64 = impl_lb + 1;
                 while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
-                    if tok_is_kw(toks, src, cur, "fn") {
+                    if tok_is_kw(toks, src, cur, "fn") || tok_is_kw(toks, src, cur, "subscript") {
                         cur = emit_single_fn_body(v2, toks, src, out, ctx, cur + 1, LINK_STATIC, type_pos, -1, -1, -1, is_drop_impl);
                         continue;
                     }

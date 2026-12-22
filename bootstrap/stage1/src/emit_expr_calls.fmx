@@ -568,6 +568,81 @@ fn emit_call_args_from(
         }
         arg_idx += 1;
     }
+    if ctx >= 0 && fn_name_pos >= 0 && fc >= 0 {
+        var u_def: i64 = ctx_find_fn_def_name_pos(ctx, toks, src, fn_name_pos);
+        if u_def < 0 {
+            var sp: i64 = 0;
+            while tok_kind(toks, sp) != TOK_EOF {
+                if tok_kind(toks, sp) == TOK_LBRACE {
+                    sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
+                    continue;
+                }
+                if (tok_is_kw(toks, src, sp, "fn") || tok_is_kw(toks, src, sp, "subscript")) && tok_kind(toks, sp + 1) == TOK_IDENT {
+                    if tok_eq_tok(toks, src, sp + 1, fn_name_pos) {
+                        u_def = sp + 1;
+                        break;
+                    }
+                }
+                sp += 1;
+            }
+        }
+        if u_def >= 0 {
+            var ulp: i64 = u_def + 1;
+            if tok_kind(toks, ulp) == TOK_LBRACKET {
+                ulp = skip_balanced(toks, ulp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, ulp) == TOK_LPAREN {
+                let u_after_p: i64 = skip_balanced(toks, ulp, TOK_LPAREN, TOK_RPAREN);
+                let using_p: i64 = skip_fn_ret(toks, src, u_after_p);
+                if tok_is_kw(toks, src, using_p, "using") && tok_kind(toks, using_p + 1) == TOK_LPAREN {
+                    let urp: i64 = skip_balanced(toks, using_p + 1, TOK_LPAREN, TOK_RPAREN);
+                    var up: i64 = using_p + 2;
+                    while up < urp - 1 && tok_kind(toks, up) != TOK_EOF {
+                        if tok_kind(toks, up) == TOK_IDENT && tok_kind(toks, up + 1) == TOK_COLON {
+                            let uname: i64 = up;
+                            let u_is_inout: bool = tok_is_kw(toks, src, up + 2, "inout");
+                            let u_is_in: bool = tok_is_kw(toks, src, up + 2, "in");
+                            if !first {
+                                fmx_str_push_cstr(out, ", ");
+                            }
+                            first = false;
+                            let utag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(toks, uname), fmx_ast_b(toks, uname));
+                            let ukind: i64 = local_tag_kind(utag);
+                            if u_is_inout || u_is_in {
+                                if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
+                                    emit_c_ident(toks, src, out, uname);
+                                } else {
+                                    fmx_str_push_cstr(out, "&");
+                                    emit_c_ident(toks, src, out, uname);
+                                }
+                            } else {
+                                if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
+                                    fmx_str_push_cstr(out, "(*");
+                                    emit_c_ident(toks, src, out, uname);
+                                    fmx_str_push_cstr(out, ")");
+                                } else {
+                                    emit_c_ident(toks, src, out, uname);
+                                }
+                            }
+                            while up < urp - 1 && tok_kind(toks, up) != TOK_COMMA && tok_kind(toks, up) != TOK_EOF {
+                                up += 1;
+                            }
+                            if tok_kind(toks, up) == TOK_COMMA {
+                                up += 1;
+                            }
+                            continue;
+                        }
+                        while up < urp - 1 && tok_kind(toks, up) != TOK_COMMA && tok_kind(toks, up) != TOK_EOF {
+                            up += 1;
+                        }
+                        if tok_kind(toks, up) == TOK_COMMA {
+                            up += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
     fmx_str_push_cstr(out, ")");
     if tok_kind(toks, p) == TOK_RPAREN {
         p += 1;

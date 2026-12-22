@@ -158,6 +158,39 @@ fn emit_simd_constructor_ctx(
     return -1;
 }
 
+fn find_impl_method_def_name_pos(toks: i64, src: i64, type_pos: i64, method_pos: i64) -> i64 using (FFI) {
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "impl") {
+            var trait_p: i64 = -1;
+            var tp: i64 = -1;
+            var lb: i64 = -1;
+            if tok_kind(toks, p + 1) != TOK_LBRACKET && impl_parse_header(toks, src, p, inout trait_p, inout tp, inout lb) {
+                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                if tp >= 0 && tok_eq_tok(toks, src, tp, type_pos) {
+                    var cur: i64 = lb + 1;
+                    while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
+                        if (tok_is_kw(toks, src, cur, "fn") || tok_is_kw(toks, src, cur, "subscript")) && tok_kind(toks, cur + 1) == TOK_IDENT {
+                            if tok_eq_tok(toks, src, cur + 1, method_pos) {
+                                return cur + 1;
+                            }
+                        }
+                        if tok_kind(toks, cur) == TOK_LBRACE {
+                            cur = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        } else {
+                            cur += 1;
+                        }
+                    }
+                }
+                p = rb;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    return -1;
+}
+
 fn emit_direct_method_call_ctx(
     toks: i64,
     src: i64,
@@ -180,6 +213,29 @@ fn emit_direct_method_call_ctx(
     }
     let recv_kind: i64 = local_tag_kind(recv_ltag);
     let is_ptr_recv: bool = recv_kind == PARAM_INOUT || recv_kind == PARAM_CONST_PTR;
+    var needs_deref: bool = false;
+    var wants_inout_self: bool = false;
+    if ctx >= 0 && !is_dyn_iface_type(toks, src, recv_tp) && !ctx_is_interface(ctx, toks, src, recv_tp) {
+        let mdef: i64 = find_impl_method_def_name_pos(toks, src, recv_tp, method_pos);
+        if mdef >= 0 {
+            var lp_m: i64 = mdef + 1;
+            if tok_kind(toks, lp_m) == TOK_LBRACKET {
+                lp_m = skip_balanced(toks, lp_m, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp_m) == TOK_LPAREN {
+                if tok_is_kw(toks, src, lp_m + 1, "inout") && tok_is_kw(toks, src, lp_m + 2, "self") {
+                    wants_inout_self = true;
+                }
+                let after_mp: i64 = skip_balanced(toks, lp_m, TOK_LPAREN, TOK_RPAREN);
+                if tok_kind(toks, after_mp) == TOK_ARROW && tok_is_kw(toks, src, after_mp + 1, "inout") {
+                    needs_deref = true;
+                }
+            }
+        }
+    }
+    if needs_deref {
+        fmx_str_push_cstr(out, "(*");
+    }
     if ctx >= 0 && is_dyn_iface_type(toks, src, recv_tp) {
         fmx_str_push_cstr(out, "fmx_pwt_call_");
         abi_pwt_emit_prefix(toks, src, ctx, recv_tp + 1, out);
@@ -218,7 +274,14 @@ fn emit_direct_method_call_ctx(
         fmx_str_push_cstr(out, "_");
         emit_tok_text(toks, src, out, method_pos);
         fmx_str_push_cstr(out, "(");
-        if is_ptr_recv {
+        if wants_inout_self {
+            if is_ptr_recv {
+                emit_c_ident(toks, src, out, recv_pos);
+            } else {
+                fmx_str_push_cstr(out, "&");
+                emit_c_ident(toks, src, out, recv_pos);
+            }
+        } else if is_ptr_recv {
             fmx_str_push_cstr(out, "(*");
             emit_c_ident(toks, src, out, recv_pos);
             fmx_str_push_cstr(out, ")");
@@ -235,6 +298,9 @@ fn emit_direct_method_call_ctx(
         }
     }
     fmx_str_push_cstr(out, ")");
+    if needs_deref {
+        fmx_str_push_cstr(out, ")");
+    }
     if tok_kind(toks, np) == TOK_RPAREN {
         np += 1;
     }
@@ -557,6 +623,14 @@ fn emit_ident_primary_ctx(
         fmx_str_push_cstr(out, "_len");
         return p + 2;
     }
+    var call_needs_deref: bool = false;
+    if tok_kind(toks, p) == TOK_LPAREN && ctx >= 0 {
+        let ret_p: i64 = ctx_find_fn_ret(ctx, toks, src, ident_pos);
+        if ret_p >= 0 && tok_is_kw(toks, src, ret_p, "inout") {
+            call_needs_deref = true;
+            fmx_str_push_cstr(out, "(*");
+        }
+    }
     if param_kind == PARAM_INOUT || param_kind == PARAM_CONST_PTR {
         if next_is_dot {
             emit_c_ident(toks, src, out, ident_pos);
@@ -576,6 +650,9 @@ fn emit_ident_primary_ctx(
 
     if tok_kind(toks, p) == TOK_LPAREN {
         p = emit_call_args(toks, src, out, p, ctx, fc, locals_head, cur_top, ident_pos);
+        if call_needs_deref {
+            fmx_str_push_cstr(out, ")");
+        }
     }
     return emit_ident_postfix_ctx(toks, src, out, p, ident_pos, cur_arr_len, cur_type_pos, param_kind, next_is_dot, ctx, fc, locals_head, cur_top);
 }
