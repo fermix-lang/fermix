@@ -5,8 +5,8 @@ import lexer;
 import loader;
 import prescan;
 import cli;
-import core_ir;
-import lower_core;
+import fcore_v2;
+import lower_core_closures;
 import hir_cfg;
 import flatten_audit;
 
@@ -1774,28 +1774,43 @@ fn tv_emit_cursor_bce_witness(toks: i64, src: i64, target_name: i64, target_lb: 
 // Translation Validation v3 (`fmx-tv-v3` `--mode=core-ir`) Lowering Witness
 // ============================================================================
 
-fn tv_count_core_links(cmod: CoreModule, head_link: i64, depth: i64) -> i64 using (FFI) {
-    if head_link < 0 || depth > 32 {
+fn tv_fc2_find_fn_idx(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let f_name_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        if f_name_pos == name_pos || tok_eq_tok(toks, src, f_name_pos, name_pos) {
+            return fi;
+        }
+        fi += 1;
+    }
+    return -1;
+}
+
+fn tv_count_fc2_fn_ops(v2: FcoreV2Module, fn_idx: i64) -> i64 using (FFI) {
+    if fn_idx < 0 || fn_idx >= v2.n_fn_sigs {
         return 0;
     }
     var cnt: i64 = 0;
-    var cur: i64 = head_link;
-    while cur >= 0 {
-        let nid: i64 = fmx_ast_tag(cmod.links, cur);
-        cnt += 1;
-        if nid >= 0 && nid < cmod.n_nodes {
-            let tag: i64 = fmx_ast_tag(cmod.nodes, nid);
-            if tag == CORE_BRANCH {
-                let then_h: i64 = fmx_ast_b(cmod.nodes, nid);
-                let else_h: i64 = fmx_ast_c(cmod.nodes, nid);
-                cnt += tv_count_core_links(cmod, then_h, depth + 1);
-                cnt += tv_count_core_links(cmod, else_h, depth + 1);
-            } else if tag == CORE_BOUNDED_LOOP {
-                let body_h: i64 = fmx_ast_b(cmod.nodes, nid);
-                cnt += tv_count_core_links(cmod, body_h, depth + 1);
-            }
+    var i: i64 = 0;
+    while i < v2.n_exprs {
+        if fmx_ast_b(v2.expr_aux, i) == fn_idx {
+            cnt += 1;
         }
-        cur = fmx_ast_a(cmod.links, cur);
+        i += 1;
+    }
+    i = 0;
+    while i < v2.n_loads {
+        if fmx_ast_a(v2.load_aux, i) == fn_idx {
+            cnt += 1;
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < v2.n_stores {
+        if fmx_ast_b(v2.store_aux, i) == fn_idx {
+            cnt += 1;
+        }
+        i += 1;
     }
     return cnt;
 }
@@ -2172,7 +2187,7 @@ fn tv_emit_core_ir_fn_steps(
 
 fn tv_emit_core_ir_v3_module(toks: i64, src: i64, source_path: str, out: i64) using (FFI) {
     let ctx: i64 = prescan_module(toks, src, false);
-    let cmod: CoreModule = core_lower_module(toks, src);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
 
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();
@@ -2235,10 +2250,10 @@ fn tv_emit_core_ir_v3_module(toks: i64, src: i64, source_path: str, out: i64) us
                     );
 
                     let surf_ops: i64 = tv_count_surface_ops(toks, src, cur + 1, body_end - 1);
-                    let fi: i64 = core_find_fn_idx(cmod, toks, src, name_pos);
+                    let fi: i64 = tv_fc2_find_fn_idx(v2, toks, src, name_pos);
                     var core_ops: i64 = surf_ops;
                     if fi >= 0 {
-                        let c_cnt: i64 = tv_count_core_links(cmod, fmx_ast_a(cmod.fns, fi), 0);
+                        let c_cnt: i64 = tv_count_fc2_fn_ops(v2, fi);
                         if c_cnt > 0 {
                             core_ops = c_cnt;
                         }
@@ -2316,7 +2331,7 @@ fn tv_emit_core_ir_v3_module(toks: i64, src: i64, source_path: str, out: i64) us
     fmx_ast_free(cl_ranges);
     fmx_ast_free(cl_meta);
     fmx_ast_free(cl_out);
-    core_module_free(cmod);
+    fc2_module_free(v2);
     ctx_free(ctx);
 }
 
