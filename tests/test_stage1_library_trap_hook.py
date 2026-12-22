@@ -215,6 +215,62 @@ int main(void) {
             if parts and parts[-1] == "main":
                 raise AssertionError(f"library profile emitted C main symbol: {line}")
 
+    def test_freestanding_owned_closure_zero_malloc_and_c89_inline(self) -> None:
+        src = self.work / "fs_ocl_nocap.fmx"
+        src.write_text(
+            "fn make_adder() -> sink fn(i64) -> i64 {\n"
+            "    return sink fn(x: i64) -> i64 => x + 1;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cc = self.cc
+        include_dir = subprocess.run(
+            [cc, "-print-file-name=include"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        for cstd in ("c89", "c99", "c23"):
+            out_c = self.work / f"fs_ocl_nocap_{cstd}.c"
+            self.run_fmx("emit", "--profile=freestanding", f"--c-std={cstd}", str(src), str(out_c), check=True)
+            c_text = out_c.read_text(encoding="utf-8")
+            self.assertNotIn("malloc(", c_text)
+            self.assertNotIn("free(", c_text)
+            self.assertNotIn("extern void *malloc", c_text)
+            self.assertNotIn("extern void free", c_text)
+            self.assertNotIn("static inline ", c_text)
+            self.assertIn("static FMX_INLINE void __fmx_ocl_drop", c_text)
+            flags = ["-std=c89", "-pedantic"] if cstd == "c89" else [f"-std={cstd}", "-Werror"]
+            obj = self.work / f"fs_ocl_nocap_{cstd}.o"
+            subprocess.run(
+                [cc, *flags, "-Wall", "-Wextra", "-ffreestanding", "-nostdinc", f"-I{include_dir}", "-c", str(out_c), "-o", str(obj)],
+                check=True,
+            )
+            nm = subprocess.run(["nm", str(obj)], capture_output=True, text=True, check=True)
+            for line in nm.stdout.splitlines():
+                parts = line.split()
+                if parts and parts[-1] in ("malloc", "free"):
+                    raise AssertionError(f"freestanding owned closure emitted heap symbol: {line}")
+
+    def test_freestanding_capturing_owned_closure_rejected_without_malloc(self) -> None:
+        src = self.work / "fs_ocl_cap.fmx"
+        src.write_text(
+            "fn make_adder_cap(k: i64) -> sink fn(i64) -> i64 using (Alloc) {\n"
+            "    return sink fn(x: i64) -> i64 => x + k;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        out_c = self.work / "fs_ocl_cap_c23.c"
+        self.run_fmx("emit", "--profile=freestanding", "--c-std=c23", str(src), str(out_c), check=True)
+        c_text = out_c.read_text(encoding="utf-8")
+        self.assertNotIn("malloc(", c_text)
+        self.assertNotIn("free(", c_text)
+        self.assertIn("unsupported under --profile=freestanding", c_text)
+        proc = subprocess.run(
+            [self.cc, "-std=c23", "-ffreestanding", "-nostdlib", "-c", str(out_c), "-o", str(self.work / "fs_ocl_cap_c23.o")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
