@@ -145,12 +145,12 @@ New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to ind
 | `bootstrap/stage1/src/emit_c23_stmt.fmx` | `791` | `0` | `0` | Ratchet-locked |
 | `bootstrap/stage1/src/emit_c23_types.fmx` | `491` | `5` | `0` | Ratchet-locked |
 | `bootstrap/stage1/src/emit_c23_bounds.fmx` | `440` | `0` | `0` | Ratchet-locked |
-| `bootstrap/stage1/src/emit_lean.fmx` | `583` | `0` | `1` | Ratchet-locked |
-| **Total** | **`2,511`** | **`17`** | **`1`** | **Target: `0` raw `toks`** |
+| `bootstrap/stage1/src/emit_lean.fmx` | `583` | `1` | `0` | Ratchet-locked (v2-migrated) |
+| **Total** | **`2,511`** | **`18`** | **`0`** | **Target: `0` raw `toks`** |
 
-5. **Step 5 (F-Core v1 retirement) — Inventoried & Ratchet-Locked (`#447`, Pending)**:
+5. **Step 5 (F-Core v1 retirement) — Inventoried & Ratchet-Locked (`#447`, In Progress)**:
    - F-Core v1 consists of `core_ir.fmx` plus 5 `lower_core*.fmx` files (`lower_core.fmx`, `lower_core_closures.fmx`, `lower_core_const.fmx`, `lower_core_facts.fmx`, `lower_core_intervals.fmx`).
-   - Across `bootstrap/stage1/src/` (excluding the 6 v1 files themselves), **21** `.fmx` modules currently reference `core_ir` / `lower_core`:
-     - **Active `CoreModule` / lowering callers (5)**: `checker.fmx` (`core_lower_module`), `cli.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`), `emit_lean.fmx` (`core_lower_module`, `intervals`, `contracts`), `emit_tv.fmx` (`core_lower_module`), and `fcore_v2.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`).
-     - **Import-only / helper callers (16)**: `checker_caps.fmx`, `checker_effects.fmx`, `checker_lowlevel.fmx`, `checker_syntax.fmx`, `checker_types.fmx`, `emit_c23.fmx`, `emit_c23_bounds.fmx` (3 `lower_core` refs), `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_expr.fmx`, `emit_expr_calls.fmx`, `emit_expr_contracts.fmx`, `emit_expr_infer.fmx`, `emit_expr_types.fmx`, `flatten_audit.fmx`, `hir_cfg.fmx`.
-   - **Retirement sequence**: (i) migrate `emit_lean.fmx` interval/contract reads from `CoreModule` to `FcoreV2Module`; (ii) migrate `checker.fmx`, `emit_tv.fmx`, and `fcore_v2.fmx` wrappers; (iii) switch default `emit-core` in `cli.fmx` to F-Core v2; (iv) prune the 16 import-only references and delete `core_ir.fmx` + `lower_core*.fmx`.
+   - Across `bootstrap/stage1/src/` (excluding the 6 v1 files themselves), **19** `.fmx` modules currently reference `core_ir` / `lower_core` (down from **21** after Wave 2A migrated `emit_lean.fmx` to `FcoreV2Module` and pruned unused v1 imports from `checker_caps.fmx`):
+     - **Active `CoreModule` / lowering callers (4)**: `checker.fmx` (`core_lower_module`), `cli.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`), `emit_tv.fmx` (`core_lower_module`), and `fcore_v2.fmx` (`core_lower_module`, `core_optimize_module`, `core_ir_dump`).
+     - **Import-only / helper callers (15)**: `checker_effects.fmx`, `checker_lowlevel.fmx`, `checker_syntax.fmx`, `checker_types.fmx`, `emit_c23.fmx`, `emit_c23_bounds.fmx` (3 `lower_core` refs), `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_expr.fmx`, `emit_expr_calls.fmx`, `emit_expr_contracts.fmx`, `emit_expr_infer.fmx`, `emit_expr_types.fmx`, `flatten_audit.fmx`, `hir_cfg.fmx`.
+   - **Retirement sequence**: (i) ~~migrate `emit_lean.fmx` interval/contract reads from `CoreModule` to `FcoreV2Module`~~ (done, Wave 2A); (ii) migrate `checker.fmx`, `emit_tv.fmx`, and `fcore_v2.fmx` wrappers; (iii) switch default `emit-core` in `cli.fmx` to F-Core v2; (iv) prune the remaining 15 import-only/helper references and delete `core_ir.fmx` + `lower_core*.fmx`.

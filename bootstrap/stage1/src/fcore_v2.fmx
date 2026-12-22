@@ -102,6 +102,13 @@ const FC2_DFLAG_EXPORT_GENERIC: i64 = 64;
 const FC2_DFLAG_SUBSCRIPT: i64 = 128;
 const FC2_DFLAG_ASYNC: i64 = 256;
 
+// ---- BCE & Contract Kind Constants (aligned with interval/contract arena records) ----
+const FC2_BCE_MIN_LEN: i64 = 1;
+const FC2_BCE_BITMASK: i64 = 4;
+const FC2_BCE_WINDOW: i64 = 7;
+const FC2_CONTRACT_OBSERVE: i64 = 4;
+const FC2_CONTRACT_GHOST_ASSERT: i64 = 5;
+
 pub struct FcoreV2Module {
     // types[id]: (kind, elem_or_name_pos, count_or_lanes, layout_id)
     // type_flags[id]: (flags, aux_a, aux_b, 0)
@@ -156,6 +163,8 @@ pub struct FcoreV2Module {
     pub interval_extras: i64,
     pub interval_fns: i64,
     pub n_interval_fns: i64,
+    pub contracts: i64,
+    pub n_contracts: i64,
 }
 
 // ---- Strongly-Typed F-Core v2 Handle Newtypes ----
@@ -435,6 +444,8 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         interval_extras: fmx_ast_new(),
         interval_fns: fmx_ast_new(),
         n_interval_fns: 0,
+        contracts: fmx_ast_new(),
+        n_contracts: 0,
     };
     return m;
 }
@@ -462,6 +473,7 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.intervals);
     fmx_ast_free(m.interval_extras);
     fmx_ast_free(m.interval_fns);
+    fmx_ast_free(m.contracts);
 }
 
 fn fc2_align_up(val: i64, align: i64) -> i64 {
@@ -1207,6 +1219,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     fmx_ast_free(m.intervals);
     fmx_ast_free(m.interval_extras);
     fmx_ast_free(m.interval_fns);
+    fmx_ast_free(m.contracts);
     m.matches = icmod.matches;
     m.n_matches = icmod.n_matches;
     m.intervals = icmod.intervals;
@@ -1214,12 +1227,21 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     m.interval_extras = icmod.extras;
     m.interval_fns = icmod.fns;
     m.n_interval_fns = icmod.n_fns;
+    m.contracts = icmod.contracts;
+    m.n_contracts = icmod.n_contracts;
     fmx_ast_free(icmod.nodes);
     fmx_ast_free(icmod.links);
-    fmx_ast_free(icmod.contracts);
     fmx_ast_free(icmod.ghosts);
 
     return m;
+}
+
+fn fc2_dump_bce_kind(out: i64, gk: i64) using (FFI) {
+    core_dump_bce_kind(out, gk);
+}
+
+fn fc2_struct_lit_lbrace(toks: i64, src: i64, p: i64, end_pos: i64) -> i64 using (FFI) {
+    return core_struct_lit_lbrace(toks, src, p, end_pos);
 }
 
 fn fc2_find_fn_idx(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
