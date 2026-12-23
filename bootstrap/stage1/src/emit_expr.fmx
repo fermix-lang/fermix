@@ -4,6 +4,7 @@ import runtime;
 import lexer;
 import prescan;
 import ir_const;
+import fcore_v2;
 import emit_expr_types;
 import emit_expr_contracts;
 import emit_expr_infer;
@@ -1383,7 +1384,87 @@ fn emit_and_ctx(tv: ExprTokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_h
     return p;
 }
 
+fn fc2_is_plain_i64_or_bool_type(tv: ExprTokView, tp: i64) -> bool using (FFI) {
+    if tp == INFER_TY_I64 || tp == INFER_TY_BOOL {
+        return true;
+    }
+    if tp >= 0 && tp < INFER_TY_BASE {
+        return etv_is_kw(tv, tp, "i64") || etv_is_kw(tv, tp, "bool");
+    }
+    return false;
+}
+
+// Fail-closed scanner for pure scalar `i64`/`bool` expressions eligible for
+// Table 3 `FC2_EXPR -> C23` emission. Rejects narrow ints, unsigned types,
+// floats, SIMD, structs/overloaded operators, inout/const-ptr params, calls,
+// loads, trapping ops (/ % << >>), and short-circuiting (&& ||).
+fn fc2_scan_pure_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    if fc < 0 {
+        return -1;
+    }
+    var p: i64 = pos;
+    var depth: i64 = 0;
+    var has_op: bool = false;
+    var has_ident: bool = false;
+    var prev_ident: bool = false;
+    while true {
+        let k: i64 = etv_kind(tv, p);
+        if depth == 0 && (k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF) {
+            if !has_op || !has_ident || p <= pos {
+                return -1;
+            }
+            return p;
+        }
+        if k == TOK_LPAREN {
+            if prev_ident {
+                return -1;
+            }
+            depth += 1;
+            prev_ident = false;
+        } else if k == TOK_RPAREN {
+            if depth == 0 {
+                return -1;
+            }
+            depth -= 1;
+            prev_ident = false;
+        } else if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_TILDE || k == TOK_BANG
+            || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
+            || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE {
+            has_op = true;
+            prev_ident = false;
+        } else if k == TOK_INT {
+            prev_ident = false;
+        } else if k == TOK_IDENT {
+            if !etv_is_kw(tv, p, "true") && !etv_is_kw(tv, p, "false") {
+                let ltag: i64 = locals_lookup(fc_locals(fc), tv.src, locals_head, etv_a(tv, p), etv_b(tv, p));
+                if ltag < 0 {
+                    return -1;
+                }
+                if local_tag_kind(ltag) != PARAM_VAL {
+                    return -1;
+                }
+                let tp: i64 = local_tag_type(ltag);
+                if !fc2_is_plain_i64_or_bool_type(tv, tp) {
+                    return -1;
+                }
+                has_ident = true;
+                prev_ident = true;
+            } else {
+                prev_ident = false;
+            }
+        } else {
+            return -1;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
 fn emit_expr_ctx(tv: ExprTokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
+    let pure_end: i64 = fc2_scan_pure_i64_bool_expr_end(tv, pos, fc, locals_head);
+    if pure_end > pos && fc2_try_emit_pure_i64_expr_c23(tv.stream, tv.src, pos, pure_end, out) {
+        return pure_end;
+    }
     var p: i64 = emit_and_ctx(tv, out, pos, ctx, fc, locals_head, cur_top);
     while etv_kind(tv, p) == TOK_OROR {
         fmx_str_push_cstr(out, " || ");

@@ -117,6 +117,54 @@ fn lean_fc2_slit_lb(tv: LeanTokView, p: i64, end_pos: i64) -> i64 using (FFI) {
     return fc2_struct_lit_lbrace(tv.stream, tv.src, p, end_pos);
 }
 
+fn lean_fc2_idents_scalar_ok(lctx: LeanCtx, start_pos: i64, end_pos: i64, prop_mode: bool) -> bool using (FFI) {
+    let tv: LeanTokView = lctx.tv;
+    var p: i64 = start_pos;
+    var has_op: bool = false;
+    while p < end_pos && lean_tk(tv, p) != TOK_EOF {
+        let k: i64 = lean_tk(tv, p);
+        if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_TILDE || k == TOK_BANG
+            || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
+            || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE {
+            has_op = true;
+        } else if k == TOK_INT || k == TOK_LPAREN || k == TOK_RPAREN {
+            // Pure scalar literal or grouping.
+        } else if k == TOK_IDENT {
+            if !lean_tkw(tv, p, "true") && !lean_tkw(tv, p, "false") {
+                var vk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, tv, p);
+                if vk == 0 {
+                    vk = lean_lookup_param_kind(lctx.ptab, lctx.pn, tv, p);
+                }
+                if vk != 1 && vk != 2 {
+                    return false;
+                }
+                // Preserve legacy `(b = true)` coercion for bare bool idents in Prop mode.
+                if prop_mode && vk == 2 {
+                    return false;
+                }
+            }
+        } else {
+            return false;
+        }
+        p += 1;
+    }
+    return has_op;
+}
+
+fn lean_fc2_try_emit_pure_expr(
+    lctx: LeanCtx,
+    out: i64,
+    start_pos: i64,
+    end_pos: i64,
+    bv_mode: bool,
+    prop_mode: bool
+) -> bool using (FFI) {
+    if !lean_fc2_idents_scalar_ok(lctx, start_pos, end_pos, prop_mode) {
+        return false;
+    }
+    return fc2_try_emit_pure_expr_lean(lctx.tv.stream, lctx.tv.src, start_pos, end_pos, out, bv_mode, prop_mode);
+}
+
 struct LeanCtx {
     tv: LeanTokView,
     ptab: i64,
@@ -956,6 +1004,11 @@ fn lean_extract_expr(
         fmx_str_push_handle(out, pbuf);
         fmx_str_push_cstr(out, "))");
         fmx_str_free(pbuf);
+        return true;
+    }
+
+    // Route verified pure-scalar expressions through F-Core v2 Table 3 (`FC2_EXPR -> Lean 4`).
+    if lean_fc2_try_emit_pure_expr(lctx, out, start_pos, end_pos, bv_mode, prop_mode) {
         return true;
     }
 

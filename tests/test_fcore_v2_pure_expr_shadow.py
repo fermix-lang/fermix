@@ -61,9 +61,9 @@ fn xor_lt(a: i64, b: i64) -> bool {
             by_fn.setdefault(int(fn_idx_s), []).append(c_expr)
 
         # Last pure_c23 entry per function is the root return expression.
-        self.assertEqual(by_fn[0][-1], "((((a) & (((int64_t)1LL)))) == (((int64_t)0LL)))")
-        self.assertEqual(by_fn[1][-1], "((((a) | (b))) != (((int64_t)0LL)))")
-        self.assertEqual(by_fn[2][-1], "((((a) ^ (b))) < (((int64_t)10LL)))")
+        self.assertEqual(by_fn[0][-1], "((((a) & (((int64_t)1)))) == (((int64_t)0)))")
+        self.assertEqual(by_fn[1][-1], "((((a) | (b))) != (((int64_t)0)))")
+        self.assertEqual(by_fn[2][-1], "((((a) ^ (b))) < (((int64_t)10)))")
 
     def test_purity_gate_rejects_impure_trapping_and_short_circuit_exprs(self) -> None:
         sample = self.write_file(
@@ -117,7 +117,7 @@ fn impure_call(x: i64) -> i64 {
 
         # fn 0 (helper: x + 1) IS pure scalar.
         self.assertTrue(
-            any("fmx_wrap_add_i64(x, ((int64_t)1LL))" in e for e in by_fn.get(0, [])),
+            any("fmx_wrap_add_i64(x, ((int64_t)1))" in e for e in by_fn.get(0, [])),
             f"Expected pure_c23 for helper(), got: {by_fn.get(0, [])}",
         )
         # None of the forbidden operators or calls may leak into pure_c23.
