@@ -41,12 +41,17 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
     "emit_lean.fmx": 0,
 }
 
-# Non-v1 modules in bootstrap/stage1/src/ that currently reference F-Core v1.
-# New modules MUST NOT be added here; remove entries as callers migrate.
-ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
-    {
-        "emit_c23_bounds.fmx",
-    }
+# Non-v1 modules in bootstrap/stage1/src/ allowed to reference F-Core v1.
+# Permanently empty after F-Core v1 retirement (#447).
+ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset()
+
+RETIRED_FCORE_V1_FILES: tuple[str, ...] = (
+    "core_ir.fmx",
+    "lower_core.fmx",
+    "lower_core_closures.fmx",
+    "lower_core_const.fmx",
+    "lower_core_facts.fmx",
+    "lower_core_intervals.fmx",
 )
 
 
@@ -113,6 +118,21 @@ class TestIrNonBypassRatchet(unittest.TestCase):
             (
                 f"New F-Core v1 caller(s) introduced: {unexpected}. "
                 "Use FcoreV2Module / HirCfg instead of core_ir / lower_core (#447)."
+            ),
+        )
+
+    def test_retired_fcore_v1_files_do_not_exist(self) -> None:
+        present = [
+            filename
+            for filename in RETIRED_FCORE_V1_FILES
+            if (SRC_DIR / filename).exists()
+        ]
+        self.assertEqual(
+            present,
+            [],
+            (
+                f"Retired F-Core v1 file(s) resurrected: {present}. "
+                "Keep the compiler on the single FcoreV2Module -> HirCfg track (#447)."
             ),
         )
 

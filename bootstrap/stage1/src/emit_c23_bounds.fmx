@@ -7,14 +7,16 @@ import emit_expr;
 import emit_async;
 import lowering;
 import abi_ir;
-import core_ir;
-import lower_core;
+import ir_defs;
+import ir_const;
+import ir_facts;
+import ir_intervals;
 import fcore_v2;
 
 // ============================================================================
 // Stage-1 C23 Emitter Submodule 1/4: Bounds Proofs & Leaf Statement Helpers
 //
-// Provides static slice bounds-proof adapters (delegating to `lower_core`),
+// Provides static slice bounds-proof adapters (via `ir_facts`/`ir_intervals`),
 // cursor window / monotonic non-negativity tracking, and non-recursive leaf
 // emitters for fixed-array/struct-literal splitting, `@print`, `@panic`,
 // inline/global `asm`, naked function bodies, `@embed_bytes`, tuple
@@ -1576,7 +1578,7 @@ fn emit_drop_assign_stmt(
     return -1;
 }
 
-// ---- Static slice bounds-proof adapter (delegates to unified `lower_core` collector) ----
+// ---- Static slice bounds-proof adapter (uses v1-free `ir_facts`/`ir_intervals`) ----
 fn is_local_unsigned_int_tv(tv: C23TokView, fc: i64, locals_head: i64, ident_pos: i64) -> bool using (FFI) {
     if fc < 0 || c23_kind(tv, ident_pos) != TOK_IDENT {
         return false;

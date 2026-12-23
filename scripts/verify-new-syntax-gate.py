@@ -4,7 +4,7 @@ token-stream scans (`tok_is_kw` and `skip_balanced`) in Stage-1 checker and
 C23 emitter.
 
 New language features and analysis checks must consume structured
-`FcoreV2Module` / `CoreModule` IR rather than adding new ad-hoc token-stream
+`FcoreV2Module` IR rather than adding new ad-hoc token-stream
 scans in `checker.fmx` or `emit_c23.fmx`.
 """
 
@@ -71,7 +71,7 @@ def check_new_syntax_gate(
                 errors.append(
                     f"{rel_path}: `{helper}` call count {actual} exceeds high-water mark "
                     f"{max_allowed} (+{delta}). Route new analysis/lowering through "
-                    "`FcoreV2Module` / `CoreModule` instead of scanning flat token streams."
+                    "`FcoreV2Module` instead of scanning flat token streams."
                 )
 
     return errors, measured

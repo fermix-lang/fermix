@@ -1,6 +1,6 @@
 # Fermix Core IR (`F-Core`) Design
 
-**Single Source of Truth**: Canonical single-track Core IR lives in `bootstrap/stage1/src/fcore_v2.fmx` (`FcoreV2Module`) and `bootstrap/stage1/src/hir_cfg.fmx` (`HirCfg`), backed by v1-free shared IR helper modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`). Legacy F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) remains in place solely for backward-compatible retirement under `#447`.
+**Single Source of Truth**: Canonical single-track Core IR lives in `bootstrap/stage1/src/fcore_v2.fmx` (`FcoreV2Module`) and `bootstrap/stage1/src/hir_cfg.fmx` (`HirCfg`), backed by v1-free shared IR helper modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`). Legacy F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been **completely retired and deleted** under `#447`.
 
 ## 1. Design Goals
 
@@ -102,12 +102,13 @@ fermix emit-core --no-opt path/to/input.fmx path/to/output.fcore
 > been extracted into five v1-free modules under `bootstrap/stage1/src/`:
 > `ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, and
 > `ir_intervals.fmx` (`#473`, `#475`, `#480`). Legacy F-Core v1
-> (`core_ir.fmx`, `lower_core*.fmx`) is in **active retirement under `#447`**.
+> (`core_ir.fmx`, `lower_core*.fmx`) has been **completely retired and deleted
+> under `#447`**.
 > See [docs/specs/FCORE_V2_SIMD_DESIGN_DRAFT.md](specs/FCORE_V2_SIMD_DESIGN_DRAFT.md)
 > for schema details and [docs/BINARY_SIZE_BUDGET.md](BINARY_SIZE_BUDGET.md)
 > for the current stripped core binary size budget (`<= 8 MiB`).
 
-| Contract Area | F-Core v1 (Legacy, Retiring under `#447`) | F-Core v2 (Canonical Single-Track, `FcoreV2Module -> HirCfg`) |
+| Contract Area | F-Core v1 (Retired & Deleted under `#447`) | F-Core v2 (Canonical Single-Track, `FcoreV2Module -> HirCfg`) |
 | --- | --- | --- |
 | Storage model | Append-only 4-word `fmx_ast_*` arenas: `CoreModule.nodes`, `extras`, `links`, `fns`, plus `intervals`, `contracts`, `ghosts`, `matches`. | Four canonical flat arena tables: Types & Layouts, Function Signatures, explicit Expr/Load/Store, and Globals/Data blob, all indexed by dense 0-based IDs. |
 | Type & layout representation | No typed layout table; opaque token spans and `CORE_ASSERT[bounds]` nodes; resilient layout lives in `AbiModule`/`"FMX1"` VWT contracts. | `types` + `layouts` tables with `O(1)` `layout_id` lookup and `LAYOUT_OPAQUE_VWT = -1` sentinel for resilient/VWT layouts. |
@@ -118,8 +119,8 @@ fermix emit-core --no-opt path/to/input.fmx path/to/output.fcore
 | ABI boundary rules | Passing/returning a `resilient struct` by value across C ABI is rejected (`E4001`); `@flatten` + ABI-erased resilient generics is rejected (`E6001`). | Enforces `E6002` prohibiting by-value export of `Simd[T, N]` across `@export` / `"C"` / `resilient struct` boundaries. |
 | Capability / CPU dispatch | Capability effects are `Mem`, `Asm`, `FFI`, `IO`, `Alloc`, `Spawn` declared via `using (...)` and tracked in `eff_mask`. | Enforces `using (Avx2)` (`CORE_EFF_AVX2 = 64`) propagation and `if @cpu_has(Avx2)` resolution with always-correct scalar fallback. |
 | Translation-validation witnesses | `fmx-tv-v3` modes `cfg`, `core-ir`, `c23-refinement`, `flatten-audit`; deterministic JSON, schema-locked offline tests. | Extended v3/new schema revision recording type/layout IDs, vector block widths, tail splits, and resolved CPU capability branches. |
-| Shared IR helpers | `lower_core_closures.fmx`, `lower_core_const.fmx`, and `lower_core_facts.fmx` reduced to thin compatibility shims (`lower_core_facts.fmx` retains only `core_invalidate_mutated_in_links`). | Backed by v1-free `ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, and `ir_intervals.fmx` (`#473`, `#475`, `#480`). |
-| Implementation status | **Retiring (`#447`)** — only `2` non-v1 callers remain (`emit_c23_bounds.fmx`, `fcore_v2.fmx`), ratchet-locked by `tests/test_ir_non_bypass_ratchet.py`. | **Canonical / shipped (`#167`, `#171`–`#173`, `#447`)** — single-track `FcoreV2Module -> HirCfg` pipeline; governed by the current `<= 8 MiB` (`8,388,608` bytes) stripped core binary budget in `docs/BINARY_SIZE_BUDGET.md` (v4). |
+| Shared IR helpers | All `lower_core*.fmx` compatibility shims deleted (`#447`). | Backed solely by v1-free `ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, and `ir_intervals.fmx` (`#473`, `#475`, `#480`). |
+| Implementation status | **Retired & deleted (`#447`)** — `0` files, `0` non-v1 callers (`ALLOWED_FCORE_V1_CALLERS = {}`), anti-resurrection guard enforced by `tests/test_ir_non_bypass_ratchet.py`. | **Canonical / shipped (`#167`, `#171`–`#173`, `#447`)** — single-track `FcoreV2Module -> HirCfg` pipeline; governed by the current `<= 8 MiB` (`8,388,608` bytes) stripped core binary budget in `docs/BINARY_SIZE_BUDGET.md` (v4). |
 
 ## 9. Two-Tier Core IR Contract: `FcoreV2Module` -> `HirCfg` ([ADR-15](DECISIONS.md#adr-15), `#366`, `#121`)
 
@@ -137,25 +138,23 @@ Fermix ratifies an explicit **two-tier Core IR contract** separating structured 
 
 New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to independently re-scan raw token streams or introduce duplicate CFG representations. All control-flow/dataflow consumers must enter through the single canonical `FcoreV2Module -> HirCfg` lowering seam.
 
-### Staged Migration Plan & Current Enforcement Status (`#447`, `origin/main` @ `39de30f`)
+### Staged Migration Plan & Current Enforcement Status (`#447`, Complete)
 
 1. **Step 1 (`FcoreV2Module -> HirCfg` lowering seam) — Converged (`ADR-15` implemented)**: Locked the single canonical lowering seam from `FcoreV2Module` into `HirCfg` (`bootstrap/stage1/src/fcore_v2.fmx`, `bootstrap/stage1/src/hir_cfg.fmx`), eliminating ad-hoc token-stream re-scanning during CFG construction.
 2. **Step 2 (`checker.fmx` convergence) — Converged (`ADR-15` implemented)**: Migrated alias, move, and escape checking passes in `bootstrap/stage1/src/checker.fmx` onto `FcoreV2Module` + `HirCfg`.
 3. **Step 3 (`backends/native/` convergence) — Converged (`ADR-15` implemented)**: Formalized and enforced the single canonical `FcoreV2Module -> HirCfg -> backends/native/` lowering boundary via `lower_fcore_v2_via_hir_cfg` and `native_ir_validate_header_contract` in `backends/native/native_core.fmx`, consumed by both `backends/native/fermix_native.fmx` and `backends/native/fcore_to_x86_64.fmx` with fail-closed schema version and non-bypass guards (`#121`).
-4. **Step 4 (`emit_c23*.fmx` & `emit_lean.fmx` `toks` elimination) — Nearly Complete (`#447`, Ratchet-Locked)**: Four of the five primary emitters (`emit_c23.fmx`, `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_lean.fmx`) have reached **`0`** raw `\btoks\b` references via `C23TokView` / `LeanTokView` encapsulation (`#457`, `#468`, `#470`, `#471`, `#474`, `#476`). Only `emit_c23_bounds.fmx` remains at `72` (zeroing tracked in `#479`). `tests/test_ir_non_bypass_ratchet.py` enforces monotonically non-increasing ceilings until all five reach `0`:
+4. **Step 4 (`emit_c23*.fmx` & `emit_lean.fmx` `toks` elimination) — Converged (`#447`, `0` Raw `toks`)**: All five primary emitters (`emit_c23.fmx`, `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_c23_bounds.fmx`, `emit_lean.fmx`) have reached **`0`** raw `\btoks\b` references via `C23TokView` / `LeanTokView` encapsulation (`#457`, `#468`, `#470`, `#471`, `#474`, `#476`, `#479`). `tests/test_ir_non_bypass_ratchet.py` permanently locks all five ceilings at `0`:
 
 | Emitter File | Current `\btoks\b` Ceiling | `FcoreV2` Refs | `CoreModule` (v1) Refs | Status |
 | --- | ---: | ---: | ---: | --- |
 | `bootstrap/stage1/src/emit_c23.fmx` | `0` | `12` | `0` | Converged (`0` raw `toks`) |
 | `bootstrap/stage1/src/emit_c23_stmt.fmx` | `0` | `0` | `0` | Converged (`0` raw `toks`) |
 | `bootstrap/stage1/src/emit_c23_types.fmx` | `0` | `5` | `0` | Converged (`0` raw `toks`) |
-| `bootstrap/stage1/src/emit_c23_bounds.fmx` | `72` | `0` | `0` | Ratchet-locked (zeroing in `#479`) |
+| `bootstrap/stage1/src/emit_c23_bounds.fmx` | `0` | `0` | `0` | Converged (`0` raw `toks`, `#479`) |
 | `bootstrap/stage1/src/emit_lean.fmx` | `0` | `2` | `0` | Converged (`0` raw `toks`, v2-migrated) |
-| **Total** | **`72`** | **`19`** | **`0`** | **Down from `2,511` (`d774441`); target `0`** |
+| **Total** | **`0`** | **`19`** | **`0`** | **Converged from `2,511` (`d774441`) to `0`** |
 
-5. **Step 5 (F-Core v1 retirement) — Nearly Complete & Ratchet-Locked (`#447`, In Progress)**:
-   - F-Core v1 consists of `core_ir.fmx` plus 5 `lower_core*.fmx` files (`lower_core.fmx`, `lower_core_closures.fmx`, `lower_core_const.fmx`, `lower_core_facts.fmx`, `lower_core_intervals.fmx`). Shared pure helpers have been extracted into five v1-free modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`); `lower_core_closures.fmx` and `lower_core_const.fmx` are pure re-export shims, and `lower_core_facts.fmx` retains only `core_invalidate_mutated_in_links`.
-   - Across `bootstrap/stage1/src/` (excluding the 6 v1 files themselves), non-v1 `.fmx` modules referencing `core_ir` / `lower_core` / `CoreModule` have dropped from **`21` → `19` → `2`** via `#467` (`cli.fmx`), `#473` (`ir_defs`/`ir_const`, 8 callers decoupled), `#475` (`ir_closures`, 5 callers decoupled), and `#480` (`ir_facts`/`ir_intervals`, `emit_c23_stmt.fmx` and `flatten_audit.fmx` decoupled):
-     - **`emit_c23_bounds.fmx`** (`4` refs: `core_ir`, `lower_core` — zeroing in `#479`).
-     - **`fcore_v2.fmx`** (`16` refs: `CoreModule`, `core_ir`, `core_lower_module`, `core_optimize_module`, `lower_core`).
-   - **Remaining retirement sequence**: (i) zero raw `toks` and drop v1 imports in `emit_c23_bounds.fmx` (`#479`); (ii) remove legacy `CoreModule` bridge calls from `fcore_v2.fmx`; (iii) delete `core_ir.fmx` and `lower_core*.fmx`.
+5. **Step 5 (F-Core v1 retirement) — Complete (`#447`)**:
+   - All 6 F-Core v1 source files (`core_ir.fmx`, `lower_core.fmx`, `lower_core_closures.fmx`, `lower_core_const.fmx`, `lower_core_facts.fmx`, `lower_core_intervals.fmx`) have been **deleted** after extracting all shared pure helpers into the five v1-free modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`) and decoupling `fcore_v2.fmx` (`#481`) and `emit_c23_bounds.fmx`.
+   - `ALLOWED_FCORE_V1_CALLERS` in `tests/test_ir_non_bypass_ratchet.py` is permanently empty (`frozenset()`), and anti-resurrection assertions fail closed if any deleted `core_ir.fmx` or `lower_core*.fmx` file or v1 caller is ever reintroduced.
+   - `tests/test_lower_core_module_structure.py` enforces the acyclic dependency graph and zero duplicate top-level definitions across `ir_defs`, `ir_const`, `ir_closures`, `ir_facts`, and `ir_intervals`, as well as the absence of all 6 retired v1 files.

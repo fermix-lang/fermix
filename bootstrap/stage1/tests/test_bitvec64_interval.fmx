@@ -3,8 +3,8 @@ module test_bitvec64_interval;
 import "../src/runtime.fmx";
 import "../src/lexer.fmx";
 import "../src/loader.fmx";
-import "../src/core_ir.fmx";
-import "../src/lower_core.fmx";
+import "../src/ir_defs.fmx";
+import "../src/ir_const.fmx";
 
 fn test_lattice_basics() -> i32 {
     let top: Bv64Interval = bv64_iv_top();
