@@ -2008,9 +2008,332 @@ fn fc2_try_emit_pure_i64_expr_c23(
     return true;
 }
 
+// ---- Table 3 ANF-Scalar Classifier & Emitters (trapping + short-circuit) ----
+// Extends `fc2_expr_is_pure_scalar` with trapping scalar ops (/ % << >>) and
+// short-circuit logical ops (&& ||) under the ANF-sequencing boundary proved in
+// `fermix-formal#98` (`FCoreV2PureExprAnf.lean`). Pure-scalar classification
+// remains strictly unchanged.
+fn fc2_expr_is_anf_scalar(m: FcoreV2Module, eid: i64, depth: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    if op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_BOOL || op == FC2_EXPR_IDENT {
+        return true;
+    }
+    if op == FC2_EXPR_UNOP {
+        let k: i64 = fmx_ast_tag(m.expr_aux, eid);
+        if k != TOK_MINUS && k != TOK_TILDE && k != TOK_BANG {
+            return false;
+        }
+        return fc2_expr_is_anf_scalar(m, fmx_ast_b(m.exprs, eid), depth + 1);
+    }
+    if op == FC2_EXPR_BINOP {
+        let k: i64 = fmx_ast_tag(m.expr_aux, eid);
+        let ok_op: bool = k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR
+            || k == TOK_SLASH || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR
+            || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
+            || k == TOK_EQEQ || k == TOK_NE
+            || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE
+            || k == TOK_ANDAND || k == TOK_OROR;
+        if !ok_op {
+            return false;
+        }
+        return fc2_expr_is_anf_scalar(m, fmx_ast_b(m.exprs, eid), depth + 1)
+            && fc2_expr_is_anf_scalar(m, fmx_ast_c(m.exprs, eid), depth + 1);
+    }
+    return false;
+}
 
-// ============================================================================
-// v1-free Function Body Representation & Lowering for Table 3 / Native Dump
+fn fc2_expr_is_lean_prop(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    if op == FC2_EXPR_UNOP && aux == TOK_BANG {
+        return true;
+    }
+    if op == FC2_EXPR_BINOP {
+        return aux == TOK_EQEQ || aux == TOK_NE
+            || aux == TOK_LT || aux == TOK_LE || aux == TOK_GT || aux == TOK_GE
+            || aux == TOK_ANDAND || aux == TOK_OROR;
+    }
+    return false;
+}
+
+// Emits UB-free C89/C99/C23 for Table 3 ANF-scalar expressions:
+// - Trapping ops (`/`, `%`, `<<`, `>>`) lower to `fmx_wrap_{div,mod,shl,shr}_i64`
+//   with explicit `divisor != 0`, `!(INT64_MIN / -1)`, and `0 <= shift < 64` guards
+//   aligned with Fermix trap semantics (`FMX_TRAP_ARITH` on div/mod-by-zero and
+//   shift out-of-range; two's-complement wrap on `INT64_MIN / -1` and `INT64_MIN % -1`).
+// - Short-circuit ops (`&&`, `||`) lower to sequenced ternary expressions so RHS
+//   is never evaluated when short-circuited and yields canonical `bool`.
+fn fc2_emit_anf_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: i64, out: i64, depth: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
+    }
+    if fc2_expr_is_pure_scalar(m, eid, depth) {
+        return fc2_emit_pure_expr_c23(m, toks, src, eid, out, depth);
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let lhs: i64 = fmx_ast_b(m.exprs, eid);
+    let rhs: i64 = fmx_ast_c(m.exprs, eid);
+    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    if op == FC2_EXPR_UNOP {
+        if aux == TOK_MINUS {
+            fmx_str_push_cstr(out, "fmx_wrap_neg_i64(");
+            let ok: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, ")");
+            return ok;
+        }
+        if aux == TOK_TILDE {
+            fmx_str_push_cstr(out, "((int64_t)(~(uint64_t)(");
+            let ok: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, ")))");
+            return ok;
+        }
+        if aux == TOK_BANG {
+            fmx_str_push_cstr(out, "(!(");
+            let ok: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP {
+        if aux == TOK_PLUS || aux == TOK_MINUS || aux == TOK_STAR
+            || aux == TOK_SLASH || aux == TOK_PERCENT || aux == TOK_SHL || aux == TOK_SHR {
+            if aux == TOK_PLUS { fmx_str_push_cstr(out, "fmx_wrap_add_i64("); }
+            else if aux == TOK_MINUS { fmx_str_push_cstr(out, "fmx_wrap_sub_i64("); }
+            else if aux == TOK_STAR { fmx_str_push_cstr(out, "fmx_wrap_mul_i64("); }
+            else if aux == TOK_SLASH { fmx_str_push_cstr(out, "fmx_wrap_div_i64("); }
+            else if aux == TOK_PERCENT { fmx_str_push_cstr(out, "fmx_wrap_mod_i64("); }
+            else if aux == TOK_SHL { fmx_str_push_cstr(out, "fmx_wrap_shl_i64("); }
+            else { fmx_str_push_cstr(out, "fmx_wrap_shr_i64("); }
+            let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, ", ");
+            let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, rhs, out, depth + 1);
+            fmx_str_push_cstr(out, ")");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_ANDAND {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, ") ? ((bool)(!!(");
+            let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, rhs, out, depth + 1);
+            fmx_str_push_cstr(out, "))) : false)");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_OROR {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+            fmx_str_push_cstr(out, ") ? true : ((bool)(!!(");
+            let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, rhs, out, depth + 1);
+            fmx_str_push_cstr(out, "))))");
+            return ok_l && ok_r;
+        }
+        fmx_str_push_cstr(out, "((");
+        let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, lhs, out, depth + 1);
+        if aux == TOK_AMP { fmx_str_push_cstr(out, ") & ("); }
+        else if aux == TOK_PIPE { fmx_str_push_cstr(out, ") | ("); }
+        else if aux == TOK_CARET { fmx_str_push_cstr(out, ") ^ ("); }
+        else if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") == ("); }
+        else if aux == TOK_NE { fmx_str_push_cstr(out, ") != ("); }
+        else if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
+        else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
+        else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
+        else if aux == TOK_GE { fmx_str_push_cstr(out, ") >= ("); }
+        else { return false; }
+        let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, rhs, out, depth + 1);
+        fmx_str_push_cstr(out, "))");
+        return ok_l && ok_r;
+    }
+    return false;
+}
+
+// Direct Table 3 `FC2_EXPR -> Lean 4` emitter extending pure-scalar emission
+// with `/`, `%` (Int mode), `<<`, `>>` (BitVec 64 mode), and `&&`, `||` (Prop mode).
+fn fc2_emit_anf_expr_lean(
+    m: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    eid: i64,
+    out: i64,
+    bv_mode: bool,
+    prop_mode: bool,
+    depth: i64
+) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
+    }
+    if fc2_expr_is_pure_scalar(m, eid, depth) {
+        return fc2_emit_pure_expr_lean(m, toks, src, eid, out, bv_mode, prop_mode, depth);
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let lhs: i64 = fmx_ast_b(m.exprs, eid);
+    let rhs: i64 = fmx_ast_c(m.exprs, eid);
+    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    if op == FC2_EXPR_UNOP {
+        if aux == TOK_MINUS {
+            fmx_str_push_cstr(out, "(-(");
+            let ok: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok;
+        }
+        if aux == TOK_TILDE {
+            if !bv_mode { return false; }
+            fmx_str_push_cstr(out, "(~~~(");
+            let ok: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok;
+        }
+        if aux == TOK_BANG {
+            if prop_mode { fmx_str_push_cstr(out, "(Not ("); }
+            else { fmx_str_push_cstr(out, "(!("); }
+            let ok: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, prop_mode, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP {
+        if aux == TOK_PLUS || aux == TOK_MINUS || aux == TOK_STAR {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            if aux == TOK_PLUS { fmx_str_push_cstr(out, ") + ("); }
+            else if aux == TOK_MINUS { fmx_str_push_cstr(out, ") - ("); }
+            else { fmx_str_push_cstr(out, ") * ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_SLASH || aux == TOK_PERCENT {
+            if bv_mode { return false; }
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            if aux == TOK_SLASH { fmx_str_push_cstr(out, ") / ("); }
+            else { fmx_str_push_cstr(out, ") % ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_AMP || aux == TOK_PIPE || aux == TOK_CARET || aux == TOK_SHL || aux == TOK_SHR {
+            if !bv_mode { return false; }
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            if aux == TOK_AMP { fmx_str_push_cstr(out, ") &&& ("); }
+            else if aux == TOK_PIPE { fmx_str_push_cstr(out, ") ||| ("); }
+            else if aux == TOK_CARET { fmx_str_push_cstr(out, ") ^^^ ("); }
+            else if aux == TOK_SHL { fmx_str_push_cstr(out, ") <<< ("); }
+            else { fmx_str_push_cstr(out, ") >>> ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_LT || aux == TOK_LE || aux == TOK_GT || aux == TOK_GE {
+            if !prop_mode { return false; }
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, false, depth + 1);
+            if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
+            else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
+            else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
+            else { fmx_str_push_cstr(out, ") >= ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, false, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_ANDAND || aux == TOK_OROR {
+            if !prop_mode { return false; }
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, true, depth + 1);
+            if aux == TOK_ANDAND { fmx_str_push_cstr(out, ") /\\ ("); }
+            else { fmx_str_push_cstr(out, ") \\/ ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, true, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_EQEQ || aux == TOK_NE {
+            if !prop_mode { return false; }
+            let lhs_prop: bool = fc2_expr_is_lean_prop(m, lhs);
+            let rhs_prop: bool = fc2_expr_is_lean_prop(m, rhs);
+            if lhs_prop != rhs_prop { return false; }
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = fc2_emit_anf_expr_lean(m, toks, src, lhs, out, bv_mode, lhs_prop, depth + 1);
+            if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") = ("); }
+            else { fmx_str_push_cstr(out, ") != ("); }
+            let ok_r: bool = fc2_emit_anf_expr_lean(m, toks, src, rhs, out, bv_mode, rhs_prop, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        return false;
+    }
+    return false;
+}
+
+fn fc2_try_emit_anf_expr_lean(
+    toks: i64,
+    src: i64,
+    start_pos: i64,
+    end_pos: i64,
+    out: i64,
+    bv_mode: bool,
+    prop_mode: bool
+) -> bool using (FFI) {
+    if start_pos >= end_pos {
+        return false;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = 0;
+    m.default_bool_tid = 1;
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start_pos, end_pos, 0, inout root_id, 0, 0);
+    if np != end_pos || root_id < 0 || !fc2_expr_is_anf_scalar(m, root_id, 0) {
+        fc2_module_free(m);
+        return false;
+    }
+    let tmp: i64 = fmx_str_new();
+    let ok: bool = fc2_emit_anf_expr_lean(m, toks, src, root_id, tmp, bv_mode, prop_mode, 0);
+    fc2_module_free(m);
+    if !ok {
+        fmx_str_free(tmp);
+        return false;
+    }
+    fmx_str_push_handle(out, tmp);
+    fmx_str_free(tmp);
+    return true;
+}
+
+fn fc2_try_emit_anf_i64_expr_c23(
+    toks: i64,
+    src: i64,
+    start_pos: i64,
+    end_pos: i64,
+    out: i64
+) -> bool using (FFI) {
+    if start_pos >= end_pos {
+        return false;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = 0;
+    m.default_bool_tid = 1;
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start_pos, end_pos, 0, inout root_id, 0, 0);
+    if np != end_pos || root_id < 0 || !fc2_expr_is_anf_scalar(m, root_id, 0) {
+        fc2_module_free(m);
+        return false;
+    }
+    let tmp: i64 = fmx_str_new();
+    let ok: bool = fc2_emit_anf_expr_c23(m, toks, src, root_id, tmp, 0);
+    fc2_module_free(m);
+    if !ok {
+        fmx_str_free(tmp);
+        return false;
+    }
+    fmx_str_push_handle(out, tmp);
+    fmx_str_free(tmp);
+    return true;
+}
 // ============================================================================
 
 struct Fc2Body {
@@ -3277,6 +3600,27 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             let tmp_c: i64 = fmx_str_new();
             if fc2_emit_pure_expr_c23(m, toks, src, i, tmp_c, 0) {
                 fmx_str_push_cstr(out, "; pure_c23[");
+                fmx_str_push_i64(out, i);
+                fmx_str_push_cstr(out, ", fn=");
+                fmx_str_push_i64(out, fn_idx);
+                fmx_str_push_cstr(out, "] = ");
+                fmx_str_push_handle(out, tmp_c);
+                fmx_str_push_cstr(out, "\n");
+            }
+            fmx_str_free(tmp_c);
+        }
+        i += 1;
+    }
+
+    // Table 3 ANF-Scalar C23 Shadow (trapping + short-circuit ops)
+    fmx_str_push_cstr(out, "; --- Table 3 ANF-Scalar C23 Shadow ---\n");
+    i = 0;
+    while i < m.n_exprs {
+        if !fc2_expr_is_pure_scalar(m, i, 0) && fc2_expr_is_anf_scalar(m, i, 0) {
+            let fn_idx: i64 = fmx_ast_b(m.expr_aux, i);
+            let tmp_c: i64 = fmx_str_new();
+            if fc2_emit_anf_expr_c23(m, toks, src, i, tmp_c, 0) {
+                fmx_str_push_cstr(out, "; anf_c23[");
                 fmx_str_push_i64(out, i);
                 fmx_str_push_cstr(out, ", fn=");
                 fmx_str_push_i64(out, fn_idx);

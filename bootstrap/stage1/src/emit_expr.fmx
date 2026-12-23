@@ -1394,23 +1394,32 @@ fn fc2_is_plain_i64_or_bool_type(tv: ExprTokView, tp: i64) -> bool using (FFI) {
     return false;
 }
 
-// Fail-closed scanner for pure scalar `i64`/`bool` expressions eligible for
-// Table 3 `FC2_EXPR -> C23` emission. Rejects narrow ints, unsigned types,
-// floats, SIMD, structs/overloaded operators, inout/const-ptr params, calls,
-// loads, trapping ops (/ % << >>), and short-circuiting (&& ||).
-fn fc2_scan_pure_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+// Fail-closed scanner for pure or ANF-scalar (trapping / % << >> and
+// short-circuit && ||) `i64`/`bool` expressions eligible for Table 3
+// `FC2_EXPR -> C23` emission. Rejects narrow ints, unsigned types, floats,
+// suffixed/oversized integer literals, SIMD, structs/overloaded operators,
+// inout/const-ptr params, calls, and loads.
+fn fc2_scan_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_head: i64, allow_anf: bool) -> i64 using (FFI) {
     if fc < 0 {
         return -1;
     }
     var p: i64 = pos;
     var depth: i64 = 0;
     var has_op: bool = false;
+    var has_anf_op: bool = false;
     var has_ident: bool = false;
     var prev_ident: bool = false;
     while true {
         let k: i64 = etv_kind(tv, p);
         if depth == 0 && (k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF) {
-            if !has_op || !has_ident || p <= pos {
+            if p <= pos {
+                return -1;
+            }
+            if allow_anf {
+                if !has_anf_op {
+                    return -1;
+                }
+            } else if !has_op || !has_ident {
                 return -1;
             }
             return p;
@@ -1432,7 +1441,14 @@ fn fc2_scan_pure_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_he
             || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE {
             has_op = true;
             prev_ident = false;
+        } else if allow_anf && (k == TOK_SLASH || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR || k == TOK_ANDAND || k == TOK_OROR) {
+            has_op = true;
+            has_anf_op = true;
+            prev_ident = false;
         } else if k == TOK_INT {
+            if etv_c(tv, p) < 0 || tok_num_suffix_pos(tv.stream, tv.src, p) >= 0 {
+                return -1;
+            }
             prev_ident = false;
         } else if k == TOK_IDENT {
             if !etv_is_kw(tv, p, "true") && !etv_is_kw(tv, p, "false") {
@@ -1460,10 +1476,22 @@ fn fc2_scan_pure_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_he
     return -1;
 }
 
+fn fc2_scan_pure_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    return fc2_scan_i64_bool_expr_end(tv, pos, fc, locals_head, false);
+}
+
+fn fc2_scan_anf_i64_bool_expr_end(tv: ExprTokView, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    return fc2_scan_i64_bool_expr_end(tv, pos, fc, locals_head, true);
+}
+
 fn emit_expr_ctx(tv: ExprTokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
     let pure_end: i64 = fc2_scan_pure_i64_bool_expr_end(tv, pos, fc, locals_head);
     if pure_end > pos && fc2_try_emit_pure_i64_expr_c23(tv.stream, tv.src, pos, pure_end, out) {
         return pure_end;
+    }
+    let anf_end: i64 = fc2_scan_anf_i64_bool_expr_end(tv, pos, fc, locals_head);
+    if anf_end > pos && fc2_try_emit_anf_i64_expr_c23(tv.stream, tv.src, pos, anf_end, out) {
+        return anf_end;
     }
     var p: i64 = emit_and_ctx(tv, out, pos, ctx, fc, locals_head, cur_top);
     while etv_kind(tv, p) == TOK_OROR {
