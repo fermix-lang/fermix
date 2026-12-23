@@ -50,7 +50,7 @@ SECONDARY_EMITTER_TOKS_CEILINGS: dict[str, int] = {
     "emit_expr.fmx": 455,
     "emit_expr_types.fmx": 469,
     "emit_expr_calls.fmx": 603,
-    "emit_tv.fmx": 6,
+    "emit_tv.fmx": 0,
 }
 
 # Non-v1 modules in bootstrap/stage1/src/ allowed to reference F-Core v1.
