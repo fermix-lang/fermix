@@ -49,7 +49,6 @@ ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
         "checker_lowlevel.fmx",
         "checker_syntax.fmx",
         "checker_types.fmx",
-        "cli.fmx",
         "emit_c23.fmx",
         "emit_c23_bounds.fmx",
         "emit_c23_stmt.fmx",
