@@ -2399,6 +2399,8 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                         n_edges: 0,
                         cur_bb: -1,
                         cur_stmt_start: 0,
+                        anf_seq: -1,
+                        anf_seq_len: 0,
                         errs: 0,
                     };
                     let entry_bb: i64 = hir_cfg_alloc_bb(inout g);
@@ -2553,6 +2555,8 @@ fn emit_flatten_audit_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: s
                     n_edges: 0,
                     cur_bb: -1,
                     cur_stmt_start: 0,
+                    anf_seq: -1,
+                    anf_seq_len: 0,
                     errs: 0,
                 };
                 let entry_bb: i64 = hir_cfg_alloc_bb(inout g);
