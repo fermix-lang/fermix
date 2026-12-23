@@ -783,7 +783,7 @@ fn emit_single_fn_body_2(
 
     let is_naked: bool = linkage != LINK_EXTERN && name_pos > 0 && decl_has_attr(tv.stream, tv.src, name_pos - 1, "naked");
     let allow_const_ptr: bool = linkage == LINK_STATIC && prefix_pos < 0 && suffix_pos < 0 && ctx >= 0;
-    let emit_fastpath: bool = linkage == LINK_STATIC && prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !is_naked && !is_drop_method && fn_eligible_for_unchecked_fastpath(tv.stream, tv.src, ctx, name_pos);
+    let emit_fastpath: bool = linkage == LINK_STATIC && prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !is_naked && !is_drop_method && fn_eligible_for_unchecked_fastpath(expr_tv(tv.stream, tv.src), ctx, name_pos);
     var p: i64 = name_pos;
     if emit_fastpath {
         let where_start: i64 = emit_unchecked_fn_sig(tv, out, ctx, name_pos, fc);
@@ -911,7 +911,7 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
         } else if dk == FC2_DECL_FN && (df & FC2_DFLAG_EXTERN) == 0 {
             let name_pos: i64 = db + 1;
             if (df & FC2_DFLAG_ASYNC) != 0 {
-                emit_async_future_c23(tv.stream, tv.src, out, ctx, db, name_pos);
+                emit_async_future_c23(v2, at_tv(tv.stream, tv.src), out, ctx, db, name_pos);
             } else if (df & FC2_DFLAG_EXPORT_GENERIC) != 0 {
                 var tp1: i64 = -1;
                 var tp2: i64 = -1;

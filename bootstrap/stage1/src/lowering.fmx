@@ -226,7 +226,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                     let cond_pos: i64 = p + 1;
                     let after_par_end: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                     if is_requires {
-                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, after_par_end - 1);
+                        var status: i64 = contract_prove_pred(expr_tv(toks, src), fc, locals_head, cond_pos, after_par_end - 1);
                         if status == CONTRACT_PROOF_UNKNOWN {
                             status = fold_contract_condition(toks, src, cond_pos);
                         }
@@ -256,7 +256,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                     let cond_buf: i64 = fmx_str_new();
                     p = emit_expr_ctx(toks, src, cond_buf, p, ctx, fc, locals_head, -1);
                     if is_requires {
-                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, p);
+                        var status: i64 = contract_prove_pred(expr_tv(toks, src), fc, locals_head, cond_pos, p);
                         if status == CONTRACT_PROOF_UNKNOWN {
                             status = fold_contract_condition(toks, src, cond_pos);
                         }
