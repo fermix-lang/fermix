@@ -8,7 +8,7 @@ Accepts both:
 - ``SPEC.md`` envelope objects:
   ``{"file": ..., "diagnostics": [{"code": ..., "severity": ..., "message": ...,
       "span": {"start_line": ..., "start_col": ..., "end_line": ..., "end_col": ...},
-      "help": ..., "fix_id": ...}]}``
+      "labels": [...], "help": ..., "fix_id": ...}]}``
 """
 
 from __future__ import annotations
@@ -105,15 +105,122 @@ def _extract_region(diag: dict[str, Any]) -> dict[str, int] | None:
     region: dict[str, int] = {"startLine": start_line}
     if start_col is not None:
         region["startColumn"] = start_col
-    if end_line is not None and end_line >= start_line:
+    valid_end_line = end_line is not None and end_line >= start_line
+    if valid_end_line:
+        assert end_line is not None
         region["endLine"] = end_line
     if end_col is not None and (
-        (end_line is not None and end_line > start_line)
-        or start_col is None
-        or end_col >= start_col
+        (valid_end_line and end_line is not None and end_line > start_line)
+        or (
+            (end_line is None or end_line == start_line)
+            and (start_col is None or end_col >= start_col)
+        )
     ):
         region["endColumn"] = end_col
     return region
+
+
+def _parse_strict_label_region(label: dict[str, Any], idx: int) -> dict[str, int]:
+    span = label.get("span")
+    if "span" in label:
+        if not isinstance(span, dict):
+            raise ValueError(f"Diagnostic label at index {idx} has non-object 'span'")
+        raw_sl = span.get("start_line")
+        raw_sc = span.get("start_col")
+        raw_el = span.get("end_line")
+        raw_ec = span.get("end_col")
+    elif "line" in label:
+        raw_sl = label.get("line")
+        raw_sc = label.get("col")
+        raw_el = label.get("end_line")
+        raw_ec = label.get("end_col")
+    else:
+        raise ValueError(
+            f"Diagnostic label at index {idx} must include a 'span' object or 'line'"
+        )
+
+    start_line = _positive_int(raw_sl)
+    if start_line is None:
+        raise ValueError(f"Diagnostic label at index {idx} has invalid start_line")
+
+    start_col: int | None = None
+    if raw_sc is not None:
+        start_col = _positive_int(raw_sc)
+        if start_col is None:
+            raise ValueError(f"Diagnostic label at index {idx} has invalid start_col")
+
+    end_line: int | None = None
+    if raw_el is not None:
+        end_line = _positive_int(raw_el)
+        if end_line is None or end_line < start_line:
+            raise ValueError(f"Diagnostic label at index {idx} has invalid end_line")
+
+    end_col: int | None = None
+    if raw_ec is not None:
+        end_col = _positive_int(raw_ec)
+        if end_col is None:
+            raise ValueError(f"Diagnostic label at index {idx} has invalid end_col")
+        if (end_line is None or end_line == start_line) and (
+            start_col is not None and end_col < start_col
+        ):
+            raise ValueError(f"Diagnostic label at index {idx} has end_col < start_col")
+
+    region: dict[str, int] = {"startLine": start_line}
+    if start_col is not None:
+        region["startColumn"] = start_col
+    if end_line is not None:
+        region["endLine"] = end_line
+    if end_col is not None:
+        region["endColumn"] = end_col
+    return region
+
+
+def _extract_related_locations(
+    raw_labels: object,
+    default_uri: str | None,
+) -> list[dict[str, Any]]:
+    if raw_labels is None:
+        return []
+    if not isinstance(raw_labels, list):
+        raise TypeError("'labels' field must be a JSON array")
+
+    related: list[dict[str, Any]] = []
+    for idx, label in enumerate(raw_labels):
+        if not isinstance(label, dict):
+            raise TypeError(
+                f"Diagnostic label at index {idx} must be a JSON object"
+            )
+        region = _parse_strict_label_region(label, idx)
+
+        label_uri: str | None = None
+        if isinstance(label.get("file"), str) and label["file"]:
+            label_uri = label["file"]
+        else:
+            span = label.get("span")
+            if isinstance(span, dict) and isinstance(span.get("file"), str) and span["file"]:
+                label_uri = span["file"]
+            else:
+                label_uri = default_uri
+
+        physical_location: dict[str, Any] = {}
+        if label_uri is not None:
+            physical_location["artifactLocation"] = {"uri": label_uri}
+        physical_location["region"] = region
+
+        entry: dict[str, Any] = {
+            "id": idx + 1,
+            "physicalLocation": physical_location,
+        }
+        raw_msg = label.get("message")
+        if raw_msg is not None:
+            if not isinstance(raw_msg, str):
+                raise TypeError(
+                    f"Diagnostic label at index {idx} has non-string 'message'"
+                )
+            if raw_msg:
+                entry["message"] = {"text": raw_msg}
+        related.append(entry)
+    return related
 
 
 def diagnostics_to_sarif(payload: object) -> dict[str, Any]:
@@ -154,6 +261,10 @@ def diagnostics_to_sarif(payload: object) -> dict[str, Any]:
             if region is not None:
                 physical_location["region"] = region
             result["locations"] = [{"physicalLocation": physical_location}]
+
+        related_locations = _extract_related_locations(diag.get("labels"), uri)
+        if related_locations:
+            result["relatedLocations"] = related_locations
 
         properties: dict[str, Any] = {}
         fix_id = diag.get("fix_id")

@@ -583,11 +583,14 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
         "end_col": 16
       },
       "labels": [],
-      "help": null
+      "help": null,
+      "fix_id": "none"
     }
   ]
 }
 ```
+
+> **Canonical `fix_id` & `labels` Contract:** `"fix_id": "none"` (as well as `null` or an omitted field in legacy producers) denotes that no automated fix applies; out-of-core adapters such as `scripts/diag_to_sarif.py` treat all three identically and map non-empty `labels` entries to SARIF 2.1.0 `relatedLocations` with sequential 1-based `id`s.
 
 ### Frontend & Comptime Diagnostic Code Ranges
 
