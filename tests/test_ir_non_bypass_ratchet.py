@@ -47,9 +47,9 @@ SECONDARY_EMITTER_TOKS_CEILINGS: dict[str, int] = {
     "emit_async.fmx": 0,
     "emit_expr_infer.fmx": 0,
     "emit_expr_contracts.fmx": 0,
-    "emit_expr.fmx": 455,
+    "emit_expr.fmx": 0,
     "emit_expr_types.fmx": 0,
-    "emit_expr_calls.fmx": 603,
+    "emit_expr_calls.fmx": 0,
     "emit_tv.fmx": 6,
 }
 

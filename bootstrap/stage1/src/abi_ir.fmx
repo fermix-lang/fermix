@@ -961,7 +961,7 @@ fn abi_emit_type_aliases(amod: AbiModule, toks: i64, src: i64, h_out: i64, inclu
                                 ap += 1;
                             }
                             if tok_kind(toks, ap) != TOK_RBRACKET {
-                                emit_expr(toks, src, h_out, ap);
+                                emit_expr(expr_tv(toks, src), h_out, ap);
                             }
                             fmx_str_push_cstr(h_out, "];\n");
                         } else {
@@ -1027,7 +1027,7 @@ fn abi_emit_exported_statics(toks: i64, src: i64, h_out: i64, ctx: i64) using (F
                         p += 1;
                     }
                     if tok_kind(toks, p) != TOK_RBRACKET {
-                        p = emit_expr_ctx(toks, src, h_out, p, ctx, -1, -1, -1);
+                        p = emit_expr_ctx(expr_tv(toks, src), h_out, p, ctx, -1, -1, -1);
                     }
                     fmx_str_push_cstr(h_out, "]");
                 } else if tok_is_kw(toks, src, p, "str") {

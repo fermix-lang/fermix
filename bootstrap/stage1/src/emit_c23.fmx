@@ -209,7 +209,7 @@ fn emit_fcore_lifted_closure(
         } else {
             fmx_str_push_cstr(out, "    ");
         }
-        emit_expr_ctx(tv.stream, tv.src, out, body_s, ctx, cl_fc, cl_lhead, -1);
+        emit_expr_ctx(expr_tv(tv.stream, tv.src), out, body_s, ctx, cl_fc, cl_lhead, -1);
         fmx_str_push_cstr(out, ";\n");
     }
     fmx_str_push_cstr(out, "}\n\n");
@@ -607,7 +607,7 @@ fn emit_checked_discriminant_helpers(tv: C23TokView, out: i64, ctx: i64) using (
     while c23_kind(tv, p) != TOK_EOF {
         if c23_kind(tv, p) == TOK_AT && c23_is_kw(tv, p + 1, "checked_discriminant") {
             var tp: i64 = -1;
-            let _lp: i64 = skip_opt_type_arg(tv.stream, p + 2, inout tp);
+            let _lp: i64 = skip_opt_type_arg(expr_tv(tv.stream, tv.src), p + 2, inout tp);
             if tp >= 0 && c23_kind(tv, tp) == TOK_IDENT {
                 var dup: bool = false;
                 var si: i64 = 0;

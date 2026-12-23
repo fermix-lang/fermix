@@ -80,11 +80,11 @@ fn c23_c(tv: C23TokView, pos: i64) -> i64 using (FFI) {
 }
 
 fn c23_emit_expr(tv: C23TokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
-    return emit_expr_ctx(tv.stream, tv.src, out, pos, ctx, fc, locals_head, cur_top);
+    return emit_expr_ctx(expr_tv(tv.stream, tv.src), out, pos, ctx, fc, locals_head, cur_top);
 }
 
 fn c23_emit_primary(tv: C23TokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
-    return emit_primary_ctx(tv.stream, tv.src, out, pos, ctx, fc, locals_head, cur_top);
+    return emit_primary_ctx(expr_tv(tv.stream, tv.src), out, pos, ctx, fc, locals_head, cur_top);
 }
 
 fn c23_emit_type_subst(tv: C23TokView, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
@@ -128,7 +128,7 @@ fn c23_slice_range_safe(tv: C23TokView, fc: i64, locals_head: i64, a0_s: i64, a0
 }
 
 fn c23_emit_subslice_bound(tv: C23TokView, out: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, s: i64, e: i64, is_hi: bool, base_pos: i64, arr_len: i64) using (FFI) {
-    emit_subslice_bound_expr(tv.stream, tv.src, out, ctx, fc, locals_head, cur_top, s, e, is_hi, base_pos, arr_len);
+    emit_subslice_bound_expr(expr_tv(tv.stream, tv.src), out, ctx, fc, locals_head, cur_top, s, e, is_hi, base_pos, arr_len);
 }
 
 fn c23_skip_stmt(tv: C23TokView, pos: i64) -> i64 using (FFI) {
@@ -160,11 +160,11 @@ fn c23_is_tuple_lit(tv: C23TokView, pos: i64) -> bool using (FFI) {
 }
 
 fn c23_find_array_semi(tv: C23TokView, p: i64, rb: i64) -> i64 using (FFI) {
-    return find_array_semi_pos(tv.stream, p, rb);
+    return find_array_semi_pos(expr_tv(tv.stream, tv.src), p, rb);
 }
 
 fn c23_find_subslice_dotdot(tv: C23TokView, p: i64, rb: i64) -> i64 using (FFI) {
-    return find_subslice_dotdot(tv.stream, p, rb);
+    return find_subslice_dotdot(expr_tv(tv.stream, tv.src), p, rb);
 }
 
 fn c23_resolve_fixed_array_len(tv: C23TokView, pos: i64) -> i64 using (FFI) {
@@ -172,7 +172,7 @@ fn c23_resolve_fixed_array_len(tv: C23TokView, pos: i64) -> i64 using (FFI) {
 }
 
 fn c23_subslice_safe(tv: C23TokView, fc: i64, locals_head: i64, base_pos: i64, arr_len: i64, lo_s: i64, lo_e: i64, hi_s: i64, hi_e: i64) -> bool using (FFI) {
-    return is_subslice_proven_safe(tv.stream, tv.src, fc, locals_head, base_pos, arr_len, lo_s, lo_e, hi_s, hi_e);
+    return is_subslice_proven_safe(expr_tv(tv.stream, tv.src), fc, locals_head, base_pos, arr_len, lo_s, lo_e, hi_s, hi_e);
 }
 
 fn c23_is_drop_type(tv: C23TokView, ctx: i64, tp: i64) -> bool using (FFI) {

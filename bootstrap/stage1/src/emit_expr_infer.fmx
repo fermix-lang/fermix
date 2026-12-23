@@ -303,7 +303,7 @@ fn infer_method_call_type_end(
         return -1;
     }
     let recv_tp: i64 = infer_expr_type_range(tv, start, recv_end, ctx, fc, locals_head);
-    if is_simd_type_tok(tv.stream, tv.src, recv_tp) {
+    if is_simd_type_tok(tv, recv_tp) {
         if etv_is_kw(tv, method_pos, "reduce_add") { return recv_tp + 2; }
         if etv_is_kw(tv, method_pos, "splat") { return recv_tp; }
     }
@@ -359,7 +359,7 @@ fn infer_term_type(tv: ExprTokView, start: i64, end: i64, ctx: i64, fc: i64, loc
             if frp2 <= end {
                 let fa_e: i64 = prescan_find_arg_end(tv.stream, p + 2, frp2 - 1);
                 let fatp2: i64 = infer_expr_type_range(tv, p + 2, fa_e, ctx, fc, locals_head);
-                if is_simd_type_tok(tv.stream, tv.src, fatp2) {
+                if is_simd_type_tok(tv, fatp2) {
                     return fatp2 + 2;
                 }
             }

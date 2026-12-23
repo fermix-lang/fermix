@@ -71,7 +71,7 @@ fn emit_return_value_expr(tv: C23TokView,
     }
     if is_res {
         let probe_buf: i64 = fmx_str_new();
-        let probe_end: i64 = emit_expr_ctx(tv.stream, tv.src, probe_buf, p, ctx, fc, locals_head, cur_top);
+        let probe_end: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), probe_buf, p, ctx, fc, locals_head, cur_top);
         if c23_kind(tv, probe_end) == TOK_QUESTION {
             let is_unit_ok: bool = c23_kind(tv, fc_res_ok(fc)) == TOK_LPAREN || c23_is_kw(tv, fc_res_ok(fc), "void");
             let try_id: i64 = fc_next_try_id(fc);
@@ -128,7 +128,7 @@ fn emit_return_value_expr(tv: C23TokView,
         emit_res_type_name_subst(expr_tv(tv.stream, tv.src), out, ok_tp, fc_res_err(fc), fc);
         if is_fail {
             fmx_str_push_cstr(out, "){ .is_ok = 0, .u = { .err = (");
-            p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ") } };\n");
         } else if is_unit_ok {
             fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { ._unit = 0 } };\n");
@@ -137,14 +137,14 @@ fn emit_return_value_expr(tv: C23TokView,
             }
         } else {
             fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { .ok = (");
-            p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ") } };\n");
         }
     } else if fc >= 0 && fc_ret_tuple_pos(fc) >= 0 && c23_kind(tv, p) == TOK_LPAREN && is_tuple_literal_expr(expr_tv(tv.stream, tv.src), p) {
-        p = emit_tuple_literal_with_type(tv.stream, tv.src, out, p, fc_ret_tuple_pos(fc), ctx, fc, locals_head, cur_top);
+        p = emit_tuple_literal_with_type(expr_tv(tv.stream, tv.src), out, p, fc_ret_tuple_pos(fc), ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, ";\n");
     } else {
-        p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, ";\n");
     }
     if do_cl3 {
@@ -174,7 +174,7 @@ fn emit_if_value_stmt(tv: C23TokView,
     while c23_is_kw(tv, p, "if") {
         let cond_pos: i64 = p + 1;
         let cond_buf: i64 = fmx_str_new();
-        p = emit_expr_ctx(tv.stream, tv.src, cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
         let cond_end: i64 = p;
         if first_branch {
             emit_indent(out, depth);
@@ -293,7 +293,7 @@ fn emit_assign_block_body(tv: C23TokView,
             continue;
         }
         let expr_buf: i64 = fmx_str_new();
-        let next_p: i64 = emit_expr_ctx(tv.stream, tv.src, expr_buf, p, ctx, fc, locals_head, cur_top);
+        let next_p: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), expr_buf, p, ctx, fc, locals_head, cur_top);
         let is_tail_try: bool = c23_kind(tv, next_p) == TOK_QUESTION && c23_kind(tv, next_p + 1) == TOK_RBRACE;
         let is_tail_catch: bool = c23_is_kw(tv, next_p, "catch");
         if c23_kind(tv, next_p) == TOK_RBRACE || is_tail_try || is_tail_catch {
@@ -333,7 +333,7 @@ fn emit_assign_block_body(tv: C23TokView,
                     cp = emit_return_value_expr(tv, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
                 } else {
                     let fb_buf: i64 = fmx_str_new();
-                    cp = emit_expr_ctx(tv.stream, tv.src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                    cp = emit_expr_ctx(expr_tv(tv.stream, tv.src), fb_buf, cp, ctx, fc, locals_head, cur_top);
                     emit_indent(out, depth + 2);
                     emit_assign_target_name(tv, out, assign_target);
                     fmx_str_push_cstr(out, " = (");
@@ -432,7 +432,7 @@ fn emit_match_stmt(tv: C23TokView,
     }
 
     let scrut_buf: i64 = fmx_str_new();
-    p = emit_expr_ctx(tv.stream, tv.src, scrut_buf, p, ctx, fc, locals_head, cur_top);
+    p = emit_expr_ctx(expr_tv(tv.stream, tv.src), scrut_buf, p, ctx, fc, locals_head, cur_top);
     let mkind: i64 = core_lookup_match_kind(fc_core_matches(fc), fc_core_n_matches(fc), p);
     let is_payload: bool = mkind == CORE_MATCH_PAYLOAD;
     let is_bool_match: bool = mkind == CORE_MATCH_BOOL;
@@ -612,7 +612,7 @@ fn emit_match_stmt(tv: C23TokView,
                 emit_indent(out, sw_depth + 2);
                 emit_assign_target_name(tv, out, assign_target);
                 fmx_str_push_cstr(out, " = (");
-                p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+                p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
                 fmx_str_push_cstr(out, ");\n");
                 emit_indent(out, sw_depth + 2);
                 fmx_str_push_cstr(out, "break;\n");
@@ -707,7 +707,7 @@ fn emit_assert_stmt(tv: C23TokView,
     }
     let cond_start: i64 = p;
     let cond_buf: i64 = fmx_str_new();
-    p = emit_expr_ctx(tv.stream, tv.src, cond_buf, p, ctx, fc, locals_head, cur_top);
+    p = emit_expr_ctx(expr_tv(tv.stream, tv.src), cond_buf, p, ctx, fc, locals_head, cur_top);
     let cond_end: i64 = p;
     let is_try_assert: bool = c23_kind(tv, p) == TOK_QUESTION && fc >= 0 && fc_res_ok(fc) >= 0;
     let unwrapped_buf: i64 = fmx_str_new();
@@ -720,7 +720,7 @@ fn emit_assert_stmt(tv: C23TokView,
     var has_msg: bool = false;
     if c23_kind(tv, p) == TOK_COMMA {
         p += 1;
-        p = emit_expr_ctx(tv.stream, tv.src, msg_buf, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), msg_buf, p, ctx, fc, locals_head, cur_top);
         has_msg = true;
     }
     if is_try_assert {
@@ -856,7 +856,7 @@ fn emit_for_stmt(tv: C23TokView,
 
             // Advance `p` to `{`
             let iter_buf: i64 = fmx_str_new();
-            p = emit_expr_ctx(tv.stream, tv.src, iter_buf, iter_pos, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), iter_buf, iter_pos, ctx, fc, locals_head, cur_top);
 
             emit_indent(out, depth);
             if is_c89_for {
@@ -1009,7 +1009,7 @@ fn emit_for_stmt(tv: C23TokView,
         }
         c23_emit_tok(tv, out, loop_var);
         fmx_str_push_cstr(out, " = ");
-        p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, "; ");
         c23_emit_tok(tv, out, loop_var);
         var is_inclusive: bool = false;
@@ -1038,7 +1038,7 @@ fn emit_for_stmt(tv: C23TokView,
             && local_tag_kind(locals_lookup(fc_locals(fc), tv.src, locals_head, c23_a(tv, hi_pos), c23_b(tv, hi_pos))) == PARAM_SLICE;
         if hi_is_slice_len {
             fmx_str_push_cstr(out, "(int64_t)(");
-            p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ")");
             if lo_is_nonneg {
                 for_locals = push_bound_nonneg(fc_locals(fc), for_locals, c23_a(tv, loop_var), c23_b(tv, loop_var));
@@ -1049,7 +1049,7 @@ fn emit_for_stmt(tv: C23TokView,
             if hi_unsigned {
                 fmx_str_push_cstr(out, "(int64_t)(");
             }
-            p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
             if hi_unsigned {
                 fmx_str_push_cstr(out, ")");
             }
@@ -1115,7 +1115,7 @@ fn emit_raw_assign_block(tv: C23TokView, out: i64, start_p: i64, ctx: i64, fc: i
             continue;
         }
         let expr_buf: i64 = fmx_str_new();
-        let next_p: i64 = emit_expr_ctx(tv.stream, tv.src, expr_buf, p, ctx, fc, locals_head, cur_top);
+        let next_p: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), expr_buf, p, ctx, fc, locals_head, cur_top);
         if c23_kind(tv, next_p) == TOK_RBRACE {
             emit_indent(out, depth + 1);
             if lhs_buf >= 0 {
@@ -1185,9 +1185,9 @@ fn emit_scalar_eq_init(tv: C23TokView,
     if coerced_dyn {
         // already emitted dyn coercion
     } else if decl_tuple_type_pos >= 0 && c23_kind(tv, p + 1) == TOK_LPAREN && is_tuple_literal_expr(expr_tv(tv.stream, tv.src), p + 1) {
-        p = emit_tuple_literal_with_type(tv.stream, tv.src, init_buf, p + 1, decl_tuple_type_pos, ctx, fc, locals_head, cur_top);
+        p = emit_tuple_literal_with_type(expr_tv(tv.stream, tv.src), init_buf, p + 1, decl_tuple_type_pos, ctx, fc, locals_head, cur_top);
     } else {
-        p = emit_expr_ctx(tv.stream, tv.src, init_buf, p + 1, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), init_buf, p + 1, ctx, fc, locals_head, cur_top);
     }
     if c23_kind(tv, p) == TOK_QUESTION {
         let try_id: i64 = fc_next_try_id(fc);
@@ -1239,7 +1239,7 @@ fn emit_scalar_eq_init(tv: C23TokView,
             p = emit_match_stmt(tv, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
         } else {
             let fb_buf: i64 = fmx_str_new();
-            p = emit_expr_ctx(tv.stream, tv.src, fb_buf, p, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), fb_buf, p, ctx, fc, locals_head, cur_top);
             emit_indent(out, depth + 2);
             c23_emit_tok(tv, out, name_pos);
             fmx_str_push_cstr(out, " = (");
@@ -1436,7 +1436,7 @@ fn emit_if_stmt(tv: C23TokView,
     let cond_pos: i64 = pos + 1;
     emit_indent(out, depth);
     fmx_str_push_cstr(out, "if (");
-    var p: i64 = emit_expr_ctx(tv.stream, tv.src, out, cond_pos, ctx, fc, locals_head, cur_top);
+    var p: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, cond_pos, ctx, fc, locals_head, cur_top);
     fmx_str_push_cstr(out, ") {\n");
     let then_locals: i64 = collect_slice_bounds(tv, cond_pos, p, fc, locals_head, false);
     p = emit_block_body_tv(tv, out, p, ctx, fc, then_locals, cur_top, scope_depth + 1, depth + 1);
@@ -1447,7 +1447,7 @@ fn emit_if_stmt(tv: C23TokView,
         if tok_is_kw(tv.stream, tv.src, p, "if") {
             let elif_cond: i64 = p + 1;
             fmx_str_push_cstr(out, " else if (");
-            p = emit_expr_ctx(tv.stream, tv.src, out, elif_cond, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, elif_cond, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ") {\n");
             let elif_locals: i64 = collect_slice_bounds(tv, elif_cond, p, fc, locals_head, false);
             p = emit_block_body_tv(tv, out, p, ctx, fc, elif_locals, cur_top, scope_depth + 1, depth + 1);
@@ -1495,7 +1495,7 @@ fn emit_loop_stmt(tv: C23TokView,
         fmx_str_push_cstr(out, " = 0; _fmx_lmax_");
         fmx_str_push_i64(out, loop_tok);
         fmx_str_push_cstr(out, " < (uint64_t)(");
-        emit_expr_ctx(tv.stream, tv.src, out, max_pos, ctx, fc, locals_head, cur_top);
+        emit_expr_ctx(expr_tv(tv.stream, tv.src), out, max_pos, ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, "); _fmx_lmax_");
         fmx_str_push_i64(out, loop_tok);
         fmx_str_push_cstr(out, " += 1) {\n");
@@ -1524,7 +1524,7 @@ fn emit_while_stmt(tv: C23TokView,
 ) -> i64 using (FFI) {
     let cond_pos: i64 = pos + 1;
     let cond_buf: i64 = fmx_str_new();
-    var res_p: i64 = emit_expr_ctx(tv.stream, tv.src, cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
+    var res_p: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
     let cond_end: i64 = res_p;
     let inv_start: i64 = res_p;
     while c23_is_kw(tv, res_p, "where") || c23_is_kw(tv, res_p, "invariant") || c23_kind(tv, res_p) == TOK_COMMA {
@@ -1611,7 +1611,7 @@ fn emit_return_or_fail_stmt(tv: C23TokView,
         p += 1;
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "return &(");
-        p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, ");\n");
         return consume_opt_semi_tv(tv, p);
     }
@@ -1658,7 +1658,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
     // Standalone `expr?;` error propagation statement
     if fc >= 0 && fc_res_ok(fc) >= 0 {
         let probe_buf: i64 = fmx_str_new();
-        let probe_end: i64 = emit_expr_ctx(tv.stream, tv.src, probe_buf, p, ctx, fc, locals_head, cur_top);
+        let probe_end: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), probe_buf, p, ctx, fc, locals_head, cur_top);
         if c23_kind(tv, probe_end) == TOK_QUESTION {
             let try_id: i64 = fc_next_try_id(fc);
             emit_try_prologue(tv, out, try_id, probe_buf, ctx, fc, locals_head, cur_top, depth, true);
@@ -1675,7 +1675,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
 
     let lhs_start_pos: i64 = p;
     let lhs_tmp_buf: i64 = fmx_str_new();
-    let lhs_end_pos: i64 = emit_expr_ctx(tv.stream, tv.src, lhs_tmp_buf, p, ctx, fc, locals_head, cur_top);
+    let lhs_end_pos: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), lhs_tmp_buf, p, ctx, fc, locals_head, cur_top);
     let assign_op: i64 = c23_kind(tv, lhs_end_pos);
     let is_assign_op: bool = assign_op == TOK_EQ || assign_op == TOK_PLUS_EQ || assign_op == TOK_MINUS_EQ
         || assign_op == TOK_AMP_EQ || assign_op == TOK_PIPE_EQ || assign_op == TOK_CARET_EQ
@@ -1742,7 +1742,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
     }
     if is_assign_op && fc >= 0 && fc_res_ok(fc) >= 0 {
         let rhs_buf: i64 = fmx_str_new();
-        let rhs_end: i64 = emit_expr_ctx(tv.stream, tv.src, rhs_buf, lhs_end_pos + 1, ctx, fc, locals_head, cur_top);
+        let rhs_end: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), rhs_buf, lhs_end_pos + 1, ctx, fc, locals_head, cur_top);
         if c23_kind(tv, rhs_end) == TOK_QUESTION {
             let try_id: i64 = fc_next_try_id(fc);
             emit_indent(out, depth);
@@ -1774,7 +1774,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
         && lhs_end_pos == lhs_start_pos + 1
         && c23_kind(tv, lhs_start_pos) == TOK_IDENT {
         let lhs_tp: i64 = infer_expr_type_range(expr_tv(tv.stream, tv.src), lhs_start_pos, lhs_end_pos, ctx, fc, locals_head);
-        let sk: i64 = signed_int_wrap_kind(tv.stream, tv.src, lhs_tp);
+        let sk: i64 = signed_int_wrap_kind(expr_tv(tv.stream, tv.src), lhs_tp);
         if sk > 0 {
             wrapped_compound = true;
             emit_indent(out, depth);
@@ -1788,7 +1788,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
             fmx_str_push_cstr(out, "(");
             fmx_str_push_handle(out, lhs_tmp_buf);
             fmx_str_push_cstr(out, ", ");
-            p = emit_expr_ctx(tv.stream, tv.src, out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ");\n");
         }
     }
@@ -1812,7 +1812,7 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
         p = lhs_end_pos;
         if is_assign_op {
             emit_assign_op_str(out, assign_op);
-            p = emit_expr_ctx(tv.stream, tv.src, out, p + 1, ctx, fc, locals_head, cur_top);
+            p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p + 1, ctx, fc, locals_head, cur_top);
         }
         fmx_str_push_cstr(out, ";\n");
     }
@@ -1937,7 +1937,7 @@ fn emit_stmt(tv: C23TokView,
                         c23_emit_ident(tv, out, rhs_s);
                     } else {
                         fmx_str_push_cstr(out, "&(");
-                        emit_expr_ctx(tv.stream, tv.src, out, rhs_s, ctx, fc, w_locals, cur_top);
+                        emit_expr_ctx(expr_tv(tv.stream, tv.src), out, rhs_s, ctx, fc, w_locals, cur_top);
                         fmx_str_push_cstr(out, ")");
                     }
                     fmx_str_push_cstr(out, ";\n");
@@ -2197,7 +2197,7 @@ fn emit_block_body_tv(tv: C23TokView,
                         emit_indent(body_buf, depth);
                         c23_emit_tok(tv, body_buf, name_pos);
                         fmx_str_push_cstr(body_buf, " = ");
-                        p = emit_expr_ctx(tv.stream, tv.src, body_buf, tp_end + 1, ctx, fc, locals_head, cur_top);
+                        p = emit_expr_ctx(expr_tv(tv.stream, tv.src), body_buf, tp_end + 1, ctx, fc, locals_head, cur_top);
                         fmx_str_push_cstr(body_buf, ";\n");
                         if c23_kind(tv, p) == TOK_SEMI {
                             p += 1;

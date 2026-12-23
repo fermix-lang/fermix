@@ -450,7 +450,7 @@ fn emit_struct_fields_body(tv: ExprTokView, out: i64, start_p: i64, fc: i64) -> 
                 fmx_str_push_i64(out, fmx_ast_a(scratch, ev));
                 p = rb;
             } else {
-                p = emit_expr(tv.stream, tv.src, out, p);
+                p = emit_expr(tv, out, p);
             }
             fmx_ast_free(scratch);
             fmx_str_push_cstr(out, "];\n");
@@ -1204,13 +1204,13 @@ fn emit_print_expr(
     }
     let arg1_s: i64 = p;
     let arg1_buf: i64 = fmx_str_new();
-    p = emit_expr_ctx(tv.stream, tv.src, arg1_buf, p, ctx, fc, locals_head, cur_top);
+    p = emit_expr_ctx(tv, arg1_buf, p, ctx, fc, locals_head, cur_top);
     let arg1_e: i64 = p;
     if is_kv && etv_kind(tv, p) == TOK_COMMA {
         p += 1;
         let arg2_s: i64 = p;
         let arg2_buf: i64 = fmx_str_new();
-        p = emit_expr_ctx(tv.stream, tv.src, arg2_buf, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(tv, arg2_buf, p, ctx, fc, locals_head, cur_top);
         let arg2_e: i64 = p;
         let vtp: i64 = infer_expr_type_range(tv, arg2_s, arg2_e, ctx, fc, locals_head);
         let vkind: i64 = classify_print_val_type(tv, vtp);
@@ -1416,14 +1416,14 @@ fn emit_anf_call_seq(
             fmx_str_push_cstr(out, "_");
             fmx_str_push_i64(out, idx);
             fmx_str_push_cstr(out, " = ");
-            emit_expr_ctx(tv.stream, tv.src, out, p, ctx, fc, locals_head, cur_top);
+            emit_expr_ctx(tv, out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ";\n");
             fmx_str_push_cstr(args_buf, "__fmx_a_");
             fmx_str_push_i64(args_buf, call_start);
             fmx_str_push_cstr(args_buf, "_");
             fmx_str_push_i64(args_buf, idx);
         } else {
-            emit_expr_ctx(tv.stream, tv.src, args_buf, p, ctx, fc, locals_head, cur_top);
+            emit_expr_ctx(tv, args_buf, p, ctx, fc, locals_head, cur_top);
         }
         idx += 1;
         p = ae;

@@ -916,7 +916,7 @@ fn emit_types_pass_v2(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, emi
                 c23_emit_tok(tv, out, name_p);
                 fmx_str_push_cstr(out, "[");
                 if c23_kind(tv, ap) == TOK_SEMI { ap += 1; }
-                if c23_kind(tv, ap) != TOK_RBRACKET { emit_expr(tv.stream, tv.src, out, ap); }
+                if c23_kind(tv, ap) != TOK_RBRACKET { emit_expr(expr_tv(tv.stream, tv.src), out, ap); }
                 fmx_str_push_cstr(out, "];\n\n");
             } else {
                 emit_c_type(expr_tv(tv.stream, tv.src), out, rhs_p);
@@ -1874,7 +1874,7 @@ fn emit_global_typed_var(
             if is_extern && c23_kind(tv, p) == TOK_INT && c23_c(tv, p) == 0 && c23_kind(tv, p + 1) == TOK_RBRACKET {
                 p += 1;
             } else if c23_kind(tv, p) != TOK_RBRACKET {
-                p = emit_expr_ctx(tv.stream, tv.src, out, p, ctx, -1, -1, -1);
+                p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, p, ctx, -1, -1, -1);
             }
             fmx_str_push_cstr(out, "]");
             if c23_kind(tv, p) == TOK_RBRACKET { p += 1; }
@@ -1919,11 +1919,11 @@ fn emit_global_typed_var(
                     p = rhs_e;
                 } else {
                     fmx_str_push_cstr(out, "0;\n#error \"fermix: failed to fold top-level const comptime fn initializer\"\n// ");
-                    p = emit_expr_ctx(tv.stream, tv.src, out, rhs_s, ctx, -1, -1, -1);
+                    p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, rhs_s, ctx, -1, -1, -1);
                 }
                 fmx_ast_free(cscr);
             } else {
-                p = emit_expr_ctx(tv.stream, tv.src, out, rhs_s, ctx, -1, -1, -1);
+                p = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, rhs_s, ctx, -1, -1, -1);
             }
         }
         fmx_str_push_cstr(out, ";\n");
