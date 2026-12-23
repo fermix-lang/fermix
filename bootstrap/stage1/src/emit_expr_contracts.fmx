@@ -18,46 +18,6 @@ import emit_expr_types;
 // ============================================================================
 // Statically-Provable Contract Folding & Hot-Path Inlining (#287)
 // ============================================================================
-// ---- Encapsulated token-stream view for expression contract passes (#447) ----
-// Centralizes legacy token-buffer reads behind a single boundary struct so
-// emit_expr_contracts passes avoid threading raw token buffers through helpers.
-pub struct ExprTokView {
-    pub stream: i64,
-    pub src: i64,
-}
-
-fn expr_tv(stream: i64, src: i64) -> ExprTokView {
-    return ExprTokView.{ stream: stream, src: src };
-}
-
-fn etv_kind(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return tok_kind(tv.stream, pos);
-}
-
-fn etv_is_kw(tv: ExprTokView, pos: i64, kw: str) -> bool using (FFI) {
-    return tok_is_kw(tv.stream, tv.src, pos, kw);
-}
-
-fn etv_eq(tv: ExprTokView, a: i64, b: i64) -> bool using (FFI) {
-    return tok_eq_tok(tv.stream, tv.src, a, b);
-}
-
-fn etv_skip(tv: ExprTokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (FFI) {
-    return skip_balanced(tv.stream, pos, open_k, close_k);
-}
-
-fn etv_a(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_a(tv.stream, pos);
-}
-
-fn etv_b(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_b(tv.stream, pos);
-}
-
-fn etv_c(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_c(tv.stream, pos);
-}
-
 const CONTRACT_PROOF_UNKNOWN: i64 = 0;
 const CONTRACT_PROOF_PROVEN: i64 = 1;
 const CONTRACT_PROOF_VIOLATED: i64 = 2;
@@ -437,11 +397,11 @@ fn fn_decl_is_static_local(tv: ExprTokView, name_pos: i64) -> bool using (FFI) {
         }
         break;
     }
-    if decl_has_attr(tv.stream, tv.src, name_pos - 1, "weak")
-        || decl_has_attr(tv.stream, tv.src, name_pos - 1, "naked")
-        || decl_has_attr(tv.stream, tv.src, name_pos - 1, "interrupt")
-        || decl_has_attr(tv.stream, tv.src, name_pos - 1, "link_name")
-        || decl_has_attr(tv.stream, tv.src, name_pos - 1, "noinline") {
+    if decl_has_attr(tv, name_pos - 1, "weak")
+        || decl_has_attr(tv, name_pos - 1, "naked")
+        || decl_has_attr(tv, name_pos - 1, "interrupt")
+        || decl_has_attr(tv, name_pos - 1, "link_name")
+        || decl_has_attr(tv, name_pos - 1, "noinline") {
         return false;
     }
     if etv_is_kw(tv, name_pos, "main") {

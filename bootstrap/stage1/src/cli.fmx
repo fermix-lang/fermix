@@ -582,14 +582,14 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
         let pe_n: i64 = fmx_ast_a(ctx, CTX_PAYLOAD_ENUMS);
         var pei: i64 = 0;
         while pei < pe_n {
-            emit_payload_enum_ctors(toks, src, c_out, fmx_ast_a(pe_arr, pei), fmx_ast_b(pe_arr, pei));
+            emit_payload_enum_ctors(expr_tv(toks, src), c_out, fmx_ast_a(pe_arr, pei), fmx_ast_b(pe_arr, pei));
             pei += 1;
         }
         let if_arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
         let if_n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
         var ifi: i64 = 0;
         while ifi < if_n {
-            emit_interface_decl(toks, src, c_out, fmx_ast_a(if_arr, ifi) - 1);
+            emit_interface_decl(expr_tv(toks, src), c_out, fmx_ast_a(if_arr, ifi) - 1);
             ifi += 1;
         }
         let emit_tv: C23TokView = c23_tv(toks, src);

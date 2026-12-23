@@ -634,7 +634,7 @@ fn async_type_est_bytes(toks: i64, src: i64, type_pos: i64) -> i64 using (FFI) {
                     if tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
                         let fb: i64 = async_type_est_bytes(toks, src, fp + 2);
                         total += fb;
-                        fp = skip_c_type_tokens(toks, src, fp + 2);
+                        fp = skip_c_type_tokens(expr_tv(toks, src), fp + 2);
                     } else {
                         fp += 1;
                     }

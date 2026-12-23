@@ -232,7 +232,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                         }
                         if is_audit || status != PROOF_PROVEN {
                             let cond_buf: i64 = fmx_str_new();
-                            emit_expr_ctx(toks, src, cond_buf, cond_pos, ctx, fc, locals_head, -1);
+                            emit_expr_ctx(expr_tv(toks, src), cond_buf, cond_pos, ctx, fc, locals_head, -1);
                             emit_indent(out, depth);
                             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
                             fmx_str_push_handle(out, cond_buf);
@@ -254,7 +254,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                 } else {
                     let cond_pos: i64 = p;
                     let cond_buf: i64 = fmx_str_new();
-                    p = emit_expr_ctx(toks, src, cond_buf, p, ctx, fc, locals_head, -1);
+                    p = emit_expr_ctx(expr_tv(toks, src), cond_buf, p, ctx, fc, locals_head, -1);
                     if is_requires {
                         var status: i64 = contract_prove_pred(expr_tv(toks, src), fc, locals_head, cond_pos, p);
                         if status == CONTRACT_PROOF_UNKNOWN {

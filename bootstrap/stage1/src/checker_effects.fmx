@@ -304,7 +304,7 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                                 errs += emit_missing_cap_diag(diag_out, src, toks, pp, fname, cap_flags_missing(dfl, fn_caps), "`sink` parameter `Drop`");
                             }
                         }
-                        pp = skip_c_type_tokens(toks, src, pp + 2);
+                        pp = skip_c_type_tokens(expr_tv(toks, src), pp + 2);
                     } else {
                         pp += 1;
                     }
@@ -593,7 +593,7 @@ fn check_async_futures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                         }
                         fmx_ast_push(vars, vflags, pp, tpos, plp);
                         var_n += 1;
-                        pp = skip_c_type_tokens(toks, src, tpos);
+                        pp = skip_c_type_tokens(expr_tv(toks, src), tpos);
                     } else {
                         pp += 1;
                     }
