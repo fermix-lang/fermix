@@ -45,15 +45,10 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
 # New modules MUST NOT be added here; remove entries as callers migrate.
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
     {
-        "checker_effects.fmx",
-        "emit_c23.fmx",
         "emit_c23_bounds.fmx",
         "emit_c23_stmt.fmx",
-        "emit_expr_calls.fmx",
-        "emit_tv.fmx",
         "fcore_v2.fmx",
         "flatten_audit.fmx",
-        "hir_cfg.fmx",
     }
 )
 

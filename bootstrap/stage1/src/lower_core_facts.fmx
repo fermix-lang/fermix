@@ -18,38 +18,6 @@ import lower_core_const;
 //      `core_prove_bounds_assert`)
 // ============================================================================
 
-// ---- 2. Single-Line & Dot Struct Literal Normalization ----
-fn core_is_non_type_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    while true {
-        if tok_kind(toks, pos) != TOK_IDENT {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "if") || tok_is_kw(toks, src, pos, "else") || tok_is_kw(toks, src, pos, "while") || tok_is_kw(toks, src, pos, "for") || tok_is_kw(toks, src, pos, "match") || tok_is_kw(toks, src, pos, "loop") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "struct") || tok_is_kw(toks, src, pos, "enum") || tok_is_kw(toks, src, pos, "interface") || tok_is_kw(toks, src, pos, "impl") || tok_is_kw(toks, src, pos, "fn") || tok_is_kw(toks, src, pos, "raw") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "defer") || tok_is_kw(toks, src, pos, "errdefer") || tok_is_kw(toks, src, pos, "unsafe") || tok_is_kw(toks, src, pos, "return") || tok_is_kw(toks, src, pos, "catch") || tok_is_kw(toks, src, pos, "where") || tok_is_kw(toks, src, pos, "using") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "let") || tok_is_kw(toks, src, pos, "var") || tok_is_kw(toks, src, pos, "sink") || tok_is_kw(toks, src, pos, "inout") || tok_is_kw(toks, src, pos, "true") || tok_is_kw(toks, src, pos, "false") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "pub") || tok_is_kw(toks, src, pos, "export") || tok_is_kw(toks, src, pos, "extern") || tok_is_kw(toks, src, pos, "module") || tok_is_kw(toks, src, pos, "import") || tok_is_kw(toks, src, pos, "const") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "static") || tok_is_kw(toks, src, pos, "type") || tok_is_kw(toks, src, pos, "comptime") || tok_is_kw(toks, src, pos, "resilient") || tok_is_kw(toks, src, pos, "frozen") || tok_is_kw(toks, src, pos, "subscript") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "yield") || tok_is_kw(toks, src, pos, "fail") || tok_is_kw(toks, src, pos, "break") || tok_is_kw(toks, src, pos, "continue") || tok_is_kw(toks, src, pos, "in") || tok_is_kw(toks, src, pos, "as") {
-            return true;
-        }
-        return false;
-    }
-    return true;
-}
-
 // ---- 3. Bitmask Upper-Bound & `where requires` Slice-Length Propagation ----
 fn core_env_lookup_bitmask_max(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i64) -> i64 using (FFI) {
     var cur: i64 = env_head;

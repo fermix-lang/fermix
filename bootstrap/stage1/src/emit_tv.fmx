@@ -6,7 +6,9 @@ import loader;
 import prescan;
 import cli;
 import fcore_v2;
-import lower_core_closures;
+import ir_defs;
+import ir_const;
+import ir_closures;
 import hir_cfg;
 import flatten_audit;
 
