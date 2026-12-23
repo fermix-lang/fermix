@@ -594,7 +594,7 @@ fn emit_declarations_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module,
     }
     emit_c_preamble_helpers(out, ctx, v2, emit_os_args);
     emit_simd_typedefs_v2(v2, out);
-    emit_types_pass_v2(tv, out, ctx, v2, true);
+    emit_types_pass_v2(tv.stream, tv.src, out, ctx, v2, true);
     emit_checked_discriminant_helpers(tv, out, ctx);
     emit_protos_pass(tv, out, ctx, v2, false);
     emit_lifted_closures_pass(tv, out, ctx, v2);
@@ -1079,6 +1079,6 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
     }
 
     // Emit canonical "FMX1" .rodata Value Witness Tables & 6 lifecycle witness trampolines for resilient structs
-    emit_resilient_vwts(v2, tv, out, ctx);
-    emit_interface_pwts(v2, tv, out, ctx);
+    emit_resilient_vwts(v2, tv.stream, tv.src, out, ctx);
+    emit_interface_pwts(v2, tv.stream, tv.src, out, ctx);
 }
