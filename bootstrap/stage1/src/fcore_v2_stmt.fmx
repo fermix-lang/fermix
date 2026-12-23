@@ -1,0 +1,553 @@
+module fcore_v2_stmt;
+
+import runtime;
+
+// ============================================================================
+// F-Core v2 Structured Statement & Control-Flow IR (Thin C23 Backend Slice 2)
+//
+// Pure structured statement IR stored in flat integer-handle arenas
+// (`fmx_ast_*` + `str_blob` byte arena) with typed newtype indices.
+// Zero raw token-stream dependencies.
+// ============================================================================
+
+// ---- Statement Node Kinds (Fc2StmtKind) ----
+const FC2_STMT_NONE: i64 = 0;
+const FC2_STMT_LET: i64 = 1;
+const FC2_STMT_ASSIGN: i64 = 2;
+const FC2_STMT_IF: i64 = 3;
+const FC2_STMT_WHILE: i64 = 4;
+const FC2_STMT_RETURN: i64 = 5;
+const FC2_STMT_BREAK: i64 = 6;
+const FC2_STMT_CONTINUE: i64 = 7;
+const FC2_STMT_DEFER: i64 = 8;
+const FC2_STMT_EXPR: i64 = 9;
+const FC2_STMT_BLOCK: i64 = 10;
+
+const FC2_STMT_KIND_MIN: i64 = 1;
+const FC2_STMT_KIND_MAX: i64 = 10;
+
+// ---- Binding Mutability Flags (FC2_STMT_LET aux word) ----
+const FC2_LET_IMMUT: i64 = 0;
+const FC2_LET_MUT: i64 = 1;
+
+// ---- Recursion Safety Guard ----
+const FC2_STMT_MAX_EMIT_DEPTH: i64 = 64;
+
+// ---- Typed Newtype Indices ----
+pub struct StmtId {
+    pub idx: i64,
+}
+
+pub struct BlockId {
+    pub idx: i64,
+}
+
+pub struct StmtSymId {
+    pub idx: i64,
+}
+
+pub struct StmtExprRef {
+    pub idx: i64,
+}
+
+pub struct StmtTypeRef {
+    pub idx: i64,
+}
+
+fn stmt_id_new(v: i64) -> StmtId { return StmtId.{ idx: v }; }
+fn stmt_id_none() -> StmtId { return StmtId.{ idx: -1 }; }
+fn stmt_id_is_valid(id: StmtId) -> bool { return id.idx >= 0; }
+fn stmt_id_idx(id: StmtId) -> i64 { return id.idx; }
+
+fn block_id_new(v: i64) -> BlockId { return BlockId.{ idx: v }; }
+fn block_id_none() -> BlockId { return BlockId.{ idx: -1 }; }
+fn block_id_is_valid(id: BlockId) -> bool { return id.idx >= 0; }
+fn block_id_idx(id: BlockId) -> i64 { return id.idx; }
+
+fn stmt_sym_id_new(v: i64) -> StmtSymId { return StmtSymId.{ idx: v }; }
+fn stmt_sym_id_none() -> StmtSymId { return StmtSymId.{ idx: -1 }; }
+fn stmt_sym_id_is_valid(id: StmtSymId) -> bool { return id.idx >= 0; }
+fn stmt_sym_id_idx(id: StmtSymId) -> i64 { return id.idx; }
+
+fn stmt_expr_ref_new(v: i64) -> StmtExprRef { return StmtExprRef.{ idx: v }; }
+fn stmt_expr_ref_none() -> StmtExprRef { return StmtExprRef.{ idx: -1 }; }
+fn stmt_expr_ref_is_valid(id: StmtExprRef) -> bool { return id.idx >= 0; }
+fn stmt_expr_ref_idx(id: StmtExprRef) -> i64 { return id.idx; }
+
+fn stmt_type_ref_new(v: i64) -> StmtTypeRef { return StmtTypeRef.{ idx: v }; }
+fn stmt_type_ref_none() -> StmtTypeRef { return StmtTypeRef.{ idx: -1 }; }
+fn stmt_type_ref_is_valid(id: StmtTypeRef) -> bool { return id.idx >= 0; }
+fn stmt_type_ref_idx(id: StmtTypeRef) -> i64 { return id.idx; }
+
+// ---- Flat Arena Storage ----
+// stmts:        (kind, a, b, c)
+//   FC2_STMT_LET:      (1, sym_idx, type_idx, init_expr_idx)  aux=(flags, 0, 0, 0)
+//   FC2_STMT_ASSIGN:   (2, sym_idx, val_expr_idx, 0)
+//   FC2_STMT_IF:       (3, cond_expr_idx, then_block_idx, else_block_idx)
+//   FC2_STMT_WHILE:    (4, cond_expr_idx, body_block_idx, 0)
+//   FC2_STMT_RETURN:   (5, val_expr_idx, 0, 0)  (-1 for void return)
+//   FC2_STMT_BREAK:    (6, 0, 0, 0)
+//   FC2_STMT_CONTINUE: (7, 0, 0, 0)
+//   FC2_STMT_DEFER:    (8, deferred_stmt_idx, 0, 0)
+//   FC2_STMT_EXPR:     (9, expr_idx, 0, 0)
+//   FC2_STMT_BLOCK:    (10, block_idx, 0, 0)
+// stmt_aux:     (flags, 0, 0, 0) indexed 1:1 with stmts
+// blocks:       (first_item, count, 0, 0)
+// block_items:  (stmt_idx, 0, 0, 0)
+// sym_offsets:  (byte_off, byte_len, 0, 0) into str_blob
+// type_offsets: (byte_off, byte_len, 0, 0) into str_blob
+// expr_offsets: (byte_off, byte_len, 0, 0) into str_blob
+pub struct Fc2StmtArena {
+    pub stmts: i64,
+    pub stmt_aux: i64,
+    pub blocks: i64,
+    pub block_items: i64,
+    pub sym_offsets: i64,
+    pub type_offsets: i64,
+    pub expr_offsets: i64,
+    pub str_blob: i64,
+    pub n_stmts: i64,
+    pub n_blocks: i64,
+    pub n_block_items: i64,
+    pub n_syms: i64,
+    pub n_types: i64,
+    pub n_exprs: i64,
+}
+
+fn fc2_stmt_arena_new() -> Fc2StmtArena using (FFI) {
+    return Fc2StmtArena.{
+        stmts: fmx_ast_new(),
+        stmt_aux: fmx_ast_new(),
+        blocks: fmx_ast_new(),
+        block_items: fmx_ast_new(),
+        sym_offsets: fmx_ast_new(),
+        type_offsets: fmx_ast_new(),
+        expr_offsets: fmx_ast_new(),
+        str_blob: fmx_str_new(),
+        n_stmts: 0,
+        n_blocks: 0,
+        n_block_items: 0,
+        n_syms: 0,
+        n_types: 0,
+        n_exprs: 0,
+    };
+}
+
+fn fc2_stmt_arena_free(a: Fc2StmtArena) using (FFI) {
+    fmx_ast_free(a.stmts);
+    fmx_ast_free(a.stmt_aux);
+    fmx_ast_free(a.blocks);
+    fmx_ast_free(a.block_items);
+    fmx_ast_free(a.sym_offsets);
+    fmx_ast_free(a.type_offsets);
+    fmx_ast_free(a.expr_offsets);
+    fmx_str_free(a.str_blob);
+}
+
+// ---- String Interning Helpers ----
+fn fc2_stmt_intern_sym(inout a: Fc2StmtArena, name: str) -> StmtSymId using (FFI) {
+    let off: i64 = fmx_str_len(a.str_blob);
+    fmx_str_push_cstr(a.str_blob, name);
+    let len: i64 = fmx_str_len(a.str_blob) - off;
+    let id: i64 = a.n_syms;
+    fmx_ast_push(a.sym_offsets, off, len, 0, 0);
+    a.n_syms = id + 1;
+    return stmt_sym_id_new(id);
+}
+
+fn fc2_stmt_intern_type(inout a: Fc2StmtArena, c_type: str) -> StmtTypeRef using (FFI) {
+    let off: i64 = fmx_str_len(a.str_blob);
+    fmx_str_push_cstr(a.str_blob, c_type);
+    let len: i64 = fmx_str_len(a.str_blob) - off;
+    let id: i64 = a.n_types;
+    fmx_ast_push(a.type_offsets, off, len, 0, 0);
+    a.n_types = id + 1;
+    return stmt_type_ref_new(id);
+}
+
+fn fc2_stmt_intern_expr(inout a: Fc2StmtArena, c_expr: str) -> StmtExprRef using (FFI) {
+    let off: i64 = fmx_str_len(a.str_blob);
+    fmx_str_push_cstr(a.str_blob, c_expr);
+    let len: i64 = fmx_str_len(a.str_blob) - off;
+    let id: i64 = a.n_exprs;
+    fmx_ast_push(a.expr_offsets, off, len, 0, 0);
+    a.n_exprs = id + 1;
+    return stmt_expr_ref_new(id);
+}
+
+// ---- Statement Constructors ----
+fn fc2_stmt_push_raw(inout a: Fc2StmtArena, kind: i64, p0: i64, p1: i64, p2: i64, flags: i64) -> StmtId using (FFI) {
+    let id: i64 = a.n_stmts;
+    fmx_ast_push(a.stmts, kind, p0, p1, p2);
+    fmx_ast_push(a.stmt_aux, flags, 0, 0, 0);
+    a.n_stmts = id + 1;
+    return stmt_id_new(id);
+}
+
+fn fc2_stmt_push_let(
+    inout a: Fc2StmtArena,
+    sym: StmtSymId,
+    ty: StmtTypeRef,
+    init_expr: StmtExprRef,
+    is_mut: bool,
+) -> StmtId using (FFI) {
+    var flags: i64 = FC2_LET_IMMUT;
+    if is_mut {
+        flags = FC2_LET_MUT;
+    }
+    return fc2_stmt_push_raw(inout a, FC2_STMT_LET, sym.idx, ty.idx, init_expr.idx, flags);
+}
+
+fn fc2_stmt_push_assign(
+    inout a: Fc2StmtArena,
+    sym: StmtSymId,
+    val_expr: StmtExprRef,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_ASSIGN, sym.idx, val_expr.idx, 0, 0);
+}
+
+fn fc2_stmt_push_if(
+    inout a: Fc2StmtArena,
+    cond: StmtExprRef,
+    then_blk: BlockId,
+    else_blk: BlockId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_IF, cond.idx, then_blk.idx, else_blk.idx, 0);
+}
+
+fn fc2_stmt_push_while(
+    inout a: Fc2StmtArena,
+    cond: StmtExprRef,
+    body_blk: BlockId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_WHILE, cond.idx, body_blk.idx, 0, 0);
+}
+
+fn fc2_stmt_push_return(inout a: Fc2StmtArena, val_expr: StmtExprRef) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_RETURN, val_expr.idx, 0, 0, 0);
+}
+
+fn fc2_stmt_push_break(inout a: Fc2StmtArena) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_BREAK, 0, 0, 0, 0);
+}
+
+fn fc2_stmt_push_continue(inout a: Fc2StmtArena) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_CONTINUE, 0, 0, 0, 0);
+}
+
+fn fc2_stmt_push_defer(inout a: Fc2StmtArena, deferred_stmt: StmtId) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_DEFER, deferred_stmt.idx, 0, 0, 0);
+}
+
+fn fc2_stmt_push_expr(inout a: Fc2StmtArena, expr: StmtExprRef) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_EXPR, expr.idx, 0, 0, 0);
+}
+
+fn fc2_stmt_push_block_stmt(inout a: Fc2StmtArena, blk: BlockId) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_BLOCK, blk.idx, 0, 0, 0);
+}
+
+// ---- Block Builders ----
+fn fc2_stmt_block_begin(a: Fc2StmtArena) -> i64 {
+    return a.n_block_items;
+}
+
+fn fc2_stmt_block_add(inout a: Fc2StmtArena, sid: StmtId) using (FFI) {
+    fmx_ast_push(a.block_items, sid.idx, 0, 0, 0);
+    a.n_block_items = a.n_block_items + 1;
+}
+
+fn fc2_stmt_block_commit(inout a: Fc2StmtArena, start_idx: i64) -> BlockId using (FFI) {
+    if start_idx < 0 || start_idx > a.n_block_items {
+        return block_id_none();
+    }
+    let count: i64 = a.n_block_items - start_idx;
+    let bid: i64 = a.n_blocks;
+    fmx_ast_push(a.blocks, start_idx, count, 0, 0);
+    a.n_blocks = bid + 1;
+    return block_id_new(bid);
+}
+
+// ---- Accessors ----
+fn fc2_stmt_is_valid(a: Fc2StmtArena, sid: StmtId) -> bool {
+    return sid.idx >= 0 && sid.idx < a.n_stmts;
+}
+
+fn fc2_block_is_valid(a: Fc2StmtArena, bid: BlockId) -> bool {
+    return bid.idx >= 0 && bid.idx < a.n_blocks;
+}
+
+fn fc2_stmt_kind(a: Fc2StmtArena, sid: StmtId) -> i64 using (FFI) {
+    if !fc2_stmt_is_valid(a, sid) { return FC2_STMT_NONE; }
+    return fmx_ast_tag(a.stmts, sid.idx);
+}
+
+fn fc2_stmt_flags(a: Fc2StmtArena, sid: StmtId) -> i64 using (FFI) {
+    if !fc2_stmt_is_valid(a, sid) { return 0; }
+    return fmx_ast_tag(a.stmt_aux, sid.idx);
+}
+
+fn fc2_block_count(a: Fc2StmtArena, bid: BlockId) -> i64 using (FFI) {
+    if !fc2_block_is_valid(a, bid) { return 0; }
+    return fmx_ast_a(a.blocks, bid.idx);
+}
+
+fn fc2_block_item(a: Fc2StmtArena, bid: BlockId, offset: i64) -> StmtId using (FFI) {
+    if !fc2_block_is_valid(a, bid) { return stmt_id_none(); }
+    let first: i64 = fmx_ast_tag(a.blocks, bid.idx);
+    let count: i64 = fmx_ast_a(a.blocks, bid.idx);
+    if offset < 0 || offset >= count { return stmt_id_none(); }
+    let idx: i64 = first + offset;
+    if idx < 0 || idx >= a.n_block_items { return stmt_id_none(); }
+    return stmt_id_new(fmx_ast_tag(a.block_items, idx));
+}
+
+// ---- Structural Verifier ----
+fn fc2_stmt_verify(a: Fc2StmtArena) -> bool using (FFI) {
+    var bi: i64 = 0;
+    while bi < a.n_blocks {
+        let first: i64 = fmx_ast_tag(a.blocks, bi);
+        let count: i64 = fmx_ast_a(a.blocks, bi);
+        if first < 0 || count < 0 || (first + count) > a.n_block_items {
+            return false;
+        }
+        var k: i64 = 0;
+        while k < count {
+            let sid_i: i64 = fmx_ast_tag(a.block_items, first + k);
+            if sid_i < 0 || sid_i >= a.n_stmts {
+                return false;
+            }
+            k = k + 1;
+        }
+        bi = bi + 1;
+    }
+
+    var si: i64 = 0;
+    while si < a.n_stmts {
+        let kind: i64 = fmx_ast_tag(a.stmts, si);
+        let p0: i64 = fmx_ast_a(a.stmts, si);
+        let p1: i64 = fmx_ast_b(a.stmts, si);
+        let p2: i64 = fmx_ast_c(a.stmts, si);
+        if kind < FC2_STMT_KIND_MIN || kind > FC2_STMT_KIND_MAX {
+            return false;
+        }
+        if kind == FC2_STMT_LET {
+            if p0 < 0 || p0 >= a.n_syms { return false; }
+            if p1 < 0 || p1 >= a.n_types { return false; }
+            if p2 < 0 || p2 >= a.n_exprs { return false; }
+        } else if kind == FC2_STMT_ASSIGN {
+            if p0 < 0 || p0 >= a.n_syms { return false; }
+            if p1 < 0 || p1 >= a.n_exprs { return false; }
+        } else if kind == FC2_STMT_IF {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 < 0 || p1 >= a.n_blocks { return false; }
+            if p2 != -1 && (p2 < 0 || p2 >= a.n_blocks) { return false; }
+        } else if kind == FC2_STMT_WHILE {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 < 0 || p1 >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_RETURN {
+            if p0 != -1 && (p0 < 0 || p0 >= a.n_exprs) { return false; }
+        } else if kind == FC2_STMT_DEFER {
+            if p0 < 0 || p0 >= a.n_stmts { return false; }
+        } else if kind == FC2_STMT_EXPR {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+        } else if kind == FC2_STMT_BLOCK {
+            if p0 < 0 || p0 >= a.n_blocks { return false; }
+        }
+        si = si + 1;
+    }
+    return true;
+}
+
+// ---- Lowering Entry (Structured Arena -> Validated BlockId) ----
+// Accepts a flat list arena `src_list` whose tag word at [start_idx..start_idx+count)
+// holds pre-lowered StmtId indices; skips FC2_STMT_NONE / out-of-range entries.
+fn fc2_stmt_lower_block(
+    inout a: Fc2StmtArena,
+    src_list: i64,
+    start_idx: i64,
+    count: i64,
+) -> BlockId using (FFI) {
+    if start_idx < 0 || count < 0 {
+        return block_id_none();
+    }
+    let blk_start: i64 = fc2_stmt_block_begin(a);
+    var i: i64 = 0;
+    while i < count {
+        let raw_sid: i64 = fmx_ast_tag(src_list, start_idx + i);
+        let sid: StmtId = stmt_id_new(raw_sid);
+        if fc2_stmt_is_valid(a, sid) {
+            let kind: i64 = fc2_stmt_kind(a, sid);
+            if kind != FC2_STMT_NONE {
+                fc2_stmt_block_add(inout a, sid);
+            }
+        }
+        i = i + 1;
+    }
+    return fc2_stmt_block_commit(inout a, blk_start);
+}
+
+// ---- Pure-IR-to-C23 Statement Emitter ----
+fn fc2_stmt_emit_indent(out: i64, indent: i64) using (FFI) {
+    var i: i64 = 0;
+    while i < indent {
+        fmx_str_push_cstr(out, "    ");
+        i = i + 1;
+    }
+}
+
+fn fc2_stmt_emit_blob_slice(out: i64, blob: i64, off: i64, len: i64) using (FFI) {
+    var i: i64 = 0;
+    while i < len {
+        fmx_str_push_byte(out, fmx_str_byte_at(blob, off + i));
+        i = i + 1;
+    }
+}
+
+fn fc2_stmt_emit_sym(a: Fc2StmtArena, sym_idx: i64, out: i64) -> bool using (FFI) {
+    if sym_idx < 0 || sym_idx >= a.n_syms { return false; }
+    let off: i64 = fmx_ast_tag(a.sym_offsets, sym_idx);
+    let len: i64 = fmx_ast_a(a.sym_offsets, sym_idx);
+    fc2_stmt_emit_blob_slice(out, a.str_blob, off, len);
+    return true;
+}
+
+fn fc2_stmt_emit_type(a: Fc2StmtArena, ty_idx: i64, out: i64) -> bool using (FFI) {
+    if ty_idx < 0 || ty_idx >= a.n_types { return false; }
+    let off: i64 = fmx_ast_tag(a.type_offsets, ty_idx);
+    let len: i64 = fmx_ast_a(a.type_offsets, ty_idx);
+    fc2_stmt_emit_blob_slice(out, a.str_blob, off, len);
+    return true;
+}
+
+fn fc2_stmt_emit_expr(a: Fc2StmtArena, expr_idx: i64, out: i64) -> bool using (FFI) {
+    if expr_idx < 0 || expr_idx >= a.n_exprs { return false; }
+    let off: i64 = fmx_ast_tag(a.expr_offsets, expr_idx);
+    let len: i64 = fmx_ast_a(a.expr_offsets, expr_idx);
+    fc2_stmt_emit_blob_slice(out, a.str_blob, off, len);
+    return true;
+}
+
+fn fc2_stmt_emit_block_c23(
+    a: Fc2StmtArena,
+    bid: BlockId,
+    out: i64,
+    indent: i64,
+    depth: i64,
+) -> bool using (FFI) {
+    if depth > FC2_STMT_MAX_EMIT_DEPTH { return false; }
+    if !fc2_block_is_valid(a, bid) { return false; }
+    let count: i64 = fc2_block_count(a, bid);
+    var i: i64 = 0;
+    while i < count {
+        let sid: StmtId = fc2_block_item(a, bid, i);
+        if !fc2_stmt_emit_c23(a, sid, out, indent, depth + 1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn fc2_stmt_emit_c23(
+    a: Fc2StmtArena,
+    sid: StmtId,
+    out: i64,
+    indent: i64,
+    depth: i64,
+) -> bool using (FFI) {
+    if depth > FC2_STMT_MAX_EMIT_DEPTH { return false; }
+    if !fc2_stmt_is_valid(a, sid) { return false; }
+    let kind: i64 = fmx_ast_tag(a.stmts, sid.idx);
+    let p0: i64 = fmx_ast_a(a.stmts, sid.idx);
+    let p1: i64 = fmx_ast_b(a.stmts, sid.idx);
+    let p2: i64 = fmx_ast_c(a.stmts, sid.idx);
+    let flags: i64 = fmx_ast_tag(a.stmt_aux, sid.idx);
+
+    if kind == FC2_STMT_LET {
+        fc2_stmt_emit_indent(out, indent);
+        if flags == FC2_LET_IMMUT {
+            fmx_str_push_cstr(out, "const ");
+        }
+        if !fc2_stmt_emit_type(a, p1, out) { return false; }
+        fmx_str_push_cstr(out, " ");
+        if !fc2_stmt_emit_sym(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, " = ");
+        if !fc2_stmt_emit_expr(a, p2, out) { return false; }
+        fmx_str_push_cstr(out, ";\n");
+        return true;
+    } else if kind == FC2_STMT_ASSIGN {
+        fc2_stmt_emit_indent(out, indent);
+        if !fc2_stmt_emit_sym(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, " = ");
+        if !fc2_stmt_emit_expr(a, p1, out) { return false; }
+        fmx_str_push_cstr(out, ";\n");
+        return true;
+    } else if kind == FC2_STMT_IF {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "if (");
+        if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, ") {\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p1), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        if p2 != -1 {
+            fmx_str_push_cstr(out, "} else {\n");
+            if !fc2_stmt_emit_block_c23(a, block_id_new(p2), out, indent + 1, depth + 1) {
+                return false;
+            }
+            fc2_stmt_emit_indent(out, indent);
+        }
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    } else if kind == FC2_STMT_WHILE {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "while (");
+        if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, ") {\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p1), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    } else if kind == FC2_STMT_RETURN {
+        fc2_stmt_emit_indent(out, indent);
+        if p0 == -1 {
+            fmx_str_push_cstr(out, "return;\n");
+        } else {
+            fmx_str_push_cstr(out, "return ");
+            if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+            fmx_str_push_cstr(out, ";\n");
+        }
+        return true;
+    } else if kind == FC2_STMT_BREAK {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "break;\n");
+        return true;
+    } else if kind == FC2_STMT_CONTINUE {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "continue;\n");
+        return true;
+    } else if kind == FC2_STMT_DEFER {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "/* defer */\n");
+        return fc2_stmt_emit_c23(a, stmt_id_new(p0), out, indent, depth + 1);
+    } else if kind == FC2_STMT_EXPR {
+        fc2_stmt_emit_indent(out, indent);
+        if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, ";\n");
+        return true;
+    } else if kind == FC2_STMT_BLOCK {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "{\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p0), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    }
+    return false;
+}
