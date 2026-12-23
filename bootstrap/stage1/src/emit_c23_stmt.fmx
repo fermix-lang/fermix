@@ -7,8 +7,9 @@ import emit_expr;
 import emit_async;
 import lowering;
 import abi_ir;
-import core_ir;
-import lower_core;
+import ir_defs;
+import ir_const;
+import ir_intervals;
 import fcore_v2;
 import emit_c23_bounds;
 
