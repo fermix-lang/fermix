@@ -317,6 +317,10 @@ fn c23_ir_emit_int_lit(out: i64, val: i64, target_ty: i64) -> bool using (FFI) {
             fmx_str_push_cstr(out, "((int64_t)");
             fmx_str_push_i64(out, val);
             fmx_str_push_cstr(out, ")");
+        } else if val > 2147483647 && val <= 4294967295 {
+            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_i64(out, val);
+            fmx_str_push_cstr(out, "UL)");
         } else {
             fmx_str_push_cstr(out, "((int64_t)");
             fmx_str_push_i64(out, val);
@@ -332,6 +336,9 @@ fn c23_ir_emit_int_lit(out: i64, val: i64, target_ty: i64) -> bool using (FFI) {
             fmx_str_push_cstr(out, "INT64_MIN");
         } else if val >= -2147483647 && val <= 2147483647 {
             fmx_str_push_i64(out, val);
+        } else if val > 2147483647 && val <= 4294967295 {
+            fmx_str_push_i64(out, val);
+            fmx_str_push_cstr(out, "UL");
         } else {
             fmx_str_push_i64(out, val);
             fmx_str_push_cstr(out, "LL");
