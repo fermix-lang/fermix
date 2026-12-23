@@ -34,7 +34,7 @@ _V1_SYMBOL_RE = re.compile(
 # Baseline `\btoks\b` ceilings tightened post-#452/#454/#457.
 # Target for all entries is 0.
 RAW_TOKS_CEILINGS: dict[str, int] = {
-    "emit_c23.fmx": 105,
+    "emit_c23.fmx": 0,
     "emit_c23_stmt.fmx": 2,
     "emit_c23_types.fmx": 28,
     "emit_c23_bounds.fmx": 72,
