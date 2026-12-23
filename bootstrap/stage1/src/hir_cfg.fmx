@@ -3,8 +3,9 @@ module hir_cfg;
 import runtime;
 import lexer;
 import prescan;
-import core_ir;
-import lower_core;
+import ir_defs;
+import ir_const;
+import ir_closures;
 import fcore_v2;
 
 // ============================================================================
