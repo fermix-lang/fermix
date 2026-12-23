@@ -217,7 +217,7 @@ def verify_triple_check(
         "&&& (63 : BitVec 64)",
         "(ring_next_slot (head)) < (64 : BitVec 64)",
         "def pte_flags (desc : BitVec 64) : BitVec 64 :=",
-        "desc >>> (12 : BitVec 64)",
+        "((desc) >>> ((12 : BitVec 64)))",
         "bv_decide",
         "(buf_len : Nat)",
         "(Int.ofNat buf_len)",
