@@ -248,8 +248,7 @@ fn skip_struct_lit_field_val(tv: C23TokView, start: i64, rb: i64) -> i64 using (
     return q;
 }
 
-fn struct_lit_has_array_var_field(toks: i64, src: i64, ctx: i64, pos: i64) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn struct_lit_has_array_var_field(tv: C23TokView, ctx: i64, pos: i64) -> bool using (FFI) {
     if ctx < 0 || c23_kind(tv, pos) != TOK_IDENT {
         return false;
     }
@@ -288,8 +287,7 @@ fn struct_lit_has_array_var_field(toks: i64, src: i64, ctx: i64, pos: i64) -> bo
 // Emits `(<Type>){ <non-array-var fields> }` into `init_out` and `fmx_copy_raw(...)`
 // statements for array-var fields into `copies_out`, returning the token index after `}`.
 fn emit_struct_lit_split_array_copies(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     init_out: i64,
     copies_out: i64,
     target_buf: i64,
@@ -300,7 +298,6 @@ fn emit_struct_lit_split_array_copies(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     let type_pos: i64 = pos;
     let slit_lb: i64 = c23_struct_lit_lbrace(tv, pos, -1);
     fmx_str_push_cstr(init_out, "(");
@@ -365,8 +362,7 @@ fn emit_struct_lit_split_array_copies(
 }
 
 fn emit_try_unwrapped_tail(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     id_pos: i64,
     after_q: i64,
@@ -375,7 +371,6 @@ fn emit_try_unwrapped_tail(
     locals_head: i64,
     cur_top: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var p: i64 = after_q;
     fmx_str_push_cstr(out, "__fmx_try_");
     fmx_str_push_i64(out, id_pos);
@@ -400,8 +395,7 @@ fn emit_try_unwrapped_tail(
 }
 
 fn emit_struct_lit_split_header(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     rhs_pos: i64,
     ctx: i64,
@@ -411,12 +405,11 @@ fn emit_struct_lit_split_header(
     depth: i64,
     tgt_buf: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     fmx_str_push_cstr(tgt_buf, "__fmx_slit_");
     fmx_str_push_i64(tgt_buf, rhs_pos);
     let init_buf: i64 = fmx_str_new();
     let copies_buf: i64 = fmx_str_new();
-    let end_p: i64 = emit_struct_lit_split_array_copies(tv.stream, tv.src, init_buf, copies_buf, tgt_buf, rhs_pos, ctx, fc, locals_head, cur_top, depth + 1);
+    let end_p: i64 = emit_struct_lit_split_array_copies(tv, init_buf, copies_buf, tgt_buf, rhs_pos, ctx, fc, locals_head, cur_top, depth + 1);
     emit_indent(out, depth);
     fmx_str_push_cstr(out, "{\n");
     emit_indent(out, depth + 1);
@@ -432,8 +425,7 @@ fn emit_struct_lit_split_header(
     return end_p;
 }
 
-fn emit_assign_target_name(toks: i64, src: i64, out: i64, assign_target: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_assign_target_name(tv: C23TokView, out: i64, assign_target: i64) using (FFI) {
     if assign_target >= 0 {
         c23_emit_tok(tv, out, assign_target);
     } else if assign_target <= -2 {
@@ -442,8 +434,7 @@ fn emit_assign_target_name(toks: i64, src: i64, out: i64, assign_target: i64) us
     }
 }
 
-fn skip_if_chain_end(toks: i64, src: i64, if_pos: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn skip_if_chain_end(tv: C23TokView, if_pos: i64) -> i64 using (FFI) {
     var cur: i64 = if_pos;
     while c23_is_kw(tv, cur, "if") {
         cur += 1;
@@ -471,8 +462,7 @@ fn skip_if_chain_end(toks: i64, src: i64, if_pos: i64) -> i64 using (FFI) {
 }
 
 fn emit_print_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -482,7 +472,6 @@ fn emit_print_stmt(
     depth: i64,
     is_kv: bool
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     emit_indent(out, depth);
     var p: i64 = c23_emit_print_expr(tv, out, pos, ctx, fc, locals_head, cur_top, is_kv);
     fmx_str_push_cstr(out, ";\n");
@@ -493,8 +482,7 @@ fn emit_print_stmt(
 }
 
 fn emit_panic_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -503,7 +491,6 @@ fn emit_panic_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var p: i64 = pos + 2;
     if c23_kind(tv, p) == TOK_LPAREN {
         p += 1;
@@ -526,8 +513,7 @@ fn emit_panic_stmt(
 }
 
 fn emit_asm_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -536,7 +522,6 @@ fn emit_asm_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var _once: bool = true;
     while _once {
         _once = false;
@@ -610,8 +595,7 @@ fn emit_asm_stmt(
     return 0;
 }
 
-fn emit_global_asm_item(toks: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_global_asm_item(tv: C23TokView, out: i64, pos: i64) -> i64 using (FFI) {
     let lp: i64 = pos + 2;
     if c23_kind(tv, lp) != TOK_LPAREN {
         return lp;
@@ -630,8 +614,7 @@ fn emit_global_asm_item(toks: i64, src: i64, out: i64, pos: i64) -> i64 using (F
     return next_p;
 }
 
-fn emit_global_asm_block(toks: i64, src: i64, out: i64, lb_pos: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_global_asm_block(tv: C23TokView, out: i64, lb_pos: i64) -> i64 using (FFI) {
     if c23_kind(tv, lb_pos) != TOK_LBRACE {
         return lb_pos;
     }
@@ -639,13 +622,13 @@ fn emit_global_asm_block(toks: i64, src: i64, out: i64, lb_pos: i64) -> i64 usin
     var p: i64 = lb_pos + 1;
     while p < rb - 1 && c23_kind(tv, p) != TOK_EOF {
         if c23_kind(tv, p) == TOK_AT && c23_is_kw(tv, p + 1, "global_asm") {
-            p = emit_global_asm_item(tv.stream, tv.src, out, p);
+            p = emit_global_asm_item(tv, out, p);
             continue;
         }
         if c23_is_kw(tv, p, "raw") && c23_kind(tv, p + 1) == TOK_LPAREN {
             let rp: i64 = c23_skip(tv, p + 1, TOK_LPAREN, TOK_RPAREN);
             if c23_kind(tv, rp) == TOK_LBRACE {
-                p = emit_global_asm_block(tv.stream, tv.src, out, rp);
+                p = emit_global_asm_block(tv, out, rp);
                 continue;
             }
         }
@@ -655,15 +638,13 @@ fn emit_global_asm_block(toks: i64, src: i64, out: i64, lb_pos: i64) -> i64 usin
 }
 
 fn emit_naked_fn_body(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
     fc: i64,
     locals_head: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var p: i64 = pos;
     if c23_kind(tv, p) != TOK_LBRACE {
         return p;
@@ -678,7 +659,7 @@ fn emit_naked_fn_body(
                 var ip: i64 = rp + 1;
                 while ip < inner_rb - 1 && c23_kind(tv, ip) != TOK_EOF {
                     if c23_kind(tv, ip) == TOK_AT && c23_is_kw(tv, ip + 1, "asm") {
-                        ip = emit_asm_stmt(tv.stream, tv.src, out, ip, ctx, fc, locals_head, -1, 1);
+                        ip = emit_asm_stmt(tv, out, ip, ctx, fc, locals_head, -1, 1);
                         continue;
                     }
                     ip += 1;
@@ -688,7 +669,7 @@ fn emit_naked_fn_body(
             }
         }
         if c23_kind(tv, p) == TOK_AT && c23_is_kw(tv, p + 1, "asm") {
-            p = emit_asm_stmt(tv.stream, tv.src, out, p, ctx, fc, locals_head, -1, 1);
+            p = emit_asm_stmt(tv, out, p, ctx, fc, locals_head, -1, 1);
             continue;
         }
         p += 1;
@@ -696,8 +677,7 @@ fn emit_naked_fn_body(
     return rb;
 }
 
-fn emit_while_invariants(toks: i64, src: i64, out: i64, inv_start: i64, inv_end: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, depth: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_while_invariants(tv: C23TokView, out: i64, inv_start: i64, inv_end: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, depth: i64) using (FFI) {
     if !ctx_is_audit(ctx) || inv_end <= inv_start {
         return;
     }
@@ -725,15 +705,10 @@ fn tok_starts_with_underscore_tv(tv: C23TokView, pos: i64) -> bool using (FFI) {
     return len > 0 && fmx_str_byte_at(tv.src, off) == 95;
 }
 
-fn tok_starts_with_underscore(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_starts_with_underscore_tv(c23_tv(toks, src), pos);
-}
-
 fn emit_embed_bytes_decl(
-    toks: i64, src: i64, out: i64, ctx: i64,
+    tv: C23TokView, out: i64, ctx: i64,
     name_pos: i64, str_pos: i64, decl_start: i64, depth: i64
 ) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     while true {
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
@@ -756,8 +731,7 @@ fn emit_embed_bytes_decl(
 }
 
 fn emit_tuple_destructure_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -766,7 +740,6 @@ fn emit_tuple_destructure_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     while true {
         let lp: i64 = pos + 1;
         let rp: i64 = c23_skip(tv, lp, TOK_LPAREN, TOK_RPAREN);
@@ -859,8 +832,7 @@ fn emit_tuple_destructure_stmt(
     return pos + 1;
 }
 
-fn for_header_has_range(toks: i64, start_p: i64) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, -1);
+fn for_header_has_range(tv: C23TokView, start_p: i64) -> bool using (FFI) {
     var q: i64 = start_p;
     var depth: i64 = 0;
     while c23_kind(tv, q) != TOK_EOF {
@@ -880,8 +852,7 @@ fn for_header_has_range(toks: i64, start_p: i64) -> bool using (FFI) {
     return false;
 }
 
-fn emit_for_idx_name(toks: i64, src: i64, out: i64, use_user_idx: bool, bind_idx_pos: i64, pos: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_for_idx_name(tv: C23TokView, out: i64, use_user_idx: bool, bind_idx_pos: i64, pos: i64) using (FFI) {
     if use_user_idx {
         c23_emit_tok(tv, out, bind_idx_pos);
     } else {
@@ -890,8 +861,7 @@ fn emit_for_idx_name(toks: i64, src: i64, out: i64, use_user_idx: bool, bind_idx
     }
 }
 
-fn is_var_monotonic_nonneg_in_block(toks: i64, src: i64, lb: i64, rb: i64, var_tok: i64) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn is_var_monotonic_nonneg_in_block(tv: C23TokView, lb: i64, rb: i64, var_tok: i64) -> bool using (FFI) {
     var q: i64 = lb + 1;
     while q < rb - 1 && c23_kind(tv, q) != TOK_EOF {
         if c23_kind(tv, q) == TOK_IDENT && c23_eq(tv, q, var_tok) {
@@ -916,11 +886,10 @@ fn is_var_monotonic_nonneg_in_block(toks: i64, src: i64, lb: i64, rb: i64, var_t
     return true;
 }
 
-fn apply_min_slice_len_clamp(locals: i64, toks: i64, src: i64, old_head: i64, var_tok: i64, sl_tok: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn apply_min_slice_len_clamp(locals: i64, tv: C23TokView, old_head: i64, var_tok: i64, sl_tok: i64) -> i64 using (FFI) {
     let va: i64 = c23_a(tv, var_tok);
     let vb: i64 = c23_b(tv, var_tok);
-    let was_nonneg: bool = bounds_is_nonneg(locals, src, old_head, va, vb);
+    let was_nonneg: bool = bounds_is_nonneg(locals, tv.src, old_head, va, vb);
     var new_head: i64 = push_bound_invalidate(locals, old_head, va, vb);
     if was_nonneg {
         new_head = push_bound_nonneg(locals, new_head, va, vb);
@@ -937,7 +906,7 @@ fn apply_min_slice_len_clamp(locals: i64, toks: i64, src: i64, old_head: i64, va
             if c23_eq(tv, bound_var_pos, var_tok) {
                 let sa: i64 = fmx_ast_a(locals, cur);
                 let sb: i64 = fmx_ast_b(locals, cur);
-                if !bounds_var_invalidated_before(locals, src, old_head, cur, sa, sb) {
+                if !bounds_var_invalidated_before(locals, tv.src, old_head, cur, sa, sb) {
                     new_head = push_bound_var_le_slice(locals, new_head, var_tok, sa, sb);
                 }
             }
@@ -948,8 +917,7 @@ fn apply_min_slice_len_clamp(locals: i64, toks: i64, src: i64, old_head: i64, va
     return new_head;
 }
 
-fn match_min_slice_len_if_slice(toks: i64, src: i64, cond_start: i64, if_lb: i64, if_rb: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn match_min_slice_len_if_slice(tv: C23TokView, cond_start: i64, if_lb: i64, if_rb: i64) -> i64 using (FFI) {
     // Match `if s.len < n { n = s.len; }` / `if s.len <= n { n = s.len; }`
     // or `if n > s.len { n = s.len; }` / `if n >= s.len { n = s.len; }`.
     let body_s: i64 = if_lb + 1;
@@ -997,11 +965,10 @@ fn match_min_slice_len_if_slice(toks: i64, src: i64, cond_start: i64, if_lb: i64
     return -1;
 }
 
-fn advance_cursor_window_bounds(locals: i64, toks: i64, src: i64, old_head: i64, var_tok: i64, delta: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn advance_cursor_window_bounds(locals: i64, tv: C23TokView, old_head: i64, var_tok: i64, delta: i64) -> i64 using (FFI) {
     let va: i64 = c23_a(tv, var_tok);
     let vb: i64 = c23_b(tv, var_tok);
-    let was_nonneg: bool = bounds_is_nonneg(locals, src, old_head, va, vb);
+    let was_nonneg: bool = bounds_is_nonneg(locals, tv.src, old_head, va, vb);
     var new_head: i64 = push_bound_invalidate(locals, old_head, va, vb);
     if was_nonneg {
         new_head = push_bound_nonneg(locals, new_head, va, vb);
@@ -1026,8 +993,7 @@ fn advance_cursor_window_bounds(locals: i64, toks: i64, src: i64, old_head: i64,
     return new_head;
 }
 
-fn invalidate_mutated_vars_in_block(toks: i64, src: i64, lb: i64, rb: i64, locals: i64, head: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn invalidate_mutated_vars_in_block(tv: C23TokView, lb: i64, rb: i64, locals: i64, head: i64) -> i64 using (FFI) {
     while true {
     var out_head: i64 = head;
     var q: i64 = lb + 1;
@@ -1041,7 +1007,7 @@ fn invalidate_mutated_vars_in_block(toks: i64, src: i64, lb: i64, rb: i64, local
         } else if c23_is_kw(tv, q, "inout") && q + 1 < rb - 1 && c23_kind(tv, q + 1) == TOK_IDENT {
             let va: i64 = c23_a(tv, q + 1);
             let vb: i64 = c23_b(tv, q + 1);
-            let vtag: i64 = locals_lookup(locals, src, head, va, vb);
+            let vtag: i64 = locals_lookup(locals, tv.src, head, va, vb);
             if local_tag_kind(vtag) != PARAM_SLICE {
                 out_head = push_bound_invalidate(locals, out_head, va, vb);
             }
@@ -1055,8 +1021,7 @@ fn invalidate_mutated_vars_in_block(toks: i64, src: i64, lb: i64, rb: i64, local
 }
 
 fn emit_slice_ptr_and_len(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     ptr_out: i64,
     len_out: i64,
     arg_s: i64,
@@ -1066,10 +1031,9 @@ fn emit_slice_ptr_and_len(
     locals_head: i64,
     cur_top: i64
 ) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     while true {
     if arg_e == arg_s + 1 && c23_kind(tv, arg_s) == TOK_IDENT && fc >= 0 {
-        let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, c23_a(tv, arg_s), c23_b(tv, arg_s));
+        let ltag: i64 = locals_lookup(fc_locals(fc), tv.src, locals_head, c23_a(tv, arg_s), c23_b(tv, arg_s));
         if local_tag_kind(ltag) == PARAM_SLICE {
             c23_emit_tok(tv, ptr_out, arg_s);
             c23_emit_tok(tv, len_out, arg_s);
@@ -1093,8 +1057,7 @@ fn emit_slice_ptr_and_len(
 }
 
 fn emit_slice_bulk_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -1103,7 +1066,6 @@ fn emit_slice_bulk_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     while true {
     var kind: i64 = 1;
     if c23_is_kw(tv, pos + 1, "move_slice") {
@@ -1164,8 +1126,8 @@ fn emit_slice_bulk_stmt(
         let dst_len: i64 = fmx_str_new();
         let src_ptr: i64 = fmx_str_new();
         let src_len: i64 = fmx_str_new();
-        emit_slice_ptr_and_len(tv.stream, tv.src, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
-        emit_slice_ptr_and_len(tv.stream, tv.src, src_ptr, src_len, a2_s, a2_e, ctx, fc, locals_head, cur_top);
+        emit_slice_ptr_and_len(tv, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
+        emit_slice_ptr_and_len(tv, src_ptr, src_len, a2_s, a2_e, ctx, fc, locals_head, cur_top);
         emit_indent(out, depth);
         if kind == 1 {
             fmx_str_push_cstr(out, "fmx_copy_slice_bytes((void *)(");
@@ -1196,7 +1158,7 @@ fn emit_slice_bulk_stmt(
         let dst_ptr: i64 = fmx_str_new();
         let dst_len: i64 = fmx_str_new();
         let val_buf: i64 = fmx_str_new();
-        emit_slice_ptr_and_len(tv.stream, tv.src, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
+        emit_slice_ptr_and_len(tv, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
         c23_emit_expr(tv, val_buf, a3_s, ctx, fc, locals_head, cur_top);
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "{ int64_t __fmx_off = (int64_t)(");
@@ -1226,8 +1188,8 @@ fn emit_slice_bulk_stmt(
         let dst_len: i64 = fmx_str_new();
         let src_ptr: i64 = fmx_str_new();
         let src_len: i64 = fmx_str_new();
-        emit_slice_ptr_and_len(tv.stream, tv.src, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
-        emit_slice_ptr_and_len(tv.stream, tv.src, src_ptr, src_len, a2_s, a2_e, ctx, fc, locals_head, cur_top);
+        emit_slice_ptr_and_len(tv, dst_ptr, dst_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
+        emit_slice_ptr_and_len(tv, src_ptr, src_len, a2_s, a2_e, ctx, fc, locals_head, cur_top);
         let safe_dst: bool = c23_slice_range_safe(tv, fc, locals_head, a0_s, a0_e, a1_s, a1_e, w);
         let safe_src: bool = c23_slice_range_safe(tv, fc, locals_head, a2_s, a2_e, a3_s, a3_e, w);
         emit_indent(out, depth);
@@ -1320,12 +1282,7 @@ fn consume_opt_semi_tv(tv: C23TokView, pos: i64) -> i64 using (FFI) {
     return pos;
 }
 
-fn consume_opt_semi(toks: i64, pos: i64) -> i64 using (FFI) {
-    return consume_opt_semi_tv(c23_tv(toks, -1), pos);
-}
-
-fn emit_raw_cap_header(toks: i64, src: i64, out: i64, pos: i64, depth: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_raw_cap_header(tv: C23TokView, out: i64, pos: i64, depth: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     emit_indent(out, depth);
     fmx_str_push_cstr(out, "{ /* raw");
@@ -1354,8 +1311,7 @@ fn emit_raw_cap_header(toks: i64, src: i64, out: i64, pos: i64, depth: i64) -> i
 }
 
 fn emit_slice_binding_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     name_pos: i64,
@@ -1366,7 +1322,6 @@ fn emit_slice_binding_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     let elem_pos: i64 = c23_slice_elem_type_pos(tv, pos);
     var p: i64 = c23_skip_slice_type(tv, pos);
     if c23_kind(tv, p) == TOK_EQ {
@@ -1374,7 +1329,7 @@ fn emit_slice_binding_stmt(
         let base_pos: i64 = p;
         var arr_len: i64 = -1;
         if fc >= 0 && c23_kind(tv, base_pos) == TOK_IDENT {
-            let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, c23_a(tv, base_pos), c23_b(tv, base_pos));
+            let ltag: i64 = locals_lookup(fc_locals(fc), tv.src, locals_head, c23_a(tv, base_pos), c23_b(tv, base_pos));
             if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
                 arr_len = -(ltag + 10);
             }
@@ -1449,8 +1404,7 @@ fn emit_slice_binding_stmt(
 }
 
 fn emit_array_binding_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     name_pos: i64,
@@ -1460,7 +1414,6 @@ fn emit_array_binding_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     let decl_arr_len: i64 = c23_resolve_fixed_array_len(tv, pos);
     var p: i64 = pos + 1;
     emit_indent(out, depth);
@@ -1556,8 +1509,7 @@ fn emit_array_binding_stmt(
 }
 
 fn emit_drop_assign_stmt(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     pos: i64,
     ctx: i64,
@@ -1566,7 +1518,6 @@ fn emit_drop_assign_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     if fc < 0 || c23_kind(tv, pos) != TOK_IDENT {
         return -1;
     }
@@ -1592,7 +1543,7 @@ fn emit_drop_assign_stmt(
         return -1;
     }
     if c23_kind(tv, pos + 1) == TOK_DOT {
-        let base_ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, c23_a(tv, pos), c23_b(tv, pos));
+        let base_ltag: i64 = locals_lookup(fc_locals(fc), tv.src, locals_head, c23_a(tv, pos), c23_b(tv, pos));
         var cur_tp: i64 = local_tag_type(base_ltag);
         if cur_tp < 0 {
             cur_tp = c23_find_drop_local_type(tv, fc_cleanups(fc), cur_top, pos);
@@ -1635,16 +1586,7 @@ fn is_local_unsigned_int_tv(tv: C23TokView, fc: i64, locals_head: i64, ident_pos
     return c23_is_unsigned_int_type(tv, tp);
 }
 
-fn is_local_unsigned_int(toks: i64, src: i64, fc: i64, locals_head: i64, ident_pos: i64) -> bool using (FFI) {
-    return is_local_unsigned_int_tv(c23_tv(toks, src), fc, locals_head, ident_pos);
-}
-
-fn match_slice_len_tok(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
-    return c23_match_slice_len_tok(c23_tv(toks, src), raw_s, raw_e);
-}
-
-fn is_proven_nonneg(toks: i64, src: i64, fc: i64, locals_head: i64, start: i64, end: i64, idx_pos: i64, is_neg: bool) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn is_proven_nonneg(tv: C23TokView, fc: i64, locals_head: i64, start: i64, end: i64, idx_pos: i64, is_neg: bool) -> bool using (FFI) {
     if start > end && is_neg {
         return false;
     }
@@ -1652,7 +1594,7 @@ fn is_proven_nonneg(toks: i64, src: i64, fc: i64, locals_head: i64, start: i64, 
         return true;
     }
     if fc >= 0 && c23_kind(tv, idx_pos) == TOK_IDENT {
-        return bounds_is_nonneg(fc_locals(fc), src, locals_head, c23_a(tv, idx_pos), c23_b(tv, idx_pos));
+        return bounds_is_nonneg(fc_locals(fc), tv.src, locals_head, c23_a(tv, idx_pos), c23_b(tv, idx_pos));
     }
     return false;
 }
@@ -1686,8 +1628,7 @@ fn push_bound_window_for_var(locals: i64, tv: C23TokView, head: i64, pos_tok: i6
     return new_head;
 }
 
-fn propagate_var_le_slice(locals: i64, toks: i64, src: i64, head: i64, lo_tok: i64, hi_tok: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn propagate_var_le_slice(locals: i64, tv: C23TokView, head: i64, lo_tok: i64, hi_tok: i64) -> i64 using (FFI) {
     let ha: i64 = c23_a(tv, hi_tok);
     let hb: i64 = c23_b(tv, hi_tok);
     var new_head: i64 = head;
@@ -1703,7 +1644,7 @@ fn propagate_var_le_slice(locals: i64, toks: i64, src: i64, head: i64, lo_tok: i
             if c23_eq(tv, bound_var_pos, hi_tok) {
                 let sa: i64 = fmx_ast_a(locals, cur);
                 let sb: i64 = fmx_ast_b(locals, cur);
-                if !bounds_var_invalidated_before(locals, src, head, cur, sa, sb) {
+                if !bounds_var_invalidated_before(locals, tv.src, head, cur, sa, sb) {
                     new_head = push_bound_var_le_slice(locals, new_head, lo_tok, sa, sb);
                 }
             }
@@ -1713,8 +1654,7 @@ fn propagate_var_le_slice(locals: i64, toks: i64, src: i64, head: i64, lo_tok: i
     return new_head;
 }
 
-fn collect_slice_bounds(toks: i64, src: i64, raw_start: i64, raw_end: i64, fc: i64, locals_head: i64, is_neg: bool) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn collect_slice_bounds(tv: C23TokView, raw_start: i64, raw_end: i64, fc: i64, locals_head: i64, is_neg: bool) -> i64 using (FFI) {
     if fc < 0 || raw_start >= raw_end {
         return locals_head;
     }
@@ -1725,7 +1665,7 @@ fn collect_slice_bounds(toks: i64, src: i64, raw_start: i64, raw_end: i64, fc: i
     while p < raw_end {
         if c23_kind(tv, p) == TOK_IDENT {
             if is_local_unsigned_int_tv(tv, fc, locals_head, p)
-                || bounds_is_nonneg(locals, src, locals_head, c23_a(tv, p), c23_b(tv, p)) {
+                || bounds_is_nonneg(locals, tv.src, locals_head, c23_a(tv, p), c23_b(tv, p)) {
                 env_head = fmx_ast_push(env, p, 0, 6, env_head);
             }
             var q: i64 = raw_start;
@@ -1764,7 +1704,7 @@ fn collect_slice_bounds(toks: i64, src: i64, raw_start: i64, raw_end: i64, fc: i
             head = push_bound_var_le_slice(locals, head, t, c23_a(tv, a), c23_b(tv, a));
         } else if k == 11 && t >= 0 && a >= 0 {
             head = push_bound_var_le_var(locals, head, t, c23_a(tv, a), c23_b(tv, a));
-            head = propagate_var_le_slice(locals, tv.stream, tv.src, head, t, a);
+            head = propagate_var_le_slice(locals, tv, head, t, a);
         } else if k == 12 && t >= 0 && a >= 0 {
             let sl_t: i64 = a / 1024;
             let win_n: i64 = a % 1024;
@@ -1789,8 +1729,7 @@ fn collect_slice_bounds(toks: i64, src: i64, raw_start: i64, raw_end: i64, fc: i
 }
 
 // Check whether a `{ ... }` block unconditionally exits via top-level `return` or `fail` (#62).
-fn block_always_exits(toks: i64, src: i64, lb: i64, rb: i64) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn block_always_exits(tv: C23TokView, lb: i64, rb: i64) -> bool using (FFI) {
     if c23_kind(tv, lb) != TOK_LBRACE || rb <= lb + 1 {
         return false;
     }

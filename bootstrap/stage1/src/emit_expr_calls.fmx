@@ -179,7 +179,7 @@ fn is_subslice_proven_safe(
             }
         }
     }
-    let hi_sl_tok: i64 = if hi_empty { -1 } else { match_slice_len_tok(toks, src, hi_s, hi_e) };
+    let hi_sl_tok: i64 = if hi_empty { -1 } else { c23_match_slice_len_tok(c23_tv(toks, src), hi_s, hi_e) };
     let hi_is_base_len: bool = hi_empty || (hi_sl_tok >= 0 && tok_eq_tok(toks, src, hi_sl_tok, base_pos));
     let base_a: i64 = fmx_ast_a(toks, base_pos);
     let base_b: i64 = fmx_ast_b(toks, base_pos);
@@ -196,7 +196,7 @@ fn is_subslice_proven_safe(
                 }
             } else if fc >= 0 && hi_e == hi_s + 1 && tok_kind(toks, hi_s) == TOK_IDENT {
                 let locals: i64 = fc_locals(fc);
-                let lo_ok: bool = (lv == 0 && is_proven_nonneg(toks, src, fc, locals_head, 0, 0, hi_s, false))
+                let lo_ok: bool = (lv == 0 && is_proven_nonneg(c23_tv(toks, src), fc, locals_head, 0, 0, hi_s, false))
                     || (bounds_lookup_var_ge_int(locals, src, locals_head, fmx_ast_a(toks, hi_s), fmx_ast_b(toks, hi_s)) >= lv);
                 if lo_ok && bounds_is_var_le_slice(locals, toks, src, locals_head, hi_s, base_a, base_b) {
                     return true;
@@ -207,7 +207,7 @@ fn is_subslice_proven_safe(
     // Empty lower bound (0) with guarded dynamic `hi`
     if lo_empty && fc >= 0 && !hi_empty && hi_e == hi_s + 1 && tok_kind(toks, hi_s) == TOK_IDENT {
         let locals: i64 = fc_locals(fc);
-        if is_proven_nonneg(toks, src, fc, locals_head, 0, 0, hi_s, false)
+        if is_proven_nonneg(c23_tv(toks, src), fc, locals_head, 0, 0, hi_s, false)
             && bounds_is_var_le_slice(locals, toks, src, locals_head, hi_s, base_a, base_b) {
             return true;
         }
@@ -216,14 +216,14 @@ fn is_subslice_proven_safe(
         let locals: i64 = fc_locals(fc);
         // Guarded dynamic lower bound + `base.len` (or empty) upper bound: `pkt[q_next..pkt.len]`
         if hi_is_base_len {
-            if is_proven_nonneg(toks, src, fc, locals_head, 0, 0, lo_s, false)
+            if is_proven_nonneg(c23_tv(toks, src), fc, locals_head, 0, 0, lo_s, false)
                 && bounds_is_var_le_slice(locals, toks, src, locals_head, lo_s, base_a, base_b) {
                 return true;
             }
         }
         // Guarded dynamic `lo <= hi && hi <= base.len`
         if !hi_empty && hi_e == hi_s + 1 && tok_kind(toks, hi_s) == TOK_IDENT {
-            if is_proven_nonneg(toks, src, fc, locals_head, 0, 0, lo_s, false)
+            if is_proven_nonneg(c23_tv(toks, src), fc, locals_head, 0, 0, lo_s, false)
                 && bounds_is_var_le_var(locals, toks, src, locals_head, lo_s, fmx_ast_a(toks, hi_s), fmx_ast_b(toks, hi_s))
                 && bounds_is_var_le_slice(locals, toks, src, locals_head, hi_s, base_a, base_b) {
                 return true;
@@ -1606,7 +1606,7 @@ fn emit_at_load_le_intrinsic(
     let a1_e: i64 = find_expr_arg_end(toks, a1_s, lim);
     let sl_ptr: i64 = fmx_str_new();
     let sl_len: i64 = fmx_str_new();
-    emit_slice_ptr_and_len(toks, src, sl_ptr, sl_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
+    emit_slice_ptr_and_len(c23_tv(toks, src), sl_ptr, sl_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
     let safe: bool = is_slice_range_proven_safe(toks, src, fc, locals_head, a0_s, a0_e, a1_s, a1_e, width_n);
     if width_n == 2 {
         if safe { fmx_str_push_cstr(out, "fmx_load_u16_le_unchecked((const uint8_t *)("); }
