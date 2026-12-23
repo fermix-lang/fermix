@@ -2053,6 +2053,12 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64, out: i
 // Unified `emit-core` CLI Driver (v1 default + `--version=2`)
 // ============================================================================
 
+// Native backend bridge: emit optimized F-Core text for `fermix-native`
+// without exposing `core_ir` / `lower_core` imports to `cli.fmx` (#447).
+fn fcore_v2_emit_native_fcore(toks: i64, src: i64, out: i64) using (FFI) {
+    core_emit_v1_to_buf(toks, src, true, out);
+}
+
 fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
     while true {
         if argc < 4 {

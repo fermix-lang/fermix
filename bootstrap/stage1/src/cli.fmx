@@ -10,8 +10,6 @@ import abi_ir;
 import emit_lean;
 import checker;
 import cache;
-import core_ir;
-import lower_core;
 import fcore_v2;
 import import_h;
 
@@ -887,11 +885,7 @@ fn build_file_to_native_bin(in_path: str, out_bin: str, opt_o2: bool) -> i32 usi
 
     let out: i64 = fmx_str_new();
     if tok_count >= 0 {
-        let raw_mod: CoreModule = core_lower_module(toks, src);
-        let opt_mod: CoreModule = core_optimize_module(raw_mod, toks, src);
-        core_ir_dump(opt_mod, toks, src, out);
-        core_module_free(opt_mod);
-        core_module_free(raw_mod);
+        fcore_v2_emit_native_fcore(toks, src, out);
     }
     fmx_ast_free(toks);
     fmx_str_free(src);
