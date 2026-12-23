@@ -1,0 +1,109 @@
+module ir_defs;
+
+import runtime;
+import lexer;
+
+// ============================================================================
+// Fermix Stage-1 Shared IR Constant Definitions (v1-free, #447)
+//
+// Pure `CORE_*` tag, flag, proof-status, effect-bitmask, and record-kind
+// constants shared by `ir_const.fmx`, legacy F-Core v1, and downstream passes.
+// ============================================================================
+
+// ---- 10 Orthogonal Core IR Node Tags ----
+const CORE_LET: i64 = 1;
+const CORE_BRANCH: i64 = 2;
+const CORE_BOUNDED_LOOP: i64 = 3;
+const CORE_VALUE: i64 = 4;
+const CORE_INOUT: i64 = 5;
+const CORE_DROP: i64 = 6;
+const CORE_ASSERT: i64 = 7;
+const CORE_TAGGED_RET: i64 = 8;
+const CORE_EFFECT_CALL: i64 = 9;
+const CORE_BIND: i64 = 10;
+
+// ---- Binding flags (CORE_LET) ----
+const CORE_LET_IMMUT: i64 = 0;
+const CORE_LET_MUT: i64 = 1;
+const CORE_LET_SINK: i64 = 2;
+
+// ---- Bind kinds (CORE_BIND) ----
+const CORE_BIND_PAYLOAD: i64 = 1;
+const CORE_BIND_ERR: i64 = 2;
+
+// ---- Value kinds (CORE_VALUE) ----
+const CORE_VAL_EXPR: i64 = 0;
+const CORE_VAL_CONST_INT: i64 = 1;
+const CORE_VAL_CONST_BOOL: i64 = 2;
+const CORE_VAL_IDENT: i64 = 3;
+const CORE_VAL_IS_ERR: i64 = 4;
+const CORE_VAL_TAG_EQ: i64 = 5;
+
+// ---- Inout modes (CORE_INOUT) ----
+const CORE_INOUT_BORROW: i64 = 0;
+const CORE_INOUT_ASSIGN: i64 = 1;
+const CORE_INOUT_COMPOUND: i64 = 2;
+
+// ---- Drop kinds (CORE_DROP) ----
+const CORE_DROP_AUTO: i64 = 1;
+const CORE_DROP_DEFER: i64 = 2;
+
+// ---- Assert trap codes (CORE_ASSERT) ----
+const CORE_TRAP_CONTRACT: i64 = 1;
+const CORE_TRAP_BOUNDS: i64 = 2;
+const CORE_TRAP_OVERFLOW: i64 = 3;
+const CORE_TRAP_AUDIT: i64 = 4;
+
+// ---- Assert proof status (CORE_ASSERT) ----
+const CORE_PROOF_UNKNOWN: i64 = 0;
+const CORE_PROOF_PROVEN: i64 = 1;
+const CORE_PROOF_VIOLATED: i64 = 2;
+
+// ---- Tagged return kinds (CORE_TAGGED_RET) ----
+const CORE_RET_PLAIN: i64 = 0;
+const CORE_RET_OK: i64 = 1;
+const CORE_RET_ERR: i64 = 2;
+
+// ---- Effect / TCB capability bitmask (CORE_EFFECT_CALL & fn effects) ----
+const CORE_EFF_NONE: i64 = 0;
+const CORE_EFF_MEM: i64 = 1;
+const CORE_EFF_ASM: i64 = 2;
+const CORE_EFF_FFI: i64 = 4;
+const CORE_EFF_IO: i64 = 8;
+const CORE_EFF_ALLOC: i64 = 16;
+const CORE_EFF_SPAWN: i64 = 32;
+const CORE_EFF_AVX2: i64 = 64;
+
+// ---- Module-level ABI layout mode (`export module ... abi("1.0") resilient;`) ----
+const CORE_ABI_STATIC: i64 = 0;
+const CORE_ABI_RESILIENT: i64 = 1;
+
+// ---- Unified F-Core Phase 2/3 Interval & BCE Proof Record Kinds ----
+const CORE_BCE_MIN_LEN: i64 = 1;
+const CORE_BCE_IDX_LT: i64 = 2;
+const CORE_BCE_INTERVAL_SUM: i64 = 3;
+const CORE_BCE_BITMASK: i64 = 4;
+const CORE_BCE_SLICE_LE: i64 = 5;
+const CORE_BCE_NONNEG: i64 = 6;
+const CORE_BCE_WINDOW: i64 = 7;
+const CORE_BCE_VAR_LE_SLICE: i64 = 8;
+
+// ---- Unified F-Core Match Classification Kinds (#124 A3) ----
+const CORE_MATCH_PLAIN: i64 = 0;
+const CORE_MATCH_PAYLOAD: i64 = 1;
+const CORE_MATCH_BOOL: i64 = 2;
+
+// ---- Unified F-Core Contract Obligation Kinds ----
+const CORE_CONTRACT_REQUIRES: i64 = 1;
+const CORE_CONTRACT_STATIC_REQUIRES: i64 = 2;
+const CORE_CONTRACT_ENSURES: i64 = 3;
+const CORE_CONTRACT_OBSERVE: i64 = 4;
+const CORE_CONTRACT_GHOST_ASSERT: i64 = 5;
+const CORE_CONTRACT_BOUNDS: i64 = 6;
+
+// ---- Unified F-Core Ghost / Proof-Erasure Record Kinds ----
+const CORE_GHOST_FN: i64 = 1;
+const CORE_GHOST_LET: i64 = 2;
+const CORE_GHOST_OBSERVE: i64 = 3;
+const CORE_GHOST_ASSERT: i64 = 4;
+
