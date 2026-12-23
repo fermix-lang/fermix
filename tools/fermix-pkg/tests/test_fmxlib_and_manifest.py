@@ -745,5 +745,37 @@ math_wheel = {{ wheel = "fermix-math", version = "0.2.0", sha256 = "{wheel_sha}"
                 rc = fermix_pkg.main(["check-manifest", str(manifest_path)])
             self.assertEqual(rc, 1)
 
+    def test_edition_gating_defaults_and_fail_closed_validation(self) -> None:
+        ssot = json.loads((Path(__file__).resolve().parents[3] / "ssot" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.DEFAULT_EDITION, ssot["default_edition"])
+        self.assertEqual(sorted(manifest.SUPPORTED_EDITIONS), sorted(ssot["supported_editions"]))
+
+        legacy_fermix = manifest.parse_manifest_toml('[package]\nname = "leg"\nversion = "0.1.0"\n')
+        self.assertEqual(legacy_fermix.package.edition, "2026")
+
+        legacy_fmxpkg = manifest.parse_manifest_toml(
+            '[package]\nname = "leg_pkg"\nversion = "0.1.0"\n',
+            source="fmxpkg.toml",
+        )
+        self.assertEqual(legacy_fmxpkg.package.edition, "2026")
+
+        legacy_wheel = manifest.parse_manifest_toml('[wheel]\nname = "leg_wheel"\n', source="wheel.toml")
+        self.assertEqual(legacy_wheel.package.edition, "2026")
+
+        explicit_ok = manifest.parse_manifest_toml(
+            '[package]\nname = "ok"\nversion = "0.1.0"\nedition = "2026"\n'
+        )
+        self.assertEqual(explicit_ok.package.edition, "2026")
+
+        for source, body in (
+            ("fermix.toml", '[package]\nname = "bad"\nversion = "0.1.0"\nedition = "2025"\n'),
+            ("fmxpkg.toml", '[package]\nname = "bad"\nversion = "0.1.0"\nedition = "2099"\n'),
+            ("wheel.toml", '[wheel]\nname = "bad"\nedition = "legacy"\n'),
+        ):
+            with self.assertRaises(manifest.ManifestError) as ctx:
+                manifest.parse_manifest_toml(body, source=source)
+            self.assertEqual(ctx.exception.code, "UNSUPPORTED_EDITION")
+
+
 if __name__ == "__main__":
     unittest.main()

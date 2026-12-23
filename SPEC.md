@@ -619,6 +619,8 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E1009` | Projection | Invalid `yield` placement or mode mismatch with `subscript` signature |
 | `E1010` | Control Flow | `break` or `continue` used outside an enclosing `while` / `for` / `loop` |
 | `E1011` | Interfaces | Non-dyn-compatible `interface` used as `dyn Interface` (missing `self` receiver, method-level generics, or bare `Self` in non-receiver position) |
+| `E1015` | Attributes | Reserved security-sensitive `@vendor.*` prefix or unknown `@vendor.attr` rejected under `--deny-unknown-attr` |
+| `E1016` | Edition | Unsupported `--edition` or `[package].edition` value (supported set defined in `ssot/manifest.json`) |
 | `E2001` | Effects | Missing required `using(...)` capability (including escaping `sink fn` capture boxing `Alloc` and contravariant `Drop`/closure/`dyn Interface` checks) |
 | `E2002` | Errors | Unhandled fallible value (`! E`) discarded |
 | `E2003` | Errors | Invalid `?` error propagation in non-fallible or incompatible function *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |

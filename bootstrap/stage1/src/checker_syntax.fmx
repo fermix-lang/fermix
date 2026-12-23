@@ -762,7 +762,18 @@ fn check_vendor_attributes(toks: i64, src: i64, diag_out: i64, deny_unknown_attr
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if tok_kind(toks, p) == TOK_AT && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_DOT {
-            if tok_kind(toks, p + 3) != TOK_IDENT {
+            if tok_kind(toks, p + 3) != TOK_IDENT
+                || tok_is_kw(toks, src, p + 3, "fn")
+                || tok_is_kw(toks, src, p + 3, "struct")
+                || tok_is_kw(toks, src, p + 3, "enum")
+                || tok_is_kw(toks, src, p + 3, "pub")
+                || tok_is_kw(toks, src, p + 3, "impl")
+                || tok_is_kw(toks, src, p + 3, "interface")
+                || tok_is_kw(toks, src, p + 3, "export")
+                || tok_is_kw(toks, src, p + 3, "extern")
+                || tok_is_kw(toks, src, p + 3, "const")
+                || tok_is_kw(toks, src, p + 3, "type")
+                || tok_is_kw(toks, src, p + 3, "static") {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "malformed namespaced attribute; expected `@<vendor>.<attr>`", "use `@vendor.attr` or `@vendor.attr(...)`");
                 errs += 1;
                 p += 3;
