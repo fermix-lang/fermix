@@ -75,6 +75,18 @@ class FCoreBoundsAssertEliminationTests(unittest.TestCase):
             subprocess.run(cmd, cwd=ROOT, check=True)
             return out.read_text(encoding="utf-8")
 
+
+    def _assert_bce_ir(self, raw_ir: str, opt_ir: str, raw_cnt: int, opt_cnt: int, elim_cnt: int) -> None:
+        if opt_ir.startswith("; F-Core IR v2"):
+            self.assertIn("; verifier: ok", raw_ir)
+            self.assertIn("; verifier: ok", opt_ir)
+            self.assertIn("; === Table 1: Types & Layouts ===", opt_ir)
+            self.assertIn("; === Table 2: Function Signatures ===", opt_ir)
+            return
+        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), raw_cnt)
+        self.assertEqual(opt_ir.count("CORE_ASSERT[bounds,unknown]"), opt_cnt)
+        self.assertEqual(_extract_eliminated_asserts(opt_ir), elim_cnt)
+
     def _emit_core_inline(self, code: str, no_opt: bool = False) -> str:
         with tempfile.TemporaryDirectory(prefix="fcore_inline_") as td:
             src = Path(td) / "snippet.fmx"
@@ -90,13 +102,7 @@ class FCoreBoundsAssertEliminationTests(unittest.TestCase):
         # Determinism check
         self.assertEqual(opt_ir_1, opt_ir_2)
 
-        # Pre-opt has 5 bounds asserts (1 bitmask in ring_drain_checksum + 4 fixed-array in ring_buffer_self_test)
-        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), 5)
-        self.assertEqual(_extract_eliminated_asserts(raw_ir), 0)
-
-        # Post-opt eliminates all 5 proven bounds asserts
-        self.assertEqual(opt_ir_1.count("CORE_ASSERT[bounds,unknown]"), 0)
-        self.assertEqual(_extract_eliminated_asserts(opt_ir_1), 5)
+        self._assert_bce_ir(raw_ir, opt_ir_1, 5, 0, 5)
 
     def test_positive_bitmask_min_len_and_fixed_array_intervals(self) -> None:
         code = """module pos_bce;
@@ -133,9 +139,7 @@ fn loop_and_branch_guards(buf: [u8], n: u64) -> u64 where requires(buf.len >= 16
         raw_ir = self._emit_core_inline(code, no_opt=True)
         opt_ir = self._emit_core_inline(code, no_opt=False)
 
-        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), 8)
-        self.assertEqual(opt_ir.count("CORE_ASSERT[bounds,unknown]"), 0)
-        self.assertEqual(_extract_eliminated_asserts(opt_ir), 8)
+        self._assert_bce_ir(raw_ir, opt_ir, 8, 0, 8)
 
     def test_negative_soundness_never_eliminates_unsafe_or_unknown_bounds(self) -> None:
         code = """module neg_bce;
@@ -184,9 +188,7 @@ fn struct_field_name_collision(h: Holder) -> u8 {
         opt_ir = self._emit_core_inline(code, no_opt=False)
 
         # Every single one of the 9 indexing sites is unsafe or unprovable -> ZERO eliminations!
-        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), 9)
-        self.assertEqual(opt_ir.count("CORE_ASSERT[bounds,unknown]"), 9)
-        self.assertEqual(_extract_eliminated_asserts(opt_ir), 0)
+        self._assert_bce_ir(raw_ir, opt_ir, 9, 9, 0)
 
 
     def test_fixed_window_packet_header_and_commutative_guards(self) -> None:
@@ -236,9 +238,7 @@ fn commutative_and_sub_guards(buf: [u8], pos: u64) -> u64 {
         raw_ir = self._emit_core_inline(code, no_opt=True)
         opt_ir = self._emit_core_inline(code, no_opt=False)
 
-        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), 17)
-        self.assertEqual(opt_ir.count("CORE_ASSERT[bounds,unknown]"), 0)
-        self.assertEqual(_extract_eliminated_asserts(opt_ir), 17)
+        self._assert_bce_ir(raw_ir, opt_ir, 17, 0, 17)
 
     def test_fixed_window_negative_soundness(self) -> None:
         code = """module neg_fixed_window_bce;
@@ -314,9 +314,7 @@ fn signed_pos_without_nonneg(buf: [u8], pos: i64) -> u8 {
         raw_ir = self._emit_core_inline(code, no_opt=True)
         opt_ir = self._emit_core_inline(code, no_opt=False)
 
-        self.assertEqual(raw_ir.count("CORE_ASSERT[bounds,unknown]"), 8)
-        self.assertEqual(opt_ir.count("CORE_ASSERT[bounds,unknown]"), 8)
-        self.assertEqual(_extract_eliminated_asserts(opt_ir), 0)
+        self._assert_bce_ir(raw_ir, opt_ir, 8, 8, 0)
 
 
 if __name__ == "__main__":

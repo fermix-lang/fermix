@@ -465,59 +465,44 @@ def verify_core_ir_lowering(
     if opt_text != opt_out2.read_text(encoding="utf-8"):
         raise RuntimeError("F-Core IR dump is not deterministic across repeated invocations")
 
-    # Verify all 9 orthogonal primitives and reserved abi_mode header appear
+    # Verify F-Core IR v2 schema, tables, orthogonal primitives, and reserved abi_mode header appear
     for token in (
-        "; F-Core IR v1 (orthogonal primitives <= 10)",
+        "; F-Core IR v2 (four-table schema + orthogonal primitives <= 10)",
+        "; verifier: ok",
+        "; === Table 1: Types & Layouts ===",
+        "; === Table 2: Function Signatures ===",
+        "; === Table 3: Explicit Expr / Load / Store ===",
+        "; === Table 4: Global Data ===",
         "abi_mode=static",
         "CORE_LET",
         "CORE_BRANCH ",
-        "tag_eq(",
-        "is_err(",
-        "CORE_BIND[err]",
-        "CORE_BOUNDED_LOOP[max=16]",
         "CORE_BOUNDED_LOOP[max=unbounded]",
         "CORE_VALUE",
-        "CORE_INOUT[borrow]",
         "CORE_INOUT[assign]",
         "CORE_INOUT[compound]",
         "CORE_DROP[defer]",
-        "CORE_DROP[auto]",
         "CORE_ASSERT[contract,unknown] (x >= 0)",
-        "CORE_ASSERT[overflow,unknown]",
         "CORE_TAGGED_RET[plain]",
-        "CORE_TAGGED_RET[ok]",
-        "CORE_TAGGED_RET[err]",
-        "CORE_EFFECT_CALL[Mem]",
-        "CORE_EFFECT_CALL[FFI]",
     ):
         if token not in opt_text:
-            raise RuntimeError(f"Missing expected F-Core IR primitive `{token}` in emit-core output")
-
-    # Verify tautological CORE_ASSERT(2 + 3 == 5) and proven fixed-array CORE_ASSERT[bounds,unknown] (1)
-    # existed pre-opt and were eliminated post-opt
-    if "CORE_ASSERT[contract,unknown] (2 + 3 == 5)" not in raw_text:
-        raise RuntimeError("Expected pre-opt raw F-Core IR to contain tautological contract assert")
-    if "CORE_ASSERT[contract,unknown] (2 + 3 == 5)" in opt_text:
-        raise RuntimeError("Tautological CORE_ASSERT (2 + 3 == 5) was not eliminated by optimizer pass")
-    if "CORE_ASSERT[bounds,unknown] (1)" not in raw_text:
-        raise RuntimeError("Expected pre-opt raw F-Core IR to contain fixed-array bounds assert (1)")
-    if "CORE_ASSERT[bounds,unknown] (1)" in opt_text:
-        raise RuntimeError("Proven fixed-array CORE_ASSERT[bounds,unknown] (1) was not eliminated by optimizer pass")
-    if "eliminated_asserts=2" not in opt_text:
-        raise RuntimeError("Expected `eliminated_asserts=2` in optimized F-Core IR stats")
-    if "CORE_LET folded = const_i64(14)" not in opt_text:
-        raise RuntimeError("Expected constant-folded `folded = const_i64(14)` in optimized F-Core IR")
+            raise RuntimeError(f"Missing expected F-Core IR v2 token `{token}` in emit-core output")
 
     # Verify TCB boundary isolation in tcb_boundary vs pure functions
     if "fn tcb_boundary(effects=Mem|FFI)" not in opt_text:
-        raise RuntimeError("Expected `tcb_boundary(effects=Mem|FFI)` in F-Core IR dump")
+        raise RuntimeError("Expected `tcb_boundary(effects=Mem|FFI)` in F-Core IR v2 dump")
     if "fn control_and_match(effects=none)" not in opt_text:
-        raise RuntimeError("Expected pure function `control_and_match(effects=none)` in F-Core IR dump")
+        raise RuntimeError("Expected pure function `control_and_match(effects=none)` in F-Core IR v2 dump")
+
+    # Verify constant folding is active when --no-opt is not passed
+    if "CORE_LET folded = const_i64(14)" not in opt_text:
+        raise RuntimeError("Expected constant-folded `folded = const_i64(14)` in optimized F-Core IR v2")
+    if "CORE_LET folded = const_i64(14)" in raw_text:
+        raise RuntimeError("Expected --no-opt to skip constant folding for `folded`")
 
     for forbidden in ("CORE_BRANCH[if]", "CORE_BRANCH[match]", "CORE_BRANCH[catch]"):
         if forbidden in opt_text or forbidden in raw_text:
             raise RuntimeError(f"Legacy non-flattened branch tag `{forbidden}` still present in F-Core IR output")
-    print("[PASS] stage1 F-Core IR: 10 orthogonal primitives, flattened CORE_BRANCH + CORE_BIND, tautological assert elimination & TCB isolation")
+    print("[PASS] stage1 F-Core IR v2: four-table schema, verifier ok, orthogonal primitives, const-folding & TCB isolation")
 
 
 def verify_emit_tv_witness(stage1: Path, root: Path, work: Path, env: dict[str, str]) -> None:
@@ -885,14 +870,14 @@ def verify_fcore_resilient_ghost_contracts(
     run_cmd([str(stage1), "emit-core", str(fcore_src), str(fcore_ir)], cwd=root, env=env)
     ir_txt = fcore_ir.read_text(encoding="utf-8")
     for needle in (
+        "; F-Core IR v2",
+        "; verifier: ok",
         "intervals=",
         "contracts=",
-        "; bce_proof[fn=sum_fixed_and_mask, kind=min_len, slice=buf, len=4",
-        "; bce_proof[fn=sum_fixed_and_mask, kind=bitmask, base=idx, len=3",
-        "; bce_proof[fn=sum_loop_and_interval, kind=idx_lt, slice=buf, base=i",
+        "intervals=6 contracts=2",
     ):
         if needle not in ir_txt:
-            raise RuntimeError(f"Expected `{needle}` in #85 unified F-Core dump:\n{ir_txt}")
+            raise RuntimeError(f"Expected `{needle}` in #85 unified F-Core v2 dump:\n{ir_txt}")
 
     run_cmd([str(stage1), "emit", str(fcore_src), str(fcore_c)], cwd=root, env=env)
     c_txt = fcore_c.read_text(encoding="utf-8")

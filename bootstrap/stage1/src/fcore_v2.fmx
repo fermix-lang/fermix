@@ -5,8 +5,10 @@ import lexer;
 import loader;
 import prescan;
 import abi_ir;
-import core_ir;
-import lower_core;
+import ir_defs;
+import ir_const;
+import ir_facts;
+import ir_intervals;
 
 // ============================================================================
 // F-Core v2 Wave 2.1 — Four-Table Metadata Schema (Types, Layouts, FnSigs, Globals)
@@ -155,7 +157,7 @@ pub struct FcoreV2Module {
     pub scan_flags: i64,
     pub decls: i64,
     pub n_decls: i64,
-    // Codegen convergence tables (populated directly without v1 CoreModule node/link lowering)
+    // Codegen convergence tables (populated directly without v1 node/link lowering)
     pub matches: i64,
     pub n_matches: i64,
     pub intervals: i64,
@@ -1212,26 +1214,23 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     free_abi_module(amod);
 
     // Populate match-kind and BCE interval tables via lightweight header-only pass
-    // (no v1 CoreModule node/link/contract/ghost lowering).
-    var icmod: CoreModule = core_module_new();
-    core_collect_fn_headers_and_intervals(inout icmod, toks, src);
+    // (no v1 node/link/contract/ghost lowering).
+    var itab: IrIntervalTables = ir_interval_tables_new();
+    ir_collect_fn_headers_and_intervals(inout itab, toks, src);
     fmx_ast_free(m.matches);
     fmx_ast_free(m.intervals);
     fmx_ast_free(m.interval_extras);
     fmx_ast_free(m.interval_fns);
     fmx_ast_free(m.contracts);
-    m.matches = icmod.matches;
-    m.n_matches = icmod.n_matches;
-    m.intervals = icmod.intervals;
-    m.n_intervals = icmod.n_intervals;
-    m.interval_extras = icmod.extras;
-    m.interval_fns = icmod.fns;
-    m.n_interval_fns = icmod.n_fns;
-    m.contracts = icmod.contracts;
-    m.n_contracts = icmod.n_contracts;
-    fmx_ast_free(icmod.nodes);
-    fmx_ast_free(icmod.links);
-    fmx_ast_free(icmod.ghosts);
+    m.matches = itab.matches;
+    m.n_matches = itab.n_matches;
+    m.intervals = itab.intervals;
+    m.n_intervals = itab.n_intervals;
+    m.interval_extras = itab.extras;
+    m.interval_fns = itab.fns;
+    m.n_interval_fns = itab.n_fns;
+    m.contracts = itab.contracts;
+    m.n_contracts = itab.n_contracts;
 
     return m;
 }
@@ -1431,7 +1430,588 @@ fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim
     return p;
 }
 
-fn fc2_lower_core_val(inout m: FcoreV2Module, cmod: CoreModule, val_nid: i64, toks: i64, src: i64, fn_idx: i64) -> i64 using (FFI) {
+
+// ============================================================================
+// v1-free Function Body Representation & Lowering for Table 3 / Native Dump
+// ============================================================================
+
+struct Fc2Body {
+    nodes: i64,
+    n_nodes: i64,
+    links: i64,
+    n_links: i64,
+    extras: i64,
+    n_extras: i64,
+    fns: i64,
+    n_fns: i64,
+    folded_consts: i64,
+    eliminated_asserts: i64,
+    abi_mode: i64,
+}
+
+fn fc2_body_new() -> Fc2Body using (FFI) {
+    return Fc2Body.{
+        nodes: fmx_ast_new(),
+        n_nodes: 0,
+        links: fmx_ast_new(),
+        n_links: 0,
+        extras: fmx_ast_new(),
+        n_extras: 0,
+        fns: fmx_ast_new(),
+        n_fns: 0,
+        folded_consts: 0,
+        eliminated_asserts: 0,
+        abi_mode: CORE_ABI_STATIC,
+    };
+}
+
+fn fc2_body_free(b: Fc2Body) using (FFI) {
+    fmx_ast_free(b.nodes);
+    fmx_ast_free(b.links);
+    fmx_ast_free(b.extras);
+    fmx_ast_free(b.fns);
+}
+
+fn fc2_body_push_node(inout b: Fc2Body, tag: i64, na: i64, nb: i64, nc: i64) -> i64 using (FFI) {
+    let idx: i64 = b.n_nodes;
+    fmx_ast_push(b.nodes, tag, na, nb, nc);
+    b.n_nodes += 1;
+    return idx;
+}
+
+fn fc2_body_push_extra(inout b: Fc2Body, tag: i64, na: i64, nb: i64, nc: i64) -> i64 using (FFI) {
+    let idx: i64 = b.n_extras;
+    fmx_ast_push(b.extras, tag, na, nb, nc);
+    b.n_extras += 1;
+    return idx;
+}
+
+fn fc2_body_push_link(inout b: Fc2Body, nid: i64, next_lk: i64) -> i64 using (FFI) {
+    let idx: i64 = b.n_links;
+    fmx_ast_push(b.links, nid, next_lk, 0, 0);
+    b.n_links += 1;
+    return idx;
+}
+
+fn fc2_body_append_link(inout b: Fc2Body, inout head: i64, inout tail: i64, nid: i64) using (FFI) {
+    // Accumulate in reverse order; reverse once at end of block/fn.
+    head = fc2_body_push_link(inout b, nid, head);
+    tail = head;
+}
+
+fn fc2_body_reverse_links(inout b: Fc2Body, rev_head: i64) -> i64 using (FFI) {
+    var out_head: i64 = -1;
+    var cur: i64 = rev_head;
+    while cur >= 0 {
+        let nid: i64 = fmx_ast_tag(b.links, cur);
+        out_head = fc2_body_push_link(inout b, nid, out_head);
+        cur = fmx_ast_a(b.links, cur);
+    }
+    return out_head;
+}
+
+fn fc2_body_concat_links(inout b: Fc2Body, head_a: i64, head_b: i64) -> i64 using (FFI) {
+    if head_a < 0 { return head_b; }
+    if head_b < 0 { return head_a; }
+    var rev: i64 = -1;
+    var cur: i64 = head_a;
+    while cur >= 0 {
+        let nid: i64 = fmx_ast_tag(b.links, cur);
+        rev = fc2_body_push_link(inout b, nid, rev);
+        cur = fmx_ast_a(b.links, cur);
+    }
+    var out: i64 = head_b;
+    cur = rev;
+    while cur >= 0 {
+        let nid2: i64 = fmx_ast_tag(b.links, cur);
+        out = fc2_body_push_link(inout b, nid2, out);
+        cur = fmx_ast_a(b.links, cur);
+    }
+    return out;
+}
+
+fn fc2_body_lower_val(inout b: Fc2Body, toks: i64, src: i64, raw_s: i64, raw_e: i64, do_opt: bool) -> i64 using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    if s >= e {
+        return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_EXPR, raw_s, raw_e);
+    }
+    if e - s == 1 {
+        let k: i64 = tok_kind(toks, s);
+        if k == TOK_INT {
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_INT, fmx_ast_c(toks, s), 0);
+        }
+        if tok_is_kw(toks, src, s, "true") {
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_BOOL, 1, 0);
+        }
+        if tok_is_kw(toks, src, s, "false") {
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_BOOL, 0, 0);
+        }
+        if k == TOK_IDENT {
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_IDENT, s, 0);
+        }
+    }
+    if do_opt {
+        let cscr: i64 = fmx_ast_new();
+        let ev: i64 = core_eval_const_int(toks, src, s, e, -1, -1, cscr);
+        if fmx_ast_tag(cscr, ev) != 0 {
+            let cval: i64 = fmx_ast_a(cscr, ev);
+            fmx_ast_free(cscr);
+            b.folded_consts += 1;
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_INT, cval, 0);
+        }
+        let bev: i64 = core_eval_const_bool(toks, src, s, e, -1, -1);
+        fmx_ast_free(cscr);
+        if bev == CORE_PROOF_PROVEN {
+            b.folded_consts += 1;
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_BOOL, 1, 0);
+        }
+        if bev == CORE_PROOF_VIOLATED {
+            b.folded_consts += 1;
+            return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_CONST_BOOL, 0, 0);
+        }
+    }
+    return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_EXPR, s, e);
+}
+
+fn fc2_body_is_assign_op(k: i64) -> i64 {
+    if k == TOK_EQ { return CORE_INOUT_ASSIGN; }
+    if k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
+        return CORE_INOUT_COMPOUND;
+    }
+    return -1;
+}
+
+fn fc2_body_lower_block(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be: i64, do_opt: bool) -> i64 using (FFI) {
+    var head: i64 = -1;
+    var tail: i64 = -1;
+    var p: i64 = bs;
+    while p < be && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_SEMI {
+            p += 1;
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+            let is_mut: bool = tok_is_kw(toks, src, p, "var");
+            var name_pos: i64 = p + 1;
+            if tok_is_kw(toks, src, name_pos, "mut") {
+                name_pos += 1;
+            }
+            var q: i64 = name_pos + 1;
+            if tok_kind(toks, q) == TOK_COLON {
+                q = core_skip_type(toks, src, q + 1);
+            }
+            var rhs_nid: i64 = -1;
+            if tok_kind(toks, q) == TOK_EQ {
+                let rs: i64 = q + 1;
+                var re: i64 = rs;
+                while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
+                    if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                    else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
+                    else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                    else { re += 1; }
+                }
+                rhs_nid = fc2_body_lower_val(inout b, toks, src, rs, re, do_opt);
+                p = re;
+                if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            } else {
+                while q < be && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF { q += 1; }
+                p = q;
+                if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            }
+            var lmode: i64 = CORE_LET_IMMUT;
+            if is_mut { lmode = CORE_LET_MUT; }
+            let lnid: i64 = fc2_body_push_node(inout b, CORE_LET, name_pos, rhs_nid, lmode);
+            fc2_body_append_link(inout b, inout head, inout tail, lnid);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "return") {
+            let rs: i64 = p + 1;
+            var re: i64 = rs;
+            while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
+                if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
+                else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                else { re += 1; }
+            }
+            var vn: i64 = -1;
+            if re > rs {
+                vn = fc2_body_lower_val(inout b, toks, src, rs, re, do_opt);
+            }
+            let rnid: i64 = fc2_body_push_node(inout b, CORE_TAGGED_RET, CORE_RET_PLAIN, vn, 0);
+            fc2_body_append_link(inout b, inout head, inout tail, rnid);
+            p = re;
+            if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "if") {
+            let cs: i64 = p + 1;
+            let ce: i64 = core_find_expr_end(toks, cs, true);
+            if ce < be && tok_kind(toks, ce) == TOK_LBRACE {
+                let then_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
+                let cond_nid: i64 = fc2_body_lower_val(inout b, toks, src, cs, ce, do_opt);
+                let then_h: i64 = fc2_body_lower_block(inout b, toks, src, ce + 1, then_end - 1, do_opt);
+                var else_h: i64 = -1;
+                var next_p: i64 = then_end;
+                if next_p < be && tok_is_kw(toks, src, next_p, "else") {
+                    next_p += 1;
+                    if next_p < be && tok_kind(toks, next_p) == TOK_LBRACE {
+                        let else_end: i64 = core_skip_balanced(toks, next_p, TOK_LBRACE, TOK_RBRACE);
+                        else_h = fc2_body_lower_block(inout b, toks, src, next_p + 1, else_end - 1, do_opt);
+                        next_p = else_end;
+                    } else if next_p < be && tok_is_kw(toks, src, next_p, "if") {
+                        var eh_end: i64 = next_p;
+                        while eh_end < be && tok_kind(toks, eh_end) != TOK_LBRACE && tok_kind(toks, eh_end) != TOK_EOF { eh_end += 1; }
+                        if eh_end < be && tok_kind(toks, eh_end) == TOK_LBRACE {
+                            eh_end = core_skip_balanced(toks, eh_end, TOK_LBRACE, TOK_RBRACE);
+                            if eh_end < be && tok_is_kw(toks, src, eh_end, "else") && tok_kind(toks, eh_end + 1) == TOK_LBRACE {
+                                eh_end = core_skip_balanced(toks, eh_end + 1, TOK_LBRACE, TOK_RBRACE);
+                            }
+                        }
+                        else_h = fc2_body_lower_block(inout b, toks, src, next_p, eh_end, do_opt);
+                        next_p = eh_end;
+                    }
+                }
+                let bnid: i64 = fc2_body_push_node(inout b, CORE_BRANCH, cond_nid, then_h, else_h);
+                fc2_body_append_link(inout b, inout head, inout tail, bnid);
+                p = next_p;
+                continue;
+            }
+        }
+        if tok_is_kw(toks, src, p, "while") {
+            let cs: i64 = p + 1;
+            let ce: i64 = core_find_expr_end(toks, cs, true);
+            if ce < be && tok_kind(toks, ce) == TOK_LBRACE {
+                let body_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
+                let body_h: i64 = fc2_body_lower_block(inout b, toks, src, ce + 1, body_end - 1, do_opt);
+                let ex_c: i64 = fc2_body_push_extra(inout b, cs, ce, -1, 0);
+                let ex_i: i64 = fc2_body_push_extra(inout b, -1, -1, 0, 0);
+                let wnid: i64 = fc2_body_push_node(inout b, CORE_BOUNDED_LOOP, ex_c, body_h, ex_i);
+                fc2_body_append_link(inout b, inout head, inout tail, wnid);
+                p = body_end;
+                continue;
+            }
+        }
+        if tok_is_kw(toks, src, p, "defer") {
+            let ds: i64 = p + 1;
+            var de: i64 = ds;
+            if ds < be && tok_kind(toks, ds) == TOK_LBRACE {
+                de = core_skip_balanced(toks, ds, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                while de < be && tok_kind(toks, de) != TOK_SEMI && tok_kind(toks, de) != TOK_EOF {
+                    if tok_kind(toks, de) == TOK_LPAREN { de = core_skip_balanced(toks, de, TOK_LPAREN, TOK_RPAREN); }
+                    else { de += 1; }
+                }
+            }
+            let dex: i64 = fc2_body_push_extra(inout b, 0, de, 0, 0);
+            let dnid: i64 = fc2_body_push_node(inout b, CORE_DROP, ds, CORE_DROP_DEFER, dex);
+            fc2_body_append_link(inout b, inout head, inout tail, dnid);
+            p = de;
+            if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "assert") {
+            var cs: i64 = p + 1;
+            var ce: i64 = cs;
+            while ce < be && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                if tok_kind(toks, ce) == TOK_LPAREN { ce = core_skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                else { ce += 1; }
+            }
+            let aex: i64 = fc2_body_push_extra(inout b, ce, 0, CORE_PROOF_UNKNOWN, 0);
+            let anid: i64 = fc2_body_push_node(inout b, CORE_ASSERT, cs, CORE_TRAP_CONTRACT, aex);
+            fc2_body_append_link(inout b, inout head, inout tail, anid);
+            p = ce;
+            if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            continue;
+        }
+        if k == TOK_IDENT && p + 1 < be {
+            let amode: i64 = fc2_body_is_assign_op(tok_kind(toks, p + 1));
+            if amode >= 0 {
+                let rs: i64 = p + 2;
+                var re: i64 = rs;
+                while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
+                    if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                    else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
+                    else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                    else { re += 1; }
+                }
+                let val_nid: i64 = fc2_body_lower_val(inout b, toks, src, rs, re, do_opt);
+                let inid: i64 = fc2_body_push_node(inout b, CORE_INOUT, p, val_nid, amode);
+                fc2_body_append_link(inout b, inout head, inout tail, inid);
+                p = re;
+                if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+                continue;
+            }
+        }
+        if k == TOK_LBRACE {
+            let end_b: i64 = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            p = end_b;
+            continue;
+        }
+        // Fallback: expression statement up to ';'
+        let es: i64 = p;
+        var ee: i64 = es;
+        while ee < be && tok_kind(toks, ee) != TOK_SEMI && tok_kind(toks, ee) != TOK_EOF {
+            if tok_kind(toks, ee) == TOK_LPAREN { ee = core_skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); }
+            else if tok_kind(toks, ee) == TOK_LBRACKET { ee = core_skip_balanced(toks, ee, TOK_LBRACKET, TOK_RBRACKET); }
+            else if tok_kind(toks, ee) == TOK_LBRACE { ee = core_skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); }
+            else { ee += 1; }
+        }
+        if ee > es {
+            let vn: i64 = fc2_body_lower_val(inout b, toks, src, es, ee, do_opt);
+            fc2_body_append_link(inout b, inout head, inout tail, vn);
+        }
+        p = ee;
+        if p < be && tok_kind(toks, p) == TOK_SEMI { p += 1; }
+        else if p == es { p += 1; }
+    }
+    return fc2_body_reverse_links(inout b, head);
+}
+
+fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FFI) {
+    var b: Fc2Body = fc2_body_new();
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
+            p += 2;
+            while tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                if tok_is_kw(toks, src, p, "resilient") {
+                    b.abi_mode = CORE_ABI_RESILIENT;
+                }
+                p += 1;
+            }
+            if tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let name_pos: i64 = p + 1;
+            var q: i64 = name_pos + 1;
+            if tok_kind(toks, q) == TOK_LBRACKET {
+                q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, q) == TOK_LPAREN {
+                q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+            }
+            var is_fallible: i64 = 0;
+            if tok_kind(toks, q) == TOK_ARROW {
+                q += 1;
+                q = core_skip_type(toks, src, q);
+                if tok_kind(toks, q) == TOK_BANG {
+                    is_fallible = 1;
+                    q += 1;
+                    q = core_skip_type(toks, src, q);
+                }
+            }
+            var eff_mask: i64 = CORE_EFF_NONE;
+            if tok_is_kw(toks, src, q, "using") && tok_kind(toks, q + 1) == TOK_LPAREN {
+                eff_mask = core_parse_cap_list(toks, src, q + 1);
+                q = core_skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
+            }
+            var head: i64 = -1;
+            var tail: i64 = -1;
+            while tok_is_kw(toks, src, q, "where") {
+                q += 1;
+                while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
+                    var is_static: i64 = 0;
+                    if tok_is_kw(toks, src, q, "static") { is_static = 1; q += 1; }
+                    if tok_is_kw(toks, src, q, "requires") {
+                        q += 1;
+                        if tok_kind(toks, q) == TOK_LPAREN {
+                            let ap: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                            let aex: i64 = fc2_body_push_extra(inout b, ap - 1, is_static, CORE_PROOF_UNKNOWN, 0);
+                            let anid: i64 = fc2_body_push_node(inout b, CORE_ASSERT, q + 1, CORE_TRAP_CONTRACT, aex);
+                            fc2_body_append_link(inout b, inout head, inout tail, anid);
+                            q = ap;
+                        }
+                    } else if tok_kind(toks, q) == TOK_LPAREN {
+                        q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                    } else {
+                        q += 1;
+                    }
+                    if tok_kind(toks, q) == TOK_COMMA { q += 1; }
+                }
+            }
+            if tok_kind(toks, q) == TOK_LBRACE {
+                let end_b: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                let bh: i64 = fc2_body_lower_block(inout b, toks, src, q + 1, end_b - 1, do_opt);
+                let req_h: i64 = fc2_body_reverse_links(inout b, head);
+                head = fc2_body_concat_links(inout b, req_h, bh);
+                let fex: i64 = fc2_body_push_extra(inout b, is_fallible, 0, 0, 0);
+                fmx_ast_push(b.fns, name_pos, head, fex, eff_mask);
+                b.n_fns += 1;
+                p = end_b;
+                continue;
+            }
+            p = q;
+            if tok_kind(toks, p) == TOK_SEMI { p += 1; }
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        p += 1;
+    }
+    return b;
+}
+
+fn fc2_body_dump_indent(out: i64, depth: i64) using (FFI) {
+    var i: i64 = 0;
+    while i < depth {
+        fmx_str_push_cstr(out, "  ");
+        i += 1;
+    }
+}
+
+fn fc2_body_dump_tok_span(toks: i64, src: i64, out: i64, start_pos: i64, end_pos: i64) using (FFI) {
+    var p: i64 = start_pos;
+    var first: bool = true;
+    while p < end_pos && tok_kind(toks, p) != TOK_EOF {
+        if !first {
+            fmx_str_push_cstr(out, " ");
+        }
+        first = false;
+        emit_tok_text(toks, src, out, p);
+        p += 1;
+    }
+}
+
+fn fc2_body_dump_value(b: Fc2Body, val_nid: i64, toks: i64, src: i64, out: i64) using (FFI) {
+    if val_nid < 0 {
+        fmx_str_push_cstr(out, "unit");
+        return;
+    }
+    let vkind: i64 = fmx_ast_a(b.nodes, val_nid);
+    let va: i64 = fmx_ast_b(b.nodes, val_nid);
+    let vb: i64 = fmx_ast_c(b.nodes, val_nid);
+    if vkind == CORE_VAL_CONST_INT {
+        fmx_str_push_cstr(out, "const_i64(");
+        fmx_str_push_i64(out, va);
+        fmx_str_push_cstr(out, ")");
+    } else if vkind == CORE_VAL_CONST_BOOL {
+        if va != 0 {
+            fmx_str_push_cstr(out, "const_bool(true)");
+        } else {
+            fmx_str_push_cstr(out, "const_bool(false)");
+        }
+    } else if vkind == CORE_VAL_IDENT {
+        emit_tok_text(toks, src, out, va);
+    } else {
+        fmx_str_push_cstr(out, "expr(");
+        fc2_body_dump_tok_span(toks, src, out, va, vb);
+        fmx_str_push_cstr(out, ")");
+    }
+}
+
+fn fc2_body_dump_links(b: Fc2Body, head_link: i64, toks: i64, src: i64, out: i64, depth: i64) using (FFI) {
+    var cur: i64 = head_link;
+    while cur >= 0 {
+        let nid: i64 = fmx_ast_tag(b.links, cur);
+        let tag: i64 = fmx_ast_tag(b.nodes, nid);
+        let na: i64 = fmx_ast_a(b.nodes, nid);
+        let nb: i64 = fmx_ast_b(b.nodes, nid);
+        let nc: i64 = fmx_ast_c(b.nodes, nid);
+        fc2_body_dump_indent(out, depth);
+        if tag == CORE_LET {
+            if nc == CORE_LET_MUT {
+                fmx_str_push_cstr(out, "CORE_LET[mut] ");
+            } else {
+                fmx_str_push_cstr(out, "CORE_LET ");
+            }
+            emit_tok_text(toks, src, out, na);
+            fmx_str_push_cstr(out, " = ");
+            fc2_body_dump_value(b, nb, toks, src, out);
+            fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_BRANCH {
+            fmx_str_push_cstr(out, "CORE_BRANCH ");
+            fc2_body_dump_value(b, na, toks, src, out);
+            fmx_str_push_cstr(out, " {\n");
+            fc2_body_dump_links(b, nb, toks, src, out, depth + 1);
+            fc2_body_dump_indent(out, depth);
+            fmx_str_push_cstr(out, "}");
+            if nc >= 0 {
+                fmx_str_push_cstr(out, " else {\n");
+                fc2_body_dump_links(b, nc, toks, src, out, depth + 1);
+                fc2_body_dump_indent(out, depth);
+                fmx_str_push_cstr(out, "}");
+            }
+            fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_BOUNDED_LOOP {
+            let c_start: i64 = fmx_ast_tag(b.extras, na);
+            let c_end: i64 = fmx_ast_a(b.extras, na);
+            fmx_str_push_cstr(out, "CORE_BOUNDED_LOOP[max=unbounded]");
+            if c_start >= 0 && c_end > c_start {
+                fmx_str_push_cstr(out, " cond(");
+                fc2_body_dump_tok_span(toks, src, out, c_start, c_end);
+                fmx_str_push_cstr(out, ")");
+            }
+            fmx_str_push_cstr(out, " {\n");
+            fc2_body_dump_links(b, nb, toks, src, out, depth + 1);
+            fc2_body_dump_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+        } else if tag == CORE_VALUE {
+            fmx_str_push_cstr(out, "CORE_VALUE ");
+            fc2_body_dump_value(b, nid, toks, src, out);
+            fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_INOUT {
+            if nc == CORE_INOUT_BORROW {
+                fmx_str_push_cstr(out, "CORE_INOUT[borrow] ");
+                emit_tok_text(toks, src, out, na);
+            } else if nc == CORE_INOUT_ASSIGN {
+                fmx_str_push_cstr(out, "CORE_INOUT[assign] ");
+                emit_tok_text(toks, src, out, na);
+                fmx_str_push_cstr(out, " = ");
+                fc2_body_dump_value(b, nb, toks, src, out);
+            } else {
+                fmx_str_push_cstr(out, "CORE_INOUT[compound] ");
+                emit_tok_text(toks, src, out, na);
+                fmx_str_push_cstr(out, " op= ");
+                fc2_body_dump_value(b, nb, toks, src, out);
+            }
+            fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_DROP {
+            let en: i64 = fmx_ast_a(b.extras, nc);
+            if nb == CORE_DROP_DEFER {
+                fmx_str_push_cstr(out, "CORE_DROP[defer] ");
+                fc2_body_dump_tok_span(toks, src, out, na, en);
+            } else {
+                fmx_str_push_cstr(out, "CORE_DROP[auto] ");
+                emit_tok_text(toks, src, out, na);
+            }
+            fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_ASSERT {
+            let cond_end: i64 = fmx_ast_tag(b.extras, nc);
+            let is_static: i64 = fmx_ast_a(b.extras, nc);
+            let status: i64 = fmx_ast_b(b.extras, nc);
+            fmx_str_push_cstr(out, "CORE_ASSERT[contract");
+            if is_static != 0 { fmx_str_push_cstr(out, ",static"); }
+            if status == CORE_PROOF_PROVEN { fmx_str_push_cstr(out, ",proven"); }
+            else if status == CORE_PROOF_VIOLATED { fmx_str_push_cstr(out, ",violated"); }
+            else { fmx_str_push_cstr(out, ",unknown"); }
+            fmx_str_push_cstr(out, "] (");
+            fc2_body_dump_tok_span(toks, src, out, na, cond_end);
+            fmx_str_push_cstr(out, ")\n");
+        } else if tag == CORE_TAGGED_RET {
+            if na == CORE_RET_OK {
+                fmx_str_push_cstr(out, "CORE_TAGGED_RET[ok] ");
+            } else if na == CORE_RET_ERR {
+                fmx_str_push_cstr(out, "CORE_TAGGED_RET[err] ");
+            } else {
+                fmx_str_push_cstr(out, "CORE_TAGGED_RET[plain] ");
+            }
+            fc2_body_dump_value(b, nb, toks, src, out);
+            fmx_str_push_cstr(out, "\n");
+        }
+        cur = fmx_ast_a(b.links, cur);
+    }
+}
+
+fn fc2_lower_core_val(inout m: FcoreV2Module, cmod: Fc2Body, val_nid: i64, toks: i64, src: i64, fn_idx: i64) -> i64 using (FFI) {
     let t_i64: i64 = m.default_i64_tid;
     let t_bool: i64 = m.default_bool_tid;
     if val_nid < 0 {
@@ -1457,7 +2037,7 @@ fn fc2_lower_core_val(inout m: FcoreV2Module, cmod: CoreModule, val_nid: i64, to
     return fc2_push_expr(inout m, FC2_EXPR_CONST_INT, t_i64, -1, -1, 0, 0, fn_idx);
 }
 
-fn fc2_walk_links_table3(inout m: FcoreV2Module, cmod: CoreModule, head_link: i64, toks: i64, src: i64, fn_idx: i64) using (FFI) {
+fn fc2_walk_links_table3(inout m: FcoreV2Module, cmod: Fc2Body, head_link: i64, toks: i64, src: i64, fn_idx: i64) using (FFI) {
     let t_i64: i64 = m.default_i64_tid;
     var cur: i64 = head_link;
     while cur >= 0 {
@@ -1501,7 +2081,7 @@ fn fc2_walk_links_table3(inout m: FcoreV2Module, cmod: CoreModule, head_link: i6
     }
 }
 
-fn fc2_build_table3(inout m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64) using (FFI) {
+fn fc2_build_table3(inout m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64) using (FFI) {
     var fi: i64 = 0;
     while fi < cmod.n_fns {
         let body_head: i64 = fmx_ast_a(cmod.fns, fi);
@@ -1644,7 +2224,7 @@ fn fc2_dump_param_mode(out: i64, pm: i64) using (FFI) {
     fmx_str_push_cstr(out, "let");
 }
 
-fn fcore_v2_dump(m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64, out: i64, verified: bool) using (FFI) {
+fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64, verified: bool) using (FFI) {
     fmx_str_push_cstr(out, "; F-Core IR v2 (four-table schema + orthogonal primitives <= 10)\n");
     fmx_str_push_cstr(out, "; stats: fns=");
     fmx_str_push_i64(out, cmod.n_fns);
@@ -1671,11 +2251,11 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64, out: i
     fmx_str_push_cstr(out, " eliminated_asserts=");
     fmx_str_push_i64(out, cmod.eliminated_asserts);
     fmx_str_push_cstr(out, " intervals=");
-    fmx_str_push_i64(out, cmod.n_intervals);
+    fmx_str_push_i64(out, m.n_intervals);
     fmx_str_push_cstr(out, " contracts=");
-    fmx_str_push_i64(out, cmod.n_contracts);
+    fmx_str_push_i64(out, m.n_contracts);
     fmx_str_push_cstr(out, " ghosts=");
-    fmx_str_push_i64(out, cmod.n_ghosts);
+    fmx_str_push_i64(out, 0);
     if cmod.abi_mode == CORE_ABI_RESILIENT {
         fmx_str_push_cstr(out, " abi_mode=resilient\n");
     } else {
@@ -1840,7 +2420,7 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64, out: i
             fmx_str_push_cstr(out, " err=none");
         }
         fmx_str_push_cstr(out, " effects=");
-        core_dump_eff_mask(out, eff_mask);
+        ir_dump_eff_mask(out, eff_mask);
         fmx_str_push_cstr(out, " abi=");
         if aflags == 0 {
             fmx_str_push_cstr(out, "INTERNAL");
@@ -2038,25 +2618,32 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: CoreModule, toks: i64, src: i64, out: i
         fmx_str_push_cstr(out, "\nfn ");
         emit_tok_text(toks, src, out, name_pos);
         fmx_str_push_cstr(out, "(effects=");
-        core_dump_eff_mask(out, eff_mask);
+        ir_dump_eff_mask(out, eff_mask);
         if is_fallible != 0 {
             fmx_str_push_cstr(out, ", fallible=true");
         }
         fmx_str_push_cstr(out, ") {\n");
-        core_dump_links(cmod, body_head, toks, src, out, 1);
+        fc2_body_dump_links(cmod, body_head, toks, src, out, 1);
         fmx_str_push_cstr(out, "}\n");
         fi += 1;
     }
 }
 
 // ============================================================================
-// Unified `emit-core` CLI Driver (v1 default + `--version=2`)
+// Single-Track F-Core v2 `emit-core` CLI Driver (#447)
 // ============================================================================
 
-// Native backend bridge: emit optimized F-Core text for `fermix-native`
-// without exposing `core_ir` / `lower_core` imports to `cli.fmx` (#447).
+// Native backend bridge: emit optimized F-Core v2 text for `fermix-native`.
 fn fcore_v2_emit_native_fcore(toks: i64, src: i64, out: i64) using (FFI) {
-    core_emit_v1_to_buf(toks, src, true, out);
+    let ctx: i64 = prescan_module(toks, src, false);
+    var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    let body: Fc2Body = fc2_body_lower_module(toks, src, true);
+    fc2_build_table3(inout v2, body, toks, src);
+    let ok_verify: bool = fcore_v2_verify(v2);
+    fcore_v2_dump(v2, body, toks, src, out, ok_verify);
+    fc2_body_free(body);
+    fc2_module_free(v2);
+    ctx_free(ctx);
 }
 
 fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
@@ -2065,10 +2652,6 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
             return 2;
         }
         var run_opt: bool = true;
-        var version: i64 = 1;
-        if cstr_eq(fermix_os_argv(1), "emit-fcore-v2") {
-            version = 2;
-        }
         var in_path: str = "";
         var out_path: str = "";
         var has_in: bool = false;
@@ -2083,12 +2666,6 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
                 continue;
             }
             if cstr_eq(arg, "--version=2") {
-                version = 2;
-                i += 1;
-                continue;
-            }
-            if cstr_eq(arg, "--version=1") {
-                version = 1;
                 i += 1;
                 continue;
             }
@@ -2098,14 +2675,10 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
                 }
                 let vv: str = fermix_os_argv(i + 1);
                 if cstr_eq(vv, "2") {
-                    version = 2;
-                } else if cstr_eq(vv, "1") {
-                    version = 1;
-                } else {
-                    return 2;
+                    i += 2;
+                    continue;
                 }
-                i += 2;
-                continue;
+                return 2;
             }
             if cstr_starts_with_dash(arg) {
                 return 2;
@@ -2135,30 +2708,15 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
         var ok_verify: bool = true;
 
         if tok_count >= 0 {
-            if version == 2 {
-                // Note: CoreModule is retained solely to populate Table 3 links and
-                // emit the `fn ... { ... }` body section (including CORE_ASSERT /
-                // CORE_DROP) consumed by the native backends (`n1`/`n4`).
-                let raw_mod: CoreModule = core_lower_module(toks, src);
-                let ctx: i64 = prescan_module(toks, src, false);
-                var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
-                if run_opt {
-                    let opt_mod: CoreModule = core_optimize_module(raw_mod, toks, src);
-                    fc2_build_table3(inout v2, opt_mod, toks, src);
-                    ok_verify = fcore_v2_verify(v2);
-                    fcore_v2_dump(v2, opt_mod, toks, src, out, ok_verify);
-                    core_module_free(opt_mod);
-                } else {
-                    fc2_build_table3(inout v2, raw_mod, toks, src);
-                    ok_verify = fcore_v2_verify(v2);
-                    fcore_v2_dump(v2, raw_mod, toks, src, out, ok_verify);
-                }
-                fc2_module_free(v2);
-                ctx_free(ctx);
-                core_module_free(raw_mod);
-            } else {
-                core_emit_v1_to_buf(toks, src, run_opt, out);
-            }
+            let ctx: i64 = prescan_module(toks, src, false);
+            var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+            let body: Fc2Body = fc2_body_lower_module(toks, src, run_opt);
+            fc2_build_table3(inout v2, body, toks, src);
+            ok_verify = fcore_v2_verify(v2);
+            fcore_v2_dump(v2, body, toks, src, out, ok_verify);
+            fc2_body_free(body);
+            fc2_module_free(v2);
+            ctx_free(ctx);
         }
 
         let wr: i64 = fmx_file_write(out_path, out);

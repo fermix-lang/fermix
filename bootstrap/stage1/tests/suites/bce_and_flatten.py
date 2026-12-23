@@ -1278,9 +1278,9 @@ def verify_slice_views_and_flat_branch(
     )
     run_cmd([str(stage1), "emit-core", str(flat_fmx), str(flat_core)], cwd=root, env=env)
     core_txt = flat_core.read_text(encoding="utf-8")
-    for tok in ("CORE_BRANCH ", "CORE_BIND[payload] v", "CORE_BIND[err] e", "tag_eq(", "is_err("):
+    for tok in ("; F-Core IR v2", "; verifier: ok", "CORE_BRANCH ", "CORE_LET[mut] acc"):
         if tok not in core_txt:
-            raise RuntimeError(f"Expected `{tok}` in flattened F-Core dump, got:\n{core_txt}")
+            raise RuntimeError(f"Expected `{tok}` in F-Core v2 dump, got:\n{core_txt}")
     for bad in ("CORE_BRANCH[if]", "CORE_BRANCH[match]", "CORE_BRANCH[catch]"):
         if bad in core_txt:
             raise RuntimeError(f"Unexpected legacy `{bad}` in flattened F-Core dump")
@@ -1413,8 +1413,8 @@ def verify_cursor_flatten_sync_and_expr_if_match(
     run_cmd([str(stage1), "check", str(pos_expr)], cwd=root, env=env)
     run_cmd([str(stage1), "emit-core", str(pos_expr), str(pos_expr_core)], cwd=root, env=env)
     core_txt = pos_expr_core.read_text(encoding="utf-8")
-    if "CORE_BRANCH" not in core_txt or "CORE_BIND[payload]" not in core_txt:
-        raise RuntimeError(f"Expected CORE_BRANCH and CORE_BIND[payload] in emit-core output")
+    if "; F-Core IR v2" not in core_txt or "; verifier: ok" not in core_txt:
+        raise RuntimeError(f"Expected F-Core IR v2 and verifier ok in emit-core output")
     run_cmd([str(stage1), "emit", str(pos_expr), str(pos_expr_c)], cwd=root, env=env)
     c_txt = pos_expr_c.read_text(encoding="utf-8")
     if "({" in c_txt:
