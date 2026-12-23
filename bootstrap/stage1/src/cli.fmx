@@ -422,8 +422,9 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
         }
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
         let emit_os_args: bool = (v2.scan_flags & FC2_SCAN_OS_ARGS) != 0;
-        emit_declarations_pass(toks, src, out, ctx, v2, emit_os_args);
-        emit_definitions_pass(toks, src, out, ctx, v2, emit_os_args, false);
+        let emit_tv: C23TokView = c23_tv(toks, src);
+        emit_declarations_pass(emit_tv, out, ctx, v2, emit_os_args);
+        emit_definitions_pass(emit_tv, out, ctx, v2, emit_os_args, false);
         fc2_module_free(v2);
         free_ctx(ctx);
     }
@@ -592,8 +593,9 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
             ifi += 1;
         }
         emit_protos_pass(toks, src, c_out, ctx, v2, true);
-        emit_lifted_closures_pass(toks, src, c_out, ctx, v2);
-        emit_definitions_pass(toks, src, c_out, ctx, v2, emit_os_args, true);
+        let emit_tv: C23TokView = c23_tv(toks, src);
+        emit_lifted_closures_pass(emit_tv, c_out, ctx, v2);
+        emit_definitions_pass(emit_tv, c_out, ctx, v2, emit_os_args, true);
         fc2_module_free(v2);
         free_ctx(ctx);
     }
@@ -1866,8 +1868,9 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     if has_main {
         fmx_str_push_cstr(c_out, "#define main __fmx_user_main\n");
     }
-    emit_declarations_pass(toks, src, c_out, ctx, v2, emit_os_args);
-    emit_definitions_pass(toks, src, c_out, ctx, v2, emit_os_args, false);
+    let emit_tv: C23TokView = c23_tv(toks, src);
+    emit_declarations_pass(emit_tv, c_out, ctx, v2, emit_os_args);
+    emit_definitions_pass(emit_tv, c_out, ctx, v2, emit_os_args, false);
     if has_main {
         fmx_str_push_cstr(c_out, "#undef main\n");
     }
