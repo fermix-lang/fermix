@@ -219,7 +219,7 @@ class FcoreV2AnfEvalOrderTvTests(Stage1TestCase):
             self.assertEqual([s["seq"] for s in core_steps], list(range(len(core_steps))))
 
             # Verify core-ir loweringSteps also includes the anf_seq witness entry.
-            anf_seq_steps = [s for s in cfn["loweringSteps"] if s.get("kind") == "anf_seq"]
+            anf_seq_steps = [s for s in cfn["loweringSteps"] if s.get("pass") == "anf_seq"]
             self.assertEqual(len(anf_seq_steps), 1)
             self.assertEqual(anf_seq_steps[0]["evalOrder"], "left-to-right")
             self.assertEqual(anf_seq_steps[0]["bindingCount"], len(core_steps))

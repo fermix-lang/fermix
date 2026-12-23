@@ -2311,7 +2311,7 @@ fn tv_emit_core_ir_v3_module(tv: TvTokView, src: i64, source_path: str, out: i64
                                 fmx_str_push_byte(out, 44);
                             }
                             first_step = false;
-                            fmx_str_push_cstr(out, "{\"kind\":\"anf_seq\",\"evalOrder\":\"left-to-right\",\"bindingCount\":");
+                            fmx_str_push_cstr(out, "{\"pass\":\"anf_seq\",\"evalOrder\":\"left-to-right\",\"bindingCount\":");
                             fmx_str_push_i64(out, anf_cnt);
                             fmx_str_push_byte(out, 125);
                         }
