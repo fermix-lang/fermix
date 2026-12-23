@@ -171,6 +171,9 @@ pub struct HirCfg {
     // Lowering cursor state
     pub cur_bb: i64,
     pub cur_stmt_start: i64,
+    // Table 3 left-to-right ANF sequence bindings
+    pub anf_seq: i64,     // (tag=op, a=eid, b=lhs, c=rhs)
+    pub anf_seq_len: i64,
     // Error count
     pub errs: i64,
 }
@@ -2484,6 +2487,9 @@ fn hir_cfg_free(g: HirCfg) using (FFI) {
     fmx_ast_free(g.stmt_extra);
     fmx_ast_free(g.bb_seals);
     fmx_ast_free(g.edges);
+    if g.anf_seq >= 0 {
+        fmx_ast_free(g.anf_seq);
+    }
 }
 
 fn hir_cfg_init_from_fcore_v2(
@@ -2523,6 +2529,8 @@ fn hir_cfg_init_from_fcore_v2(
         n_edges: 0,
         cur_bb: -1,
         cur_stmt_start: 0,
+        anf_seq: -1,
+        anf_seq_len: 0,
         errs: 0,
     };
 }
@@ -2572,6 +2580,8 @@ fn hir_cfg_lower_fn_from_fcore_v2(
     if !fc2_fn_is_valid(v2, fn_id) || !fc2_fn_has_body(v2, fn_id) {
         return g;
     }
+    g.anf_seq = fmx_ast_new();
+    g.anf_seq_len = fc2_collect_fn_anf_seq(v2, fn_id.idx, g.anf_seq);
     let body_lb: i64 = fc2_fn_body_start(v2, fn_id);
     let body_end: i64 = fc2_fn_body_end(v2, fn_id);
     let entry_bb: HirBlockId = hir_cfg_alloc_bb_id(inout g);
@@ -2790,6 +2800,8 @@ fn check_hir_cfg_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 usi
                     n_edges: 0,
                     cur_bb: -1,
                     cur_stmt_start: 0,
+                    anf_seq: -1,
+                    anf_seq_len: 0,
                     errs: 0,
                 };
                 let entry_bb: i64 = hir_cfg_alloc_bb(inout g);
@@ -3524,6 +3536,25 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
         bi += 1;
     }
 
+    fmx_str_push_cstr(out, "],\"anfEvalOrder\":\"left-to-right\",\"anfBindings\":[");
+    if g.anf_seq >= 0 {
+        var ai: i64 = 0;
+        while ai < g.anf_seq_len {
+            if ai > 0 {
+                fmx_str_push_byte(out, 44);
+            }
+            let aop: i64 = fmx_ast_tag(g.anf_seq, ai);
+            let aeid: i64 = fmx_ast_a(g.anf_seq, ai);
+            fmx_str_push_cstr(out, "{\"seq\":");
+            fmx_str_push_i64(out, ai);
+            fmx_str_push_cstr(out, ",\"op\":\"");
+            fmx_str_push_cstr(out, fc2_anf_op_name(aop));
+            fmx_str_push_cstr(out, "\",\"exprId\":");
+            fmx_str_push_i64(out, aeid);
+            fmx_str_push_byte(out, 125);
+            ai += 1;
+        }
+    }
     fmx_str_push_cstr(out, "]}");
     fmx_ast_free(bpool);
     fmx_ast_free(mpool);
@@ -3540,6 +3571,9 @@ fn emit_hir_cfg_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: str, ou
 
     var first_fn: bool = true;
     var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    let cbody: Fc2Body = fc2_body_lower_module(toks, src, true);
+    fc2_build_table3(inout v2, cbody, toks, src);
+    fc2_body_free(cbody);
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
         let fid: FnId = fn_id_new(fi);
@@ -3594,6 +3628,8 @@ pub fn hir_cfg_new_empty(
         n_edges: 0,
         cur_bb: -1,
         cur_stmt_start: 0,
+        anf_seq: -1,
+        anf_seq_len: 0,
         errs: 0,
     };
 }

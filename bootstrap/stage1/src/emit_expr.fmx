@@ -1504,3 +1504,318 @@ fn emit_expr_ctx(tv: ExprTokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_
 fn emit_expr(tv: ExprTokView, out: i64, pos: i64) -> i64 using (FFI) {
     return emit_expr_ctx(tv, out, pos, -1, -1, -1, -1);
 }
+
+
+// --- Left-to-right ANF binary-op & indexed-assign sequencing (fermix#494) ---
+fn anf_binop_prec(k: i64) -> i64 {
+    if k == TOK_EQEQ || k == TOK_NE { return 1; }
+    if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE { return 2; }
+    if k == TOK_PIPE { return 3; }
+    if k == TOK_CARET { return 4; }
+    if k == TOK_AMP { return 5; }
+    if k == TOK_SHL || k == TOK_SHR { return 6; }
+    if k == TOK_PLUS || k == TOK_MINUS { return 7; }
+    if k == TOK_STAR || k == TOK_SLASH || k == TOK_PERCENT { return 8; }
+    return -1;
+}
+
+fn anf_is_value_end_tok(tv: ExprTokView, p: i64) -> bool using (FFI) {
+    let k: i64 = etv_kind(tv, p);
+    if k == TOK_IDENT {
+        if etv_is_kw(tv, p, "as") || etv_is_kw(tv, p, "let") || etv_is_kw(tv, p, "var")
+            || etv_is_kw(tv, p, "const") || etv_is_kw(tv, p, "return")
+            || etv_is_kw(tv, p, "in") || etv_is_kw(tv, p, "inout") || etv_is_kw(tv, p, "sink") {
+            return false;
+        }
+        return true;
+    }
+    return k == TOK_INT || k == TOK_FLOAT || k == TOK_STR
+        || k == TOK_RPAREN || k == TOK_RBRACKET;
+}
+
+fn anf_stmt_expr_end(tv: ExprTokView, start_pos: i64) -> i64 using (FFI) {
+    var p: i64 = start_pos;
+    var depth: i64 = 0;
+    while true {
+        let k: i64 = etv_kind(tv, p);
+        if k == TOK_EOF {
+            return p;
+        }
+        if depth == 0 && (k == TOK_SEMI || k == TOK_RBRACE) {
+            return p;
+        }
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth == 0 {
+                return p;
+            }
+            depth -= 1;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+// Find the rightmost lowest-precedence top-level binary operator in [start_pos, end_pos).
+// Returns -1 if the range contains short-circuiting (`&&`/`||`), control-flow (`if`/`match`),
+// braces (`{`/`}`), `?`, `catch`, `raw`, closures, assignments, or no qualifying binary operator.
+fn anf_binop_find_split(tv: ExprTokView, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+    if end_pos <= start_pos + 2 {
+        return -1;
+    }
+    var p: i64 = start_pos;
+    var depth: i64 = 0;
+    var best_pos: i64 = -1;
+    var best_prec: i64 = 999;
+    while p < end_pos {
+        let k: i64 = etv_kind(tv, p);
+        if k == TOK_LBRACE || k == TOK_RBRACE {
+            return -1;
+        }
+        if depth == 0 {
+            if k == TOK_ANDAND || k == TOK_OROR || k == TOK_QUESTION || k == TOK_ARROW
+                || k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ
+                || etv_is_kw(tv, p, "if") || etv_is_kw(tv, p, "match")
+                || etv_is_kw(tv, p, "catch") || etv_is_kw(tv, p, "raw")
+                || etv_is_kw(tv, p, "fn") || etv_is_kw(tv, p, "try") {
+                return -1;
+            }
+            let prec: i64 = anf_binop_prec(k);
+            let is_ptr_star: bool = k == TOK_STAR
+                && (etv_is_kw(tv, p + 1, "var") || etv_is_kw(tv, p + 1, "const") || etv_is_kw(tv, p - 1, "as"));
+            if prec > 0 && !is_ptr_star && p > start_pos && p + 1 < end_pos && anf_is_value_end_tok(tv, p - 1) {
+                if prec <= best_prec {
+                    best_prec = prec;
+                    best_pos = p;
+                }
+            }
+        }
+        if k == TOK_LPAREN || k == TOK_LBRACKET {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET {
+            if depth <= 0 {
+                return -1;
+            }
+            depth -= 1;
+        }
+        p += 1;
+    }
+    if depth != 0 {
+        return -1;
+    }
+    return best_pos;
+}
+
+fn anf_binop_types_supported(tv: ExprTokView, s: i64, op_pos: i64, e: i64, ctx: i64, fc: i64, locals_head: i64) -> bool using (FFI) {
+    let lhs_tp: i64 = infer_expr_type_range(tv, s, op_pos, ctx, fc, locals_head);
+    let rhs_tp: i64 = infer_expr_type_range(tv, op_pos + 1, e, ctx, fc, locals_head);
+    if is_simd_type_tok(tv, lhs_tp) || is_simd_type_tok(tv, rhs_tp) {
+        return false;
+    }
+    let k: i64 = etv_kind(tv, op_pos);
+    if lhs_tp >= 0 && !is_primitive_value_type_name_tok(tv, lhs_tp) {
+        if find_operator_impl_type_pos(tv.stream, tv.src, lhs_tp, k) >= 0 {
+            return false;
+        }
+    }
+    if rhs_tp >= 0 && !is_primitive_value_type_name_tok(tv, rhs_tp) {
+        if find_operator_impl_type_pos(tv.stream, tv.src, rhs_tp, k) >= 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn anf_binop_tree_supported(tv: ExprTokView, s: i64, e: i64, ctx: i64, fc: i64, locals_head: i64, rec_depth: i64) -> bool using (FFI) {
+    if rec_depth >= 16 {
+        return false;
+    }
+    var cs: i64 = s;
+    var ce: i64 = e;
+    while ce > cs + 2 && etv_kind(tv, cs) == TOK_LPAREN && etv_skip(tv, cs, TOK_LPAREN, TOK_RPAREN) == ce {
+        if anf_binop_find_split(tv, cs + 1, ce - 1) >= 0 && anf_arg_has_side_effect(tv, cs + 1, ce - 1) {
+            cs += 1;
+            ce -= 1;
+        } else {
+            return true;
+        }
+    }
+    let op_pos: i64 = anf_binop_find_split(tv, cs, ce);
+    if op_pos < 0 {
+        return true;
+    }
+    if !anf_binop_types_supported(tv, cs, op_pos, ce, ctx, fc, locals_head) {
+        return false;
+    }
+    if !anf_binop_tree_supported(tv, cs, op_pos, ctx, fc, locals_head, rec_depth + 1) {
+        return false;
+    }
+    return anf_binop_tree_supported(tv, op_pos + 1, ce, ctx, fc, locals_head, rec_depth + 1);
+}
+
+fn anf_binop_ends_stmt(tv: ExprTokView, ctx: i64, fc: i64, locals_head: i64, start_pos: i64) -> bool using (FFI) {
+    if ctx >= 0 && ctx_c_std(ctx) == C_STD_C89 {
+        return false;
+    }
+    let end_pos: i64 = anf_stmt_expr_end(tv, start_pos);
+    if etv_kind(tv, end_pos) != TOK_SEMI {
+        return false;
+    }
+    let op_pos: i64 = anf_binop_find_split(tv, start_pos, end_pos);
+    if op_pos < 0 {
+        return false;
+    }
+    let l_fx: bool = anf_arg_has_side_effect(tv, start_pos, op_pos);
+    let r_fx: bool = anf_arg_has_side_effect(tv, op_pos + 1, end_pos);
+    if !l_fx && !r_fx {
+        return false;
+    }
+    return anf_binop_tree_supported(tv, start_pos, end_pos, ctx, fc, locals_head, 0);
+}
+
+fn anf_emit_combined_binop(
+    tv: ExprTokView,
+    out: i64,
+    op_pos: i64,
+    s: i64,
+    e: i64,
+    lhs_var: i64,
+    rhs_var: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64
+) using (FFI) {
+    let k: i64 = etv_kind(tv, op_pos);
+    let lhs_tp: i64 = infer_expr_type_range(tv, s, op_pos, ctx, fc, locals_head);
+    let rhs_tp: i64 = infer_expr_type_range(tv, op_pos + 1, e, ctx, fc, locals_head);
+    let lhs_is_lit: bool = is_bare_int_lit_range(tv, s, op_pos);
+    let rhs_is_lit: bool = is_bare_int_lit_range(tv, op_pos + 1, e);
+    if fc >= 0 && (k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR
+        || k == TOK_SLASH || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR) {
+        let sk: i64 = choose_signed_wrap_kind(tv, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
+        if sk > 0 {
+            var op_name: str = "add";
+            if k == TOK_MINUS { op_name = "sub"; }
+            else if k == TOK_STAR { op_name = "mul"; }
+            else if k == TOK_SLASH { op_name = "div"; }
+            else if k == TOK_PERCENT { op_name = "mod"; }
+            else if k == TOK_SHL { op_name = "shl"; }
+            else if k == TOK_SHR { op_name = "shr"; }
+            let wrapped: i64 = wrap_signed_binop(op_name, sk, lhs_var, rhs_var);
+            fmx_str_push_handle(out, wrapped);
+            fmx_str_free(wrapped);
+            return;
+        }
+    }
+    fmx_str_push_cstr(out, "(");
+    fmx_str_push_handle(out, lhs_var);
+    if k == TOK_PLUS { fmx_str_push_cstr(out, " + "); }
+    else if k == TOK_MINUS { fmx_str_push_cstr(out, " - "); }
+    else if k == TOK_STAR { fmx_str_push_cstr(out, " * "); }
+    else if k == TOK_SLASH { fmx_str_push_cstr(out, " / "); }
+    else if k == TOK_PERCENT { fmx_str_push_cstr(out, " % "); }
+    else if k == TOK_SHL { fmx_str_push_cstr(out, " << "); }
+    else if k == TOK_SHR { fmx_str_push_cstr(out, " >> "); }
+    else if k == TOK_AMP { fmx_str_push_cstr(out, " & "); }
+    else if k == TOK_PIPE { fmx_str_push_cstr(out, " | "); }
+    else if k == TOK_CARET { fmx_str_push_cstr(out, " ^ "); }
+    else if k == TOK_EQEQ { fmx_str_push_cstr(out, " == "); }
+    else if k == TOK_NE { fmx_str_push_cstr(out, " != "); }
+    else if k == TOK_LT { fmx_str_push_cstr(out, " < "); }
+    else if k == TOK_LE { fmx_str_push_cstr(out, " <= "); }
+    else if k == TOK_GT { fmx_str_push_cstr(out, " > "); }
+    else { fmx_str_push_cstr(out, " >= "); }
+    fmx_str_push_handle(out, rhs_var);
+    fmx_str_push_cstr(out, ")");
+}
+
+fn emit_anf_binop_hoist(
+    tv: ExprTokView,
+    out: i64,
+    s: i64,
+    e: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64,
+    out_var: i64,
+    rec_depth: i64
+) using (FFI) {
+    var cs: i64 = s;
+    var ce: i64 = e;
+    while ce > cs + 2 && etv_kind(tv, cs) == TOK_LPAREN && etv_skip(tv, cs, TOK_LPAREN, TOK_RPAREN) == ce {
+        if anf_binop_find_split(tv, cs + 1, ce - 1) >= 0 && anf_arg_has_side_effect(tv, cs + 1, ce - 1) {
+            cs += 1;
+            ce -= 1;
+        } else {
+            break;
+        }
+    }
+    let op_pos: i64 = if rec_depth < 16 { anf_binop_find_split(tv, cs, ce) } else { -1 };
+    if op_pos >= 0 && anf_binop_types_supported(tv, cs, op_pos, ce, ctx, fc, locals_head) {
+        let lhs_var: i64 = fmx_str_new();
+        let rhs_var: i64 = fmx_str_new();
+        emit_anf_binop_hoist(tv, out, cs, op_pos, ctx, fc, locals_head, cur_top, depth, lhs_var, rec_depth + 1);
+        emit_anf_binop_hoist(tv, out, op_pos + 1, ce, ctx, fc, locals_head, cur_top, depth, rhs_var, rec_depth + 1);
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_b_");
+        fmx_str_push_i64(out, op_pos);
+        fmx_str_push_cstr(out, " = ");
+        anf_emit_combined_binop(tv, out, op_pos, cs, ce, lhs_var, rhs_var, ctx, fc, locals_head);
+        fmx_str_push_cstr(out, ";\n");
+        fmx_str_push_cstr(out_var, "__fmx_b_");
+        fmx_str_push_i64(out_var, op_pos);
+        fmx_str_free(rhs_var);
+        fmx_str_free(lhs_var);
+        return;
+    }
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_v_");
+    fmx_str_push_i64(out, cs);
+    fmx_str_push_cstr(out, " = ");
+    emit_cast_ctx(tv, out, cs, ctx, fc, locals_head, cur_top);
+    fmx_str_push_cstr(out, ";\n");
+    fmx_str_push_cstr(out_var, "__fmx_v_");
+    fmx_str_push_i64(out_var, cs);
+}
+
+fn emit_anf_binop_seq(
+    tv: ExprTokView,
+    out: i64,
+    start_pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64,
+    prefix_buf: i64
+) -> i64 using (FFI) {
+    let end_pos: i64 = anf_stmt_expr_end(tv, start_pos);
+    let op_pos: i64 = anf_binop_find_split(tv, start_pos, end_pos);
+    let lhs_var: i64 = fmx_str_new();
+    let rhs_var: i64 = fmx_str_new();
+    emit_anf_binop_hoist(tv, out, start_pos, op_pos, ctx, fc, locals_head, cur_top, depth, lhs_var, 0);
+    emit_anf_binop_hoist(tv, out, op_pos + 1, end_pos, ctx, fc, locals_head, cur_top, depth, rhs_var, 0);
+    emit_indent(out, depth);
+    if prefix_buf >= 0 {
+        fmx_str_push_handle(out, prefix_buf);
+    }
+    anf_emit_combined_binop(tv, out, op_pos, start_pos, end_pos, lhs_var, rhs_var, ctx, fc, locals_head);
+    fmx_str_push_cstr(out, ";\n");
+    fmx_str_free(rhs_var);
+    fmx_str_free(lhs_var);
+    return end_pos;
+}
+
+fn anf_lhs_has_index(tv: ExprTokView, lhs_start: i64, lhs_end: i64) -> bool using (FFI) {
+    var i: i64 = lhs_start;
+    while i < lhs_end {
+        if etv_kind(tv, i) == TOK_LBRACKET {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
