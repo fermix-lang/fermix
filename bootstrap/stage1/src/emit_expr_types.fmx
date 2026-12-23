@@ -534,10 +534,20 @@ fn decl_attr_start(tv: ExprTokView, end_attr: i64) -> i64 using (FFI) {
                     start_attr = p;
                     continue;
                 }
+                if q >= 4 && etv_kind(tv, q - 4) == TOK_AT && etv_kind(tv, q - 3) == TOK_IDENT && etv_kind(tv, q - 2) == TOK_DOT && etv_kind(tv, q - 1) == TOK_IDENT {
+                    p = q - 4;
+                    start_attr = p;
+                    continue;
+                }
                 break;
             }
             if p >= 2 && etv_kind(tv, p - 2) == TOK_AT && etv_kind(tv, p - 1) == TOK_IDENT {
                 p -= 2;
+                start_attr = p;
+                continue;
+            }
+            if p >= 4 && etv_kind(tv, p - 4) == TOK_AT && etv_kind(tv, p - 3) == TOK_IDENT && etv_kind(tv, p - 2) == TOK_DOT && etv_kind(tv, p - 1) == TOK_IDENT {
+                p -= 4;
                 start_attr = p;
                 continue;
             }
@@ -565,6 +575,10 @@ fn emit_decl_attrs(tv: ExprTokView, out: i64, decl_pos: i64, is_struct: bool) us
         }
         var ap: i64 = decl_attr_start(tv, end_attr);
         while ap < end_attr && etv_kind(tv, ap) == TOK_AT {
+            if etv_kind(tv, ap + 2) == TOK_DOT {
+                ap = skip_decorator(tv.stream, ap);
+                continue;
+            }
             if !is_struct && etv_is_kw(tv, ap + 1, "section") && etv_kind(tv, ap + 2) == TOK_LPAREN && etv_kind(tv, ap + 3) == TOK_STR {
                 fmx_str_push_cstr(out, "__attribute__((section(");
                 emit_tok_text(tv.stream, tv.src, out, ap + 3);
@@ -602,7 +616,7 @@ fn decl_find_attr_pos(tv: ExprTokView, decl_pos: i64, attr_name: str) -> i64 usi
         let end_attr: i64 = decl_attr_end(tv, decl_pos);
         var ap: i64 = decl_attr_start(tv, end_attr);
         while ap < end_attr && etv_kind(tv, ap) == TOK_AT {
-            if etv_is_kw(tv, ap + 1, attr_name) {
+            if etv_kind(tv, ap + 2) != TOK_DOT && etv_is_kw(tv, ap + 1, attr_name) {
                 return ap;
             }
             ap = skip_decorator(tv.stream, ap);

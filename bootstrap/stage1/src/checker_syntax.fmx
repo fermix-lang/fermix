@@ -744,6 +744,45 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
     return errs;
 }
 
+fn is_reserved_security_vendor_prefix(toks: i64, src: i64, vendor_pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, vendor_pos, "security")
+        || tok_is_kw(toks, src, vendor_pos, "unsafe")
+        || tok_is_kw(toks, src, vendor_pos, "raw")
+        || tok_is_kw(toks, src, vendor_pos, "abi")
+        || tok_is_kw(toks, src, vendor_pos, "core")
+        || tok_is_kw(toks, src, vendor_pos, "fermix")
+        || tok_is_kw(toks, src, vendor_pos, "crypto")
+        || tok_is_kw(toks, src, vendor_pos, "cap")
+        || tok_is_kw(toks, src, vendor_pos, "tcb")
+        || tok_is_kw(toks, src, vendor_pos, "kernel");
+}
+
+fn check_vendor_attributes(toks: i64, src: i64, diag_out: i64, deny_unknown_attr: bool) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_DOT {
+            if tok_kind(toks, p + 3) != TOK_IDENT {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "malformed namespaced attribute; expected `@<vendor>.<attr>`", "use `@vendor.attr` or `@vendor.attr(...)`");
+                errs += 1;
+                p += 3;
+                continue;
+            }
+            if is_reserved_security_vendor_prefix(toks, src, p + 1) {
+                emit_diag_ident(diag_out, src, toks, p, "E1015", -1, "reserved security-sensitive vendor attribute prefix `@", p + 1, ".*` is forbidden");
+                errs += 1;
+            } else if deny_unknown_attr {
+                emit_diag_ident(diag_out, src, toks, p, "E1015", -1, "unknown namespaced vendor attribute `@", p + 1, ".*` rejected under `--deny-unknown-attr`");
+                errs += 1;
+            }
+            p = skip_decorator(toks, p);
+            continue;
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 fn count_intrinsic_call_args(toks: i64, lp: i64, rp: i64) -> i64 using (FFI) {
     var p: i64 = lp + 1;
     if p >= rp - 1 {

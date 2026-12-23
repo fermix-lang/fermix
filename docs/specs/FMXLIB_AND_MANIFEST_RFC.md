@@ -288,7 +288,8 @@ wheel_math = { wheel = "fermix-math", version = "0.2.0", sha256 = "0123...abcd" 
 ```
 
 Validation rules:
-- `[package]` is required with `name` and `version`. `abi_version` defaults to `"1.0"`. Strict `using(...)` contracts are universal with no global `--relaxed` flag.
+- `[package]` is required with `name` and `version`. `abi_version` defaults to `"1.0"`. `edition` defaults to `default_edition` (`"2026"`) when omitted in legacy `fermix.toml` / `fmxpkg.toml` / `wheel.toml` manifests, and is validated fail-closed against `supported_editions` in `ssot/manifest.json` (`UNSUPPORTED_EDITION` in `fermix-pkg`, `E1016` on CLI `--edition`). `fermix capabilities` advertises `editions` and `default_edition`. Strict `using(...)` contracts are universal with no global `--relaxed` flag.
+- **Namespaced Vendor Attributes (`@<vendor>.<attr>(...)`)**: Dot-separated vendor attributes are preserved through parsing and stripped with zero runtime/ABI side effects across `FcoreV2` → C23/Lean emission. `::` remains forbidden (`E1005`). Security-sensitive vendor prefixes (`security`, `unsafe`, `raw`, `abi`, `core`, `fermix`, `crypto`, `cap`, `tcb`, `kernel`) fail closed unconditionally (`E1015`); other unknown `@vendor.*` attributes are ignored by default and fail closed (`E1015`) under `--deny-unknown-attr`.
 - `[targets]` is optional; if `default` and `supported` are both present, `default` MUST be in `supported`.
 - `[security]` is optional and supports:
   - `allow_caps`: explicit capability whitelist (list of non-empty capability names, e.g. `["Alloc", "Mem"]`; `[]` explicitly permits zero capabilities). When present, every capability declared by `[package].capabilities` and by resolved dependencies MUST be a subset of `allow_caps`.
