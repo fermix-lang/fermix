@@ -68,6 +68,23 @@ const FC2_EXPR_CALL: i64 = 6;
 const FC2_EXPR_LOAD_REF: i64 = 7;
 const FC2_EXPR_CPU_HAS: i64 = 8;
 const FC2_EXPR_SIMD_CTOR: i64 = 9;
+// Wave 1A: Full Fermix expression & syntax-sugar surface
+const FC2_EXPR_CONST_STR: i64 = 10;
+const FC2_EXPR_CONST_FLOAT: i64 = 11;
+const FC2_EXPR_CONST_CHAR: i64 = 12;
+const FC2_EXPR_FIELD: i64 = 13;
+const FC2_EXPR_INDEX: i64 = 14;
+const FC2_EXPR_SLICE: i64 = 15;
+const FC2_EXPR_CAST: i64 = 16;
+const FC2_EXPR_STRUCT_LIT: i64 = 17;
+const FC2_EXPR_ARRAY_LIT: i64 = 18;
+const FC2_EXPR_IF_EXPR: i64 = 19;
+const FC2_EXPR_MATCH_EXPR: i64 = 20;
+const FC2_EXPR_TRY: i64 = 21;
+const FC2_EXPR_CATCH: i64 = 22;
+const FC2_EXPR_METHOD_CALL: i64 = 23;
+const FC2_EXPR_CLOSURE: i64 = 24;
+const FC2_EXPR_AWAIT: i64 = 25;
 
 const FC2_MEM_CHECKED: i64 = 1;
 const FC2_MEM_ELIDED_EXACT: i64 = 2;
@@ -1270,6 +1287,26 @@ fn fc2_push_expr(inout m: FcoreV2Module, op: i64, tid: i64, lhs: i64, rhs: i64, 
     return eid;
 }
 
+fn fc2_expr_op(m: FcoreV2Module, eid: i64) -> i64 using (FFI) {
+    return fmx_ast_tag(m.exprs, eid);
+}
+
+fn fc2_expr_tid(m: FcoreV2Module, eid: i64) -> i64 using (FFI) {
+    return fmx_ast_a(m.exprs, eid);
+}
+
+fn fc2_expr_aux(m: FcoreV2Module, eid: i64) -> i64 using (FFI) {
+    return fmx_ast_tag(m.expr_aux, eid);
+}
+
+fn fc2_expr_flags(m: FcoreV2Module, eid: i64) -> i64 using (FFI) {
+    return fmx_ast_a(m.expr_aux, eid);
+}
+
+fn fc2_expr_fn_idx(m: FcoreV2Module, eid: i64) -> i64 using (FFI) {
+    return fmx_ast_b(m.expr_aux, eid);
+}
+
 fn fc2_push_load(inout m: FcoreV2Module, base_id: i64, off_id: i64, tid: i64, proof_id: i64, flags: i64, fn_idx: i64, field_pos: i64) -> i64 using (FFI) {
     let lid: i64 = m.n_loads;
     fmx_ast_push(m.loads, base_id, off_id, tid, proof_id);
@@ -1298,11 +1335,107 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
     if k == TOK_INT {
         out_id = fc2_push_expr(inout m, FC2_EXPR_CONST_INT, t_i64, -1, -1, fmx_ast_c(toks, p), 0, fn_idx);
         p += 1;
+    } else if k == TOK_STR || k == TOK_ML_STR {
+        out_id = fc2_push_expr(inout m, FC2_EXPR_CONST_STR, t_i64, -1, -1, p, 0, fn_idx);
+        p += 1;
+    } else if k == TOK_FLOAT {
+        out_id = fc2_push_expr(inout m, FC2_EXPR_CONST_FLOAT, t_i64, -1, -1, p, 0, fn_idx);
+        p += 1;
     } else if k == TOK_IDENT && (tok_is_kw(toks, src, p, "true") || tok_is_kw(toks, src, p, "false")) {
         var bv: i64 = 0;
         if tok_is_kw(toks, src, p, "true") { bv = 1; }
         out_id = fc2_push_expr(inout m, FC2_EXPR_CONST_BOOL, t_bool, -1, -1, bv, 0, fn_idx);
         p += 1;
+    } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "await") {
+        var inner_id: i64 = -1;
+        p = fc2_parse_expr_unary(inout m, toks, src, p + 1, lim, fn_idx, inout inner_id, depth + 1);
+        out_id = fc2_push_expr(inout m, FC2_EXPR_AWAIT, t_i64, inner_id, -1, 0, 0, fn_idx);
+    } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "if") {
+        var cond_id: i64 = -1;
+        var cp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout cond_id, 0, depth + 1);
+        var then_id: i64 = -1;
+        if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            let t_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+            if cp + 1 < t_end - 1 {
+                let _tp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, t_end - 1, fn_idx, inout then_id, 0, depth + 1);
+            }
+            cp = t_end;
+        }
+        var else_id: i64 = -1;
+        if cp < lim && tok_is_kw(toks, src, cp, "else") {
+            cp += 1;
+            if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+                let e_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+                if cp + 1 < e_end - 1 {
+                    let _ep: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, e_end - 1, fn_idx, inout else_id, 0, depth + 1);
+                }
+                cp = e_end;
+            } else if cp < lim && tok_is_kw(toks, src, cp, "if") {
+                cp = fc2_parse_expr_primary(inout m, toks, src, cp, lim, fn_idx, inout else_id, depth + 1);
+            }
+        }
+        out_id = fc2_push_expr(inout m, FC2_EXPR_IF_EXPR, t_i64, cond_id, then_id, else_id, 0, fn_idx);
+        p = cp;
+    } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "match") {
+        let mpos: i64 = p;
+        var scrut_id: i64 = -1;
+        var mp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout scrut_id, 0, depth + 1);
+        var arm_cnt: i64 = 0;
+        if mp < lim && tok_kind(toks, mp) == TOK_LBRACE {
+            let mb_end: i64 = skip_balanced(toks, mp, TOK_LBRACE, TOK_RBRACE);
+            var scan: i64 = mp + 1;
+            while scan < mb_end - 1 {
+                let sk: i64 = tok_kind(toks, scan);
+                if sk == TOK_EQ && scan + 1 < mb_end - 1 && tok_kind(toks, scan + 1) == TOK_GT {
+                    arm_cnt += 1;
+                    scan += 2;
+                } else if sk == TOK_LBRACE {
+                    scan = skip_balanced(toks, scan, TOK_LBRACE, TOK_RBRACE);
+                } else if sk == TOK_LPAREN {
+                    scan = skip_balanced(toks, scan, TOK_LPAREN, TOK_RPAREN);
+                } else {
+                    scan += 1;
+                }
+            }
+            mp = mb_end;
+        }
+        out_id = fc2_push_expr(inout m, FC2_EXPR_MATCH_EXPR, t_i64, scrut_id, arm_cnt, mpos, 0, fn_idx);
+        p = mp;
+    } else if k == TOK_LBRACKET {
+        let rb: i64 = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        var cur: i64 = p + 1;
+        var cnt: i64 = 0;
+        var first_el: i64 = -1;
+        while cur < rb - 1 {
+            var eid: i64 = -1;
+            cur = fc2_parse_expr_bin(inout m, toks, src, cur, rb - 1, fn_idx, inout eid, 0, depth + 1);
+            if first_el < 0 { first_el = eid; }
+            cnt += 1;
+            if cur < rb - 1 && tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+        }
+        out_id = fc2_push_expr(inout m, FC2_EXPR_ARRAY_LIT, t_i64, first_el, cnt, 0, 0, fn_idx);
+        p = rb;
+    } else if k == TOK_PIPE {
+        let cpos: i64 = p;
+        var cp: i64 = p + 1;
+        var pcnt: i64 = 0;
+        while cp < lim && tok_kind(toks, cp) != TOK_PIPE {
+            if tok_kind(toks, cp) == TOK_IDENT { pcnt += 1; }
+            cp += 1;
+        }
+        if cp < lim && tok_kind(toks, cp) == TOK_PIPE { cp += 1; }
+        var body_id: i64 = -1;
+        if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            let cb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+            if cp + 1 < cb_end - 1 {
+                let _bp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, cb_end - 1, fn_idx, inout body_id, 0, depth + 1);
+            }
+            cp = cb_end;
+        } else {
+            cp = fc2_parse_expr_bin(inout m, toks, src, cp, lim, fn_idx, inout body_id, 0, depth + 1);
+        }
+        out_id = fc2_push_expr(inout m, FC2_EXPR_CLOSURE, t_i64, body_id, pcnt, cpos, 0, fn_idx);
+        p = cp;
     } else if k == TOK_AT && p + 4 < lim && tok_is_kw(toks, src, p + 1, "cpu_has") && tok_kind(toks, p + 2) == TOK_LPAREN {
         out_id = fc2_push_expr(inout m, FC2_EXPR_CPU_HAS, t_bool, -1, -1, p + 3, 0, fn_idx);
         p = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
@@ -1332,7 +1465,24 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
     } else if k == TOK_IDENT {
         let id_pos: i64 = p;
         p += 1;
-        if p < lim && tok_kind(toks, p) == TOK_LPAREN {
+        if p + 1 < lim && tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACE {
+            let sb_end: i64 = skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
+            var cur: i64 = p + 2;
+            var fcnt: i64 = 0;
+            var first_fval: i64 = -1;
+            while cur < sb_end - 1 {
+                if cur + 1 < sb_end - 1 && tok_kind(toks, cur) == TOK_IDENT && tok_kind(toks, cur + 1) == TOK_COLON {
+                    cur += 2;
+                }
+                var fvid: i64 = -1;
+                cur = fc2_parse_expr_bin(inout m, toks, src, cur, sb_end - 1, fn_idx, inout fvid, 0, depth + 1);
+                if first_fval < 0 { first_fval = fvid; }
+                fcnt += 1;
+                if cur < sb_end - 1 && tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+            }
+            out_id = fc2_push_expr(inout m, FC2_EXPR_STRUCT_LIT, t_i64, first_fval, fcnt, id_pos, 0, fn_idx);
+            p = sb_end;
+        } else if p < lim && tok_kind(toks, p) == TOK_LPAREN {
             let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
             var cur: i64 = p + 1;
             var argc: i64 = 0;
@@ -1354,27 +1504,97 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         p += 1;
     }
 
-    // Postfix indexing `base[idx]` -> explicit Load + LoadRef; field `base.f` -> explicit Load + LoadRef
+    // Postfix operators: indexing/slice, field/method call, cast, try, catch
     while p < lim && depth < 24 {
         let pk: i64 = tok_kind(toks, p);
         if pk == TOK_LBRACKET {
             let rb: i64 = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-            var off_id: i64 = -1;
-            let _op: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, rb - 1, fn_idx, inout off_id, 0, depth + 1);
-            let lid: i64 = fc2_push_load(inout m, out_id, off_id, t_i64, -1, FC2_MEM_CHECKED, fn_idx, -1);
-            out_id = fc2_push_expr(inout m, FC2_EXPR_LOAD_REF, t_i64, -1, -1, lid, 0, fn_idx);
+            var dotdot_pos: i64 = -1;
+            var scan: i64 = p + 1;
+            var nest: i64 = 0;
+            while scan + 1 < rb - 1 {
+                let sk: i64 = tok_kind(toks, scan);
+                if sk == TOK_LPAREN || sk == TOK_LBRACKET { nest += 1; }
+                else if sk == TOK_RPAREN || sk == TOK_RBRACKET { nest -= 1; }
+                else if nest == 0 && sk == TOK_DOT && tok_kind(toks, scan + 1) == TOK_DOT {
+                    dotdot_pos = scan;
+                    break;
+                }
+                scan += 1;
+            }
+            if dotdot_pos >= 0 {
+                var lo_id: i64 = -1;
+                var hi_id: i64 = -1;
+                if p + 1 < dotdot_pos {
+                    let _lp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, dotdot_pos, fn_idx, inout lo_id, 0, depth + 1);
+                }
+                if dotdot_pos + 2 < rb - 1 {
+                    let _hp: i64 = fc2_parse_expr_bin(inout m, toks, src, dotdot_pos + 2, rb - 1, fn_idx, inout hi_id, 0, depth + 1);
+                }
+                out_id = fc2_push_expr(inout m, FC2_EXPR_SLICE, t_i64, out_id, lo_id, hi_id, 0, fn_idx);
+            } else {
+                var off_id: i64 = -1;
+                let _op: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, rb - 1, fn_idx, inout off_id, 0, depth + 1);
+                let lid: i64 = fc2_push_load(inout m, out_id, off_id, t_i64, -1, FC2_MEM_CHECKED, fn_idx, -1);
+                out_id = fc2_push_expr(inout m, FC2_EXPR_LOAD_REF, t_i64, -1, -1, lid, 0, fn_idx);
+            }
             p = rb;
             continue;
         }
         if pk == TOK_DOT && p + 1 < lim && tok_kind(toks, p + 1) == TOK_IDENT {
             let fpos: i64 = p + 1;
+            if p + 2 < lim && tok_kind(toks, p + 2) == TOK_LPAREN {
+                let rp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+                var cur: i64 = p + 3;
+                var argc: i64 = 0;
+                while cur < rp - 1 {
+                    var aid: i64 = -1;
+                    cur = fc2_parse_expr_bin(inout m, toks, src, cur, rp - 1, fn_idx, inout aid, 0, depth + 1);
+                    argc += 1;
+                    if cur < rp - 1 && tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                }
+                out_id = fc2_push_expr(inout m, FC2_EXPR_METHOD_CALL, t_i64, out_id, argc, fpos, 0, fn_idx);
+                p = rp;
+                continue;
+            }
             let lid: i64 = fc2_push_load(inout m, out_id, -1, t_i64, -1, FC2_MEM_CHECKED, fn_idx, fpos);
             out_id = fc2_push_expr(inout m, FC2_EXPR_LOAD_REF, t_i64, -1, -1, lid, 0, fn_idx);
             p += 2;
             continue;
         }
+        if pk == TOK_QUESTION {
+            out_id = fc2_push_expr(inout m, FC2_EXPR_TRY, t_i64, out_id, -1, 0, 0, fn_idx);
+            p += 1;
+            continue;
+        }
         if tok_is_kw(toks, src, p, "as") && p + 1 < lim {
+            let tpos: i64 = p + 1;
+            out_id = fc2_push_expr(inout m, FC2_EXPR_CAST, t_i64, out_id, -1, tpos, 0, fn_idx);
             p += 2;
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "catch") && p + 1 < lim {
+            var cp: i64 = p + 1;
+            var err_pos: i64 = -1;
+            if cp + 2 < lim && tok_kind(toks, cp) == TOK_PIPE && tok_kind(toks, cp + 1) == TOK_IDENT && tok_kind(toks, cp + 2) == TOK_PIPE {
+                err_pos = cp + 1;
+                cp += 3;
+            } else if cp + 2 < lim && tok_kind(toks, cp) == TOK_IDENT && tok_kind(toks, cp + 1) == TOK_EQ && tok_kind(toks, cp + 2) == TOK_GT {
+                err_pos = cp;
+                cp += 3;
+            }
+            var h_id: i64 = -1;
+            if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+                let hb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+                if cp + 1 < hb_end - 1 {
+                    let _hp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, hb_end - 1, fn_idx, inout h_id, 0, depth + 1);
+                }
+                cp = hb_end;
+            } else {
+                cp = fc2_parse_expr_bin(inout m, toks, src, cp, lim, fn_idx, inout h_id, 0, depth + 1);
+            }
+            out_id = fc2_push_expr(inout m, FC2_EXPR_CATCH, t_i64, out_id, h_id, err_pos, 0, fn_idx);
+            p = cp;
             continue;
         }
         break;
@@ -1405,6 +1625,13 @@ fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, l
             var tid: i64 = m.default_i64_tid;
             if k == TOK_BANG { tid = m.default_bool_tid; }
             out_id = fc2_push_expr(inout m, FC2_EXPR_UNOP, tid, sub_id, -1, k, 0, fn_idx);
+            return np;
+        }
+        if tok_is_kw(toks, src, pos, "await") {
+            var sub_id: i64 = -1;
+            let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
+            let tid: i64 = m.default_i64_tid;
+            out_id = fc2_push_expr(inout m, FC2_EXPR_AWAIT, tid, sub_id, -1, 0, 0, fn_idx);
             return np;
         }
     }
@@ -2160,9 +2387,43 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
         let rhs: i64 = fmx_ast_c(m.exprs, i);
         let aux: i64 = fmx_ast_tag(m.expr_aux, i);
         if etid < 0 || etid >= m.n_types { return false; }
+        if op < FC2_EXPR_CONST_INT || op > FC2_EXPR_AWAIT { return false; }
         if op == FC2_EXPR_UNOP && (lhs < 0 || lhs >= i) { return false; }
         if op == FC2_EXPR_BINOP && (lhs < 0 || lhs >= i || rhs < 0 || rhs >= i) { return false; }
         if op == FC2_EXPR_LOAD_REF && (aux < 0 || aux >= m.n_loads) { return false; }
+        if op == FC2_EXPR_FIELD && (lhs < 0 || lhs >= i || aux < 0) { return false; }
+        if op == FC2_EXPR_INDEX && (lhs < 0 || lhs >= i || rhs < 0 || rhs >= i) { return false; }
+        if op == FC2_EXPR_SLICE {
+            if lhs < 0 || lhs >= i { return false; }
+            if rhs != -1 && (rhs < 0 || rhs >= i) { return false; }
+            if aux != -1 && (aux < 0 || aux >= i) { return false; }
+        }
+        if op == FC2_EXPR_CAST && (lhs < 0 || lhs >= i || aux < 0) { return false; }
+        if op == FC2_EXPR_STRUCT_LIT {
+            if rhs < 0 { return false; }
+            if lhs != -1 && (lhs < 0 || lhs >= i) { return false; }
+        }
+        if op == FC2_EXPR_ARRAY_LIT {
+            if rhs < 0 { return false; }
+            if lhs != -1 && (lhs < 0 || lhs >= i) { return false; }
+        }
+        if op == FC2_EXPR_IF_EXPR {
+            if lhs < 0 || lhs >= i { return false; }
+            if rhs != -1 && (rhs < 0 || rhs >= i) { return false; }
+            if aux != -1 && (aux < 0 || aux >= i) { return false; }
+        }
+        if op == FC2_EXPR_MATCH_EXPR && (lhs < 0 || lhs >= i || rhs < 0) { return false; }
+        if op == FC2_EXPR_TRY && (lhs < 0 || lhs >= i) { return false; }
+        if op == FC2_EXPR_CATCH {
+            if lhs < 0 || lhs >= i { return false; }
+            if rhs != -1 && (rhs < 0 || rhs >= i) { return false; }
+        }
+        if op == FC2_EXPR_METHOD_CALL && (lhs < 0 || lhs >= i || rhs < 0 || aux < 0) { return false; }
+        if op == FC2_EXPR_CLOSURE {
+            if rhs < 0 { return false; }
+            if lhs != -1 && (lhs < 0 || lhs >= i) { return false; }
+        }
+        if op == FC2_EXPR_AWAIT && (lhs < 0 || lhs >= i) { return false; }
         i += 1;
     }
     i = 0;
@@ -2492,6 +2753,100 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             fmx_str_push_cstr(out, "SimdCtor(lanes=");
             fmx_str_push_i64(out, aux);
             fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_CONST_STR {
+            fmx_str_push_cstr(out, "ConstStr(");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_CONST_FLOAT {
+            fmx_str_push_cstr(out, "ConstFloat(");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_CONST_CHAR {
+            fmx_str_push_cstr(out, "ConstChar(");
+            fmx_str_push_i64(out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_FIELD {
+            fmx_str_push_cstr(out, "Field(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], ");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_INDEX {
+            fmx_str_push_cstr(out, "Index(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], expr[");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, "])");
+        } else if op == FC2_EXPR_SLICE {
+            fmx_str_push_cstr(out, "Slice(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], lo=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ", hi=");
+            fmx_str_push_i64(out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_CAST {
+            fmx_str_push_cstr(out, "Cast(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], as=");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_STRUCT_LIT {
+            fmx_str_push_cstr(out, "StructLit(");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ", fields=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_ARRAY_LIT {
+            fmx_str_push_cstr(out, "ArrayLit(count=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_IF_EXPR {
+            fmx_str_push_cstr(out, "IfExpr(cond=expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], then=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ", else=");
+            fmx_str_push_i64(out, aux);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_MATCH_EXPR {
+            fmx_str_push_cstr(out, "MatchExpr(scrut=expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], arms=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_TRY {
+            fmx_str_push_cstr(out, "Try(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "])");
+        } else if op == FC2_EXPR_CATCH {
+            fmx_str_push_cstr(out, "Catch(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "], handler=");
+            fmx_str_push_i64(out, rhs);
+            if aux >= 0 {
+                fmx_str_push_cstr(out, ", err=");
+                emit_tok_text(toks, src, out, aux);
+            }
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_METHOD_CALL {
+            fmx_str_push_cstr(out, "MethodCall(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "].");
+            emit_tok_text(toks, src, out, aux);
+            fmx_str_push_cstr(out, ", argc=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_CLOSURE {
+            fmx_str_push_cstr(out, "Closure(params=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ", body=");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, ")");
+        } else if op == FC2_EXPR_AWAIT {
+            fmx_str_push_cstr(out, "Await(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "])");
         } else {
             fmx_str_push_cstr(out, "Unit");
         }

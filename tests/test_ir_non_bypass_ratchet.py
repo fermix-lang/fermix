@@ -41,6 +41,18 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
     "emit_lean.fmx": 0,
 }
 
+# Monotonic `\btoks\b` ceilings for secondary emitters (Expr IR Wave 1A).
+# Waves 2-4 drain all entries to 0; no PR may regress them upward.
+SECONDARY_EMITTER_TOKS_CEILINGS: dict[str, int] = {
+    "emit_async.fmx": 229,
+    "emit_expr_infer.fmx": 270,
+    "emit_expr_contracts.fmx": 275,
+    "emit_expr.fmx": 455,
+    "emit_expr_types.fmx": 469,
+    "emit_expr_calls.fmx": 603,
+    "emit_tv.fmx": 622,
+}
+
 # Non-v1 modules in bootstrap/stage1/src/ allowed to reference F-Core v1.
 # Permanently empty after F-Core v1 retirement (#447).
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset()
@@ -81,6 +93,28 @@ class TestIrNonBypassRatchet(unittest.TestCase):
             total,
             sum(RAW_TOKS_CEILINGS.values()),
             "Total raw `toks` references across primary emitters exceeded baseline.",
+        )
+
+    def test_secondary_emitter_raw_toks_do_not_increase(self) -> None:
+        total = 0
+        for filename, ceiling in SECONDARY_EMITTER_TOKS_CEILINGS.items():
+            path = SRC_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing secondary emitter file: {path}")
+            count = _count_toks(filename)
+            total += count
+            self.assertLessEqual(
+                count,
+                ceiling,
+                (
+                    f"Raw `toks` bypass increased in secondary emitter {filename}: "
+                    f"{count} > ceiling {ceiling}. "
+                    "Route new expression logic through FcoreV2Module Table 3 (FC2_EXPR_*)."
+                ),
+            )
+        self.assertLessEqual(
+            total,
+            sum(SECONDARY_EMITTER_TOKS_CEILINGS.values()),
+            "Total raw `toks` references across secondary emitters exceeded Wave 1A baseline.",
         )
 
     def test_emit_c23_no_fcore_v1_core_module_regression(self) -> None:
