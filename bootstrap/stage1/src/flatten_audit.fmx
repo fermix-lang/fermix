@@ -3,8 +3,10 @@ module flatten_audit;
 import runtime;
 import lexer;
 import prescan;
-import core_ir;
-import lower_core;
+import ir_defs;
+import ir_const;
+import ir_facts;
+import ir_intervals;
 import hir_cfg;
 
 // ============================================================================

@@ -46,9 +46,7 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset(
     {
         "emit_c23_bounds.fmx",
-        "emit_c23_stmt.fmx",
         "fcore_v2.fmx",
-        "flatten_audit.fmx",
     }
 )
 
