@@ -45,11 +45,11 @@ RAW_TOKS_CEILINGS: dict[str, int] = {
 # Waves 2-4 drain all entries to 0; no PR may regress them upward.
 SECONDARY_EMITTER_TOKS_CEILINGS: dict[str, int] = {
     "emit_async.fmx": 0,
-    "emit_expr_infer.fmx": 270,
+    "emit_expr_infer.fmx": 0,
     "emit_expr_contracts.fmx": 0,
-    "emit_expr.fmx": 455,
-    "emit_expr_types.fmx": 469,
-    "emit_expr_calls.fmx": 603,
+    "emit_expr.fmx": 0,
+    "emit_expr_types.fmx": 0,
+    "emit_expr_calls.fmx": 0,
     "emit_tv.fmx": 6,
 }
 
