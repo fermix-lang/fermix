@@ -5,6 +5,7 @@ import lexer;
 import prescan;
 import ir_const;
 import fcore_v2;
+import emit_c23_ir;
 import emit_expr_types;
 import emit_expr_contracts;
 import emit_expr_infer;
@@ -1492,6 +1493,10 @@ fn emit_expr_ctx(tv: ExprTokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_
     let anf_end: i64 = fc2_scan_anf_i64_bool_expr_end(tv, pos, fc, locals_head);
     if anf_end > pos && fc2_try_emit_anf_i64_expr_c23(tv.stream, tv.src, pos, anf_end, out) {
         return anf_end;
+    }
+    let ir_end: i64 = c23_ir_scan_expr_end(tv.stream, tv.src, pos, fc, locals_head);
+    if ir_end > pos && c23_ir_try_emit_expr(tv.stream, tv.src, pos, ir_end, fc, locals_head, out) {
+        return ir_end;
     }
     var p: i64 = emit_and_ctx(tv, out, pos, ctx, fc, locals_head, cur_top);
     while etv_kind(tv, p) == TOK_OROR {

@@ -1,0 +1,846 @@
+module emit_c23_ir;
+
+import runtime;
+import lexer;
+import prescan;
+import fcore_v2;
+
+// ============================================================================
+// Thin C23 Backend Slice 1: Typed F-Core v2 Table 3 -> C23 Expression Emitter
+//
+// Generalizes the `i64`/`bool`-only Table 3 bridge emitters (`fc2_try_emit_*`)
+// to all fixed-width signed/unsigned scalar integer types (`i8`, `i16`, `i32`,
+// `i64`, `isize`, `u8`, `u16`, `u32`, `u64`, `usize`), `f32`/`f64`, unary ops,
+// wrapping/trapping arithmetic, comparisons, bitwise/shift ops, short-circuit
+// `&&`/`||`, and explicit scalar `as` casts directly from `FcoreV2Module`
+// Table 3 nodes.
+//
+// Preserves:
+//   - Two's-complement wrapping semantics on signed `+`, `-`, `*`, unary `-`,
+//     and `SMIN / -1`, `SMIN % -1` (via `fmx_wrap_*` helpers).
+//   - Deterministic `fmx_arith_trap()` on signed/unsigned div/mod-by-zero and
+//     shift counts `< 0` or `>= bit_width`.
+//   - Sequenced ternary short-circuit evaluation for `&&` / `||`.
+//   - C reserved keyword escaping via `emit_c_ident`.
+//   - Fail-closed fallback on any unsupported node, type, call, load, or SIMD.
+// ============================================================================
+
+const C23_TY_UNKNOWN: i64 = 0;
+const C23_TY_BOOL: i64 = 1;
+const C23_TY_I8: i64 = 2;
+const C23_TY_I16: i64 = 3;
+const C23_TY_I32: i64 = 4;
+const C23_TY_I64: i64 = 5;
+const C23_TY_ISIZE: i64 = 6;
+const C23_TY_U8: i64 = 7;
+const C23_TY_U16: i64 = 8;
+const C23_TY_U32: i64 = 9;
+const C23_TY_U64: i64 = 10;
+const C23_TY_USIZE: i64 = 11;
+const C23_TY_F32: i64 = 12;
+const C23_TY_F64: i64 = 13;
+
+fn c23_ir_type_from_tok(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
+    if tp < 0 || tok_kind(stream, tp) != TOK_IDENT {
+        return C23_TY_UNKNOWN;
+    }
+    if tok_is_kw(stream, src, tp, "bool") { return C23_TY_BOOL; }
+    if tok_is_kw(stream, src, tp, "i8") { return C23_TY_I8; }
+    if tok_is_kw(stream, src, tp, "i16") { return C23_TY_I16; }
+    if tok_is_kw(stream, src, tp, "i32") { return C23_TY_I32; }
+    if tok_is_kw(stream, src, tp, "i64") { return C23_TY_I64; }
+    if tok_is_kw(stream, src, tp, "isize") { return C23_TY_ISIZE; }
+    if tok_is_kw(stream, src, tp, "u8") { return C23_TY_U8; }
+    if tok_is_kw(stream, src, tp, "u16") { return C23_TY_U16; }
+    if tok_is_kw(stream, src, tp, "u32") { return C23_TY_U32; }
+    if tok_is_kw(stream, src, tp, "u64") { return C23_TY_U64; }
+    if tok_is_kw(stream, src, tp, "usize") { return C23_TY_USIZE; }
+    if tok_is_kw(stream, src, tp, "f32") { return C23_TY_F32; }
+    if tok_is_kw(stream, src, tp, "f64") { return C23_TY_F64; }
+    return C23_TY_UNKNOWN;
+}
+
+fn c23_ir_type_from_infer(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
+    if tp == INFER_TY_BOOL { return C23_TY_BOOL; }
+    if tp == INFER_TY_I8 { return C23_TY_I8; }
+    if tp == INFER_TY_I16 { return C23_TY_I16; }
+    if tp == INFER_TY_I32 { return C23_TY_I32; }
+    if tp == INFER_TY_I64 { return C23_TY_I64; }
+    if tp == INFER_TY_U8 { return C23_TY_U8; }
+    if tp == INFER_TY_U16 { return C23_TY_U16; }
+    if tp == INFER_TY_U32 { return C23_TY_U32; }
+    if tp == INFER_TY_U64 { return C23_TY_U64; }
+    if tp == INFER_TY_USIZE { return C23_TY_USIZE; }
+    if tp == INFER_TY_F64 { return C23_TY_F64; }
+    if tp >= 0 && tp < INFER_TY_BASE {
+        return c23_ir_type_from_tok(stream, src, tp);
+    }
+    return C23_TY_UNKNOWN;
+}
+
+fn c23_ir_is_signed_int(ty: i64) -> bool {
+    return ty == C23_TY_I8 || ty == C23_TY_I16 || ty == C23_TY_I32 || ty == C23_TY_I64 || ty == C23_TY_ISIZE;
+}
+
+fn c23_ir_is_unsigned_int(ty: i64) -> bool {
+    return ty == C23_TY_U8 || ty == C23_TY_U16 || ty == C23_TY_U32 || ty == C23_TY_U64 || ty == C23_TY_USIZE;
+}
+
+fn c23_ir_is_int(ty: i64) -> bool {
+    return c23_ir_is_signed_int(ty) || c23_ir_is_unsigned_int(ty);
+}
+
+fn c23_ir_is_float(ty: i64) -> bool {
+    return ty == C23_TY_F32 || ty == C23_TY_F64;
+}
+
+fn c23_ir_is_numeric(ty: i64) -> bool {
+    return c23_ir_is_int(ty) || c23_ir_is_float(ty);
+}
+
+fn c23_ir_push_ctype(out: i64, ty: i64) using (FFI) {
+    if ty == C23_TY_BOOL { fmx_str_push_cstr(out, "bool"); }
+    else if ty == C23_TY_I8 { fmx_str_push_cstr(out, "int8_t"); }
+    else if ty == C23_TY_I16 { fmx_str_push_cstr(out, "int16_t"); }
+    else if ty == C23_TY_I32 { fmx_str_push_cstr(out, "int32_t"); }
+    else if ty == C23_TY_I64 { fmx_str_push_cstr(out, "int64_t"); }
+    else if ty == C23_TY_ISIZE { fmx_str_push_cstr(out, "ptrdiff_t"); }
+    else if ty == C23_TY_U8 { fmx_str_push_cstr(out, "uint8_t"); }
+    else if ty == C23_TY_U16 { fmx_str_push_cstr(out, "uint16_t"); }
+    else if ty == C23_TY_U32 { fmx_str_push_cstr(out, "uint32_t"); }
+    else if ty == C23_TY_U64 { fmx_str_push_cstr(out, "uint64_t"); }
+    else if ty == C23_TY_USIZE { fmx_str_push_cstr(out, "size_t"); }
+    else if ty == C23_TY_F32 { fmx_str_push_cstr(out, "float"); }
+    else if ty == C23_TY_F64 { fmx_str_push_cstr(out, "double"); }
+}
+
+fn c23_ir_push_utype(out: i64, ty: i64) using (FFI) {
+    if ty == C23_TY_I8 || ty == C23_TY_U8 { fmx_str_push_cstr(out, "uint8_t"); }
+    else if ty == C23_TY_I16 || ty == C23_TY_U16 { fmx_str_push_cstr(out, "uint16_t"); }
+    else if ty == C23_TY_I32 || ty == C23_TY_U32 { fmx_str_push_cstr(out, "uint32_t"); }
+    else if ty == C23_TY_I64 || ty == C23_TY_U64 { fmx_str_push_cstr(out, "uint64_t"); }
+    else if ty == C23_TY_ISIZE || ty == C23_TY_USIZE { fmx_str_push_cstr(out, "size_t"); }
+}
+
+fn c23_ir_push_wrap_sfx(out: i64, ty: i64) using (FFI) {
+    if ty == C23_TY_I8 { fmx_str_push_cstr(out, "i8"); }
+    else if ty == C23_TY_I16 { fmx_str_push_cstr(out, "i16"); }
+    else if ty == C23_TY_I32 { fmx_str_push_cstr(out, "i32"); }
+    else if ty == C23_TY_I64 { fmx_str_push_cstr(out, "i64"); }
+    else if ty == C23_TY_ISIZE { fmx_str_push_cstr(out, "isize"); }
+    else if ty == C23_TY_U8 { fmx_str_push_cstr(out, "u8"); }
+    else if ty == C23_TY_U16 { fmx_str_push_cstr(out, "u16"); }
+    else if ty == C23_TY_U32 { fmx_str_push_cstr(out, "u32"); }
+    else if ty == C23_TY_U64 { fmx_str_push_cstr(out, "u64"); }
+    else if ty == C23_TY_USIZE { fmx_str_push_cstr(out, "usize"); }
+}
+
+fn c23_ir_push_width_expr(out: i64, ty: i64) using (FFI) {
+    if ty == C23_TY_I8 || ty == C23_TY_U8 { fmx_str_push_cstr(out, "8"); }
+    else if ty == C23_TY_I16 || ty == C23_TY_U16 { fmx_str_push_cstr(out, "16"); }
+    else if ty == C23_TY_I32 || ty == C23_TY_U32 { fmx_str_push_cstr(out, "32"); }
+    else if ty == C23_TY_I64 || ty == C23_TY_U64 { fmx_str_push_cstr(out, "64"); }
+    else { fmx_str_push_cstr(out, "(sizeof(size_t) * 8)"); }
+}
+
+fn c23_ir_is_untyped_int_lit(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs {
+        return false;
+    }
+    return fmx_ast_tag(m.exprs, eid) == FC2_EXPR_CONST_INT;
+}
+
+fn c23_ir_is_untyped_float_lit(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs {
+        return false;
+    }
+    return fmx_ast_tag(m.exprs, eid) == FC2_EXPR_CONST_FLOAT;
+}
+
+fn c23_ir_resolve_bin_ty(lty: i64, l_ilit: bool, l_flit: bool, rty: i64, r_ilit: bool, r_flit: bool) -> i64 {
+    if lty == C23_TY_UNKNOWN || rty == C23_TY_UNKNOWN {
+        return C23_TY_UNKNOWN;
+    }
+    if lty == rty {
+        return lty;
+    }
+    if l_ilit && !r_ilit && !r_flit && c23_ir_is_int(rty) {
+        return rty;
+    }
+    if r_ilit && !l_ilit && !l_flit && c23_ir_is_int(lty) {
+        return lty;
+    }
+    if l_flit && !r_flit && c23_ir_is_float(rty) {
+        return rty;
+    }
+    if r_flit && !l_flit && c23_ir_is_float(lty) {
+        return lty;
+    }
+    return C23_TY_UNKNOWN;
+}
+
+fn c23_ir_infer_expr_type(
+    m: FcoreV2Module,
+    stream: i64,
+    src: i64,
+    eid: i64,
+    fc: i64,
+    locals_head: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return C23_TY_UNKNOWN;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    if op == FC2_EXPR_CONST_BOOL {
+        return C23_TY_BOOL;
+    }
+    if op == FC2_EXPR_CONST_INT {
+        return C23_TY_I64;
+    }
+    if op == FC2_EXPR_CONST_FLOAT {
+        return C23_TY_F64;
+    }
+    if op == FC2_EXPR_IDENT {
+        if fc < 0 {
+            return C23_TY_UNKNOWN;
+        }
+        let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, aux), fmx_ast_b(stream, aux));
+        if ltag < 0 || local_tag_kind(ltag) != PARAM_VAL {
+            return C23_TY_UNKNOWN;
+        }
+        return c23_ir_type_from_infer(stream, src, local_tag_type(ltag));
+    }
+    if op == FC2_EXPR_CAST {
+        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        let tty: i64 = c23_ir_type_from_tok(stream, src, aux);
+        if lty == C23_TY_UNKNOWN || tty == C23_TY_UNKNOWN {
+            return C23_TY_UNKNOWN;
+        }
+        return tty;
+    }
+    if op == FC2_EXPR_UNOP {
+        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        if lty == C23_TY_UNKNOWN {
+            return C23_TY_UNKNOWN;
+        }
+        if aux == TOK_BANG {
+            if lty != C23_TY_BOOL { return C23_TY_UNKNOWN; }
+            return C23_TY_BOOL;
+        }
+        if aux == TOK_TILDE {
+            if !c23_ir_is_int(lty) { return C23_TY_UNKNOWN; }
+            return lty;
+        }
+        if aux == TOK_MINUS {
+            if !c23_ir_is_numeric(lty) { return C23_TY_UNKNOWN; }
+            return lty;
+        }
+        return C23_TY_UNKNOWN;
+    }
+    if op == FC2_EXPR_BINOP {
+        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let rhs: i64 = fmx_ast_c(m.exprs, eid);
+        let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        let rty: i64 = c23_ir_infer_expr_type(m, stream, src, rhs, fc, locals_head, depth + 1);
+        if lty == C23_TY_UNKNOWN || rty == C23_TY_UNKNOWN {
+            return C23_TY_UNKNOWN;
+        }
+        if aux == TOK_ANDAND || aux == TOK_OROR {
+            if lty != C23_TY_BOOL || rty != C23_TY_BOOL {
+                return C23_TY_UNKNOWN;
+            }
+            return C23_TY_BOOL;
+        }
+        if aux == TOK_EQEQ || aux == TOK_NE {
+            if lty == C23_TY_BOOL && rty == C23_TY_BOOL {
+                return C23_TY_BOOL;
+            }
+            let cty: i64 = c23_ir_resolve_bin_ty(
+                lty, c23_ir_is_untyped_int_lit(m, lhs), c23_ir_is_untyped_float_lit(m, lhs),
+                rty, c23_ir_is_untyped_int_lit(m, rhs), c23_ir_is_untyped_float_lit(m, rhs)
+            );
+            if cty == C23_TY_UNKNOWN {
+                return C23_TY_UNKNOWN;
+            }
+            return C23_TY_BOOL;
+        }
+        if aux == TOK_LT || aux == TOK_LE || aux == TOK_GT || aux == TOK_GE {
+            let cty: i64 = c23_ir_resolve_bin_ty(
+                lty, c23_ir_is_untyped_int_lit(m, lhs), c23_ir_is_untyped_float_lit(m, lhs),
+                rty, c23_ir_is_untyped_int_lit(m, rhs), c23_ir_is_untyped_float_lit(m, rhs)
+            );
+            if !c23_ir_is_numeric(cty) {
+                return C23_TY_UNKNOWN;
+            }
+            return C23_TY_BOOL;
+        }
+        if aux == TOK_SHL || aux == TOK_SHR {
+            if !c23_ir_is_int(lty) || !c23_ir_is_int(rty) {
+                return C23_TY_UNKNOWN;
+            }
+            return lty;
+        }
+        if aux == TOK_AMP || aux == TOK_PIPE || aux == TOK_CARET || aux == TOK_PERCENT {
+            let cty: i64 = c23_ir_resolve_bin_ty(
+                lty, c23_ir_is_untyped_int_lit(m, lhs), c23_ir_is_untyped_float_lit(m, lhs),
+                rty, c23_ir_is_untyped_int_lit(m, rhs), c23_ir_is_untyped_float_lit(m, rhs)
+            );
+            if !c23_ir_is_int(cty) {
+                return C23_TY_UNKNOWN;
+            }
+            return cty;
+        }
+        if aux == TOK_PLUS || aux == TOK_MINUS || aux == TOK_STAR || aux == TOK_SLASH {
+            let cty: i64 = c23_ir_resolve_bin_ty(
+                lty, c23_ir_is_untyped_int_lit(m, lhs), c23_ir_is_untyped_float_lit(m, lhs),
+                rty, c23_ir_is_untyped_int_lit(m, rhs), c23_ir_is_untyped_float_lit(m, rhs)
+            );
+            if !c23_ir_is_numeric(cty) {
+                return C23_TY_UNKNOWN;
+            }
+            return cty;
+        }
+        return C23_TY_UNKNOWN;
+    }
+    return C23_TY_UNKNOWN;
+}
+
+fn c23_ir_emit_int_lit(out: i64, val: i64, target_ty: i64) -> bool using (FFI) {
+    if target_ty == C23_TY_I64 {
+        if val == -9223372036854775807 - 1 {
+            fmx_str_push_cstr(out, "INT64_MIN");
+        } else if val >= -2147483647 && val <= 2147483647 {
+            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_i64(out, val);
+            fmx_str_push_cstr(out, ")");
+        } else {
+            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_i64(out, val);
+            fmx_str_push_cstr(out, "LL)");
+        }
+        return true;
+    }
+    if c23_ir_is_int(target_ty) {
+        fmx_str_push_cstr(out, "((");
+        c23_ir_push_ctype(out, target_ty);
+        fmx_str_push_cstr(out, ")");
+        if val == -9223372036854775807 - 1 {
+            fmx_str_push_cstr(out, "INT64_MIN");
+        } else if val >= -2147483647 && val <= 2147483647 {
+            fmx_str_push_i64(out, val);
+        } else {
+            fmx_str_push_i64(out, val);
+            fmx_str_push_cstr(out, "LL");
+        }
+        fmx_str_push_cstr(out, ")");
+        return true;
+    }
+    return false;
+}
+
+fn c23_ir_emit_shift(
+    m: FcoreV2Module,
+    stream: i64,
+    src: i64,
+    lhs: i64,
+    rhs: i64,
+    aux: i64,
+    lty: i64,
+    rty: i64,
+    fc: i64,
+    locals_head: i64,
+    out: i64,
+    depth: i64
+) -> bool using (FFI) {
+    if lty == C23_TY_I64 && rty == C23_TY_I64 {
+        if aux == TOK_SHL {
+            fmx_str_push_cstr(out, "fmx_wrap_shl_i64(");
+        } else {
+            fmx_str_push_cstr(out, "fmx_wrap_shr_i64(");
+        }
+        let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, out, depth + 1);
+        fmx_str_push_cstr(out, ", ");
+        let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, rty, fc, locals_head, out, depth + 1);
+        fmx_str_push_cstr(out, ")");
+        return ok_l && ok_r;
+    }
+
+    let lbuf: i64 = fmx_str_new();
+    let rbuf: i64 = fmx_str_new();
+    let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, lbuf, depth + 1);
+    let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, rty, fc, locals_head, rbuf, depth + 1);
+    if !ok_l || !ok_r {
+        fmx_str_free(lbuf);
+        fmx_str_free(rbuf);
+        return false;
+    }
+
+    fmx_str_push_cstr(out, "(((");
+    if c23_ir_is_signed_int(rty) {
+        fmx_str_push_cstr(out, "((int64_t)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")) < 0 || ((int64_t)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")) >= ((int64_t)");
+        c23_ir_push_width_expr(out, lty);
+        fmx_str_push_cstr(out, "))");
+    } else {
+        fmx_str_push_cstr(out, "((uint64_t)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")) >= ((uint64_t)");
+        c23_ir_push_width_expr(out, lty);
+        fmx_str_push_cstr(out, "))");
+    }
+    fmx_str_push_cstr(out, ") ? (fmx_arith_trap(), (");
+    c23_ir_push_ctype(out, lty);
+    fmx_str_push_cstr(out, ")0) : ((");
+    c23_ir_push_ctype(out, lty);
+    fmx_str_push_cstr(out, ")(");
+
+    if aux == TOK_SHL {
+        fmx_str_push_cstr(out, "(");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")((");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")(");
+        fmx_str_push_handle(out, lbuf);
+        fmx_str_push_cstr(out, ") << (unsigned int)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, "))");
+    } else if c23_ir_is_unsigned_int(lty) {
+        fmx_str_push_cstr(out, "(");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")(");
+        fmx_str_push_handle(out, lbuf);
+        fmx_str_push_cstr(out, ") >> (unsigned int)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")");
+    } else {
+        // UB-free arithmetic right shift for signed integers of any width
+        fmx_str_push_cstr(out, "((");
+        fmx_str_push_handle(out, lbuf);
+        fmx_str_push_cstr(out, ") < 0 && (");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ") > 0) ? (((");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")(");
+        fmx_str_push_handle(out, lbuf);
+        fmx_str_push_cstr(out, ") >> (unsigned int)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")) | ((~((");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")0)) << (unsigned int)(");
+        c23_ir_push_width_expr(out, lty);
+        fmx_str_push_cstr(out, " - (unsigned int)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, ")))) : ((");
+        c23_ir_push_utype(out, lty);
+        fmx_str_push_cstr(out, ")(");
+        fmx_str_push_handle(out, lbuf);
+        fmx_str_push_cstr(out, ") >> (unsigned int)(");
+        fmx_str_push_handle(out, rbuf);
+        fmx_str_push_cstr(out, "))");
+    }
+
+    fmx_str_push_cstr(out, ")))");
+    fmx_str_free(lbuf);
+    fmx_str_free(rbuf);
+    return true;
+}
+
+fn c23_ir_emit_expr_node(
+    m: FcoreV2Module,
+    stream: i64,
+    src: i64,
+    eid: i64,
+    expected_ty: i64,
+    fc: i64,
+    locals_head: i64,
+    out: i64,
+    depth: i64
+) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let lhs: i64 = fmx_ast_b(m.exprs, eid);
+    let rhs: i64 = fmx_ast_c(m.exprs, eid);
+    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+
+    if op == FC2_EXPR_CONST_INT {
+        var ty: i64 = expected_ty;
+        if ty == C23_TY_UNKNOWN || !c23_ir_is_int(ty) {
+            ty = C23_TY_I64;
+        }
+        return c23_ir_emit_int_lit(out, aux, ty);
+    }
+    if op == FC2_EXPR_CONST_BOOL {
+        if aux != 0 { fmx_str_push_cstr(out, "true"); }
+        else { fmx_str_push_cstr(out, "false"); }
+        return true;
+    }
+    if op == FC2_EXPR_CONST_FLOAT {
+        var ty: i64 = expected_ty;
+        if !c23_ir_is_float(ty) {
+            ty = C23_TY_F64;
+        }
+        fmx_str_push_cstr(out, "((");
+        c23_ir_push_ctype(out, ty);
+        fmx_str_push_cstr(out, ")(");
+        emit_tok_text(stream, src, out, aux);
+        fmx_str_push_cstr(out, "))");
+        return true;
+    }
+    if op == FC2_EXPR_IDENT {
+        emit_c_ident(stream, src, out, aux);
+        return true;
+    }
+    if op == FC2_EXPR_CAST {
+        let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        let tty: i64 = c23_ir_type_from_tok(stream, src, aux);
+        if lty == C23_TY_UNKNOWN || tty == C23_TY_UNKNOWN {
+            return false;
+        }
+        if tty == C23_TY_BOOL {
+            fmx_str_push_cstr(out, "((bool)(!!(");
+            let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, ")))");
+            return ok;
+        }
+        fmx_str_push_cstr(out, "((");
+        c23_ir_push_ctype(out, tty);
+        fmx_str_push_cstr(out, ")(");
+        let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, out, depth + 1);
+        fmx_str_push_cstr(out, "))");
+        return ok;
+    }
+    if op == FC2_EXPR_UNOP {
+        let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        if lty == C23_TY_UNKNOWN {
+            return false;
+        }
+        if aux == TOK_BANG {
+            fmx_str_push_cstr(out, "(!(");
+            let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok;
+        }
+        if aux == TOK_TILDE {
+            if !c23_ir_is_int(lty) { return false; }
+            fmx_str_push_cstr(out, "((");
+            c23_ir_push_ctype(out, lty);
+            fmx_str_push_cstr(out, ")(~(");
+            c23_ir_push_utype(out, lty);
+            fmx_str_push_cstr(out, ")(");
+            let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, ")))");
+            return ok;
+        }
+        if aux == TOK_MINUS {
+            var ty: i64 = lty;
+            if c23_ir_is_untyped_int_lit(m, lhs) && c23_ir_is_int(expected_ty) {
+                ty = expected_ty;
+            }
+            if c23_ir_is_signed_int(ty) {
+                fmx_str_push_cstr(out, "fmx_wrap_neg_");
+                c23_ir_push_wrap_sfx(out, ty);
+                fmx_str_push_cstr(out, "(");
+                let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, ty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")");
+                return ok;
+            }
+            if c23_ir_is_unsigned_int(ty) {
+                fmx_str_push_cstr(out, "((");
+                c23_ir_push_ctype(out, ty);
+                fmx_str_push_cstr(out, ")((uint64_t)0 - (uint64_t)(");
+                let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, ty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")))");
+                return ok;
+            }
+            if c23_ir_is_float(ty) {
+                fmx_str_push_cstr(out, "(-(");
+                let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, ty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, "))");
+                return ok;
+            }
+            return false;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP {
+        let lty_raw: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
+        let rty_raw: i64 = c23_ir_infer_expr_type(m, stream, src, rhs, fc, locals_head, depth + 1);
+        if lty_raw == C23_TY_UNKNOWN || rty_raw == C23_TY_UNKNOWN {
+            return false;
+        }
+        if aux == TOK_ANDAND {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, ") ? ((bool)(!!(");
+            let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, "))) : false)");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_OROR {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, ") ? true : ((bool)(!!(");
+            let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, "))))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_SHL || aux == TOK_SHR {
+            return c23_ir_emit_shift(m, stream, src, lhs, rhs, aux, lty_raw, rty_raw, fc, locals_head, out, depth);
+        }
+
+        let cty: i64 = c23_ir_resolve_bin_ty(
+            lty_raw, c23_ir_is_untyped_int_lit(m, lhs), c23_ir_is_untyped_float_lit(m, lhs),
+            rty_raw, c23_ir_is_untyped_int_lit(m, rhs), c23_ir_is_untyped_float_lit(m, rhs)
+        );
+        if cty == C23_TY_UNKNOWN {
+            return false;
+        }
+
+        if aux == TOK_PLUS || aux == TOK_MINUS || aux == TOK_STAR {
+            if c23_ir_is_signed_int(cty) || (c23_ir_is_unsigned_int(cty) && cty != C23_TY_USIZE) {
+                if aux == TOK_PLUS { fmx_str_push_cstr(out, "fmx_wrap_add_"); }
+                else if aux == TOK_MINUS { fmx_str_push_cstr(out, "fmx_wrap_sub_"); }
+                else { fmx_str_push_cstr(out, "fmx_wrap_mul_"); }
+                c23_ir_push_wrap_sfx(out, cty);
+                fmx_str_push_cstr(out, "(");
+                let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ", ");
+                let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")");
+                return ok_l && ok_r;
+            }
+            if cty == C23_TY_USIZE || c23_ir_is_float(cty) {
+                fmx_str_push_cstr(out, "((");
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")((");
+                let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+                if aux == TOK_PLUS { fmx_str_push_cstr(out, ") + ("); }
+                else if aux == TOK_MINUS { fmx_str_push_cstr(out, ") - ("); }
+                else { fmx_str_push_cstr(out, ") * ("); }
+                let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")))");
+                return ok_l && ok_r;
+            }
+            return false;
+        }
+        if aux == TOK_SLASH || aux == TOK_PERCENT {
+            if c23_ir_is_signed_int(cty) {
+                if aux == TOK_SLASH { fmx_str_push_cstr(out, "fmx_wrap_div_"); }
+                else { fmx_str_push_cstr(out, "fmx_wrap_mod_"); }
+                c23_ir_push_wrap_sfx(out, cty);
+                fmx_str_push_cstr(out, "(");
+                let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ", ");
+                let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")");
+                return ok_l && ok_r;
+            }
+            if c23_ir_is_unsigned_int(cty) {
+                let lbuf: i64 = fmx_str_new();
+                let rbuf: i64 = fmx_str_new();
+                let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, lbuf, depth + 1);
+                let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, rbuf, depth + 1);
+                if !ok_l || !ok_r {
+                    fmx_str_free(lbuf);
+                    fmx_str_free(rbuf);
+                    return false;
+                }
+                fmx_str_push_cstr(out, "(((");
+                fmx_str_push_handle(out, rbuf);
+                fmx_str_push_cstr(out, ") == 0) ? (fmx_arith_trap(), (");
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")0) : ((");
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")((");
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")(");
+                fmx_str_push_handle(out, lbuf);
+                if aux == TOK_SLASH { fmx_str_push_cstr(out, ") / ("); }
+                else { fmx_str_push_cstr(out, ") % ("); }
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")(");
+                fmx_str_push_handle(out, rbuf);
+                fmx_str_push_cstr(out, "))))");
+                fmx_str_free(lbuf);
+                fmx_str_free(rbuf);
+                return true;
+            }
+            if aux == TOK_SLASH && c23_ir_is_float(cty) {
+                fmx_str_push_cstr(out, "((");
+                c23_ir_push_ctype(out, cty);
+                fmx_str_push_cstr(out, ")((");
+                let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ") / (");
+                let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+                fmx_str_push_cstr(out, ")))");
+                return ok_l && ok_r;
+            }
+            return false;
+        }
+        if aux == TOK_AMP || aux == TOK_PIPE || aux == TOK_CARET {
+            if !c23_ir_is_int(cty) { return false; }
+            fmx_str_push_cstr(out, "((");
+            c23_ir_push_ctype(out, cty);
+            fmx_str_push_cstr(out, ")((");
+            let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+            if aux == TOK_AMP { fmx_str_push_cstr(out, ") & ("); }
+            else if aux == TOK_PIPE { fmx_str_push_cstr(out, ") | ("); }
+            else { fmx_str_push_cstr(out, ") ^ ("); }
+            let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, ")))");
+            return ok_l && ok_r;
+        }
+        if aux == TOK_EQEQ || aux == TOK_NE || aux == TOK_LT || aux == TOK_LE || aux == TOK_GT || aux == TOK_GE {
+            fmx_str_push_cstr(out, "((");
+            let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
+            if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") == ("); }
+            else if aux == TOK_NE { fmx_str_push_cstr(out, ") != ("); }
+            else if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
+            else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
+            else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
+            else { fmx_str_push_cstr(out, ") >= ("); }
+            let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
+            fmx_str_push_cstr(out, "))");
+            return ok_l && ok_r;
+        }
+        return false;
+    }
+    return false;
+}
+
+// Fail-closed token-range scanner identifying scalar typed expressions eligible
+// for direct Table 3 `FC2_EXPR -> C23` lowering in `emit_c23_ir.fmx`.
+fn c23_ir_scan_expr_end(stream: i64, src: i64, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    if fc < 0 {
+        return -1;
+    }
+    var p: i64 = pos;
+    var depth: i64 = 0;
+    var has_op: bool = false;
+    var has_cast: bool = false;
+    var has_ident: bool = false;
+    var has_float: bool = false;
+    var prev_ident: bool = false;
+    while true {
+        let k: i64 = tok_kind(stream, p);
+        if depth == 0 && (k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF) {
+            if p <= pos {
+                return -1;
+            }
+            if !has_op && !has_cast {
+                return -1;
+            }
+            if !has_ident && !has_cast && !has_float {
+                return -1;
+            }
+            return p;
+        }
+        if k == TOK_LPAREN {
+            if prev_ident {
+                return -1;
+            }
+            depth += 1;
+            prev_ident = false;
+        } else if k == TOK_RPAREN {
+            if depth == 0 {
+                return -1;
+            }
+            depth -= 1;
+            prev_ident = false;
+        } else if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_SLASH || k == TOK_PERCENT
+            || k == TOK_SHL || k == TOK_SHR || k == TOK_TILDE || k == TOK_BANG
+            || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
+            || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE
+            || k == TOK_ANDAND || k == TOK_OROR {
+            has_op = true;
+            prev_ident = false;
+        } else if k == TOK_INT {
+            if fmx_ast_c(stream, p) < 0 || tok_num_suffix_pos(stream, src, p) >= 0 {
+                return -1;
+            }
+            prev_ident = false;
+        } else if k == TOK_FLOAT {
+            if tok_num_suffix_pos(stream, src, p) >= 0 {
+                return -1;
+            }
+            has_float = true;
+            prev_ident = false;
+        } else if k == TOK_IDENT {
+            if tok_is_kw(stream, src, p, "as") {
+                if c23_ir_type_from_tok(stream, src, p + 1) == C23_TY_UNKNOWN {
+                    return -1;
+                }
+                has_cast = true;
+                prev_ident = false;
+                p += 2;
+                continue;
+            }
+            if !tok_is_kw(stream, src, p, "true") && !tok_is_kw(stream, src, p, "false") {
+                let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
+                if ltag < 0 || local_tag_kind(ltag) != PARAM_VAL {
+                    return -1;
+                }
+                if c23_ir_type_from_infer(stream, src, local_tag_type(ltag)) == C23_TY_UNKNOWN {
+                    return -1;
+                }
+                has_ident = true;
+                prev_ident = true;
+            } else {
+                prev_ident = false;
+            }
+        } else {
+            return -1;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+// Parses `[start_pos, end_pos)` into a temporary `FcoreV2Module` Table 3
+// expression, infers exact scalar types, and emits UB-free ISO C23.
+fn c23_ir_try_emit_expr(
+    stream: i64,
+    src: i64,
+    start_pos: i64,
+    end_pos: i64,
+    fc: i64,
+    locals_head: i64,
+    out: i64
+) -> bool using (FFI) {
+    if start_pos >= end_pos || fc < 0 {
+        return false;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = 0;
+    m.default_bool_tid = 1;
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, start_pos, end_pos, 0, inout root_id, 0, 0);
+    if np != end_pos || root_id < 0 {
+        fc2_module_free(m);
+        return false;
+    }
+    let root_ty: i64 = c23_ir_infer_expr_type(m, stream, src, root_id, fc, locals_head, 0);
+    if root_ty == C23_TY_UNKNOWN {
+        fc2_module_free(m);
+        return false;
+    }
+    let tmp: i64 = fmx_str_new();
+    let ok: bool = c23_ir_emit_expr_node(m, stream, src, root_id, root_ty, fc, locals_head, tmp, 0);
+    fc2_module_free(m);
+    if !ok {
+        fmx_str_free(tmp);
+        return false;
+    }
+    fmx_str_push_handle(out, tmp);
+    fmx_str_free(tmp);
+    return true;
+}
