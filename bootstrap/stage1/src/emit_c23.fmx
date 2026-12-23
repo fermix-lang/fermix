@@ -594,9 +594,9 @@ fn emit_declarations_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module,
     }
     emit_c_preamble_helpers(out, ctx, v2, emit_os_args);
     emit_simd_typedefs_v2(v2, out);
-    emit_types_pass_v2(tv.stream, tv.src, out, ctx, v2, true);
+    emit_types_pass_v2(tv, out, ctx, v2, true);
     emit_checked_discriminant_helpers(tv, out, ctx);
-    emit_protos_pass(tv.stream, tv.src, out, ctx, v2, false);
+    emit_protos_pass(tv, out, ctx, v2, false);
     emit_lifted_closures_pass(tv, out, ctx, v2);
 }
 
@@ -786,19 +786,19 @@ fn emit_single_fn_body_2(
     let emit_fastpath: bool = linkage == LINK_STATIC && prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !is_naked && !is_drop_method && fn_eligible_for_unchecked_fastpath(tv.stream, tv.src, ctx, name_pos);
     var p: i64 = name_pos;
     if emit_fastpath {
-        let where_start: i64 = emit_unchecked_fn_sig(tv.stream, tv.src, out, ctx, name_pos, fc);
+        let where_start: i64 = emit_unchecked_fn_sig(tv, out, ctx, name_pos, fc);
         fmx_str_push_cstr(out, " {\n");
-        var u_locals_head: i64 = register_param_locals(tv.stream, tv.src, lparen_pos, ctx, fc, allow_const_ptr);
-        let init_top: i64 = emit_fn_prologue(tv.stream, tv.src, out, lparen_pos, ctx, fc, false);
+        var u_locals_head: i64 = register_param_locals(tv, lparen_pos, ctx, fc, allow_const_ptr);
+        let init_top: i64 = emit_fn_prologue(tv, out, lparen_pos, ctx, fc, false);
         let body_lb: i64 = skip_where_clause(tv.stream, tv.src, where_start);
         u_locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, tv, fc, u_locals_head);
         p = emit_block_body_tv(tv, out, body_lb, ctx, fc, u_locals_head, init_top, 1, 1);
-        emit_unchecked_fn_silence_unused_params(tv.stream, tv.src, out, lparen_pos);
+        emit_unchecked_fn_silence_unused_params(tv, out, lparen_pos);
         fmx_str_push_cstr(out, "}\n\n");
 
-        let w_where: i64 = emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc);
+        let w_where: i64 = emit_fn_sig_full_2(tv, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc);
         fmx_str_push_cstr(out, " {\n");
-        let w_locals_head: i64 = register_param_locals(tv.stream, tv.src, lparen_pos, ctx, fc, allow_const_ptr);
+        let w_locals_head: i64 = register_param_locals(tv, lparen_pos, ctx, fc, allow_const_ptr);
         lower_where_clauses(tv.stream, tv.src, out, w_where, ctx, fc, w_locals_head, 1);
         fmx_str_push_cstr(out, "    ");
         if c23_kind(tv, after_params) == TOK_ARROW {
@@ -807,22 +807,22 @@ fn emit_single_fn_body_2(
         fmx_str_push_cstr(out, "__fmx_unchecked_");
         c23_emit_ident(tv, out, name_pos);
         fmx_str_push_cstr(out, "(");
-        emit_unchecked_fn_forward_args(tv.stream, tv.src, out, lparen_pos);
+        emit_unchecked_fn_forward_args(tv, out, lparen_pos);
         fmx_str_push_cstr(out, ");\n");
         fmx_str_push_cstr(out, "}\n\n");
     } else {
-        p = emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc);
+        p = emit_fn_sig_full_2(tv, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc);
         fmx_str_push_cstr(out, " {\n");
-        var locals_head: i64 = register_param_locals(tv.stream, tv.src, lparen_pos, ctx, fc, allow_const_ptr);
+        var locals_head: i64 = register_param_locals(tv, lparen_pos, ctx, fc, allow_const_ptr);
         if is_naked {
             p = skip_where_clause(tv.stream, tv.src, p);
             p = emit_naked_fn_body(tv.stream, tv.src, out, p, ctx, fc, locals_head);
         } else {
-            let init_top: i64 = emit_fn_prologue(tv.stream, tv.src, out, lparen_pos, ctx, fc, is_drop_method);
+            let init_top: i64 = emit_fn_prologue(tv, out, lparen_pos, ctx, fc, is_drop_method);
             let body_lb: i64 = skip_where_clause(tv.stream, tv.src, p);
             let has_where_c89: bool = ctx_is_c89(ctx) && ((ctx_is_audit(ctx) && linkage == LINK_EXPORT) || c23_is_kw(tv, p, "where"));
             if ctx_is_audit(ctx) && linkage == LINK_EXPORT {
-                emit_export_c_audit_checks(tv.stream, tv.src, out, lparen_pos, ctx, fc, name_pos);
+                emit_export_c_audit_checks(tv, out, lparen_pos, ctx, fc, name_pos);
             }
             p = lower_where_clauses(tv.stream, tv.src, out, p, ctx, fc, locals_head, 1);
             locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, tv, fc, locals_head);
@@ -900,7 +900,7 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
                             var mend_ret_b: i64 = -1;
                             var has_def_b: bool = false;
                             mp_b = next_iface_method_decl(tv.stream, tv.src, mp_b, inout mname_b, inout mlp_b, inout mend_ret_b, inout has_def_b);
-                            if mname_b >= 0 && has_def_b && !impl_block_has_method(tv.stream, tv.src, impl_lb, rb, mname_b) {
+                            if mname_b >= 0 && has_def_b && !impl_block_has_method(tv, impl_lb, rb, mname_b) {
                                 let self_tok_b: i64 = find_self_type_pos(tv.stream, tv.src, mlp_b + 1, mend_ret_b);
                                 emit_single_fn_body(v2, tv, out, ctx, mname_b, LINK_STATIC, type_pos, -1, self_tok_b, type_pos, is_drop_impl);
                             }
@@ -938,7 +938,7 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
                         emit_block_body_tv(tv, out, mp, ctx, fc, -1, -1, 1, 2);
                         fmx_str_push_cstr(out, "    }\n");
                     } else {
-                        let main_locals: i64 = register_global_slices(tv.stream, ctx, locals, -1);
+                        let main_locals: i64 = register_global_slices(tv, ctx, locals, -1);
                         emit_block_body_tv(tv, out, mp, ctx, fc, main_locals, -1, 1, 1);
                     }
                     fmx_str_push_cstr(out, "}\n\n");
@@ -1045,9 +1045,9 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
                         let locals: i64 = fmx_ast_new();
                         let cleanups: i64 = fmx_ast_new();
                         let fc: i64 = make_fn_ctx_core(dtp1, ta1, dtp2, ta2, -1, -1, locals, cleanups, -1, v2.matches, v2.n_matches);
-                        emit_mono_drop_sig(tv.stream, tv.src, out, sname, ta1, ta2);
+                        emit_mono_drop_sig(tv, out, sname, ta1, ta2);
                         fmx_str_push_cstr(out, " {\n");
-                        let locals_head: i64 = register_param_locals(tv.stream, tv.src, lp, ctx, fc, false);
+                        let locals_head: i64 = register_param_locals(tv, lp, ctx, fc, false);
                         emit_block_body_tv(tv, out, bp, ctx, fc, locals_head, -1, 1, 1);
                         fmx_str_push_cstr(out, "}\n\n");
                         fmx_ast_free(fc);
@@ -1079,6 +1079,6 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
     }
 
     // Emit canonical "FMX1" .rodata Value Witness Tables & 6 lifecycle witness trampolines for resilient structs
-    emit_resilient_vwts(v2, tv.stream, tv.src, out, ctx);
-    emit_interface_pwts(v2, tv.stream, tv.src, out, ctx);
+    emit_resilient_vwts(v2, tv, out, ctx);
+    emit_interface_pwts(v2, tv, out, ctx);
 }

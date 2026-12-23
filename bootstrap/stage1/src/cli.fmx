@@ -592,8 +592,8 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
             emit_interface_decl(toks, src, c_out, fmx_ast_a(if_arr, ifi) - 1);
             ifi += 1;
         }
-        emit_protos_pass(toks, src, c_out, ctx, v2, true);
         let emit_tv: C23TokView = c23_tv(toks, src);
+        emit_protos_pass(emit_tv, c_out, ctx, v2, true);
         emit_lifted_closures_pass(emit_tv, c_out, ctx, v2);
         emit_definitions_pass(emit_tv, c_out, ctx, v2, emit_os_args, true);
         fc2_module_free(v2);
