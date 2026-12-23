@@ -1383,7 +1383,7 @@ fn emit_let_var_stmt(tv: C23TokView,
         fmx_str_push_handle(pfx_buf, type_buf);
         fmx_str_free(type_buf);
         fmx_str_push_cstr(pfx_buf, " ");
-        c23_emit_tok(tv, pfx_buf, name_pos);
+        c23_emit_ident(tv, pfx_buf, name_pos);
         fmx_str_push_cstr(pfx_buf, " = ");
         let next_p: i64 = emit_anf_call_seq(expr_tv(tv.stream, tv.src), out, p + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
         fmx_str_free(pfx_buf);
@@ -1394,7 +1394,7 @@ fn emit_let_var_stmt(tv: C23TokView,
         fmx_str_push_handle(pfx_buf, type_buf);
         fmx_str_free(type_buf);
         fmx_str_push_cstr(pfx_buf, " ");
-        c23_emit_tok(tv, pfx_buf, name_pos);
+        c23_emit_ident(tv, pfx_buf, name_pos);
         fmx_str_push_cstr(pfx_buf, " = ");
         let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, p + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf);
         fmx_str_free(pfx_buf);
@@ -1644,14 +1644,14 @@ fn emit_return_or_fail_stmt(tv: C23TokView,
         p = emit_if_value_stmt(tv, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, true, -1);
         return consume_opt_semi_tv(tv, p);
     }
-    if cur_top < 0 && anf_call_ends_stmt(expr_tv(tv.stream, tv.src), ctx, p) {
+    if cur_top < 0 && !(fc >= 0 && fc_res_ok(fc) >= 0) && anf_call_ends_stmt(expr_tv(tv.stream, tv.src), ctx, p) {
         let pfx_buf: i64 = fmx_str_new();
         fmx_str_push_cstr(pfx_buf, "return ");
         let next_p: i64 = emit_anf_call_seq(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
         fmx_str_free(pfx_buf);
         return consume_opt_semi_tv(tv, next_p);
     }
-    if cur_top < 0 && anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, p) {
+    if cur_top < 0 && !(fc >= 0 && fc_res_ok(fc) >= 0) && anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, p) {
         let pfx_buf: i64 = fmx_str_new();
         fmx_str_push_cstr(pfx_buf, "return ");
         let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top, depth, pfx_buf);
