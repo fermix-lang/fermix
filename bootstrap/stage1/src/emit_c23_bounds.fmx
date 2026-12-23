@@ -88,7 +88,7 @@ fn c23_emit_primary(tv: C23TokView, out: i64, pos: i64, ctx: i64, fc: i64, local
 }
 
 fn c23_emit_type_subst(tv: C23TokView, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
-    return emit_c_type_subst(tv.stream, tv.src, out, pos, fc);
+    return emit_c_type_subst(expr_tv(tv.stream, tv.src), out, pos, fc);
 }
 
 fn c23_find_arg_end(tv: C23TokView, start_p: i64, end_p: i64) -> i64 using (FFI) {
@@ -116,7 +116,7 @@ fn c23_emit_asm_template(tv: C23TokView, out: i64, a0_s: i64, a0_e: i64) using (
 }
 
 fn c23_emit_drop_type_name(tv: C23TokView, ctx: i64, out: i64, tp: i64, fc: i64) using (FFI) {
-    emit_drop_type_name(ctx, tv.stream, tv.src, out, tp, fc);
+    emit_drop_type_name(ctx, expr_tv(tv.stream, tv.src), out, tp, fc);
 }
 
 fn c23_find_drop_local_type(tv: C23TokView, cleanups: i64, cur_top: i64, pos: i64) -> i64 using (FFI) {
@@ -140,7 +140,7 @@ fn c23_skip_using(tv: C23TokView, pos: i64) -> i64 using (FFI) {
 }
 
 fn c23_skip_c_type(tv: C23TokView, pos: i64) -> i64 using (FFI) {
-    return skip_c_type_tokens(tv.stream, tv.src, pos);
+    return skip_c_type_tokens(expr_tv(tv.stream, tv.src), pos);
 }
 
 fn c23_skip_slice_type(tv: C23TokView, pos: i64) -> i64 using (FFI) {
@@ -156,7 +156,7 @@ fn c23_is_unsigned_int_type(tv: C23TokView, tp: i64) -> bool using (FFI) {
 }
 
 fn c23_is_tuple_lit(tv: C23TokView, pos: i64) -> bool using (FFI) {
-    return is_tuple_literal_expr(tv.stream, pos);
+    return is_tuple_literal_expr(expr_tv(tv.stream, tv.src), pos);
 }
 
 fn c23_find_array_semi(tv: C23TokView, p: i64, rb: i64) -> i64 using (FFI) {
@@ -168,7 +168,7 @@ fn c23_find_subslice_dotdot(tv: C23TokView, p: i64, rb: i64) -> i64 using (FFI) 
 }
 
 fn c23_resolve_fixed_array_len(tv: C23TokView, pos: i64) -> i64 using (FFI) {
-    return resolve_fixed_array_len(tv.stream, tv.src, pos);
+    return resolve_fixed_array_len(expr_tv(tv.stream, tv.src), pos);
 }
 
 fn c23_subslice_safe(tv: C23TokView, fc: i64, locals_head: i64, base_pos: i64, arr_len: i64, lo_s: i64, lo_e: i64, hi_s: i64, hi_e: i64) -> bool using (FFI) {
@@ -184,19 +184,19 @@ fn c23_eval_module_const_int(tv: C23TokView, s: i64, e: i64, fc: i64, sc: i64) -
 }
 
 fn c23_emit_decl_attrs(tv: C23TokView, out: i64, decl_start: i64, is_fn: bool) using (FFI) {
-    emit_decl_attrs(tv.stream, tv.src, out, decl_start, is_fn);
+    emit_decl_attrs(expr_tv(tv.stream, tv.src), out, decl_start, is_fn);
 }
 
 fn c23_emit_decl_link_name(tv: C23TokView, out: i64, decl_start: i64) using (FFI) {
-    emit_decl_link_name(tv.stream, tv.src, out, decl_start);
+    emit_decl_link_name(expr_tv(tv.stream, tv.src), out, decl_start);
 }
 
 fn c23_emit_embed_bytes_lit(tv: C23TokView, out: i64, ctx: i64, str_pos: i64) -> i64 using (FFI) {
-    return emit_embed_bytes_literal(tv.stream, tv.src, out, ctx, str_pos);
+    return emit_embed_bytes_literal(expr_tv(tv.stream, tv.src), out, ctx, str_pos);
 }
 
 fn c23_emit_print_expr(tv: C23TokView, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, is_kv: bool) -> i64 using (FFI) {
-    return emit_print_expr(tv.stream, tv.src, out, pos, ctx, fc, locals_head, cur_top, is_kv);
+    return emit_print_expr(expr_tv(tv.stream, tv.src), out, pos, ctx, fc, locals_head, cur_top, is_kv);
 }
 
 fn c23_is_var_le_slice(tv: C23TokView, locals: i64, head: i64, p: i64, qa: i64, qb: i64) -> bool using (FFI) {

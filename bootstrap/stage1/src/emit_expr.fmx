@@ -48,12 +48,12 @@ fn emit_generic_call_or_struct_lit_ctx(
         ga2 = resolve_type_pos(toks, src, fc, raw_a2);
     }
     if tok_kind(toks, after_gb) == TOK_LPAREN {
-        emit_mangled_name2(toks, src, out, p, ga1, ga2);
+        emit_mangled_name2(expr_tv(toks, src), out, p, ga1, ga2);
         return emit_call_args(toks, src, out, after_gb, ctx, fc, locals_head, cur_top, -1);
     }
     if tok_kind(toks, after_gb) == TOK_DOT && tok_kind(toks, after_gb + 1) == TOK_LBRACE {
         fmx_str_push_cstr(out, "(");
-        emit_mangled_name2(toks, src, out, p, ga1, ga2);
+        emit_mangled_name2(expr_tv(toks, src), out, p, ga1, ga2);
         fmx_str_push_cstr(out, "){ ");
         return emit_struct_lit_fields(toks, src, out, after_gb + 2, ctx, fc, locals_head, cur_top, " }");
     }
@@ -124,7 +124,7 @@ fn emit_simd_constructor_ctx(
     }
     let srb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
     let elem_pos: i64 = p + 2;
-    let lanes: i64 = simd_resolve_const_lanes(toks, src, p + 4);
+    let lanes: i64 = simd_resolve_const_lanes(expr_tv(toks, src), p + 4);
     if tok_kind(toks, srb) == TOK_DOT && tok_kind(toks, srb + 1) == TOK_LBRACE {
         fmx_str_push_cstr(out, "((FmxSimd_");
         emit_tok_text(toks, src, out, elem_pos);
@@ -436,7 +436,7 @@ fn emit_ident_postfix_ctx(
                 is_slice_recv = false;
             } else {
                 if cur_type_pos >= 0 && tok_is_kw(toks, src, cur_type_pos, "Simd") && tok_kind(toks, cur_type_pos + 1) == TOK_LBRACKET {
-                    let s_lanes: i64 = simd_resolve_const_lanes(toks, src, cur_type_pos + 4);
+                    let s_lanes: i64 = simd_resolve_const_lanes(expr_tv(toks, src), cur_type_pos + 4);
                     if s_lanes > 0 {
                         fmx_str_push_cstr(out, ".lanes");
                         cur_arr_len = s_lanes;
@@ -473,7 +473,7 @@ fn emit_ident_postfix_ctx(
             let field_pos: i64 = p;
             emit_c_ident(toks, src, out, field_pos);
             if ctx >= 0 && cur_type_pos >= 0 {
-                cur_arr_len = lookup_struct_field_array_len(ctx, toks, src, cur_type_pos, field_pos);
+                cur_arr_len = lookup_struct_field_array_len(ctx, expr_tv(toks, src), cur_type_pos, field_pos);
             } else {
                 cur_arr_len = -1;
             }
@@ -585,7 +585,7 @@ fn emit_ident_primary_ctx(
         let frp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         let farg_s: i64 = p + 1;
         let farg_e: i64 = prescan_find_arg_end(toks, farg_s, frp - 1);
-        let fatp: i64 = infer_expr_type_range(toks, src, farg_s, farg_e, ctx, fc, locals_head);
+        let fatp: i64 = infer_expr_type_range(expr_tv(toks, src), farg_s, farg_e, ctx, fc, locals_head);
         if is_simd_type_tok(toks, src, fatp) {
             let fbuf: i64 = fmx_str_new();
             let _fep: i64 = emit_expr_ctx(toks, src, fbuf, farg_s, ctx, fc, locals_head, cur_top);
@@ -698,7 +698,7 @@ fn emit_primary_ctx(
         return p + 1;
     }
     if k == TOK_LPAREN {
-        if is_tuple_literal_expr(toks, p) {
+        if is_tuple_literal_expr(expr_tv(toks, -1), p) {
             return emit_tuple_literal_with_type(toks, src, out, p, -1, ctx, fc, locals_head, cur_top);
         }
         fmx_str_push_cstr(out, "(");
@@ -799,7 +799,7 @@ fn emit_unary_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
     if k == TOK_MINUS {
         var tmp: i64 = fmx_str_new();
         let next: i64 = emit_unary_ctx(toks, src, tmp, pos + 1, ctx, fc, locals_head, cur_top);
-        let operand_tp: i64 = infer_expr_type_range(toks, src, pos + 1, next, ctx, fc, locals_head);
+        let operand_tp: i64 = infer_expr_type_range(expr_tv(toks, src), pos + 1, next, ctx, fc, locals_head);
         let is_lit_neg: bool = next == pos + 2 && tok_kind(toks, pos + 1) == TOK_INT;
         if !is_primitive_value_type_name_tok(toks, src, operand_tp)
             && find_operator_impl_type_pos(toks, src, operand_tp, OP_KIND_NEG) >= 0 {
@@ -855,7 +855,7 @@ fn emit_cast_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loc
                 is_cl_cast = true;
             }
         }
-        p = emit_c_type_subst(toks, src, ty_buf, p + 1, fc);
+        p = emit_c_type_subst(expr_tv(toks, src), ty_buf, p + 1, fc);
         let wrapped: i64 = fmx_str_new();
         fmx_str_push_cstr(wrapped, "((");
         fmx_str_push_handle(wrapped, ty_buf);
@@ -911,7 +911,7 @@ fn expr_simd_type_pos(toks: i64, src: i64, pos: i64, ctx: i64, fc: i64, locals_h
 
 fn wrap_simd_binop(toks: i64, src: i64, simd_tp: i64, op_name: str, lhs_buf: i64, rhs_buf: i64) -> i64 using (FFI) {
     let elem_pos: i64 = simd_tp + 2;
-    let lanes: i64 = simd_resolve_const_lanes(toks, src, simd_tp + 4);
+    let lanes: i64 = simd_resolve_const_lanes(expr_tv(toks, src), simd_tp + 4);
     let wrapped: i64 = fmx_str_new();
     fmx_str_push_cstr(wrapped, "fmx_simd_");
     fmx_str_push_cstr(wrapped, op_name);
@@ -933,7 +933,7 @@ fn is_simd_type_tok(toks: i64, src: i64, tp: i64) -> bool using (FFI) {
 
 fn wrap_simd_splat(toks: i64, src: i64, simd_tp: i64, arg_buf: i64) -> i64 using (FFI) {
     let elem_pos: i64 = simd_tp + 2;
-    let lanes: i64 = simd_resolve_const_lanes(toks, src, simd_tp + 4);
+    let lanes: i64 = simd_resolve_const_lanes(expr_tv(toks, src), simd_tp + 4);
     let wrapped: i64 = fmx_str_new();
     fmx_str_push_cstr(wrapped, "fmx_simd_splat_");
     emit_tok_text(toks, src, wrapped, elem_pos);
@@ -947,7 +947,7 @@ fn wrap_simd_splat(toks: i64, src: i64, simd_tp: i64, arg_buf: i64) -> i64 using
 
 fn wrap_simd_reduce_add(toks: i64, src: i64, simd_tp: i64, recv_buf: i64) -> i64 using (FFI) {
     let elem_pos: i64 = simd_tp + 2;
-    let lanes: i64 = simd_resolve_const_lanes(toks, src, simd_tp + 4);
+    let lanes: i64 = simd_resolve_const_lanes(expr_tv(toks, src), simd_tp + 4);
     let wrapped: i64 = fmx_str_new();
     fmx_str_push_cstr(wrapped, "fmx_simd_reduce_add_");
     emit_tok_text(toks, src, wrapped, elem_pos);
@@ -976,7 +976,7 @@ fn emit_simd_method_sugar(
     if ctx < 0 || mode != 0 {
         return -1;
     }
-    let recv_tp: i64 = infer_expr_type_range(toks, src, start, recv_end, ctx, fc, locals_head);
+    let recv_tp: i64 = infer_expr_type_range(expr_tv(toks, src), start, recv_end, ctx, fc, locals_head);
     if !is_simd_type_tok(toks, src, recv_tp) {
         return -1;
     }
@@ -1087,7 +1087,7 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
     let lhs_start: i64 = pos;
     var lhs_buf: i64 = fmx_str_new();
     var p: i64 = emit_cast_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
-    var lhs_tp: i64 = infer_expr_type_range(toks, src, lhs_start, p, ctx, fc, locals_head);
+    var lhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), lhs_start, p, ctx, fc, locals_head);
     var lhs_is_lit: bool = is_bare_int_lit_range(toks, lhs_start, p);
     var lhs_safe_val: i64 = small_nonneg_lit_val(toks, lhs_start, p);
     while true {
@@ -1098,7 +1098,7 @@ fn emit_mul_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         let rhs_start: i64 = p + 1;
         let rhs_buf: i64 = fmx_str_new();
         p = emit_cast_ctx(toks, src, rhs_buf, rhs_start, ctx, fc, locals_head, cur_top);
-        let rhs_tp: i64 = infer_expr_type_range(toks, src, rhs_start, p, ctx, fc, locals_head);
+        let rhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), rhs_start, p, ctx, fc, locals_head);
         let rhs_is_lit: bool = is_bare_int_lit_range(toks, rhs_start, p);
         let rhs_safe_val: i64 = small_nonneg_lit_val(toks, rhs_start, p);
         let mul_safe_lit: bool = k == TOK_STAR
@@ -1168,7 +1168,7 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
     let lhs_start: i64 = pos;
     var lhs_buf: i64 = fmx_str_new();
     var p: i64 = emit_mul_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
-    var lhs_tp: i64 = infer_expr_type_range(toks, src, lhs_start, p, ctx, fc, locals_head);
+    var lhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), lhs_start, p, ctx, fc, locals_head);
     var lhs_is_lit: bool = is_bare_int_lit_range(toks, lhs_start, p);
     var lhs_safe_val: i64 = small_nonneg_lit_val(toks, lhs_start, p);
     while tok_kind(toks, p) == TOK_PLUS || tok_kind(toks, p) == TOK_MINUS {
@@ -1176,7 +1176,7 @@ fn emit_add_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
         let rhs_start: i64 = p + 1;
         let rhs_buf: i64 = fmx_str_new();
         p = emit_mul_ctx(toks, src, rhs_buf, rhs_start, ctx, fc, locals_head, cur_top);
-        let rhs_tp: i64 = infer_expr_type_range(toks, src, rhs_start, p, ctx, fc, locals_head);
+        let rhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), rhs_start, p, ctx, fc, locals_head);
         let rhs_is_lit: bool = is_bare_int_lit_range(toks, rhs_start, p);
         let rhs_safe_val: i64 = small_nonneg_lit_val(toks, rhs_start, p);
         let add_safe_lit: bool = k == TOK_PLUS
@@ -1282,7 +1282,7 @@ fn emit_bitwise_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
     } else {
         emit_bitwise_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top, level - 1)
     };
-    var lhs_tp: i64 = infer_expr_type_range(toks, src, pos, p, ctx, fc, locals_head);
+    var lhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), pos, p, ctx, fc, locals_head);
     let simd_tp0: i64 = if is_simd_type_tok(toks, src, lhs_tp) { lhs_tp } else { expr_simd_type_pos(toks, src, pos, ctx, fc, locals_head) };
     while tok_kind(toks, p) == op_tok {
         let rhs_buf: i64 = fmx_str_new();
@@ -1319,7 +1319,7 @@ fn emit_bitwise_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
 fn emit_rel_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
     var lhs_buf: i64 = fmx_str_new();
     var p: i64 = emit_bitwise_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top, 2);
-    var lhs_tp: i64 = infer_expr_type_range(toks, src, pos, p, ctx, fc, locals_head);
+    var lhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), pos, p, ctx, fc, locals_head);
     while true {
         let k: i64 = tok_kind(toks, p);
         if k != TOK_LT && k != TOK_LE && k != TOK_GT && k != TOK_GE {
@@ -1354,7 +1354,7 @@ fn emit_rel_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loca
 fn emit_eq_ctx(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
     var lhs_buf: i64 = fmx_str_new();
     var p: i64 = emit_rel_ctx(toks, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
-    var lhs_tp: i64 = infer_expr_type_range(toks, src, pos, p, ctx, fc, locals_head);
+    var lhs_tp: i64 = infer_expr_type_range(expr_tv(toks, src), pos, p, ctx, fc, locals_head);
     while true {
         let k: i64 = tok_kind(toks, p);
         if k != TOK_EQEQ && k != TOK_NE {

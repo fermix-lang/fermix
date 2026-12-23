@@ -196,7 +196,7 @@ fn abi_parse_type(
     }
     if tok_is_kw(toks, src, pos, "fn") && tok_kind(toks, pos + 1) == TOK_LPAREN {
         out_tid = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_CLOSURE, 0, 0);
-        return skip_c_type_tokens(toks, src, pos);
+        return skip_c_type_tokens(expr_tv(toks, src), pos);
     }
     if k == TOK_STAR {
         var is_mut: i64 = 0;
@@ -953,7 +953,7 @@ fn abi_emit_type_aliases(amod: AbiModule, toks: i64, src: i64, h_out: i64, inclu
                     if refs_user == after_structs {
                         fmx_str_push_cstr(h_out, "typedef ");
                         if tok_kind(toks, p + 3) == TOK_LBRACKET {
-                            var ap: i64 = emit_c_type(toks, src, h_out, p + 4);
+                            var ap: i64 = emit_c_type(expr_tv(toks, src), h_out, p + 4);
                             fmx_str_push_cstr(h_out, " ");
                             emit_tok_text(toks, src, h_out, p + 1);
                             fmx_str_push_cstr(h_out, "[");
@@ -965,7 +965,7 @@ fn abi_emit_type_aliases(amod: AbiModule, toks: i64, src: i64, h_out: i64, inclu
                             }
                             fmx_str_push_cstr(h_out, "];\n");
                         } else {
-                            emit_c_type(toks, src, h_out, p + 3);
+                            emit_c_type(expr_tv(toks, src), h_out, p + 3);
                             fmx_str_push_cstr(h_out, " ");
                             emit_tok_text(toks, src, h_out, p + 1);
                             fmx_str_push_cstr(h_out, ";\n");
@@ -1019,7 +1019,7 @@ fn abi_emit_exported_statics(toks: i64, src: i64, h_out: i64, ctx: i64) using (F
                 fmx_str_push_cstr(h_out, "extern ");
                 if tok_kind(toks, p) == TOK_LBRACKET {
                     p += 1;
-                    p = emit_c_type(toks, src, h_out, p);
+                    p = emit_c_type(expr_tv(toks, src), h_out, p);
                     fmx_str_push_cstr(h_out, " ");
                     emit_tok_text(toks, src, h_out, name_pos);
                     fmx_str_push_cstr(h_out, "[");
@@ -1034,7 +1034,7 @@ fn abi_emit_exported_statics(toks: i64, src: i64, h_out: i64, ctx: i64) using (F
                     fmx_str_push_cstr(h_out, "const char * ");
                     emit_tok_text(toks, src, h_out, name_pos);
                 } else {
-                    emit_c_type(toks, src, h_out, p);
+                    emit_c_type(expr_tv(toks, src), h_out, p);
                     fmx_str_push_cstr(h_out, " ");
                     emit_tok_text(toks, src, h_out, name_pos);
                 }
@@ -1386,13 +1386,13 @@ fn abi_pwt_emit_c_params(toks: i64, src: i64, lp: i64, rp: i64, out: i64, with_n
         }
         if pidx > 0 {
             fmx_str_push_cstr(out, ", ");
-            pp = emit_c_type(toks, src, out, pp);
+            pp = emit_c_type(expr_tv(toks, src), out, pp);
             if with_names {
                 fmx_str_push_cstr(out, " ");
                 emit_tok_text(toks, src, out, pname);
             }
         } else {
-            pp = skip_c_type_tokens(toks, src, pp);
+            pp = skip_c_type_tokens(expr_tv(toks, src), pp);
         }
         if tok_kind(toks, pp) == TOK_COMMA {
             pp += 1;
@@ -1413,7 +1413,7 @@ fn abi_pwt_emit_c_args(toks: i64, src: i64, lp: i64, rp: i64, out: i64, emit_voi
         if tok_kind(toks, pp) == TOK_COLON {
             pp += 1;
         }
-        pp = skip_c_type_tokens(toks, src, pp);
+        pp = skip_c_type_tokens(expr_tv(toks, src), pp);
         if pidx > 0 {
             if emit_void_casts {
                 fmx_str_push_cstr(out, "    (void)");
@@ -1506,7 +1506,7 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
                     fmx_str_push_cstr(out, "    ");
                     if tok_kind(toks, rp) == TOK_ARROW {
-                        emit_c_type(toks, src, out, rp + 1);
+                        emit_c_type(expr_tv(toks, src), out, rp + 1);
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
@@ -1563,7 +1563,7 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     // Default thunk
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        emit_c_type(expr_tv(toks, src), out, rp + 1);
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
@@ -1584,14 +1584,14 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "    return ");
                         if !has_body || !abi_pwt_emit_default_expr(toks, src, after_sig, out) {
                             fmx_str_push_cstr(out, "(");
-                            emit_c_type(toks, src, out, rp + 1);
+                            emit_c_type(expr_tv(toks, src), out, rp + 1);
                             fmx_str_push_cstr(out, ")0");
                         }
                         fmx_str_push_cstr(out, ";\n");
                     }
                     fmx_str_push_cstr(out, "}\nFMX_MAYBE_UNUSED static FMX_INLINE ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        emit_c_type(expr_tv(toks, src), out, rp + 1);
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
@@ -1610,7 +1610,7 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     fmx_str_push_i64(out, sidx);
                     fmx_str_push_cstr(out, "U < pwt->slot_count) {\n        typedef ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        emit_c_type(expr_tv(toks, src), out, rp + 1);
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
@@ -1742,7 +1742,7 @@ fn abi_pwt_emit_rust_params(toks: i64, src: i64, lp: i64, rp: i64, out: i64, wit
             }
             pp = abi_pwt_emit_rust_ty(toks, src, pp, out);
         } else {
-            pp = skip_c_type_tokens(toks, src, pp);
+            pp = skip_c_type_tokens(expr_tv(toks, src), pp);
         }
         if tok_kind(toks, pp) == TOK_COMMA {
             pp += 1;
@@ -2121,7 +2121,7 @@ fn abi_emit_c_header(
                     var tp: i64 = vp + 1;
                     var fidx: i64 = 0;
                     while tp < rp - 1 && tok_kind(toks, tp) != TOK_EOF {
-                        tp = emit_c_type(toks, src, h_out, tp);
+                        tp = emit_c_type(expr_tv(toks, src), h_out, tp);
                         fmx_str_push_cstr(h_out, " f");
                         fmx_str_push_i64(h_out, fidx);
                         fmx_str_push_cstr(h_out, "; ");
@@ -2176,7 +2176,7 @@ fn abi_emit_c_header(
                 let fcount: i64 = fmx_ast_c(amod.structs, si);
                 let sstart: i64 = sname_pos - 1;
                 fmx_str_push_cstr(h_out, "typedef struct ");
-                emit_decl_attrs(toks, src, h_out, sstart, true);
+                emit_decl_attrs(expr_tv(toks, src), h_out, sstart, true);
                 emit_tok_text(toks, src, h_out, sname_pos);
                 fmx_str_push_cstr(h_out, " {\n");
                 if fcount == 0 {
@@ -2214,7 +2214,7 @@ fn abi_emit_c_header(
             if pe_start > 0 && tok_is_kw(toks, src, pe_start - 1, "pub") {
                 pe_start -= 1;
             }
-            emit_enum_decl(toks, src, h_out, pe_start, false);
+            emit_enum_decl(expr_tv(toks, src), h_out, pe_start, false);
             pei += 1;
         }
     }
@@ -2235,17 +2235,17 @@ fn abi_emit_c_header(
             fmx_str_push_cstr(h_out, "\n#define ");
             abi_emit_res_guard_name(toks, src, h_out, ok_p, err_p);
             fmx_str_push_cstr(h_out, "\ntypedef struct ");
-            emit_res_type_name(toks, src, h_out, ok_p, err_p);
+            emit_res_type_name(expr_tv(toks, src), h_out, ok_p, err_p);
             fmx_str_push_cstr(h_out, " {\n    uint8_t is_ok;\n    union {\n        ");
             if tok_kind(toks, ok_p) == TOK_LPAREN || tok_is_kw(toks, src, ok_p, "void") {
                 fmx_str_push_cstr(h_out, "uint8_t _unit;\n        ");
             } else {
-                emit_c_type(toks, src, h_out, ok_p);
+                emit_c_type(expr_tv(toks, src), h_out, ok_p);
                 fmx_str_push_cstr(h_out, " ok;\n        ");
             }
-            emit_c_type(toks, src, h_out, err_p);
+            emit_c_type(expr_tv(toks, src), h_out, err_p);
             fmx_str_push_cstr(h_out, " err;\n    } u;\n} ");
-            emit_res_type_name(toks, src, h_out, ok_p, err_p);
+            emit_res_type_name(expr_tv(toks, src), h_out, ok_p, err_p);
             fmx_str_push_cstr(h_out, ";\n#endif\n");
             ri += 1;
         }
@@ -2268,7 +2268,7 @@ fn abi_emit_c_header(
 
             fmx_str_push_cstr(h_out, "FMX_EXPORT ");
             if has_ret != 0 && ret_err_pos >= 0 {
-                emit_res_type_name(toks, src, h_out, ret_ok_pos, ret_err_pos);
+                emit_res_type_name(expr_tv(toks, src), h_out, ret_ok_pos, ret_err_pos);
             } else if has_ret != 0 && rtid >= 0 {
                 abi_project_c_type(amod, toks, src, h_out, rtid);
             } else {
@@ -2321,7 +2321,7 @@ fn abi_emit_resilient_struct_defs(
             let fcount: i64 = fmx_ast_c(amod.structs, si);
             let sstart: i64 = sname_pos - 1;
             fmx_str_push_cstr(c_out, "struct ");
-            emit_decl_attrs(toks, src, c_out, sstart, true);
+            emit_decl_attrs(expr_tv(toks, src), c_out, sstart, true);
             emit_tok_text(toks, src, c_out, sname_pos);
             fmx_str_push_cstr(c_out, " {\n");
             if fcount == 0 {
@@ -2790,8 +2790,8 @@ fn abi_project_rust_param(
 }
 
 fn abi_struct_align(toks: i64, src: i64, sname_pos: i64) -> i64 using (FFI) {
-    let end_attr: i64 = decl_attr_end(toks, src, sname_pos - 1);
-    var ap: i64 = decl_attr_start(toks, end_attr);
+    let end_attr: i64 = decl_attr_end(expr_tv(toks, src), sname_pos - 1);
+    var ap: i64 = decl_attr_start(expr_tv(toks, -1), end_attr);
     var align_val: i64 = 0;
     while ap < end_attr && tok_kind(toks, ap) == TOK_AT {
         if tok_is_kw(toks, src, ap + 1, "align") && tok_kind(toks, ap + 2) == TOK_LPAREN && tok_kind(toks, ap + 3) == TOK_INT {
@@ -2847,7 +2847,7 @@ fn abi_emit_rust_tok_type(toks: i64, src: i64, out: i64, pos: i64) -> i64 using 
     }
     if tok_is_kw(toks, src, pos, "fn") && tok_kind(toks, pos + 1) == TOK_LPAREN {
         fmx_str_push_cstr(out, "FmxClosure");
-        return skip_c_type_tokens(toks, src, pos);
+        return skip_c_type_tokens(expr_tv(toks, src), pos);
     }
     if tok_kind(toks, pos) == TOK_STAR {
         if tok_is_kw(toks, src, pos + 1, "var") {
@@ -3067,7 +3067,7 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
             }
             if !dup {
                 fmx_str_push_cstr(rs_out, "#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub union ");
-                emit_res_type_name(toks, src, rs_out, r_ok_pos, r_err_pos);
+                emit_res_type_name(expr_tv(toks, src), rs_out, r_ok_pos, r_err_pos);
                 fmx_str_push_cstr(rs_out, "_u {\n    pub ");
                 if tok_kind(toks, r_ok_pos) == TOK_LPAREN || tok_is_kw(toks, src, r_ok_pos, "void") {
                     fmx_str_push_cstr(rs_out, "_unit: u8");
@@ -3078,9 +3078,9 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
                 fmx_str_push_cstr(rs_out, ",\n    pub err: ");
                 abi_emit_rust_res_side(toks, src, rs_out, r_err_pos);
                 fmx_str_push_cstr(rs_out, ",\n}\n\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct ");
-                emit_res_type_name(toks, src, rs_out, r_ok_pos, r_err_pos);
+                emit_res_type_name(expr_tv(toks, src), rs_out, r_ok_pos, r_err_pos);
                 fmx_str_push_cstr(rs_out, " {\n    pub is_ok: u8,\n    pub u: ");
-                emit_res_type_name(toks, src, rs_out, r_ok_pos, r_err_pos);
+                emit_res_type_name(expr_tv(toks, src), rs_out, r_ok_pos, r_err_pos);
                 fmx_str_push_cstr(rs_out, "_u,\n}\n\n");
             }
         }
@@ -3130,7 +3130,7 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
         let is_fallible: bool = has_ret != 0 && ret_err_pos >= 0;
         let ret_buf: i64 = fmx_str_new();
         if is_fallible {
-            emit_res_type_name(toks, src, ret_buf, ret_ok_pos, ret_err_pos);
+            emit_res_type_name(expr_tv(toks, src), ret_buf, ret_ok_pos, ret_err_pos);
             fmx_str_push_cstr(ext_out, " -> ");
             fmx_str_push_handle(ext_out, ret_buf);
         } else if has_ret != 0 && rtid >= 0 {
@@ -3482,7 +3482,7 @@ fn abi_gen_emit_ty(toks: i64, src: i64, pos: i64, tp1: i64, tp2: i64, out: i64, 
         return pos + 1;
     }
     if is_rust { return abi_pwt_emit_rust_ty(toks, src, pos, out); }
-    return emit_c_type(toks, src, out, pos);
+    return emit_c_type(expr_tv(toks, src), out, pos);
 }
 
 // mode: 0 = C typedef+helpers only (with VWT), 1 = C header (VWT already emitted),
@@ -3735,7 +3735,7 @@ fn abi_emit_explain_report(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: 
             // C signature line
             fmx_str_push_cstr(out, "    C signature: ");
             if has_ret != 0 && ret_err_pos >= 0 {
-                emit_res_type_name(toks, src, out, ret_ok_pos, ret_err_pos);
+                emit_res_type_name(expr_tv(toks, src), out, ret_ok_pos, ret_err_pos);
             } else if has_ret != 0 && rtid >= 0 {
                 abi_project_c_type(amod, toks, src, out, rtid);
             } else {
@@ -3798,7 +3798,7 @@ fn abi_emit_explain_report(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: 
                 fmx_str_push_cstr(out, " ! ");
                 emit_tok_text(toks, src, out, ret_err_pos);
                 fmx_str_push_cstr(out, " -> C: ");
-                emit_res_type_name(toks, src, out, ret_ok_pos, ret_err_pos);
+                emit_res_type_name(expr_tv(toks, src), out, ret_ok_pos, ret_err_pos);
             } else if has_ret != 0 && rtid >= 0 {
                 abi_project_fmxi_type(amod, toks, src, out, rtid);
                 fmx_str_push_cstr(out, " -> C: ");

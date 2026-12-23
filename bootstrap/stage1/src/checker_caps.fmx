@@ -1040,7 +1040,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                     if usink {
                         df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, upp + 2);
                     }
-                    upp = skip_c_type_tokens(toks, src, upp + 2);
+                    upp = skip_c_type_tokens(expr_tv(toks, src), upp + 2);
                 } else {
                     upp += 1;
                 }

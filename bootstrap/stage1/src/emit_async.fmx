@@ -39,11 +39,11 @@ fn at_skip(tv: AsyncTokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (
 }
 
 fn at_skip_c_type(tv: AsyncTokView, pos: i64) -> i64 using (FFI) {
-    return skip_c_type_tokens(tv.stream, tv.src, pos);
+    return skip_c_type_tokens(expr_tv(tv.stream, tv.src), pos);
 }
 
 fn at_emit_c_type(tv: AsyncTokView, out: i64, pos: i64) using (FFI) {
-    emit_c_type(tv.stream, tv.src, out, pos);
+    emit_c_type(expr_tv(tv.stream, tv.src), out, pos);
 }
 
 fn at_find_arg_end(tv: AsyncTokView, start_p: i64, end_p: i64) -> i64 using (FFI) {
@@ -51,15 +51,15 @@ fn at_find_arg_end(tv: AsyncTokView, start_p: i64, end_p: i64) -> i64 using (FFI
 }
 
 fn at_print_kind(tv: AsyncTokView, pos: i64) -> i64 using (FFI) {
-    return print_intrinsic_kind(tv.stream, tv.src, pos);
+    return print_intrinsic_kind(expr_tv(tv.stream, tv.src), pos);
 }
 
 fn at_classify_print_val_type(tv: AsyncTokView, tp: i64) -> i64 using (FFI) {
-    return classify_print_val_type(tv.stream, tv.src, tp);
+    return classify_print_val_type(expr_tv(tv.stream, tv.src), tp);
 }
 
 fn at_infer_expr_type_range(tv: AsyncTokView, start: i64, end: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
-    return infer_expr_type_range(tv.stream, tv.src, start, end, ctx, fc, locals_head);
+    return infer_expr_type_range(expr_tv(tv.stream, tv.src), start, end, ctx, fc, locals_head);
 }
 
 fn at_max_future_bytes(tv: AsyncTokView, fn_kw_pos: i64) -> i64 using (FFI) {
