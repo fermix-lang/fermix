@@ -1723,7 +1723,7 @@ fn fc2_emit_pure_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: i64, out: 
         return true;
     }
     if op == FC2_EXPR_IDENT {
-        emit_tok_text(toks, src, out, aux);
+        emit_c_ident(toks, src, out, aux);
         return true;
     }
     if op == FC2_EXPR_UNOP {
