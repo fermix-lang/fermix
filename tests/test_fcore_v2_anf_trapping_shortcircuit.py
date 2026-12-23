@@ -149,7 +149,7 @@ fn prop_eq_logic(a: i64, b: i64, c: i64) -> bool {
         self.assertIn("((((a) <<< (b))) ||| (((a) >>> (b))))", text_a)
         self.assertIn("(decide (((((((a) > (0))) /\\ (((b) > (0))))) \\/ (((c) = (0))))))", text_a)
         self.assertIn("(decide (((((a) != (0))) /\\ (((((100) / (a))) > (1))))))", text_a)
-        self.assertIn("(decide ((((((a) > (0))) /\\ (((b) > (0))))) = (((c) > (0))))))", text_a)
+        self.assertIn("(decide (((((((a) > (0))) /\\ (((b) > (0))))) = (((c) > (0))))))", text_a)
 
     def test_differential_c23_c99_c89_and_boundary_execution(self) -> None:
         sample = self.write_file(
