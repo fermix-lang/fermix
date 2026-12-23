@@ -448,27 +448,46 @@ class FcoreTvSchemaOfflineTests(unittest.TestCase):
 
         opt_a_text = opt_a.read_text(encoding="utf-8")
         self.assertEqual(opt_a_text, opt_b.read_text(encoding="utf-8"))
-        self.assertTrue(opt_a_text.startswith("; F-Core IR v1"))
-
-        stats_re = re.compile(
-            r"^; stats: fns=(\d+) nodes=(\d+) folded_consts=(\d+) eliminated_asserts=(\d+) "
-            r"intervals=(\d+) contracts=(\d+) ghosts=(\d+) abi_mode=(static|resilient)$",
-            re.MULTILINE,
-        )
-        opt_match = stats_re.search(opt_a_text)
-        self.assertIsNotNone(opt_match, "emit-core stats header missing or malformed")
-        assert opt_match is not None
-        self.assertGreater(int(opt_match.group(1)), 0)
-        self.assertGreater(int(opt_match.group(2)), 0)
-        self.assertGreater(int(opt_match.group(3)), 0)
-        self.assertEqual(opt_match.group(8), "static")
+        if opt_a_text.startswith("; F-Core IR v2"):
+            self.assertIn("; verifier: ok", opt_a_text)
+            stats_re = re.compile(
+                r"^; stats: fns=(\d+) nodes=(\d+) types=(\d+) layouts=(\d+) fn_sigs=(\d+) "
+                r"exprs=(\d+) loads=(\d+) stores=(\d+) globals=(\d+) data_blob=(\d+) "
+                r"folded_consts=(\d+) eliminated_asserts=(\d+) intervals=(\d+) contracts=(\d+) "
+                r"ghosts=(\d+) abi_mode=(static|resilient)$",
+                re.MULTILINE,
+            )
+            opt_match = stats_re.search(opt_a_text)
+            self.assertIsNotNone(opt_match, "emit-core v2 stats header missing or malformed")
+            assert opt_match is not None
+            self.assertGreater(int(opt_match.group(1)), 0)
+            self.assertGreater(int(opt_match.group(2)), 0)
+            self.assertGreater(int(opt_match.group(11)), 0)
+            self.assertEqual(opt_match.group(16), "static")
+            raw_match = stats_re.search(raw_out.read_text(encoding="utf-8"))
+            self.assertIsNotNone(raw_match, "emit-core --no-opt v2 stats header missing")
+            assert raw_match is not None
+            self.assertGreaterEqual(int(opt_match.group(11)), int(raw_match.group(11)))
+        else:
+            self.assertTrue(opt_a_text.startswith("; F-Core IR v1"))
+            stats_re = re.compile(
+                r"^; stats: fns=(\d+) nodes=(\d+) folded_consts=(\d+) eliminated_asserts=(\d+) "
+                r"intervals=(\d+) contracts=(\d+) ghosts=(\d+) abi_mode=(static|resilient)$",
+                re.MULTILINE,
+            )
+            opt_match = stats_re.search(opt_a_text)
+            self.assertIsNotNone(opt_match, "emit-core stats header missing or malformed")
+            assert opt_match is not None
+            self.assertGreater(int(opt_match.group(1)), 0)
+            self.assertGreater(int(opt_match.group(2)), 0)
+            self.assertGreater(int(opt_match.group(3)), 0)
+            self.assertEqual(opt_match.group(8), "static")
+            raw_match = stats_re.search(raw_out.read_text(encoding="utf-8"))
+            self.assertIsNotNone(raw_match, "emit-core --no-opt stats header missing")
+            assert raw_match is not None
+            self.assertGreaterEqual(int(opt_match.group(3)), int(raw_match.group(3)))
         self.assertIn("CORE_BRANCH", opt_a_text)
         self.assertIn("CORE_VALUE", opt_a_text)
-
-        raw_match = stats_re.search(raw_out.read_text(encoding="utf-8"))
-        self.assertIsNotNone(raw_match, "emit-core --no-opt stats header missing")
-        assert raw_match is not None
-        self.assertGreaterEqual(int(opt_match.group(3)), int(raw_match.group(3)))
 
     def test_emit_tv_all_modes_schema_and_determinism(self) -> None:
         for mode, expected_schema, expected_kind in TV_MODES:

@@ -125,8 +125,12 @@ fn main() -> i32 {
         self.assertIn("init=BYTES(offset=0, len=4)", text_a)
         self.assertIn("data_blob=4", text_a)
 
-        # Default v1 dump remains untouched
-        self.assertTrue(out_v1.read_text(encoding="utf-8").startswith("; F-Core IR v1"))
+        # Default emit-core outputs F-Core IR v2 matching --version=2 (pre-bump seed outputs v1)
+        default_text = out_v1.read_text(encoding="utf-8")
+        if default_text.startswith("; F-Core IR v2"):
+            self.assertEqual(default_text, text_a)
+        else:
+            self.assertTrue(default_text.startswith("; F-Core IR v1"))
 
         # Invalid --version rejected with exit code 2
         bad_ver = _run(self.stage1, ["emit-core", "--version=99", str(src), str(self.work / "bad.fcore")])
