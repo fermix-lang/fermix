@@ -1241,6 +1241,14 @@ fn main() -> i32 using (FFI) {
         print_err_fd2("error: canonical FcoreV2Module -> HirCfg lowering boundary bypass rejected (fail-closed)\n");
         return 1;
     }
+    if c.has_error == NATIVE_IR_ERR_BAD_ENVELOPE {
+        print_err_fd2("error: malformed FcoreV2/HirCfg wire envelope header or length mismatch (fail-closed)\n");
+        return 1;
+    }
+    if c.has_error == NATIVE_IR_ERR_BAD_CHECKSUM {
+        print_err_fd2("error: FcoreV2/HirCfg wire envelope checksum mismatch (fail-closed)\n");
+        return 1;
+    }
     if c.overflow != 0 {
         print_err_fd2("error: native backend capacity overflow\n");
         return 1;

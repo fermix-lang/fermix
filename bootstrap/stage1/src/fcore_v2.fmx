@@ -2350,6 +2350,125 @@ struct Fc2Body {
     abi_mode: i64,
 }
 
+
+const FC2_ANF_OP_STORE: i64 = 100;
+
+fn fc2_expr_has_side_effect(m: FcoreV2Module, eid: i64, depth: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    if op == FC2_EXPR_CALL
+        || op == FC2_EXPR_METHOD_CALL
+        || op == FC2_EXPR_LOAD_REF
+        || op == FC2_EXPR_FIELD
+        || op == FC2_EXPR_INDEX
+        || op == FC2_EXPR_SLICE
+        || op == FC2_EXPR_AWAIT
+        || op == FC2_EXPR_TRY
+        || op == FC2_EXPR_CATCH {
+        return true;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST {
+        return fc2_expr_has_side_effect(m, fmx_ast_b(m.exprs, eid), depth + 1);
+    }
+    if op == FC2_EXPR_BINOP {
+        return fc2_expr_has_side_effect(m, fmx_ast_b(m.exprs, eid), depth + 1)
+            || fc2_expr_has_side_effect(m, fmx_ast_c(m.exprs, eid), depth + 1);
+    }
+    return false;
+}
+
+fn fc2_anf_op_name(op: i64) -> str {
+    if op == FC2_EXPR_CALL { return "call"; }
+    if op == FC2_EXPR_METHOD_CALL { return "method_call"; }
+    if op == FC2_EXPR_LOAD_REF { return "load_ref"; }
+    if op == FC2_EXPR_FIELD { return "field"; }
+    if op == FC2_EXPR_INDEX { return "index"; }
+    if op == FC2_EXPR_SLICE { return "slice"; }
+    if op == FC2_EXPR_BINOP { return "binop"; }
+    if op == FC2_EXPR_UNOP { return "unop"; }
+    if op == FC2_EXPR_CAST { return "cast"; }
+    if op == FC2_EXPR_TRY { return "try"; }
+    if op == FC2_EXPR_CATCH { return "catch"; }
+    if op == FC2_EXPR_AWAIT { return "await"; }
+    if op == FC2_ANF_OP_STORE { return "store"; }
+    return "expr";
+}
+
+// Post-order left-to-right ANF sequence extraction for a Table 3 expression node.
+// Appends `(op, eid, lhs, rhs)` tuples into `out_seq` for every side-effecting
+// or memory-touching node in strict left-to-right evaluation order.
+fn fc2_anf_collect_expr_seq(m: FcoreV2Module, eid: i64, out_seq: i64, depth: i64) -> i64 using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return 0;
+    }
+    if !fc2_expr_has_side_effect(m, eid, depth) {
+        return 0;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let lhs: i64 = fmx_ast_b(m.exprs, eid);
+    let rhs: i64 = fmx_ast_c(m.exprs, eid);
+    var cnt: i64 = 0;
+    if op == FC2_EXPR_BINOP {
+        cnt += fc2_anf_collect_expr_seq(m, lhs, out_seq, depth + 1);
+        cnt += fc2_anf_collect_expr_seq(m, rhs, out_seq, depth + 1);
+        fmx_ast_push(out_seq, op, eid, lhs, rhs);
+        return cnt + 1;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST {
+        cnt += fc2_anf_collect_expr_seq(m, lhs, out_seq, depth + 1);
+        fmx_ast_push(out_seq, op, eid, lhs, -1);
+        return cnt + 1;
+    }
+    if op == FC2_EXPR_INDEX || op == FC2_EXPR_FIELD || op == FC2_EXPR_SLICE {
+        if lhs >= 0 && lhs < m.n_exprs && lhs != eid {
+            cnt += fc2_anf_collect_expr_seq(m, lhs, out_seq, depth + 1);
+        }
+        if rhs >= 0 && rhs < m.n_exprs && rhs != eid {
+            cnt += fc2_anf_collect_expr_seq(m, rhs, out_seq, depth + 1);
+        }
+        fmx_ast_push(out_seq, op, eid, lhs, rhs);
+        return cnt + 1;
+    }
+    fmx_ast_push(out_seq, op, eid, lhs, rhs);
+    return 1;
+}
+
+// Collects the deterministic left-to-right Table 3 ANF sequence for function `fn_idx`.
+fn fc2_collect_fn_anf_seq(m: FcoreV2Module, fn_idx: i64, out_seq: i64) -> i64 using (FFI) {
+    if fn_idx < 0 || fn_idx >= m.n_fn_sigs {
+        return 0;
+    }
+    var cnt: i64 = 0;
+    var i: i64 = 0;
+    while i < m.n_exprs {
+        if fmx_ast_b(m.expr_aux, i) == fn_idx {
+            let op: i64 = fmx_ast_tag(m.exprs, i);
+            if op == FC2_EXPR_CALL
+                || op == FC2_EXPR_METHOD_CALL
+                || op == FC2_EXPR_LOAD_REF
+                || op == FC2_EXPR_FIELD
+                || op == FC2_EXPR_INDEX
+                || op == FC2_EXPR_SLICE
+                || (op == FC2_EXPR_BINOP && fc2_expr_has_side_effect(m, i, 0)) {
+                fmx_ast_push(out_seq, op, i, fmx_ast_b(m.exprs, i), fmx_ast_c(m.exprs, i));
+                cnt += 1;
+            }
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < m.n_stores {
+        if fmx_ast_b(m.store_aux, i) == fn_idx {
+            fmx_ast_push(out_seq, FC2_ANF_OP_STORE, i, fmx_ast_tag(m.stores, i), fmx_ast_b(m.stores, i));
+            cnt += 1;
+        }
+        i += 1;
+    }
+    return cnt;
+}
+
 fn fc2_body_new() -> Fc2Body using (FFI) {
     return Fc2Body.{
         nodes: fmx_ast_new(),
