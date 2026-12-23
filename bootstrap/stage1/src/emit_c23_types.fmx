@@ -1366,7 +1366,7 @@ fn c23_ct_env_set(env: i64, env_head: i64, stream: i64, src: i64, name_pos: i64,
     return fmx_ast_push(env, name_pos, val, is_bool, env_head);
 }
 
-fn c23_ct_find_arg_end(stream: i64, src: i64, start_p: i64, end_p: i64) -> i64 using (FFI) {
+fn c23_ct_find_arg_end(stream: i64, start_p: i64, end_p: i64) -> i64 using (FFI) {
     var p: i64 = start_p;
     while p < end_p && tok_kind(stream, p) != TOK_EOF {
         let k: i64 = tok_kind(stream, p);
@@ -1477,7 +1477,7 @@ fn c23_ct_eval_atom(
             if ap >= call_rp - 1 {
                 return fmx_ast_push(scratch, 0, 0, pos, 0);
             }
-            let ae: i64 = c23_ct_find_arg_end(stream, src, ap, call_rp - 1);
+            let ae: i64 = c23_ct_find_arg_end(stream, ap, call_rp - 1);
             let ares: i64 = c23_ct_eval_or(stream, src, ap, ae, env, env_head, scratch, depth + 1, fuel);
             if fmx_ast_tag(scratch, ares) == 0 || fmx_ast_b(scratch, ares) != ae {
                 return fmx_ast_push(scratch, 0, 0, pos, 0);
