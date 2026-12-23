@@ -35,7 +35,7 @@ _V1_SYMBOL_RE = re.compile(
 # Target for all entries is 0.
 RAW_TOKS_CEILINGS: dict[str, int] = {
     "emit_c23.fmx": 105,
-    "emit_c23_stmt.fmx": 322,
+    "emit_c23_stmt.fmx": 2,
     "emit_c23_types.fmx": 324,
     "emit_c23_bounds.fmx": 72,
     "emit_lean.fmx": 4,
