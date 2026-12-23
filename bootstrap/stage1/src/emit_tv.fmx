@@ -2230,7 +2230,10 @@ fn tv_emit_core_ir_fn_steps(
 
 fn tv_emit_core_ir_v3_module(tv: TvTokView, src: i64, source_path: str, out: i64) using (FFI) {
     let ctx: i64 = prescan_module(tv.stream, src, false);
-    let v2: FcoreV2Module = fcore_v2_build(tv.stream, src, ctx);
+    var v2: FcoreV2Module = fcore_v2_build(tv.stream, src, ctx);
+    let cbody: Fc2Body = fc2_body_lower_module(tv.stream, src, true);
+    fc2_build_table3(inout v2, cbody, tv.stream, src);
+    fc2_body_free(cbody);
 
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();
@@ -2295,13 +2298,49 @@ fn tv_emit_core_ir_v3_module(tv: TvTokView, src: i64, source_path: str, out: i64
                     let surf_ops: i64 = tv_count_surface_ops(tv, cur + 1, body_end - 1);
                     let fi: i64 = tv_fc2_find_fn_idx(v2, tv, name_pos);
                     var core_ops: i64 = surf_ops;
+                    let anf_seq: i64 = fmx_ast_new();
+                    var anf_cnt: i64 = 0;
                     if fi >= 0 {
                         let c_cnt: i64 = tv_count_fc2_fn_ops(v2, fi);
                         if c_cnt > 0 {
                             core_ops = c_cnt;
                         }
+                        anf_cnt = fc2_collect_fn_anf_seq(v2, fi, anf_seq);
+                        if anf_cnt > 0 {
+                            if !first_step {
+                                fmx_str_push_byte(out, 44);
+                            }
+                            first_step = false;
+                            fmx_str_push_cstr(out, "{\"kind\":\"anf_seq\",\"evalOrder\":\"left-to-right\",\"bindingCount\":");
+                            fmx_str_push_i64(out, anf_cnt);
+                            fmx_str_push_byte(out, 125);
+                        }
                     }
 
+                    fmx_str_push_cstr(out, "],\"table3Aligned\":");
+                    if fi >= 0 {
+                        fmx_str_push_cstr(out, "true");
+                    } else {
+                        fmx_str_push_cstr(out, "false");
+                    }
+                    fmx_str_push_cstr(out, ",\"anfEvalOrder\":\"left-to-right\",\"anfSteps\":[");
+                    var ai: i64 = 0;
+                    while ai < anf_cnt {
+                        if ai > 0 {
+                            fmx_str_push_byte(out, 44);
+                        }
+                        let aop: i64 = fmx_ast_tag(anf_seq, ai);
+                        let aeid: i64 = fmx_ast_a(anf_seq, ai);
+                        fmx_str_push_cstr(out, "{\"seq\":");
+                        fmx_str_push_i64(out, ai);
+                        fmx_str_push_cstr(out, ",\"op\":\"");
+                        fmx_str_push_cstr(out, fc2_anf_op_name(aop));
+                        fmx_str_push_cstr(out, "\",\"exprId\":");
+                        fmx_str_push_i64(out, aeid);
+                        fmx_str_push_byte(out, 125);
+                        ai += 1;
+                    }
+                    fmx_ast_free(anf_seq);
                     fmx_str_push_cstr(out, "],\"surfaceOpCount\":");
                     fmx_str_push_i64(out, surf_ops);
                     fmx_str_push_cstr(out, ",\"coreOpCount\":");

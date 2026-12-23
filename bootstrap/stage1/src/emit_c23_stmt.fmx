@@ -1389,6 +1389,17 @@ fn emit_let_var_stmt(tv: C23TokView,
         fmx_str_free(pfx_buf);
         return consume_opt_semi_tv(tv, next_p);
     }
+    if c23_kind(tv, p) == TOK_EQ && anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, p + 1) {
+        let pfx_buf: i64 = fmx_str_new();
+        fmx_str_push_handle(pfx_buf, type_buf);
+        fmx_str_free(type_buf);
+        fmx_str_push_cstr(pfx_buf, " ");
+        c23_emit_tok(tv, pfx_buf, name_pos);
+        fmx_str_push_cstr(pfx_buf, " = ");
+        let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, p + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf);
+        fmx_str_free(pfx_buf);
+        return consume_opt_semi_tv(tv, next_p);
+    }
     if c23_kind(tv, p) == TOK_EQ && struct_lit_has_array_var_field(tv, ctx, p + 1) {
         let tgt_buf: i64 = fmx_str_new();
         c23_emit_tok(tv, tgt_buf, name_pos);
@@ -1640,6 +1651,13 @@ fn emit_return_or_fail_stmt(tv: C23TokView,
         fmx_str_free(pfx_buf);
         return consume_opt_semi_tv(tv, next_p);
     }
+    if cur_top < 0 && anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, p) {
+        let pfx_buf: i64 = fmx_str_new();
+        fmx_str_push_cstr(pfx_buf, "return ");
+        let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, p, ctx, fc, locals_head, cur_top, depth, pfx_buf);
+        fmx_str_free(pfx_buf);
+        return consume_opt_semi_tv(tv, next_p);
+    }
     p = emit_return_value_expr(tv, out, p, ctx, fc, locals_head, cur_top, depth, false);
     return consume_opt_semi_tv(tv, p);
 }
@@ -1798,12 +1816,63 @@ fn emit_assign_or_expr_stmt(tv: C23TokView,
             let next_p: i64 = emit_anf_call_seq(expr_tv(tv.stream, tv.src), out, lhs_start_pos, ctx, fc, locals_head, cur_top, depth, -1, -1);
             return consume_opt_semi_tv(tv, next_p);
         }
+        if is_assign_op && !(ctx >= 0 && ctx_c_std(ctx) == C_STD_C89) && anf_lhs_has_index(expr_tv(tv.stream, tv.src), lhs_start_pos, lhs_end_pos) {
+            let rhs_stmt_end: i64 = anf_stmt_expr_end(expr_tv(tv.stream, tv.src), lhs_end_pos + 1);
+            let lhs_fx: bool = anf_arg_has_side_effect(expr_tv(tv.stream, tv.src), lhs_start_pos, lhs_end_pos);
+            let rhs_fx: bool = anf_arg_has_side_effect(expr_tv(tv.stream, tv.src), lhs_end_pos + 1, rhs_stmt_end);
+            if lhs_fx || rhs_fx {
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_lp_");
+                fmx_str_push_i64(out, lhs_start_pos);
+                fmx_str_push_cstr(out, " = &(");
+                fmx_str_push_handle(out, lhs_tmp_buf);
+                fmx_str_free(lhs_tmp_buf);
+                fmx_str_push_cstr(out, ");\n");
+                if anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, lhs_end_pos + 1) {
+                    let pfx_buf: i64 = fmx_str_new();
+                    fmx_str_push_cstr(pfx_buf, "(*__fmx_lp_");
+                    fmx_str_push_i64(pfx_buf, lhs_start_pos);
+                    fmx_str_push_cstr(pfx_buf, ")");
+                    emit_assign_op_str(pfx_buf, assign_op);
+                    let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf);
+                    fmx_str_free(pfx_buf);
+                    return consume_opt_semi_tv(tv, next_p);
+                }
+                if anf_call_ends_stmt(expr_tv(tv.stream, tv.src), ctx, lhs_end_pos + 1) {
+                    let pfx_buf: i64 = fmx_str_new();
+                    fmx_str_push_cstr(pfx_buf, "(*__fmx_lp_");
+                    fmx_str_push_i64(pfx_buf, lhs_start_pos);
+                    fmx_str_push_cstr(pfx_buf, ")");
+                    emit_assign_op_str(pfx_buf, assign_op);
+                    let next_p: i64 = emit_anf_call_seq(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
+                    fmx_str_free(pfx_buf);
+                    return consume_opt_semi_tv(tv, next_p);
+                }
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "(*__fmx_lp_");
+                fmx_str_push_i64(out, lhs_start_pos);
+                fmx_str_push_cstr(out, ")");
+                emit_assign_op_str(out, assign_op);
+                let next_p: i64 = emit_expr_ctx(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top);
+                fmx_str_push_cstr(out, ";\n");
+                return consume_opt_semi_tv(tv, next_p);
+            }
+        }
         if is_assign_op && anf_call_ends_stmt(expr_tv(tv.stream, tv.src), ctx, lhs_end_pos + 1) {
             let pfx_buf: i64 = fmx_str_new();
             fmx_str_push_handle(pfx_buf, lhs_tmp_buf);
             fmx_str_free(lhs_tmp_buf);
             emit_assign_op_str(pfx_buf, assign_op);
             let next_p: i64 = emit_anf_call_seq(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf, -1);
+            fmx_str_free(pfx_buf);
+            return consume_opt_semi_tv(tv, next_p);
+        }
+        if is_assign_op && anf_binop_ends_stmt(expr_tv(tv.stream, tv.src), ctx, fc, locals_head, lhs_end_pos + 1) {
+            let pfx_buf: i64 = fmx_str_new();
+            fmx_str_push_handle(pfx_buf, lhs_tmp_buf);
+            fmx_str_free(lhs_tmp_buf);
+            emit_assign_op_str(pfx_buf, assign_op);
+            let next_p: i64 = emit_anf_binop_seq(expr_tv(tv.stream, tv.src), out, lhs_end_pos + 1, ctx, fc, locals_head, cur_top, depth, pfx_buf);
             fmx_str_free(pfx_buf);
             return consume_opt_semi_tv(tv, next_p);
         }
