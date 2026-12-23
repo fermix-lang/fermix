@@ -740,7 +740,7 @@ fn emit_assert_stmt(tv: C23TokView,
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
     } else {
-        let assert_proven: bool = !ctx_is_audit(ctx) && contract_prove_pred(tv.stream, tv.src, fc, locals_head, cond_start, cond_end) == CONTRACT_PROOF_PROVEN;
+        let assert_proven: bool = !ctx_is_audit(ctx) && contract_prove_pred(expr_tv(tv.stream, tv.src), fc, locals_head, cond_start, cond_end) == CONTRACT_PROOF_PROVEN;
         if !assert_proven {
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");

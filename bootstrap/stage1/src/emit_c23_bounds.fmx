@@ -124,7 +124,7 @@ fn c23_find_drop_local_type(tv: C23TokView, cleanups: i64, cur_top: i64, pos: i6
 }
 
 fn c23_slice_range_safe(tv: C23TokView, fc: i64, locals_head: i64, a0_s: i64, a0_e: i64, a1_s: i64, a1_e: i64, w: i64) -> bool using (FFI) {
-    return is_slice_range_proven_safe(tv.stream, tv.src, fc, locals_head, a0_s, a0_e, a1_s, a1_e, w);
+    return is_slice_range_proven_safe(expr_tv(tv.stream, tv.src), fc, locals_head, a0_s, a0_e, a1_s, a1_e, w);
 }
 
 fn c23_emit_subslice_bound(tv: C23TokView, out: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, s: i64, e: i64, is_hi: bool, base_pos: i64, arr_len: i64) using (FFI) {

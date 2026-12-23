@@ -599,7 +599,7 @@ fn emit_fn_sig_full_2(
     } else if linkage == LINK_STATIC {
         if is_weak_fn {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(tv.stream, tv.src, name_pos) {
+        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(expr_tv(tv.stream, tv.src), name_pos) {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
         } else {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
@@ -2004,7 +2004,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
                     emit_fn_sig_full(tv, out, ctx, name_pos, link, -1, -1, -1);
                     emit_decl_link_name(tv.stream, tv.src, out, p);
                     fmx_str_push_cstr(out, ";\n");
-                    if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(tv.stream, tv.src, ctx, name_pos) {
+                    if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(expr_tv(tv.stream, tv.src), ctx, name_pos) {
                         emit_unchecked_fn_sig(tv, out, ctx, name_pos, -1);
                         fmx_str_push_cstr(out, ";\n");
                     }

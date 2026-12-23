@@ -1398,7 +1398,7 @@ fn emit_anf_call_seq(
     if prefix_buf >= 0 {
         fmx_str_push_handle(out, prefix_buf);
     }
-    if fc >= 0 && !ctx_is_audit(ctx) && can_call_unchecked_fastpath(toks, src, ctx, fc, locals_head, call_start, lp) {
+    if fc >= 0 && !ctx_is_audit(ctx) && can_call_unchecked_fastpath(expr_tv(toks, src), ctx, fc, locals_head, call_start, lp) {
         fmx_str_push_cstr(out, "__fmx_unchecked_");
     }
     emit_c_ident(toks, src, out, call_start);

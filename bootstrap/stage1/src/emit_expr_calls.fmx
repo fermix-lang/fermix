@@ -1607,7 +1607,7 @@ fn emit_at_load_le_intrinsic(
     let sl_ptr: i64 = fmx_str_new();
     let sl_len: i64 = fmx_str_new();
     emit_slice_ptr_and_len(c23_tv(toks, src), sl_ptr, sl_len, a0_s, a0_e, ctx, fc, locals_head, cur_top);
-    let safe: bool = is_slice_range_proven_safe(toks, src, fc, locals_head, a0_s, a0_e, a1_s, a1_e, width_n);
+    let safe: bool = is_slice_range_proven_safe(expr_tv(toks, src), fc, locals_head, a0_s, a0_e, a1_s, a1_e, width_n);
     if width_n == 2 {
         if safe { fmx_str_push_cstr(out, "fmx_load_u16_le_unchecked((const uint8_t *)("); }
         else { fmx_str_push_cstr(out, "fmx_load_u16_le_checked((const uint8_t *)("); }
