@@ -1591,13 +1591,13 @@ fn tvcb_collect_guards(toks: i64, src: i64, start: i64, end: i64, guards: i64, g
         var sl_t: i64 = -1;
         var m_val: i64 = -1;
         if ce - cs >= 7 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_PLUS && tok_kind(toks, cs + 2) == TOK_INT && (tok_kind(toks, cs + 3) == TOK_LE || tok_kind(toks, cs + 3) == TOK_LT) {
-            let st: i64 = match_slice_len_tok(toks, src, cs + 4, ce);
+            let st: i64 = c23_match_slice_len_tok(c23_tv(toks, src), cs + 4, ce);
             if st >= 0 {
                 cur_t = cs; sl_t = st; m_val = fmx_ast_c(toks, cs + 2);
                 if tok_kind(toks, cs + 3) == TOK_LT { m_val += 1; }
             }
         } else if ce - cs >= 7 && tok_kind(toks, ce - 3) == TOK_IDENT && tok_kind(toks, ce - 2) == TOK_PLUS && tok_kind(toks, ce - 1) == TOK_INT && (tok_kind(toks, ce - 4) == TOK_GE || tok_kind(toks, ce - 4) == TOK_GT) {
-            let st: i64 = match_slice_len_tok(toks, src, cs, ce - 4);
+            let st: i64 = c23_match_slice_len_tok(c23_tv(toks, src), cs, ce - 4);
             if st >= 0 {
                 cur_t = ce - 3; sl_t = st; m_val = fmx_ast_c(toks, ce - 1);
                 if tok_kind(toks, ce - 4) == TOK_GT { m_val += 1; }

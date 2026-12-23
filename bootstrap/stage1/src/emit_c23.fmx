@@ -156,7 +156,7 @@ fn emit_fcore_lifted_closure(
     while pi < cp_n {
         fmx_str_push_cstr(out, ", ");
         let cp_name: i64 = fmx_ast_a(cl_params_all, p_start + pi);
-        if tok_starts_with_underscore(tv.stream, tv.src, cp_name) {
+        if tok_starts_with_underscore_tv(tv, cp_name) {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
         }
         emit_c_type(tv.stream, tv.src, out, fmx_ast_b(cl_params_all, p_start + pi));
@@ -816,7 +816,7 @@ fn emit_single_fn_body_2(
         var locals_head: i64 = register_param_locals(tv, lparen_pos, ctx, fc, allow_const_ptr);
         if is_naked {
             p = skip_where_clause(tv.stream, tv.src, p);
-            p = emit_naked_fn_body(tv.stream, tv.src, out, p, ctx, fc, locals_head);
+            p = emit_naked_fn_body(tv, out, p, ctx, fc, locals_head);
         } else {
             let init_top: i64 = emit_fn_prologue(tv, out, lparen_pos, ctx, fc, is_drop_method);
             let body_lb: i64 = skip_where_clause(tv.stream, tv.src, p);
@@ -870,9 +870,9 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
 
         if dk == FC2_DECL_RAW_ASM {
             if db != 0 {
-                emit_global_asm_item(tv.stream, tv.src, out, da);
+                emit_global_asm_item(tv, out, da);
             } else {
-                emit_global_asm_block(tv.stream, tv.src, out, da);
+                emit_global_asm_block(tv, out, da);
             }
         } else if dk == FC2_DECL_IMPL {
             var trait_pos: i64 = -1;

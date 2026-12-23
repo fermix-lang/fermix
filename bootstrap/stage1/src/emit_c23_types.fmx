@@ -1964,7 +1964,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
             if is_const && is_slice_type(tv.stream, tv.src, p) {
                 let after_sl: i64 = skip_slice_type(tv.stream, tv.src, p);
                 if c23_kind(tv, after_sl) == TOK_EQ && c23_kind(tv, after_sl + 1) == TOK_AT && c23_is_kw(tv, after_sl + 2, "embed_bytes") && c23_kind(tv, after_sl + 3) == TOK_LPAREN && c23_kind(tv, after_sl + 4) == TOK_STR {
-                    emit_embed_bytes_decl(tv.stream, tv.src, out, ctx, name_pos, after_sl + 4, decl_start, 0);
+                    emit_embed_bytes_decl(tv, out, ctx, name_pos, after_sl + 4, decl_start, 0);
                     di += 1;
                     continue;
                 }
