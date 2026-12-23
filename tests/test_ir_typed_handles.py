@@ -9,7 +9,6 @@ from pathlib import Path
 from tests._stage1_harness import REPO_ROOT, RUNTIME_C, RUNTIME_DIR, Stage1TestCase
 
 FCORE_V2_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "fcore_v2.fmx"
-CORE_IR_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "core_ir.fmx"
 CHECKER_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "checker.fmx"
 EMIT_C23_FMX = REPO_ROOT / "bootstrap" / "stage1" / "src" / "emit_c23.fmx"
 
@@ -33,10 +32,6 @@ class TypedIrHandlesTests(Stage1TestCase):
             "SymId",
         ):
             self.assertIn(f"pub struct {handle} {{", fcore_src)
-
-        core_src = CORE_IR_FMX.read_text(encoding="utf-8")
-        for handle in ("CoreNodeId", "CoreLinkId", "CoreFnId", "CoreExtraId"):
-            self.assertIn(f"pub struct {handle} {{", core_src)
 
         checker_src = CHECKER_FMX.read_text(encoding="utf-8")
         self.assertIn("fc2_fn_ret_type(v2, fid)", checker_src)

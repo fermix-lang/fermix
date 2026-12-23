@@ -1,22 +1,24 @@
-"""Structural verification tests for the modular lower_core decomposition."""
+"""Structural verification tests for the v1-free modular ir_* decomposition."""
 
 from pathlib import Path
 import re
 import unittest
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "bootstrap" / "stage1" / "src"
-LOWER_CORE_MODULES = (
-    "lower_core_const",
-    "lower_core_facts",
-    "lower_core_closures",
-    "lower_core_intervals",
-    "lower_core",
+IR_MODULES = (
+    "ir_defs",
+    "ir_const",
+    "ir_closures",
+    "ir_facts",
+    "ir_intervals",
 )
-SUBMODULES = (
-    "lower_core_const",
-    "lower_core_facts",
-    "lower_core_closures",
-    "lower_core_intervals",
+RETIRED_V1_FILES = (
+    "core_ir.fmx",
+    "lower_core.fmx",
+    "lower_core_const.fmx",
+    "lower_core_facts.fmx",
+    "lower_core_closures.fmx",
+    "lower_core_intervals.fmx",
 )
 
 _IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.MULTILINE)
@@ -33,25 +35,25 @@ def _read_module(name: str) -> str:
 
 
 class TestLowerCoreModuleStructure(unittest.TestCase):
-    def test_lower_core_files_exist_and_headers_present(self) -> None:
-        for name in LOWER_CORE_MODULES:
+    def test_retired_v1_files_are_absent(self) -> None:
+        for filename in RETIRED_V1_FILES:
+            path = SRC_DIR / filename
+            self.assertFalse(path.exists(), f"Retired F-Core v1 file must not exist: {path}")
+
+    def test_ir_files_exist_and_headers_present(self) -> None:
+        for name in IR_MODULES:
             path = SRC_DIR / f"{name}.fmx"
-            self.assertTrue(path.is_file(), f"Missing lower_core module: {path}")
+            self.assertTrue(path.is_file(), f"Missing v1-free IR module: {path}")
             lines = path.read_text(encoding="utf-8").splitlines()
             self.assertTrue(
                 any(line.startswith("//") for line in lines[:25]),
                 f"{path.name} should include a module header comment near the top",
             )
 
-    def test_lower_core_size_ceilings_and_submodule_imports(self) -> None:
-        root_imports = set(_IMPORT_RE.findall(_read_module("lower_core")))
-        for sub in SUBMODULES:
-            self.assertIn(sub, root_imports, f"lower_core.fmx must import {sub}")
-
-    def test_lower_core_import_graph_is_acyclic(self) -> None:
-        allowed = set(LOWER_CORE_MODULES)
+    def test_ir_import_graph_is_acyclic(self) -> None:
+        allowed = set(IR_MODULES)
         graph: dict[str, list[str]] = {}
-        for name in LOWER_CORE_MODULES:
+        for name in IR_MODULES:
             graph[name] = [
                 dep for dep in _IMPORT_RE.findall(_read_module(name)) if dep in allowed
             ]
@@ -70,7 +72,7 @@ class TestLowerCoreModuleStructure(unittest.TestCase):
             visiting.remove(node)
             visited.add(node)
 
-        for name in LOWER_CORE_MODULES:
+        for name in IR_MODULES:
             dfs(name)
 
     def test_no_duplicate_top_level_definitions(self) -> None:
@@ -78,7 +80,7 @@ class TestLowerCoreModuleStructure(unittest.TestCase):
         seen_consts: dict[str, str] = {}
         seen_structs: dict[str, str] = {}
 
-        for name in LOWER_CORE_MODULES:
+        for name in IR_MODULES:
             text = _read_module(name)
             for fn_name in _FN_DEF_RE.findall(text):
                 self.assertNotIn(

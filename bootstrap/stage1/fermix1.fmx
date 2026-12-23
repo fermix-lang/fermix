@@ -34,8 +34,6 @@ import src.runtime;
 import src.lexer;
 import src.cache;
 import src.cli;
-import src.core_ir;
-import src.lower_core;
 import src.hir_cfg;
 import src.flatten_audit;
 import src.emit_tv;
