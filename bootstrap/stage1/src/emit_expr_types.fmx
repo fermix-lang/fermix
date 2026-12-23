@@ -3,7 +3,7 @@ module emit_expr_types;
 import runtime;
 import lexer;
 import prescan;
-import lower_core;
+import ir_const;
 
 // ============================================================================
 // Stage-1 Expression Emitter Submodule 1/5: Types, Decls, Attrs & Print
