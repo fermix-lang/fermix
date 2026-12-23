@@ -240,20 +240,6 @@ fn core_push_match(inout cmod: CoreModule, lbrace_pos: i64, match_kind: i64) -> 
     return 0;
 }
 
-fn core_lookup_match_kind(matches: i64, n_matches: i64, lbrace_pos: i64) -> i64 using (FFI) {
-    if matches < 0 || n_matches <= 0 {
-        return CORE_MATCH_PLAIN;
-    }
-    var i: i64 = 0;
-    while i < n_matches {
-        if fmx_ast_tag(matches, i) == lbrace_pos {
-            return fmx_ast_a(matches, i);
-        }
-        i += 1;
-    }
-    return CORE_MATCH_PLAIN;
-}
-
 // ---- Low-level Arena Push Helpers ----
 fn core_push_node(inout cmod: CoreModule, tag: i64, a: i64, b: i64, c: i64) -> i64 using (FFI) {
     while true {
