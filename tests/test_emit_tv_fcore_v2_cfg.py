@@ -19,7 +19,7 @@ class EmitTvFcoreV2CfgTests(Stage1TestCase):
     def test_cfg_mode_routes_through_fcore_v2_lowering_seam(self) -> None:
         emit_tv_src = EMIT_TV_FMX.read_text(encoding="utf-8")
         self.assertIn("if mode == TV_MODE_CFG {", emit_tv_src)
-        self.assertIn("emit_hir_cfg_tv_v3_module(toks, src, ctx, in_path, out);", emit_tv_src)
+        self.assertIn("emit_hir_cfg_tv_v3_module(tv.stream, src, ctx, in_path, out);", emit_tv_src)
 
         hir_src = HIR_CFG_FMX.read_text(encoding="utf-8")
         fn_start = hir_src.index("fn emit_hir_cfg_tv_v3_module(")

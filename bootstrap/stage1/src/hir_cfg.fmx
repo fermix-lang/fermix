@@ -3560,3 +3560,40 @@ fn emit_hir_cfg_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: str, ou
     fmx_ast_free(ns_arr);
     fmx_str_free(diag_out);
 }
+
+pub fn hir_cfg_new_empty(
+    stream: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    has_spawn: bool,
+    ns_arr: i64,
+) -> HirCfg using (FFI) {
+    return HirCfg.{
+        toks: stream,
+        src: src,
+        ctx: ctx,
+        diag_out: diag_out,
+        fn_pos: fn_pos,
+        has_spawn: has_spawn,
+        ns_arr: ns_arr,
+        ns_count: 0,
+        syms: fmx_ast_new(),
+        sym_meta: fmx_ast_new(),
+        n_syms: 0,
+        n_bufs: 0,
+        scopes: fmx_ast_new(),
+        stmts: fmx_ast_new(),
+        stmt_extra: fmx_ast_new(),
+        n_stmts: 0,
+        n_blocks: 0,
+        bb_seals: fmx_ast_new(),
+        n_seals: 0,
+        edges: fmx_ast_new(),
+        n_edges: 0,
+        cur_bb: -1,
+        cur_stmt_start: 0,
+        errs: 0,
+    };
+}

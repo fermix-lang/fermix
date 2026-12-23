@@ -2763,32 +2763,15 @@ fn tv_emit_c23_refinement_v3_module(
             p = skip_where_clause(tv.stream, src, p);
             if tv_kind(tv, p) == TOK_LBRACE {
                 let body_end: i64 = tv_skip(tv, p, TOK_LBRACE, TOK_RBRACE);
-                var g: HirCfg = HirCfg.{
-                    toks: tv.stream,
-                    src: src,
-                    ctx: ctx,
-                    diag_out: diag_out,
-                    fn_pos: name_pos,
-                    has_spawn: has_flag_spawn(cap_flags),
-                    ns_arr: ns_arr,
-                    ns_count: 0,
-                    syms: fmx_ast_new(),
-                    sym_meta: fmx_ast_new(),
-                    n_syms: 0,
-                    n_bufs: 0,
-                    scopes: fmx_ast_new(),
-                    stmts: fmx_ast_new(),
-                    stmt_extra: fmx_ast_new(),
-                    n_stmts: 0,
-                    n_blocks: 0,
-                    bb_seals: fmx_ast_new(),
-                    n_seals: 0,
-                    edges: fmx_ast_new(),
-                    n_edges: 0,
-                    cur_bb: -1,
-                    cur_stmt_start: 0,
-                    errs: 0,
-                };
+                var g: HirCfg = hir_cfg_new_empty(
+                    tv.stream,
+                    src,
+                    ctx,
+                    diag_out,
+                    name_pos,
+                    has_flag_spawn(cap_flags),
+                    ns_arr,
+                );
                 let entry_bb: i64 = hir_cfg_alloc_bb(inout g);
                 hir_cfg_start_bb(inout g, entry_bb);
                 let param_scope: i64 = hir_bind_fn_params(inout g, lparen_pos);
@@ -3019,15 +3002,15 @@ fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
             return 3;
         }
 
-        let toks: i64 = fmx_ast_new();
-        let tok_count: i64 = lex_source(src, toks);
-        let tv: TvTokView = tv_view(toks, src);
+        let tok_stream: i64 = fmx_ast_new();
+        let tok_count: i64 = lex_source(src, tok_stream);
+        let tv: TvTokView = tv_view(tok_stream, src);
         let out: i64 = fmx_str_new();
 
         if tok_count >= 0 {
             if mode == TV_MODE_CFG {
                 let ctx: i64 = prescan_module(tv.stream, src, false);
-                emit_hir_cfg_tv_v3_module(toks, src, ctx, in_path, out);
+                emit_hir_cfg_tv_v3_module(tv.stream, src, ctx, in_path, out);
                 ctx_free(ctx);
             } else if mode == TV_MODE_CORE_IR {
                 tv_emit_core_ir_v3_module(tv, src, in_path, out);
@@ -3054,7 +3037,7 @@ fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
         }
 
         fmx_str_free(out);
-        fmx_ast_free(toks);
+        fmx_ast_free(tok_stream);
         fmx_str_free(src);
         return rc;
     }
