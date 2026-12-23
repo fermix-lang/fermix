@@ -122,15 +122,13 @@ fn emit_export_c_audit_trap(
 }
 
 fn emit_export_c_audit_checks(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     params_lparen: i64,
     ctx: i64,
     fc: i64,
     fn_name_pos: i64
 ) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var p: i64 = params_lparen;
     if c23_kind(tv, p) == TOK_LPAREN {
         p += 1;
@@ -215,15 +213,13 @@ fn emit_export_c_audit_checks(
 }
 
 fn emit_fn_prologue(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     params_lparen: i64,
     ctx: i64,
     fc: i64,
     is_drop_method: bool
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     var p: i64 = params_lparen;
     var top: i64 = -1;
     let cleanups: i64 = fc_cleanups(fc);
@@ -270,8 +266,7 @@ fn emit_fn_prologue(
     return top;
 }
 
-fn register_global_slices(toks: i64, ctx: i64, locals: i64, init_head: i64) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, -1);
+fn register_global_slices(tv: C23TokView, ctx: i64, locals: i64, init_head: i64) -> i64 using (FFI) {
     var head: i64 = init_head;
     if ctx >= 0 {
         let es_arr: i64 = fmx_ast_tag(ctx, CTX_EMBED_SLICES);
@@ -286,11 +281,10 @@ fn register_global_slices(toks: i64, ctx: i64, locals: i64, init_head: i64) -> i
     return head;
 }
 
-fn register_param_locals(toks: i64, src: i64, params_lparen: i64, ctx: i64, fc: i64, allow_const_ptr: bool) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn register_param_locals(tv: C23TokView, params_lparen: i64, ctx: i64, fc: i64, allow_const_ptr: bool) -> i64 using (FFI) {
     var p: i64 = params_lparen;
     let locals: i64 = fc_locals(fc);
-    var head: i64 = register_global_slices(tv.stream, ctx, locals, -1);
+    var head: i64 = register_global_slices(tv, ctx, locals, -1);
     if c23_kind(tv, p) == TOK_LPAREN {
         p += 1;
     }
@@ -568,8 +562,7 @@ fn emit_fn_params_opt(tv: C23TokView, out: i64, pos: i64, ctx: i64, fc: i64, all
 }
 
 fn emit_fn_sig_full_2(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -579,7 +572,6 @@ fn emit_fn_sig_full_2(
     suffix_pos2: i64,
     fc: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     while true {
     var lparen_pos: i64 = name_pos + 1;
     if c23_kind(tv, lparen_pos) == TOK_LBRACKET {
@@ -705,18 +697,16 @@ fn emit_fn_sig_full(
     suffix_pos: i64,
     fc: i64
 ) -> i64 using (FFI) {
-    return emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, -1, fc);
+    return emit_fn_sig_full_2(tv, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, -1, fc);
 }
 
 fn emit_unchecked_fn_sig(
-    toks: i64,
-    src: i64,
+    tv: C23TokView,
     out: i64,
     ctx: i64,
     name_pos: i64,
     fc: i64
 ) -> i64 using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
     let lparen_pos: i64 = name_pos + 1;
     let after_params: i64 = c23_skip(tv, lparen_pos, TOK_LPAREN, TOK_RPAREN);
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_ALWAYS_INLINE ");
@@ -740,8 +730,7 @@ fn emit_unchecked_fn_sig(
     return p;
 }
 
-fn emit_unchecked_fn_silence_unused_params(toks: i64, src: i64, out: i64, lparen_pos: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_unchecked_fn_silence_unused_params(tv: C23TokView, out: i64, lparen_pos: i64) using (FFI) {
     var p: i64 = lparen_pos + 1;
     while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
         if c23_kind(tv, p) == TOK_IDENT && c23_kind(tv, p + 1) == TOK_COLON {
@@ -769,8 +758,7 @@ fn emit_unchecked_fn_silence_unused_params(toks: i64, src: i64, out: i64, lparen
     }
 }
 
-fn emit_unchecked_fn_forward_args(toks: i64, src: i64, out: i64, lparen_pos: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_unchecked_fn_forward_args(tv: C23TokView, out: i64, lparen_pos: i64) using (FFI) {
     var p: i64 = lparen_pos + 1;
     var first: bool = true;
     while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
@@ -903,8 +891,7 @@ fn collect_deferred_structs_v2(ctx: i64, v2: FcoreV2Module, tv: C23TokView, defe
 
 // Pass 1a: emit leaf structs/enums/interfaces, monomorphized generic structs,
 // deferred structs, and deduplicated Result/Tuple structs via F-Core v2 `v2.decls`.
-fn emit_types_pass_v2(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, emit_ctors: bool) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_types_pass_v2(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, emit_ctors: bool) using (FFI) {
     let deferred_structs: i64 = fmx_ast_new();
     let def_n: i64 = collect_deferred_structs_v2(ctx, v2, tv, deferred_structs);
     var di: i64 = 0;
@@ -1204,10 +1191,10 @@ fn emit_impl_protos_and_trampolines(tv: C23TokView, out: i64, ctx: i64, impl_pos
                 var mend_ret_d: i64 = -1;
                 var has_def_d: bool = false;
                 mp_d = next_iface_method_decl(tv.stream, tv.src, mp_d, inout mname_d, inout mlp_d, inout mend_ret_d, inout has_def_d);
-                if mname_d >= 0 && has_def_d && !impl_block_has_method(tv.stream, tv.src, lb, rb, mname_d) {
+                if mname_d >= 0 && has_def_d && !impl_block_has_method(tv, lb, rb, mname_d) {
                     let self_tok: i64 = find_self_type_pos(tv.stream, tv.src, mlp_d + 1, mend_ret_d);
                     let def_fc: i64 = make_fn_ctx(self_tok, type_pos, -1, -1, -1, -1);
-                    emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
+                    emit_fn_sig_full_2(tv, out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
                     fmx_str_push_cstr(out, ";\n");
                     emit_iface_method_trampoline(tv, out, trait_pos, type_pos, mname_d, def_fc);
                     fmx_ast_free(def_fc);
@@ -1255,7 +1242,7 @@ fn emit_impl_protos_and_trampolines(tv: C23TokView, out: i64, ctx: i64, impl_pos
                 var mend_ret_init: i64 = -1;
                 var has_def_init: bool = false;
                 mp_init = next_iface_method_decl(tv.stream, tv.src, mp_init, inout mname_init, inout mlp_init, inout mend_ret_init, inout has_def_init);
-                if mname_init >= 0 && has_def_init && !impl_block_has_method(tv.stream, tv.src, lb, rb, mname_init) {
+                if mname_init >= 0 && has_def_init && !impl_block_has_method(tv, lb, rb, mname_init) {
                     fmx_str_push_cstr(out, ", .");
                     c23_emit_tok(tv, out, mname_init);
                     fmx_str_push_cstr(out, " = ");
@@ -1301,7 +1288,7 @@ fn emit_impl_protos_and_trampolines(tv: C23TokView, out: i64, ctx: i64, impl_pos
                 mp = next_iface_method_decl(tv.stream, tv.src, mp, inout mname, inout mlp, inout mend_ret, inout has_def);
                 if mname >= 0 {
                     fmx_str_push_cstr(out, ",\n    ");
-                    if impl_block_has_method(tv.stream, tv.src, lb, rb, mname) || has_def {
+                    if impl_block_has_method(tv, lb, rb, mname) || has_def {
                         c23_emit_tok(tv, out, trait_pos);
                         fmx_str_push_cstr(out, "_for_");
                         c23_emit_tok(tv, out, type_pos);
@@ -1946,8 +1933,7 @@ fn emit_global_typed_var(
     return pos;
 }
 
-fn emit_mono_drop_sig(toks: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_mono_drop_sig(tv: C23TokView, out: i64, sname: i64, ta1: i64, ta2: i64) using (FFI) {
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
     emit_mangled_name2(tv.stream, tv.src, out, sname, ta1, ta2);
     fmx_str_push_cstr(out, "_drop(");
@@ -1955,8 +1941,7 @@ fn emit_mono_drop_sig(toks: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2: 
     fmx_str_push_cstr(out, " self)");
 }
 
-fn emit_protos_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
     abi_emit_generic_decls(tv.stream, tv.src, out, 0);
     abi_emit_pwt_c_decls_mode(tv.stream, tv.src, ctx, out, false, true);
     var di: i64 = 0;
@@ -2008,7 +1993,7 @@ fn emit_protos_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, 
                 if !lib_mode && tp1 >= 0 {
                     let tp2s: i64 = if tp2 >= 0 { -2 } else { -1 };
                     let gfc: i64 = make_fn_ctx_core(tp1, -2, tp2, tp2s, -1, -1, -1, -1, -1, -1, 0);
-                    emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
+                    emit_fn_sig_full_2(tv, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
                     fmx_str_push_cstr(out, ";\n");
                     fmx_ast_free(gfc);
                 }
@@ -2020,7 +2005,7 @@ fn emit_protos_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, 
                     emit_decl_link_name(tv.stream, tv.src, out, p);
                     fmx_str_push_cstr(out, ";\n");
                     if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(tv.stream, tv.src, ctx, name_pos) {
-                        emit_unchecked_fn_sig(tv.stream, tv.src, out, ctx, name_pos, -1);
+                        emit_unchecked_fn_sig(tv, out, ctx, name_pos, -1);
                         fmx_str_push_cstr(out, ";\n");
                     }
                 }
@@ -2056,7 +2041,7 @@ fn emit_protos_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, 
             let ta1: i64 = fmx_ast_a(ms_arr, msi);
             let ta2: i64 = fmx_ast_b(ms_arr, msi);
             let sname: i64 = fmx_ast_a(gs_arr, gs_idx);
-            emit_mono_drop_sig(tv.stream, tv.src, out, sname, ta1, ta2);
+            emit_mono_drop_sig(tv, out, sname, ta1, ta2);
             fmx_str_push_cstr(out, ";\n");
         }
         msi += 1;
@@ -2076,7 +2061,7 @@ fn emit_protos_pass(toks: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, 
         let dummy_loc: i64 = fmx_ast_new();
         let dummy_cln: i64 = fmx_ast_new();
         let fc: i64 = make_fn_ctx_2(tparam_pos, targ_pos, tparam_pos2, targ_pos2, -1, -1, dummy_loc, dummy_cln);
-        emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
+        emit_fn_sig_full_2(tv, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
         fmx_str_push_cstr(out, ";\n");
         fmx_ast_free(fc);
         fmx_ast_free(dummy_cln);
@@ -2092,8 +2077,7 @@ fn emit_vwt_trampoline_prefix(tv: C23TokView, ctx: i64, sname_pos: i64, out: i64
     fmx_str_push_cstr(out, "_");
 }
 
-fn emit_resilient_vwts(v2: FcoreV2Module, toks: i64, src: i64, out: i64, ctx: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_resilient_vwts(v2: FcoreV2Module, tv: C23TokView, out: i64, ctx: i64) using (FFI) {
     var has_resilient: bool = false;
     var gi: i64 = 0;
     while gi < v2.n_globals {
@@ -2208,8 +2192,7 @@ fn emit_resilient_vwts(v2: FcoreV2Module, toks: i64, src: i64, out: i64, ctx: i6
     }
 }
 
-fn impl_block_has_method(toks: i64, src: i64, lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn impl_block_has_method(tv: C23TokView, lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
     var cur: i64 = lb + 1;
     while cur < rb - 1 && c23_kind(tv, cur) != TOK_EOF {
         if c23_is_kw(tv, cur, "fn") {
@@ -2227,8 +2210,7 @@ fn impl_block_has_method(toks: i64, src: i64, lb: i64, rb: i64, mname: i64) -> b
     return false;
 }
 
-fn emit_interface_pwts(v2: FcoreV2Module, toks: i64, src: i64, out: i64, ctx: i64) using (FFI) {
-    let tv: C23TokView = c23_tv(toks, src);
+fn emit_interface_pwts(v2: FcoreV2Module, tv: C23TokView, out: i64, ctx: i64) using (FFI) {
     if !abi_pwt_has_exported_ifaces(tv.stream, tv.src, ctx) {
         return;
     }
@@ -2273,7 +2255,7 @@ fn emit_interface_pwts(v2: FcoreV2Module, toks: i64, src: i64, out: i64, ctx: i6
                             let mname: i64 = mp + 1;
                             let rp: i64 = c23_skip(tv, mname + 1, TOK_LPAREN, TOK_RPAREN);
                             fmx_str_push_cstr(out, ",\n    ");
-                            if impl_block_has_method(tv.stream, tv.src, impl_lb, impl_rb, mname) {
+                            if impl_block_has_method(tv, impl_lb, impl_rb, mname) {
                                 c23_emit_tok(tv, out, trait_pos);
                                 fmx_str_push_cstr(out, "_for_");
                                 c23_emit_tok(tv, out, type_pos);
