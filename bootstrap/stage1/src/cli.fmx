@@ -973,7 +973,7 @@ fn compile_file_to_lean(in_path: str, out_path: str) -> i32 using (FFI) {
     if tok_count >= 0 {
         let ctx: i64 = prescan_module(toks, src, true);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
-        abi_emit_lean_verify(amod, toks, src, ctx, out, in_path);
+        abi_emit_lean_verify(amod, lean_tv(toks, src), ctx, out, in_path);
         free_abi_module(amod);
         free_ctx(ctx);
     }

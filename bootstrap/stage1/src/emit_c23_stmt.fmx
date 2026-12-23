@@ -2440,18 +2440,3 @@ fn emit_return_cleanups(tv: C23TokView,
         cur = fmx_ast_c(cleanups, cur);
     }
 }
-
-fn emit_block_body(
-    toks: i64,
-    src: i64,
-    out: i64,
-    pos: i64,
-    ctx: i64,
-    fc: i64,
-    parent_locals: i64,
-    parent_top: i64,
-    scope_depth: i64,
-    depth: i64
-) -> i64 using (FFI) {
-    return emit_block_body_tv(c23_tv(toks, src), out, pos, ctx, fc, parent_locals, parent_top, scope_depth, depth);
-}

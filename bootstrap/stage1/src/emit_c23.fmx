@@ -201,7 +201,7 @@ fn emit_fcore_lifted_closure(
     }
 
     if is_block {
-        emit_block_body(tv.stream, tv.src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, 1);
+        emit_block_body_tv(tv, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, 1);
     } else {
         if !is_void_ret {
             fmx_str_push_cstr(out, "    return ");
@@ -791,7 +791,7 @@ fn emit_single_fn_body_2(
         let init_top: i64 = emit_fn_prologue(tv.stream, tv.src, out, lparen_pos, ctx, fc, false);
         let body_lb: i64 = skip_where_clause(tv.stream, tv.src, where_start);
         u_locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, tv, fc, u_locals_head);
-        p = emit_block_body(tv.stream, tv.src, out, body_lb, ctx, fc, u_locals_head, init_top, 1, 1);
+        p = emit_block_body_tv(tv, out, body_lb, ctx, fc, u_locals_head, init_top, 1, 1);
         emit_unchecked_fn_silence_unused_params(tv.stream, tv.src, out, lparen_pos);
         fmx_str_push_cstr(out, "}\n\n");
 
@@ -827,10 +827,10 @@ fn emit_single_fn_body_2(
             locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, tv, fc, locals_head);
             if has_where_c89 {
                 fmx_str_push_cstr(out, "    {\n");
-                p = emit_block_body(tv.stream, tv.src, out, p, ctx, fc, locals_head, init_top, 1, 2);
+                p = emit_block_body_tv(tv, out, p, ctx, fc, locals_head, init_top, 1, 2);
                 fmx_str_push_cstr(out, "    }\n");
             } else {
-                p = emit_block_body(tv.stream, tv.src, out, p, ctx, fc, locals_head, init_top, 1, 1);
+                p = emit_block_body_tv(tv, out, p, ctx, fc, locals_head, init_top, 1, 1);
             }
         }
         fmx_str_push_cstr(out, "}\n\n");
@@ -934,11 +934,11 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
                     mp = lower_where_clauses(tv.stream, tv.src, out, mp, ctx, fc, -1, 1);
                     if ctx_is_c89(ctx) {
                         fmx_str_push_cstr(out, "    {\n");
-                        emit_block_body(tv.stream, tv.src, out, mp, ctx, fc, -1, -1, 1, 2);
+                        emit_block_body_tv(tv, out, mp, ctx, fc, -1, -1, 1, 2);
                         fmx_str_push_cstr(out, "    }\n");
                     } else {
                         let main_locals: i64 = register_global_slices(tv.stream, ctx, locals, -1);
-                        emit_block_body(tv.stream, tv.src, out, mp, ctx, fc, main_locals, -1, 1, 1);
+                        emit_block_body_tv(tv, out, mp, ctx, fc, main_locals, -1, 1, 1);
                     }
                     fmx_str_push_cstr(out, "}\n\n");
                     fmx_ast_free(fc);
@@ -1047,7 +1047,7 @@ fn emit_definitions_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, 
                         emit_mono_drop_sig(tv.stream, tv.src, out, sname, ta1, ta2);
                         fmx_str_push_cstr(out, " {\n");
                         let locals_head: i64 = register_param_locals(tv.stream, tv.src, lp, ctx, fc, false);
-                        emit_block_body(tv.stream, tv.src, out, bp, ctx, fc, locals_head, -1, 1, 1);
+                        emit_block_body_tv(tv, out, bp, ctx, fc, locals_head, -1, 1, 1);
                         fmx_str_push_cstr(out, "}\n\n");
                         fmx_ast_free(fc);
                         fmx_ast_free(cleanups);

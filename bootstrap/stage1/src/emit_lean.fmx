@@ -35,7 +35,7 @@ import fcore_v2;
 
 // ---- Encapsulated token-stream view for Lean 4 emitter passes (#447) ----
 // Centralizes legacy token-buffer reads behind a single boundary struct so
-// emit_lean helpers stop threading raw `toks` / `src` buffers directly.
+// emit_lean helpers stop threading raw token/source buffers directly.
 pub struct LeanTokView {
     pub stream: i64,
     pub src: i64,
@@ -2368,8 +2368,7 @@ fn lean_emit_body_loop_obligations(amod: AbiModule, tv: LeanTokView, out: i64, m
 // Main Entrypoint: `abi_emit_lean_verify`
 // ============================================================================
 
-fn abi_emit_lean_verify(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: i64, in_path: str) using (FFI) {
-    let tv: LeanTokView = lean_tv(toks, src);
+fn abi_emit_lean_verify(amod: AbiModule, tv: LeanTokView, ctx: i64, out: i64, in_path: str) using (FFI) {
     var _vonce: i64 = 0;
     while _vonce == 0 {
     _vonce = 1;
@@ -2464,7 +2463,7 @@ fn abi_emit_lean_verify(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: i64
     //    - Bind `where` contracts (`requires`/`ensures`) & return bounds directly to `def`
     //    - Emit explicit TCB `opaque`/`axiom` boundaries for FFI/raw/MMIO/asm items
     //    - Emit loop invariant & bounded-loop termination obligations
-    let v2mod: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    let v2mod: FcoreV2Module = fcore_v2_build(tv.stream, tv.src, ctx);
     let efns: i64 = fmx_ast_new();
     var n_efns: i64 = 0;
     var ob_id: i64 = 0;
