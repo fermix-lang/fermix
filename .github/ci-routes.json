@@ -78,6 +78,7 @@
         "bootstrap/**",
         "runtime/**",
         "std/**",
+        "tests/**",
         "scripts/verify-bootstrap.py",
         "scripts/verify-quality.py"
       ]
