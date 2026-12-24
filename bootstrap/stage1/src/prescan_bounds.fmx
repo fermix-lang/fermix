@@ -160,6 +160,8 @@ fn resolve_type_pos(toks: i64, src: i64, fc: i64, type_pos: i64) -> i64 using (F
     return type_pos;
 }
 
+const MONO_LOCAL_TY_BASE: i64 = 300000000;
+
 fn encode_local_tag(eff_tp: i64, kind: i64) -> i64 {
     if eff_tp >= 0 {
         return eff_tp * 4 + kind;
@@ -175,7 +177,11 @@ fn encode_local_tag(eff_tp: i64, kind: i64) -> i64 {
 
 fn local_tag_type(tag: i64) -> i64 {
     if tag >= 0 {
-        return tag / 4;
+        let tp: i64 = tag / 4;
+        if tp >= MONO_LOCAL_TY_BASE {
+            return -100 - (tp - MONO_LOCAL_TY_BASE);
+        }
+        return tp;
     }
     return -1;
 }
@@ -339,11 +345,13 @@ fn bounds_is_slice_le_direct(locals: i64, toks: i64, src: i64, head: i64, small_
     return false;
 }
 
-fn bounds_is_slice_le(locals: i64, toks: i64, src: i64, head: i64, small_start: i64, small_end: i64, large_start: i64, large_end: i64) -> bool using (FFI) {
+fn bounds_is_slice_le_depth(locals: i64, toks: i64, src: i64, head: i64, small_start: i64, small_end: i64, large_start: i64, large_end: i64, depth: i64) -> bool using (FFI) {
     if bounds_is_slice_le_direct(locals, toks, src, head, small_start, small_end, large_start, large_end) {
         return true;
     }
-    // 1-hop transitivity: small.len <= mid.len && mid.len <= large.len
+    if depth >= 5 {
+        return false;
+    }
     var cur: i64 = head;
     while cur >= 0 {
         let tag: i64 = fmx_ast_tag(locals, cur);
@@ -356,7 +364,10 @@ fn bounds_is_slice_le(locals: i64, toks: i64, src: i64, head: i64, small_start: 
         } else if tag <= BOUND_SLICE_LE_BASE && tag > BOUND_WINDOW_BASE {
             if str_eq_range(src, fmx_ast_a(locals, cur), fmx_ast_b(locals, cur), large_start, large_end) {
                 let mid_pos: i64 = BOUND_SLICE_LE_BASE - tag;
-                if bounds_is_slice_le_direct(locals, toks, src, head, small_start, small_end, fmx_ast_a(toks, mid_pos), fmx_ast_b(toks, mid_pos)) {
+                let ma: i64 = fmx_ast_a(toks, mid_pos);
+                let mb: i64 = fmx_ast_b(toks, mid_pos);
+                if !str_eq_range(src, ma, mb, large_start, large_end)
+                    && bounds_is_slice_le_depth(locals, toks, src, head, small_start, small_end, ma, mb, depth + 1) {
                     return true;
                 }
             }
@@ -364,6 +375,10 @@ fn bounds_is_slice_le(locals: i64, toks: i64, src: i64, head: i64, small_start: 
         cur = fmx_ast_c(locals, cur);
     }
     return false;
+}
+
+fn bounds_is_slice_le(locals: i64, toks: i64, src: i64, head: i64, small_start: i64, small_end: i64, large_start: i64, large_end: i64) -> bool using (FFI) {
+    return bounds_is_slice_le_depth(locals, toks, src, head, small_start, small_end, large_start, large_end, 0);
 }
 
 fn push_bound_window(locals: i64, head: i64, pos_tok: i64, window_n: i64, slice_start: i64, slice_end: i64) -> i64 using (FFI) {

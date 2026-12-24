@@ -733,6 +733,9 @@ fn emit_unchecked_fn_sig(
 fn emit_unchecked_fn_silence_unused_params(stream: i64, src: i64, out: i64, lparen_pos: i64) using (FFI) {
     var p: i64 = lparen_pos + 1;
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
+            p += 1;
+        }
         if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
             let pname: i64 = p;
             let tp: i64 = p + 2;
@@ -762,6 +765,9 @@ fn emit_unchecked_fn_forward_args(stream: i64, src: i64, out: i64, lparen_pos: i
     var p: i64 = lparen_pos + 1;
     var first: bool = true;
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
+            p += 1;
+        }
         if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
             let pname: i64 = p;
             let tp: i64 = p + 2;

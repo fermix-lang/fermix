@@ -2910,12 +2910,52 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                     if tok_is_kw(toks, src, q, "static") { is_static = 1; q += 1; }
                     if tok_is_kw(toks, src, q, "requires") {
                         q += 1;
+                        var cs: i64 = q;
+                        var ce: i64 = q;
                         if tok_kind(toks, q) == TOK_LPAREN {
                             let ap: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                            let aex: i64 = fc2_body_push_extra(inout b, ap - 1, is_static, CORE_PROOF_UNKNOWN, 0);
-                            let anid: i64 = fc2_body_push_node(inout b, CORE_ASSERT, q + 1, CORE_TRAP_CONTRACT, aex);
+                            let nk: i64 = tok_kind(toks, ap);
+                            if nk == TOK_LBRACE || nk == TOK_SEMI || nk == TOK_COMMA || nk == TOK_EOF
+                                || tok_is_kw(toks, src, ap, "requires") || tok_is_kw(toks, src, ap, "ensures")
+                                || tok_is_kw(toks, src, ap, "invariant") || tok_is_kw(toks, src, ap, "static")
+                                || tok_is_kw(toks, src, ap, "where") {
+                                cs = q + 1;
+                                ce = ap - 1;
+                                q = ap;
+                            } else {
+                                var r: i64 = ap;
+                                while tok_kind(toks, r) != TOK_LBRACE && tok_kind(toks, r) != TOK_SEMI
+                                    && tok_kind(toks, r) != TOK_COMMA && tok_kind(toks, r) != TOK_EOF
+                                    && !tok_is_kw(toks, src, r, "requires") && !tok_is_kw(toks, src, r, "ensures")
+                                    && !tok_is_kw(toks, src, r, "invariant") && !tok_is_kw(toks, src, r, "static")
+                                    && !tok_is_kw(toks, src, r, "where") {
+                                    let rk: i64 = tok_kind(toks, r);
+                                    if rk == TOK_LPAREN { r = core_skip_balanced(toks, r, TOK_LPAREN, TOK_RPAREN); }
+                                    else if rk == TOK_LBRACKET { r = core_skip_balanced(toks, r, TOK_LBRACKET, TOK_RBRACKET); }
+                                    else { r += 1; }
+                                }
+                                ce = r;
+                                q = r;
+                            }
+                        } else {
+                            var r: i64 = q;
+                            while tok_kind(toks, r) != TOK_LBRACE && tok_kind(toks, r) != TOK_SEMI
+                                && tok_kind(toks, r) != TOK_COMMA && tok_kind(toks, r) != TOK_EOF
+                                && !tok_is_kw(toks, src, r, "requires") && !tok_is_kw(toks, src, r, "ensures")
+                                && !tok_is_kw(toks, src, r, "invariant") && !tok_is_kw(toks, src, r, "static")
+                                && !tok_is_kw(toks, src, r, "where") {
+                                let rk: i64 = tok_kind(toks, r);
+                                if rk == TOK_LPAREN { r = core_skip_balanced(toks, r, TOK_LPAREN, TOK_RPAREN); }
+                                else if rk == TOK_LBRACKET { r = core_skip_balanced(toks, r, TOK_LBRACKET, TOK_RBRACKET); }
+                                else { r += 1; }
+                            }
+                            ce = r;
+                            q = r;
+                        }
+                        if ce > cs {
+                            let aex: i64 = fc2_body_push_extra(inout b, ce, is_static, CORE_PROOF_UNKNOWN, 0);
+                            let anid: i64 = fc2_body_push_node(inout b, CORE_ASSERT, cs, CORE_TRAP_CONTRACT, aex);
                             fc2_body_append_link(inout b, inout head, inout tail, anid);
-                            q = ap;
                         }
                     } else if tok_kind(toks, q) == TOK_LPAREN {
                         q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
@@ -3890,6 +3930,145 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
     }
 }
 
+fn fc2_expr_is_ident_tok(m: FcoreV2Module, eid: i64, toks: i64, src: i64, want_tok: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || want_tok < 0 {
+        return false;
+    }
+    if fmx_ast_tag(m.exprs, eid) != FC2_EXPR_IDENT {
+        return false;
+    }
+    let id_tok: i64 = fmx_ast_tag(m.expr_aux, eid);
+    return id_tok >= 0 && tok_eq_tok(toks, src, id_tok, want_tok);
+}
+
+fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: i64, toks: i64, src: i64, want_var_tok: i64, inout out_c: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || want_var_tok < 0 {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    if op == FC2_EXPR_IDENT {
+        if fc2_expr_is_ident_tok(m, eid, toks, src, want_var_tok) {
+            out_c = 0;
+            return true;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP && fmx_ast_tag(m.expr_aux, eid) == TOK_PLUS {
+        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let rhs: i64 = fmx_ast_c(m.exprs, eid);
+        if lhs >= 0 && rhs >= 0 {
+            if fmx_ast_tag(m.exprs, rhs) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, lhs, toks, src, want_var_tok) {
+                out_c = fmx_ast_tag(m.expr_aux, rhs);
+                return true;
+            }
+            if fmx_ast_tag(m.exprs, lhs) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, rhs, toks, src, want_var_tok) {
+                out_c = fmx_ast_tag(m.expr_aux, lhs);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn fc2_slice_le_step(m: FcoreV2Module, fn_idx: i64, toks: i64, src: i64, small_tok: i64, large_tok: i64, depth: i64) -> bool using (FFI) {
+    if small_tok < 0 || large_tok < 0 || depth > 4 {
+        return false;
+    }
+    if tok_eq_tok(toks, src, small_tok, large_tok) {
+        return true;
+    }
+    var ii: i64 = 0;
+    while ii < m.n_intervals {
+        if fmx_ast_a(m.intervals, ii) == fn_idx && fmx_ast_tag(m.intervals, ii) == CORE_BCE_SLICE_LE {
+            let iex: i64 = fmx_ast_b(m.intervals, ii);
+            let s_tok: i64 = fmx_ast_tag(m.interval_extras, iex);
+            let l_tok: i64 = fmx_ast_a(m.interval_extras, iex);
+            if s_tok >= 0 && l_tok >= 0 && tok_eq_tok(toks, src, s_tok, small_tok) {
+                if tok_eq_tok(toks, src, l_tok, large_tok) {
+                    return true;
+                }
+                if fc2_slice_le_step(m, fn_idx, toks, src, l_tok, large_tok, depth + 1) {
+                    return true;
+                }
+            }
+        }
+        ii += 1;
+    }
+    return false;
+}
+
+fn fc2_apply_interval_bce(inout m: FcoreV2Module, inout cmod: Fc2Body, toks: i64, src: i64) using (FFI) {
+    if m.n_loads <= 0 || m.n_intervals <= 0 {
+        return;
+    }
+    let new_loads: i64 = fmx_ast_new();
+    let new_load_aux: i64 = fmx_ast_new();
+    var eliminated: i64 = 0;
+    var i: i64 = 0;
+    while i < m.n_loads {
+        let base_id: i64 = fmx_ast_tag(m.loads, i);
+        let off_id: i64 = fmx_ast_a(m.loads, i);
+        let ltid: i64 = fmx_ast_b(m.loads, i);
+        var pid: i64 = fmx_ast_c(m.loads, i);
+        var lflags: i64 = fmx_ast_tag(m.load_aux, i);
+        let fn_idx: i64 = fmx_ast_a(m.load_aux, i);
+        let field_pos: i64 = fmx_ast_b(m.load_aux, i);
+        if off_id >= 0 && (lflags & FC2_MEM_ELIDED_EXACT) == 0 && base_id >= 0 && base_id < m.n_exprs && fmx_ast_tag(m.exprs, base_id) == FC2_EXPR_IDENT {
+            let load_sl_tok: i64 = fmx_ast_tag(m.expr_aux, base_id);
+            var ii: i64 = 0;
+            while ii < m.n_intervals {
+                if fmx_ast_a(m.intervals, ii) == fn_idx {
+                    let gk: i64 = fmx_ast_tag(m.intervals, ii);
+                    let iex: i64 = fmx_ast_b(m.intervals, ii);
+                    let sl_t: i64 = fmx_ast_tag(m.interval_extras, iex);
+                    let bs_t: i64 = fmx_ast_a(m.interval_extras, iex);
+                    let ln_t: i64 = fmx_ast_b(m.interval_extras, iex);
+                    let nn: i64 = fmx_ast_c(m.interval_extras, iex);
+                    var proved: bool = false;
+                    if sl_t >= 0 && load_sl_tok >= 0 {
+                        let sl_ok: bool = fc2_expr_is_ident_tok(m, base_id, toks, src, sl_t)
+                            || fc2_slice_le_step(m, fn_idx, toks, src, sl_t, load_sl_tok, 0);
+                        if sl_ok {
+                            if gk == CORE_BCE_WINDOW && bs_t >= 0 && ln_t > 0 && nn != 0 {
+                                var off_c: i64 = 0;
+                                if fc2_expr_var_plus_const(m, off_id, toks, src, bs_t, inout off_c) && off_c >= 0 && off_c < ln_t {
+                                    proved = true;
+                                }
+                            } else if gk == CORE_BCE_IDX_LT && bs_t >= 0 && nn != 0 {
+                                if fc2_expr_is_ident_tok(m, off_id, toks, src, bs_t) {
+                                    proved = true;
+                                }
+                            } else if gk == CORE_BCE_MIN_LEN && ln_t > 0 {
+                                if off_id < m.n_exprs && fmx_ast_tag(m.exprs, off_id) == FC2_EXPR_CONST_INT {
+                                    let kv: i64 = fmx_ast_tag(m.expr_aux, off_id);
+                                    if kv >= 0 && kv < ln_t {
+                                        proved = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if proved {
+                        pid = ii;
+                        lflags = FC2_MEM_ELIDED_EXACT;
+                        eliminated += 1;
+                        break;
+                    }
+                }
+                ii += 1;
+            }
+        }
+        fmx_ast_push(new_loads, base_id, off_id, ltid, pid);
+        fmx_ast_push(new_load_aux, lflags, fn_idx, field_pos, 0);
+        i += 1;
+    }
+    fmx_ast_free(m.loads);
+    fmx_ast_free(m.load_aux);
+    m.loads = new_loads;
+    m.load_aux = new_load_aux;
+    cmod.eliminated_asserts += eliminated;
+}
+
 // ============================================================================
 // Single-Track F-Core v2 `emit-core` CLI Driver (#447)
 // ============================================================================
@@ -3898,8 +4077,9 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
 fn fcore_v2_emit_native_fcore(toks: i64, src: i64, out: i64) using (FFI) {
     let ctx: i64 = prescan_module(toks, src, false);
     var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
-    let body: Fc2Body = fc2_body_lower_module(toks, src, true);
+    var body: Fc2Body = fc2_body_lower_module(toks, src, true);
     fc2_build_table3(inout v2, body, toks, src);
+    fc2_apply_interval_bce(inout v2, inout body, toks, src);
     let ok_verify: bool = fcore_v2_verify(v2);
     fcore_v2_dump(v2, body, toks, src, out, ok_verify);
     fc2_body_free(body);
@@ -3971,8 +4151,11 @@ fn run_emit_core_v2_cli(argc: i64) -> i32 using (FFI) {
         if tok_count >= 0 {
             let ctx: i64 = prescan_module(toks, src, false);
             var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
-            let body: Fc2Body = fc2_body_lower_module(toks, src, run_opt);
+            var body: Fc2Body = fc2_body_lower_module(toks, src, run_opt);
             fc2_build_table3(inout v2, body, toks, src);
+            if run_opt {
+                fc2_apply_interval_bce(inout v2, inout body, toks, src);
+            }
             ok_verify = fcore_v2_verify(v2);
             fcore_v2_dump(v2, body, toks, src, out, ok_verify);
             fc2_body_free(body);
