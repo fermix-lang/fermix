@@ -41,7 +41,7 @@ def _find_cc() -> str:
     env_cc = os.environ.get("CC")
     if env_cc:
         return env_cc
-    for cand in ("clang", "gcc"):
+    for cand in ("gcc", "clang"):
         if shutil.which(cand):
             return cand
     raise RuntimeError("No C compiler (CC/clang/gcc) found on PATH")
