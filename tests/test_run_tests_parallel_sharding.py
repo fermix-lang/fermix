@@ -134,8 +134,8 @@ class TestRunTestsParallelSharding(unittest.TestCase):
         ):
             self.assertIn(required_name, ci_text)
 
-        # No job-level `if:` on required jobs or test-shards-ubuntu.
-        for job_id in ("governance-and-lint", "test-shards-ubuntu", "lean-triple-check", "test-matrix"):
+        # No job-level `if:` on worker jobs (test-matrix aggregator uses `if: always()` to fail closed).
+        for job_id in ("governance-and-lint", "test-shards-ubuntu", "lean-triple-check", "test-matrix-core"):
             m = re.search(
                 rf"(?m)^  {re.escape(job_id)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 ci_text,
