@@ -52,6 +52,10 @@ const TOK_CARET_EQ: i64 = 47;
 const TOK_SHL_EQ: i64 = 48;
 const TOK_SHR_EQ: i64 = 49;
 const TOK_TILDE: i64 = 50;
+const TOK_STAR_EQ: i64 = 51;
+const TOK_SLASH_EQ: i64 = 52;
+const TOK_PERCENT_EQ: i64 = 53;
+const TOK_BAD_LIT: i64 = 54;
 
 // ---- Character classification helpers ----
 fn is_ws(c: i64) -> bool {
@@ -74,6 +78,19 @@ fn is_alpha(c: i64) -> bool {
 
 fn is_alnum(c: i64) -> bool {
     return is_alpha(c) || is_digit(c);
+}
+
+fn hex_digit_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    return -1;
 }
 
 // ---- Lexer: tokenizes `src` into 4-word records in `toks` AST Arena ----
@@ -114,14 +131,9 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 i += 2;
                 while i < n {
                     let hd: i64 = fmx_str_byte_at(src, i);
-                    if hd >= 48 && hd <= 57 {
-                        val = val * 16 + (hd - 48);
-                        i += 1;
-                    } else if hd >= 65 && hd <= 70 {
-                        val = val * 16 + (hd - 55);
-                        i += 1;
-                    } else if hd >= 97 && hd <= 102 {
-                        val = val * 16 + (hd - 87);
+                    let hv: i64 = hex_digit_val(hd);
+                    if hv >= 0 {
+                        val = val * 16 + hv;
                         i += 1;
                     } else if hd == 95 {
                         i += 1;
@@ -130,6 +142,60 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                     }
                 }
                 fmx_ast_push(toks, TOK_INT, start, i, val);
+                count += 1;
+                continue;
+            }
+            if c == 48 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 98 || fmx_str_byte_at(src, i + 1) == 66) {
+                var j: i64 = i + 2;
+                var ndig: i64 = 0;
+                while j < n {
+                    let bd: i64 = fmx_str_byte_at(src, j);
+                    if bd == 48 || bd == 49 {
+                        val = val * 2 + (bd - 48);
+                        ndig += 1;
+                        j += 1;
+                    } else if bd == 95 {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if ndig == 0 || (j < n && is_digit(fmx_str_byte_at(src, j))) {
+                    while j < n && is_alnum(fmx_str_byte_at(src, j)) {
+                        j += 1;
+                    }
+                    fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
+                } else {
+                    fmx_ast_push(toks, TOK_INT, start, j, val);
+                }
+                i = j;
+                count += 1;
+                continue;
+            }
+            if c == 48 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 111 || fmx_str_byte_at(src, i + 1) == 79) {
+                var j: i64 = i + 2;
+                var ndig: i64 = 0;
+                while j < n {
+                    let od: i64 = fmx_str_byte_at(src, j);
+                    if od >= 48 && od <= 55 {
+                        val = val * 8 + (od - 48);
+                        ndig += 1;
+                        j += 1;
+                    } else if od == 95 {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if ndig == 0 || (j < n && is_digit(fmx_str_byte_at(src, j))) {
+                    while j < n && is_alnum(fmx_str_byte_at(src, j)) {
+                        j += 1;
+                    }
+                    fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
+                } else {
+                    fmx_ast_push(toks, TOK_INT, start, j, val);
+                }
+                i = j;
                 count += 1;
                 continue;
             }
@@ -159,6 +225,135 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 continue;
             }
             fmx_ast_push(toks, TOK_INT, start, i, val);
+            count += 1;
+            continue;
+        }
+        // Character literal `'a'`, `'\n'`, `'\x7F'`, `'\u{1F600}'`, or UTF-8 scalar -> TOK_INT codepoint
+        if c == 39 {
+            let start: i64 = i;
+            var j: i64 = i + 1;
+            var ok: bool = false;
+            var cp: i64 = 0;
+            if j < n {
+                let ch: i64 = fmx_str_byte_at(src, j);
+                if ch == 92 && j + 1 < n {
+                    let esc: i64 = fmx_str_byte_at(src, j + 1);
+                    if esc == 110 {
+                        cp = 10;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 114 {
+                        cp = 13;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 116 {
+                        cp = 9;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 48 {
+                        cp = 0;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 92 {
+                        cp = 92;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 39 {
+                        cp = 39;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 34 {
+                        cp = 34;
+                        j += 2;
+                        ok = true;
+                    } else if esc == 120 && j + 3 < n {
+                        let h1: i64 = hex_digit_val(fmx_str_byte_at(src, j + 2));
+                        let h2: i64 = hex_digit_val(fmx_str_byte_at(src, j + 3));
+                        if h1 >= 0 && h2 >= 0 {
+                            cp = h1 * 16 + h2;
+                            j += 4;
+                            ok = true;
+                        }
+                    } else if esc == 117 && j + 3 < n && fmx_str_byte_at(src, j + 2) == 123 {
+                        var k: i64 = j + 3;
+                        var uval: i64 = 0;
+                        var udig: i64 = 0;
+                        var ubad: bool = false;
+                        while k < n && fmx_str_byte_at(src, k) != 125 {
+                            let uv: i64 = hex_digit_val(fmx_str_byte_at(src, k));
+                            if uv < 0 || udig >= 6 {
+                                ubad = true;
+                                break;
+                            }
+                            uval = uval * 16 + uv;
+                            udig += 1;
+                            k += 1;
+                        }
+                        if !ubad && udig >= 1 && k < n && fmx_str_byte_at(src, k) == 125 && uval <= 1114111 && !(uval >= 55296 && uval <= 57343) {
+                            cp = uval;
+                            j = k + 1;
+                            ok = true;
+                        }
+                    }
+                } else if ch != 92 && ch != 39 && ch != 10 && ch != 13 && ch < 128 {
+                    cp = ch;
+                    j += 1;
+                    ok = true;
+                } else if ch >= 194 && ch <= 223 && j + 1 < n {
+                    let b1: i64 = fmx_str_byte_at(src, j + 1);
+                    if b1 >= 128 && b1 <= 191 {
+                        cp = (ch - 192) * 64 + (b1 - 128);
+                        j += 2;
+                        ok = true;
+                    }
+                } else if ch >= 224 && ch <= 239 && j + 2 < n {
+                    let b1: i64 = fmx_str_byte_at(src, j + 1);
+                    let b2: i64 = fmx_str_byte_at(src, j + 2);
+                    if b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 {
+                        let cand: i64 = (ch - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128);
+                        if cand >= 2048 && !(cand >= 55296 && cand <= 57343) {
+                            cp = cand;
+                            j += 3;
+                            ok = true;
+                        }
+                    }
+                } else if ch >= 240 && ch <= 244 && j + 3 < n {
+                    let b1: i64 = fmx_str_byte_at(src, j + 1);
+                    let b2: i64 = fmx_str_byte_at(src, j + 2);
+                    let b3: i64 = fmx_str_byte_at(src, j + 3);
+                    if b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 && b3 >= 128 && b3 <= 191 {
+                        let cand: i64 = (ch - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128);
+                        if cand >= 65536 && cand <= 1114111 {
+                            cp = cand;
+                            j += 4;
+                            ok = true;
+                        }
+                    }
+                }
+            }
+            if ok && j < n && fmx_str_byte_at(src, j) == 39 {
+                fmx_ast_push(toks, TOK_INT, start, j + 1, cp);
+                i = j + 1;
+                count += 1;
+                continue;
+            }
+            var err_end: i64 = start + 1;
+            if err_end < n && fmx_str_byte_at(src, err_end) == 92 && err_end + 1 < n {
+                err_end += 2;
+            }
+            while err_end < n {
+                let ec: i64 = fmx_str_byte_at(src, err_end);
+                if ec == 39 {
+                    err_end += 1;
+                    break;
+                }
+                if ec == 10 || ec == 13 || ec == 59 {
+                    break;
+                }
+                err_end += 1;
+            }
+            fmx_ast_push(toks, TOK_BAD_LIT, start, err_end, 0);
+            i = err_end;
             count += 1;
             continue;
         }
@@ -305,6 +500,24 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
         }
         if c == 94 && next == 61 {
             fmx_ast_push(toks, TOK_CARET_EQ, i, i + 2, 0);
+            i += 2;
+            count += 1;
+            continue;
+        }
+        if c == 42 && next == 61 {
+            fmx_ast_push(toks, TOK_STAR_EQ, i, i + 2, 0);
+            i += 2;
+            count += 1;
+            continue;
+        }
+        if c == 47 && next == 61 {
+            fmx_ast_push(toks, TOK_SLASH_EQ, i, i + 2, 0);
+            i += 2;
+            count += 1;
+            continue;
+        }
+        if c == 37 && next == 61 {
+            fmx_ast_push(toks, TOK_PERCENT_EQ, i, i + 2, 0);
             i += 2;
             count += 1;
             continue;
