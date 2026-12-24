@@ -689,6 +689,12 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             continue;
         }
         if k == TOK_COLON && tok_kind(toks, p + 1) == TOK_COLON {
+            if tok_kind(toks, p + 2) == TOK_LT {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "Rust-style turbofish `::<T>` is forbidden under strict LL(2); use `.[T]`", "help: replace `foo::<T>(...)` with `foo.[T](...)`");
+                errs += 1;
+                p += 3;
+                continue;
+            }
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "legacy `::` path separator is forbidden under strict LL(2); use `.`", "replace `Enum::Variant` with `Enum.Variant`");
             errs += 1;
             p += 2;
@@ -737,10 +743,10 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             let is_enum_variant_decl: bool = p > 0 && (tok_kind(toks, p - 1) == TOK_COMMA || tok_kind(toks, p - 1) == TOK_LBRACE) && (tok_kind(toks, after_rb) == TOK_COMMA || tok_kind(toks, after_rb) == TOK_RBRACE);
             if !prev_is_decl_kw && !is_match_pat && !is_enum_variant_decl {
                 if p >= 2 && tok_kind(toks, p - 1) == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT && ctx_is_enum(ctx, toks, src, p - 2) {
-                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct enum variant `Enum.Variant { ... }` is forbidden under strict LL(2)", "use `Enum.Variant.{ ... }`");
+                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct enum variant `Enum.Variant { ... }` is forbidden under strict LL(2)", "help: replace `Enum.Variant { field: val }` with `Enum.Variant.{ field: val }`");
                     errs += 1;
                 } else if ctx_find_struct_lbrace(ctx, toks, src, p) >= 0 {
-                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct literal `Type { ... }` is forbidden under strict LL(2)", "use `Type.{ ... }`");
+                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct literal `Type { ... }` is forbidden under strict LL(2)", "help: replace `Type { field: val }` with `Type.{ field: val }`");
                     errs += 1;
                 }
             }
@@ -1040,10 +1046,10 @@ fn check_method_call_modes(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 
                                     let is_sink: bool = ctx_fn_param_is_sink(ctx, toks, src, free_fn, 0);
                                     if mode == 0 {
                                         if declared == PARAM_INOUT {
-                                            emit_diag_with_hint(diag_out, src, toks, q, "E1007", name_pos, "method call mutates its receiver in place; missing `.inout.` receiver mode", "write `receiver.inout.method(...)` for an `inout` receiver");
+                                            emit_diag_with_hint(diag_out, src, toks, q, "E1007", name_pos, "method call mutates its receiver in place; missing `.inout.` receiver mode", "help: write `receiver.inout.method(...)` explicitly at the call site");
                                             errs += 1;
                                         } else if is_sink {
-                                            emit_diag_with_hint(diag_out, src, toks, q, "E1007", name_pos, "method call consumes its receiver by ownership; missing `.sink.` receiver mode", "write `receiver.sink.method(...)` for a `sink` receiver");
+                                            emit_diag_with_hint(diag_out, src, toks, q, "E1007", name_pos, "method call consumes its receiver by ownership; missing `.sink.` receiver mode", "help: write `receiver.sink.method(...)` explicitly at the call site");
                                             errs += 1;
                                         }
                                     } else if mode == 1 {
