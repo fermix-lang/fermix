@@ -63,10 +63,6 @@ fn c23_skip(tv: C23TokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (F
     return skip_balanced(tv.stream, pos, open_k, close_k);
 }
 
-fn c23_core_skip(tv: C23TokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (FFI) {
-    return core_skip_balanced(tv.stream, pos, open_k, close_k);
-}
-
 fn c23_a(tv: C23TokView, pos: i64) -> i64 using (FFI) {
     return fmx_ast_a(tv.stream, pos);
 }
@@ -1452,20 +1448,24 @@ fn emit_drop_assign_stmt(
 }
 
 // ---- Static slice bounds-proof adapter (uses v1-free `ir_facts`/`ir_intervals`) ----
-fn is_local_unsigned_int_tv(tv: C23TokView, fc: i64, locals_head: i64, ident_pos: i64) -> bool using (FFI) {
-    if fc < 0 || c23_kind(tv, ident_pos) != TOK_IDENT {
+fn is_local_unsigned_int_raw(stream: i64, src: i64, fc: i64, locals_head: i64, ident_pos: i64) -> bool using (FFI) {
+    if fc < 0 || tok_kind(stream, ident_pos) != TOK_IDENT {
         return false;
     }
-    let ltag: i64 = locals_lookup(fc_locals(fc), tv.src, locals_head, c23_a(tv, ident_pos), c23_b(tv, ident_pos));
+    let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, ident_pos), fmx_ast_b(stream, ident_pos));
     let tp: i64 = local_tag_type(ltag);
-    return is_unsigned_int_type_tok(tv.stream, tv.src, tp);
+    return is_unsigned_int_type_tok(stream, src, tp);
+}
+
+fn is_local_unsigned_int_tv(tv: C23TokView, fc: i64, locals_head: i64, ident_pos: i64) -> bool using (FFI) {
+    return is_local_unsigned_int_raw(tv.stream, tv.src, fc, locals_head, ident_pos);
 }
 
 fn is_proven_nonneg(stream: i64, src: i64, fc: i64, locals_head: i64, start: i64, end: i64, idx_pos: i64, is_neg: bool) -> bool using (FFI) {
     if start > end && is_neg {
         return false;
     }
-    if is_local_unsigned_int_tv(c23_tv(stream, src), fc, locals_head, idx_pos) {
+    if is_local_unsigned_int_raw(stream, src, fc, locals_head, idx_pos) {
         return true;
     }
     if fc >= 0 && tok_kind(stream, idx_pos) == TOK_IDENT {
@@ -1539,7 +1539,7 @@ fn collect_slice_bounds(tv: C23TokView, raw_start: i64, raw_end: i64, fc: i64, l
     var p: i64 = raw_start;
     while p < raw_end {
         if c23_kind(tv, p) == TOK_IDENT {
-            if is_local_unsigned_int_tv(tv, fc, locals_head, p)
+            if is_local_unsigned_int_raw(tv.stream, tv.src, fc, locals_head, p)
                 || bounds_is_nonneg(locals, tv.src, locals_head, c23_a(tv, p), c23_b(tv, p)) {
                 env_head = fmx_ast_push(env, p, 0, 6, env_head);
             }

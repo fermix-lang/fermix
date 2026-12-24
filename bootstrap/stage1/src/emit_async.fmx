@@ -18,54 +18,6 @@ fn at_tv(stream: i64, src: i64) -> AsyncTokView {
     return AsyncTokView.{ stream: stream, src: src };
 }
 
-fn at_kind(tv: AsyncTokView, pos: i64) -> i64 using (FFI) {
-    return tok_kind(tv.stream, pos);
-}
-
-fn at_is_kw(tv: AsyncTokView, pos: i64, kw: str) -> bool using (FFI) {
-    return tok_is_kw(tv.stream, tv.src, pos, kw);
-}
-
-fn at_eq(tv: AsyncTokView, a: i64, b: i64) -> bool using (FFI) {
-    return tok_eq_tok(tv.stream, tv.src, a, b);
-}
-
-fn at_emit_tok(tv: AsyncTokView, out: i64, pos: i64) using (FFI) {
-    emit_tok_text(tv.stream, tv.src, out, pos);
-}
-
-fn at_skip(tv: AsyncTokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (FFI) {
-    return skip_balanced(tv.stream, pos, open_k, close_k);
-}
-
-fn at_skip_c_type(tv: AsyncTokView, pos: i64) -> i64 using (FFI) {
-    return skip_c_type_tokens(expr_tv(tv.stream, tv.src), pos);
-}
-
-fn at_emit_c_type(tv: AsyncTokView, out: i64, pos: i64) using (FFI) {
-    emit_c_type(expr_tv(tv.stream, tv.src), out, pos);
-}
-
-fn at_find_arg_end(tv: AsyncTokView, start_p: i64, end_p: i64) -> i64 using (FFI) {
-    return find_expr_arg_end(tv.stream, start_p, end_p);
-}
-
-fn at_print_kind(tv: AsyncTokView, pos: i64) -> i64 using (FFI) {
-    return print_intrinsic_kind(expr_tv(tv.stream, tv.src), pos);
-}
-
-fn at_classify_print_val_type(tv: AsyncTokView, tp: i64) -> i64 using (FFI) {
-    return classify_print_val_type(expr_tv(tv.stream, tv.src), tp);
-}
-
-fn at_infer_expr_type_range(tv: AsyncTokView, start: i64, end: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
-    return infer_expr_type_range(expr_tv(tv.stream, tv.src), start, end, ctx, fc, locals_head);
-}
-
-fn at_max_future_bytes(tv: AsyncTokView, fn_kw_pos: i64) -> i64 using (FFI) {
-    return fn_max_future_bytes(tv.stream, tv.src, fn_kw_pos);
-}
-
 // ============================================================================
 // Stackless Coroutine (`async fn` / `.await`) State-Machine Emitter
 //
@@ -79,32 +31,32 @@ fn at_max_future_bytes(tv: AsyncTokView, fn_kw_pos: i64) -> i64 using (FFI) {
 // ============================================================================
 
 fn infer_async_print_val_kind(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     ctx: i64,
     start: i64,
     end: i64,
     fields: i64,
     n_fields: i64
 ) -> i64 using (FFI) {
-    if end == start + 1 && at_kind(tv, start) == TOK_IDENT {
+    if end == start + 1 && tok_kind(stream, start) == TOK_IDENT {
         var fi: i64 = 0;
         while fi < n_fields {
-            if at_eq(tv, fmx_ast_a(fields, fi), start) {
+            if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), start) {
                 let ftp: i64 = fmx_ast_b(fields, fi);
                 if ftp >= 0 {
-                    return at_classify_print_val_type(tv, ftp);
+                    return classify_print_val_type(expr_tv(stream, src), ftp);
                 }
                 break;
             }
             fi += 1;
         }
     }
-    let vtp: i64 = at_infer_expr_type_range(tv, start, end, ctx, -1, -1);
-    return at_classify_print_val_type(tv, vtp);
+    let vtp: i64 = infer_expr_type_range(expr_tv(stream, src), start, end, ctx, -1, -1);
+    return classify_print_val_type(expr_tv(stream, src), vtp);
 }
 
 fn emit_async_expr_range(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     start: i64,
@@ -113,52 +65,52 @@ fn emit_async_expr_range(
     n_fields: i64
 ) using (FFI) {
     var i: i64 = start;
-    while i < end && at_kind(tv, i) != TOK_EOF {
-        let k: i64 = at_kind(tv, i);
-        if k == TOK_AT && i + 2 < end && at_kind(tv, i + 2) == TOK_LPAREN && at_print_kind(tv, i + 1) > 0 {
-            let is_kv: bool = at_print_kind(tv, i + 1) == 2;
-            let rp_end: i64 = at_skip(tv, i + 2, TOK_LPAREN, TOK_RPAREN);
+    while i < end && tok_kind(stream, i) != TOK_EOF {
+        let k: i64 = tok_kind(stream, i);
+        if k == TOK_AT && i + 2 < end && tok_kind(stream, i + 2) == TOK_LPAREN && print_intrinsic_kind(expr_tv(stream, src), i + 1) > 0 {
+            let is_kv: bool = print_intrinsic_kind(expr_tv(stream, src), i + 1) == 2;
+            let rp_end: i64 = skip_balanced(stream, i + 2, TOK_LPAREN, TOK_RPAREN);
             let lim: i64 = rp_end - 1;
             let a0_s: i64 = i + 3;
-            let a0_e: i64 = at_find_arg_end(tv, a0_s, lim);
+            let a0_e: i64 = find_expr_arg_end(stream, a0_s, lim);
             let arg1_buf: i64 = fmx_str_new();
-            emit_async_expr_range(tv, arg1_buf, ctx, a0_s, a0_e, fields, n_fields);
-            if is_kv && a0_e < lim && at_kind(tv, a0_e) == TOK_COMMA {
+            emit_async_expr_range(stream, src, arg1_buf, ctx, a0_s, a0_e, fields, n_fields);
+            if is_kv && a0_e < lim && tok_kind(stream, a0_e) == TOK_COMMA {
                 let a1_s: i64 = a0_e + 1;
-                let a1_e: i64 = at_find_arg_end(tv, a1_s, lim);
+                let a1_e: i64 = find_expr_arg_end(stream, a1_s, lim);
                 let arg2_buf: i64 = fmx_str_new();
-                emit_async_expr_range(tv, arg2_buf, ctx, a1_s, a1_e, fields, n_fields);
-                let vkind: i64 = infer_async_print_val_kind(tv, ctx, a1_s, a1_e, fields, n_fields);
+                emit_async_expr_range(stream, src, arg2_buf, ctx, a1_s, a1_e, fields, n_fields);
+                let vkind: i64 = infer_async_print_val_kind(stream, src, ctx, a1_s, a1_e, fields, n_fields);
                 emit_print_dispatch(out, ctx, arg1_buf, arg2_buf, true, vkind);
                 fmx_str_free(arg2_buf);
             } else {
-                let vkind: i64 = infer_async_print_val_kind(tv, ctx, a0_s, a0_e, fields, n_fields);
+                let vkind: i64 = infer_async_print_val_kind(stream, src, ctx, a0_s, a0_e, fields, n_fields);
                 emit_print_dispatch(out, ctx, arg1_buf, -1, false, vkind);
             }
             fmx_str_free(arg1_buf);
             i = rp_end;
             continue;
         }
-        if k == TOK_IDENT && (i == start || at_kind(tv, i - 1) != TOK_DOT) {
+        if k == TOK_IDENT && (i == start || tok_kind(stream, i - 1) != TOK_DOT) {
             var matched: bool = false;
             var fi: i64 = 0;
             while fi < n_fields {
-                if at_eq(tv, fmx_ast_a(fields, fi), i) {
+                if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), i) {
                     fmx_str_push_cstr(out, "self->");
-                    at_emit_tok(tv, out, i);
+                    emit_tok_text(stream, src, out, i);
                     matched = true;
                     break;
                 }
                 fi += 1;
             }
             if !matched {
-                at_emit_tok(tv, out, i);
+                emit_tok_text(stream, src, out, i);
             }
         } else {
-            at_emit_tok(tv, out, i);
+            emit_tok_text(stream, src, out, i);
         }
         if i + 1 < end {
-            let nk: i64 = at_kind(tv, i + 1);
+            let nk: i64 = tok_kind(stream, i + 1);
             if k != TOK_LPAREN && k != TOK_DOT && nk != TOK_RPAREN && nk != TOK_COMMA && nk != TOK_SEMI && nk != TOK_DOT {
                 fmx_str_push_byte(out, 32);
             }
@@ -167,10 +119,10 @@ fn emit_async_expr_range(
     }
 }
 
-fn async_find_field(tv: AsyncTokView, fields: i64, n_fields: i64, ident_pos: i64) -> i64 using (FFI) {
+fn async_find_field(stream: i64, src: i64, fields: i64, n_fields: i64, ident_pos: i64) -> i64 using (FFI) {
     var fi: i64 = 0;
     while fi < n_fields {
-        if at_eq(tv, fmx_ast_a(fields, fi), ident_pos) {
+        if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), ident_pos) {
             return fi;
         }
         fi += 1;
@@ -178,21 +130,21 @@ fn async_find_field(tv: AsyncTokView, fields: i64, n_fields: i64, ident_pos: i64
     return -1;
 }
 
-fn async_add_field_if_new(tv: AsyncTokView, fields: i64, n_fields: i64, tag: i64, ident_pos: i64, type_pos: i64) -> i64 using (FFI) {
-    if async_find_field(tv, fields, n_fields, ident_pos) >= 0 {
+fn async_add_field_if_new(stream: i64, src: i64, fields: i64, n_fields: i64, tag: i64, ident_pos: i64, type_pos: i64) -> i64 using (FFI) {
+    if async_find_field(stream, src, fields, n_fields, ident_pos) >= 0 {
         return n_fields;
     }
     fmx_ast_push(fields, tag, ident_pos, type_pos, 0);
     return n_fields + 1;
 }
 
-fn async_is_defined_async_fn(v2: FcoreV2Module, tv: AsyncTokView, ident_pos: i64) -> bool using (FFI) {
+fn async_is_defined_async_fn(v2: FcoreV2Module, stream: i64, src: i64, ident_pos: i64) -> bool using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
         let db: i64 = fmx_ast_b(v2.decls, di);
         let df: i64 = fmx_ast_c(v2.decls, di);
-        if dk == FC2_DECL_FN && (df & FC2_DFLAG_ASYNC) != 0 && (df & FC2_DFLAG_EXTERN) == 0 && at_eq(tv, db + 1, ident_pos) {
+        if dk == FC2_DECL_FN && (df & FC2_DFLAG_ASYNC) != 0 && (df & FC2_DFLAG_EXTERN) == 0 && tok_eq_tok(stream, src, db + 1, ident_pos) {
             return true;
         }
         di += 1;
@@ -202,15 +154,15 @@ fn async_is_defined_async_fn(v2: FcoreV2Module, tv: AsyncTokView, ident_pos: i64
 
 fn async_find_child_call(
     v2: FcoreV2Module,
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     expr_s: i64,
     expr_e: i64,
     out_lp: i64
 ) -> i64 using (FFI) {
     var s: i64 = expr_s;
     var e: i64 = expr_e;
-    while s < e && at_kind(tv, s) == TOK_LPAREN {
-        let rp_end: i64 = at_skip(tv, s, TOK_LPAREN, TOK_RPAREN);
+    while s < e && tok_kind(stream, s) == TOK_LPAREN {
+        let rp_end: i64 = skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN);
         if rp_end == e {
             s += 1;
             e -= 1;
@@ -218,9 +170,9 @@ fn async_find_child_call(
             break;
         }
     }
-    if s + 2 <= e && at_kind(tv, s) == TOK_IDENT && at_kind(tv, s + 1) == TOK_LPAREN {
-        let call_end: i64 = at_skip(tv, s + 1, TOK_LPAREN, TOK_RPAREN);
-        if call_end == e && async_is_defined_async_fn(v2, tv, s) {
+    if s + 2 <= e && tok_kind(stream, s) == TOK_IDENT && tok_kind(stream, s + 1) == TOK_LPAREN {
+        let call_end: i64 = skip_balanced(stream, s + 1, TOK_LPAREN, TOK_RPAREN);
+        if call_end == e && async_is_defined_async_fn(v2, stream, src, s) {
             fmx_ast_push(out_lp, s + 1, call_end - 1, 0, 0);
             return s;
         }
@@ -250,10 +202,10 @@ fn async_find_cleanup(cleanups: i64, n_cleanups: i64, cs: i64, ce: i64) -> i64 u
     return -1;
 }
 
-fn async_scan_await_in_range(tv: AsyncTokView, start: i64, end: i64) -> i64 using (FFI) {
+fn async_scan_await_in_range(stream: i64, src: i64, start: i64, end: i64) -> i64 using (FFI) {
     var p: i64 = start;
-    while p < end && at_kind(tv, p) != TOK_EOF {
-        if at_kind(tv, p) == TOK_DOT && p + 1 < end && at_is_kw(tv, p + 1, "await") {
+    while p < end && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_DOT && p + 1 < end && tok_is_kw(stream, src, p + 1, "await") {
             return p;
         }
         p += 1;
@@ -263,7 +215,7 @@ fn async_scan_await_in_range(tv: AsyncTokView, start: i64, end: i64) -> i64 usin
 
 fn async_try_record_sub(
     v2: FcoreV2Module,
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     es: i64,
     aw_pos: i64,
     subs: i64,
@@ -273,7 +225,7 @@ fn async_try_record_sub(
         return n_subs;
     }
     let tmp: i64 = fmx_ast_new();
-    let cname: i64 = async_find_child_call(v2, tv, es, aw_pos, tmp);
+    let cname: i64 = async_find_child_call(v2, stream, src, es, aw_pos, tmp);
     if cname >= 0 {
         let lp: i64 = fmx_ast_tag(tmp, 0);
         let rp: i64 = fmx_ast_a(tmp, 0);
@@ -287,7 +239,7 @@ fn async_try_record_sub(
 
 fn async_collect_body_v2(
     v2: FcoreV2Module,
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     start: i64,
     end: i64,
     fields: i64,
@@ -298,70 +250,70 @@ fn async_collect_body_v2(
     inout n_subs: i64
 ) using (FFI) {
     var p: i64 = start;
-    while p < end && at_kind(tv, p) != TOK_EOF {
-        if at_is_kw(tv, p, "defer") || at_is_kw(tv, p, "errdefer") {
-            let ckind: i64 = if at_is_kw(tv, p, "errdefer") { 1 } else { 0 };
+    while p < end && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "defer") || tok_is_kw(stream, src, p, "errdefer") {
+            let ckind: i64 = if tok_is_kw(stream, src, p, "errdefer") { 1 } else { 0 };
             var cs: i64 = p + 1;
             var ce: i64 = cs;
-            if at_kind(tv, cs) == TOK_LBRACE {
-                let crb: i64 = at_skip(tv, cs, TOK_LBRACE, TOK_RBRACE);
+            if tok_kind(stream, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(stream, cs, TOK_LBRACE, TOK_RBRACE);
                 cs = cs + 1;
                 ce = crb - 1;
                 p = crb;
-                if at_kind(tv, p) == TOK_SEMI { p += 1; }
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
             } else {
-                while at_kind(tv, ce) != TOK_SEMI && ce < end {
+                while tok_kind(stream, ce) != TOK_SEMI && ce < end {
                     ce += 1;
                 }
                 p = ce;
-                if at_kind(tv, p) == TOK_SEMI { p += 1; }
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
             }
             fmx_ast_push(cleanups, ckind, cs, ce, n_cleanups);
             n_cleanups += 1;
             continue;
         }
-        if at_kind(tv, p) == TOK_LBRACE {
-            let brb: i64 = at_skip(tv, p, TOK_LBRACE, TOK_RBRACE);
-            async_collect_body_v2(v2, tv, p + 1, brb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
+        if tok_kind(stream, p) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+            async_collect_body_v2(v2, stream, src, p + 1, brb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
             p = brb;
             continue;
         }
-        if (at_is_kw(tv, p, "let") || at_is_kw(tv, p, "var")) && at_kind(tv, p + 1) == TOK_IDENT {
+        if (tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var")) && tok_kind(stream, p + 1) == TOK_IDENT {
             let tident: i64 = p + 1;
             var cur: i64 = p + 2;
             var ttype: i64 = -1;
-            if at_kind(tv, cur) == TOK_COLON {
+            if tok_kind(stream, cur) == TOK_COLON {
                 ttype = cur + 1;
-                cur = at_skip_c_type(tv, ttype);
+                cur = skip_c_type_tokens(expr_tv(stream, src), ttype);
             }
-            n_fields = async_add_field_if_new(tv, fields, n_fields, 0, tident, ttype);
-            if at_kind(tv, cur) == TOK_EQ {
+            n_fields = async_add_field_if_new(stream, src, fields, n_fields, 0, tident, ttype);
+            if tok_kind(stream, cur) == TOK_EQ {
                 let es: i64 = cur + 1;
                 var ee: i64 = es;
-                while at_kind(tv, ee) != TOK_SEMI && ee < end {
+                while tok_kind(stream, ee) != TOK_SEMI && ee < end {
                     ee += 1;
                 }
-                let aw_pos: i64 = async_scan_await_in_range(tv, es, ee);
+                let aw_pos: i64 = async_scan_await_in_range(stream, src, es, ee);
                 if aw_pos >= 0 {
-                    n_subs = async_try_record_sub(v2, tv, es, aw_pos, subs, n_subs);
+                    n_subs = async_try_record_sub(v2, stream, src, es, aw_pos, subs, n_subs);
                 }
                 p = ee;
-                if at_kind(tv, p) == TOK_SEMI { p += 1; }
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
                 continue;
             }
             p = cur;
             continue;
         }
-        if at_kind(tv, p) == TOK_DOT && p + 1 < end && at_is_kw(tv, p + 1, "await") {
+        if tok_kind(stream, p) == TOK_DOT && p + 1 < end && tok_is_kw(stream, src, p + 1, "await") {
             var bs: i64 = p;
             while bs > start {
-                let pk: i64 = at_kind(tv, bs - 1);
+                let pk: i64 = tok_kind(stream, bs - 1);
                 if pk == TOK_SEMI || pk == TOK_LBRACE || pk == TOK_RBRACE || pk == TOK_GT || pk == TOK_EQ || pk == TOK_COMMA {
                     break;
                 }
                 bs -= 1;
             }
-            n_subs = async_try_record_sub(v2, tv, bs, p, subs, n_subs);
+            n_subs = async_try_record_sub(v2, stream, src, bs, p, subs, n_subs);
             p += 2;
             continue;
         }
@@ -382,7 +334,7 @@ fn async_emit_case_label(out: i64, state_id: i64) using (FFI) {
 }
 
 fn async_emit_await_action(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -408,10 +360,10 @@ fn async_emit_await_action(
         fmx_str_push_cstr(out, "        self->_sub_");
         fmx_str_push_i64(out, sub_idx);
         fmx_str_push_cstr(out, " = fmx_future_");
-        at_emit_tok(tv, out, cname);
+        emit_tok_text(stream, src, out, cname);
         fmx_str_push_cstr(out, "_init(");
         if arg_rp > arg_lp + 1 {
-            emit_async_expr_range(tv, out, ctx, arg_lp + 1, arg_rp, fields, n_fields);
+            emit_async_expr_range(stream, src, out, ctx, arg_lp + 1, arg_rp, fields, n_fields);
         }
         fmx_str_push_cstr(out, ");\n        self->_active_sub = ");
         fmx_str_push_i64(out, sub_idx + 1);
@@ -420,15 +372,15 @@ fn async_emit_await_action(
 
         async_emit_case_label(out, poll_s);
         fmx_str_push_cstr(out, "        {\n            if (cx != NULL) { cx->poll_count -= 1; }\n            FmxPollI64 _sp = fmx_future_");
-        at_emit_tok(tv, out, cname);
+        emit_tok_text(stream, src, out, cname);
         fmx_str_push_cstr(out, "_poll(&self->_sub_");
         fmx_str_push_i64(out, sub_idx);
         fmx_str_push_cstr(out, ", cx);\n            if (_sp.tag == FMX_POLL_PENDING) {\n                return (FmxPollI64){ .tag = FMX_POLL_PENDING, .value = 0, .err = 0 };\n            }\n            self->_active_sub = 0U;\n            if (_sp.tag == FMX_POLL_READY_ERR) {\n                fmx_future_");
-        at_emit_tok(tv, out, name_pos);
+        emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = _sp.err };\n            }\n");
         if target_ident >= 0 {
             fmx_str_push_cstr(out, "            self->");
-            at_emit_tok(tv, out, target_ident);
+            emit_tok_text(stream, src, out, target_ident);
             fmx_str_push_cstr(out, " = _sp.value;\n");
         } else {
             fmx_str_push_cstr(out, "            (void)_sp.value;\n");
@@ -451,25 +403,25 @@ fn async_emit_await_action(
     fmx_str_push_cstr(out, "]) {\n                return (FmxPollI64){ .tag = FMX_POLL_PENDING, .value = 0, .err = 0 };\n            }\n            if (cx->step_err[");
     fmx_str_push_i64(out, leaf_idx);
     fmx_str_push_cstr(out, "] != 0) {\n                fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = cx->step_err[");
     fmx_str_push_i64(out, leaf_idx);
     fmx_str_push_cstr(out, "] };\n            }\n        }\n");
     if target_ident >= 0 {
         fmx_str_push_cstr(out, "        self->");
-        at_emit_tok(tv, out, target_ident);
+        emit_tok_text(stream, src, out, target_ident);
         fmx_str_push_cstr(out, " = ");
-        emit_async_expr_range(tv, out, ctx, es, aw_pos, fields, n_fields);
+        emit_async_expr_range(stream, src, out, ctx, es, aw_pos, fields, n_fields);
         fmx_str_push_cstr(out, ";\n");
     } else {
         fmx_str_push_cstr(out, "        (void)(");
-        emit_async_expr_range(tv, out, ctx, es, aw_pos, fields, n_fields);
+        emit_async_expr_range(stream, src, out, ctx, es, aw_pos, fields, n_fields);
         fmx_str_push_cstr(out, ");\n");
     }
 }
 
 fn async_emit_try_assign(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -480,17 +432,17 @@ fn async_emit_try_assign(
     n_fields: i64
 ) using (FFI) {
     fmx_str_push_cstr(out, "        {\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L\n            auto _try = (");
-    emit_async_expr_range(tv, out, ctx, es, q_pos, fields, n_fields);
+    emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
     fmx_str_push_cstr(out, ");\n#else\n            __typeof__(");
-    emit_async_expr_range(tv, out, ctx, es, q_pos, fields, n_fields);
+    emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
     fmx_str_push_cstr(out, ") _try = (");
-    emit_async_expr_range(tv, out, ctx, es, q_pos, fields, n_fields);
+    emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
     fmx_str_push_cstr(out, ");\n#endif\n            if (!_try.is_ok) {\n                fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = (int32_t)_try.u.err };\n            }\n");
     if target_ident >= 0 {
         fmx_str_push_cstr(out, "            self->");
-        at_emit_tok(tv, out, target_ident);
+        emit_tok_text(stream, src, out, target_ident);
         fmx_str_push_cstr(out, " = _try.u.ok;\n");
     } else {
         fmx_str_push_cstr(out, "            (void)_try.u.ok;\n");
@@ -499,7 +451,7 @@ fn async_emit_try_assign(
 }
 
 fn async_emit_simple_stmt(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -513,30 +465,30 @@ fn async_emit_simple_stmt(
     inout next_state: i64,
     inout next_leaf: i64
 ) using (FFI) {
-    let aw_pos: i64 = async_scan_await_in_range(tv, es, ee);
+    let aw_pos: i64 = async_scan_await_in_range(stream, src, es, ee);
     if aw_pos >= 0 {
-        async_emit_await_action(tv, out, ctx, name_pos, es, aw_pos, target_ident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+        async_emit_await_action(stream, src, out, ctx, name_pos, es, aw_pos, target_ident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
         return;
     }
-    if ee > es && at_kind(tv, ee - 1) == TOK_QUESTION {
-        async_emit_try_assign(tv, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
+    if ee > es && tok_kind(stream, ee - 1) == TOK_QUESTION {
+        async_emit_try_assign(stream, src, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
         return;
     }
     if target_ident >= 0 {
         fmx_str_push_cstr(out, "        self->");
-        at_emit_tok(tv, out, target_ident);
+        emit_tok_text(stream, src, out, target_ident);
         fmx_str_push_cstr(out, " = ");
-        emit_async_expr_range(tv, out, ctx, es, ee, fields, n_fields);
+        emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
         fmx_str_push_cstr(out, ";\n");
     } else if ee > es {
         fmx_str_push_cstr(out, "        ");
-        emit_async_expr_range(tv, out, ctx, es, ee, fields, n_fields);
+        emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
         fmx_str_push_cstr(out, ";\n");
     }
 }
 
 fn async_emit_if(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -557,16 +509,16 @@ fn async_emit_if(
 ) -> i64 using (FFI) {
     let cs: i64 = if_pos + 1;
     var lb: i64 = cs;
-    while lb < limit && at_kind(tv, lb) != TOK_LBRACE {
+    while lb < limit && tok_kind(stream, lb) != TOK_LBRACE {
         lb += 1;
     }
     if lb >= limit {
         return limit;
     }
-    let rb: i64 = at_skip(tv, lb, TOK_LBRACE, TOK_RBRACE);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
     let then_s: i64 = next_state;
     next_state += 1;
-    let has_else: bool = rb < limit && at_is_kw(tv, rb, "else");
+    let has_else: bool = rb < limit && tok_is_kw(stream, src, rb, "else");
     var after_s: i64 = shared_after_s;
     if after_s < 0 {
         after_s = next_state;
@@ -579,7 +531,7 @@ fn async_emit_if(
     }
 
     fmx_str_push_cstr(out, "        if (");
-    emit_async_expr_range(tv, out, ctx, cs, lb, fields, n_fields);
+    emit_async_expr_range(stream, src, out, ctx, cs, lb, fields, n_fields);
     fmx_str_push_cstr(out, ") {\n            self->state = ");
     fmx_str_push_i64(out, then_s);
     fmx_str_push_cstr(out, "U;\n            continue;\n        } else {\n            self->state = ");
@@ -588,7 +540,7 @@ fn async_emit_if(
 
     async_emit_case_label(out, then_s);
     var then_open: bool = true;
-    async_emit_stmts(tv, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout then_open);
+    async_emit_stmts(stream, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout then_open);
     if then_open {
         async_emit_jump(out, after_s);
     }
@@ -597,11 +549,11 @@ fn async_emit_if(
     if has_else {
         async_emit_case_label(out, else_s);
         var else_open: bool = true;
-        if rb + 1 < limit && at_is_kw(tv, rb + 1, "if") {
-            next_pos = async_emit_if(tv, out, ctx, name_pos, rb + 1, limit, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open, after_s);
-        } else if rb + 1 < limit && at_kind(tv, rb + 1) == TOK_LBRACE {
-            let erb: i64 = at_skip(tv, rb + 1, TOK_LBRACE, TOK_RBRACE);
-            async_emit_stmts(tv, out, ctx, name_pos, rb + 2, erb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open);
+        if rb + 1 < limit && tok_is_kw(stream, src, rb + 1, "if") {
+            next_pos = async_emit_if(stream, src, out, ctx, name_pos, rb + 1, limit, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open, after_s);
+        } else if rb + 1 < limit && tok_kind(stream, rb + 1) == TOK_LBRACE {
+            let erb: i64 = skip_balanced(stream, rb + 1, TOK_LBRACE, TOK_RBRACE);
+            async_emit_stmts(stream, src, out, ctx, name_pos, rb + 2, erb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open);
             if else_open {
                 async_emit_jump(out, after_s);
             }
@@ -619,7 +571,7 @@ fn async_emit_if(
 }
 
 fn async_emit_match(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -639,13 +591,13 @@ fn async_emit_match(
 ) -> i64 using (FFI) {
     let ss: i64 = match_pos + 1;
     var lb: i64 = ss;
-    while lb < limit && at_kind(tv, lb) != TOK_LBRACE {
+    while lb < limit && tok_kind(stream, lb) != TOK_LBRACE {
         lb += 1;
     }
     if lb >= limit {
         return limit;
     }
-    let rb: i64 = at_skip(tv, lb, TOK_LBRACE, TOK_RBRACE);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
     let after_s: i64 = next_state;
     next_state += 1;
 
@@ -656,31 +608,31 @@ fn async_emit_match(
     var n_arms: i64 = 0;
 
     var ap: i64 = lb + 1;
-    while ap < rb - 1 && at_kind(tv, ap) != TOK_EOF {
+    while ap < rb - 1 && tok_kind(stream, ap) != TOK_EOF {
         let pat_s: i64 = ap;
         var fa: i64 = ap;
-        while fa + 1 < rb - 1 && !(at_kind(tv, fa) == TOK_EQ && at_kind(tv, fa + 1) == TOK_GT) {
+        while fa + 1 < rb - 1 && !(tok_kind(stream, fa) == TOK_EQ && tok_kind(stream, fa + 1) == TOK_GT) {
             fa += 1;
         }
         if fa + 1 >= rb - 1 {
             break;
         }
         let pat_e: i64 = fa;
-        let is_wild: i64 = if pat_e == pat_s + 1 && at_is_kw(tv, pat_s, "_") { 1 } else { 0 };
+        let is_wild: i64 = if pat_e == pat_s + 1 && tok_is_kw(stream, src, pat_s, "_") { 1 } else { 0 };
         var bs: i64 = fa + 2;
         var be: i64 = bs;
         var is_blk: i64 = 0;
-        if bs < rb - 1 && at_kind(tv, bs) == TOK_LBRACE {
-            let brb: i64 = at_skip(tv, bs, TOK_LBRACE, TOK_RBRACE);
+        if bs < rb - 1 && tok_kind(stream, bs) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(stream, bs, TOK_LBRACE, TOK_RBRACE);
             bs = bs + 1;
             be = brb - 1;
             is_blk = 1;
             ap = brb;
-            if ap < rb - 1 && at_kind(tv, ap) == TOK_COMMA { ap += 1; }
+            if ap < rb - 1 && tok_kind(stream, ap) == TOK_COMMA { ap += 1; }
         } else {
             var depth: i64 = 0;
             while be < rb - 1 {
-                let bk: i64 = at_kind(tv, be);
+                let bk: i64 = tok_kind(stream, be);
                 if bk == TOK_LPAREN || bk == TOK_LBRACKET || bk == TOK_LBRACE {
                     depth += 1;
                 } else if bk == TOK_RPAREN || bk == TOK_RBRACKET || bk == TOK_RBRACE {
@@ -691,7 +643,7 @@ fn async_emit_match(
                 be += 1;
             }
             ap = be;
-            if ap < rb - 1 && at_kind(tv, ap) == TOK_COMMA { ap += 1; }
+            if ap < rb - 1 && tok_kind(stream, ap) == TOK_COMMA { ap += 1; }
         }
         let arm_s: i64 = next_state;
         next_state += 1;
@@ -701,7 +653,7 @@ fn async_emit_match(
     }
 
     fmx_str_push_cstr(out, "        {\n            int64_t _ms = (int64_t)(");
-    emit_async_expr_range(tv, out, ctx, ss, lb, fields, n_fields);
+    emit_async_expr_range(stream, src, out, ctx, ss, lb, fields, n_fields);
     fmx_str_push_cstr(out, ");\n");
     var has_wild: bool = false;
     var emitted_if: bool = false;
@@ -727,7 +679,7 @@ fn async_emit_match(
         } else {
             fmx_str_push_cstr(out, "            if (_ms == (int64_t)(");
         }
-        emit_async_expr_range(tv, out, ctx, pat_s, pat_e, fields, n_fields);
+        emit_async_expr_range(stream, src, out, ctx, pat_s, pat_e, fields, n_fields);
         fmx_str_push_cstr(out, ")) { self->state = ");
         fmx_str_push_i64(out, arm_s);
         fmx_str_push_cstr(out, "U; continue; }\n");
@@ -754,9 +706,9 @@ fn async_emit_match(
         async_emit_case_label(out, arm_s);
         var arm_open: bool = true;
         if is_blk != 0 {
-            async_emit_stmts(tv, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
+            async_emit_stmts(stream, src, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
         } else if bs < be {
-            async_emit_stmts(tv, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
+            async_emit_stmts(stream, src, out, ctx, name_pos, bs, be, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout arm_open);
         }
         if arm_open {
             async_emit_jump(out, after_s);
@@ -772,7 +724,7 @@ fn async_emit_match(
 }
 
 fn async_emit_stmts(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -791,25 +743,25 @@ fn async_emit_stmts(
     inout is_open: bool
 ) using (FFI) {
     var sp: i64 = start;
-    while sp < end && at_kind(tv, sp) != TOK_EOF {
+    while sp < end && tok_kind(stream, sp) != TOK_EOF {
         if !is_open {
             return;
         }
-        if at_is_kw(tv, sp, "defer") || at_is_kw(tv, sp, "errdefer") {
+        if tok_is_kw(stream, src, sp, "defer") || tok_is_kw(stream, src, sp, "errdefer") {
             var cs: i64 = sp + 1;
             var ce: i64 = cs;
-            if at_kind(tv, cs) == TOK_LBRACE {
-                let crb: i64 = at_skip(tv, cs, TOK_LBRACE, TOK_RBRACE);
+            if tok_kind(stream, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(stream, cs, TOK_LBRACE, TOK_RBRACE);
                 cs = cs + 1;
                 ce = crb - 1;
                 sp = crb;
-                if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             } else {
-                while at_kind(tv, ce) != TOK_SEMI && ce < end {
+                while tok_kind(stream, ce) != TOK_SEMI && ce < end {
                     ce += 1;
                 }
                 sp = ce;
-                if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             }
             let ci: i64 = async_find_cleanup(cleanups, n_cleanups, cs, ce);
             if ci >= 0 {
@@ -819,20 +771,20 @@ fn async_emit_stmts(
             }
             continue;
         }
-        if at_is_kw(tv, sp, "if") {
-            sp = async_emit_if(tv, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open, -1);
+        if tok_is_kw(stream, src, sp, "if") {
+            sp = async_emit_if(stream, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open, -1);
             continue;
         }
-        if at_is_kw(tv, sp, "while") {
+        if tok_is_kw(stream, src, sp, "while") {
             let cs: i64 = sp + 1;
             var lb: i64 = cs;
-            while lb < end && at_kind(tv, lb) != TOK_LBRACE {
+            while lb < end && tok_kind(stream, lb) != TOK_LBRACE {
                 lb += 1;
             }
             if lb >= end {
                 return;
             }
-            let rb: i64 = at_skip(tv, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
             let hdr_s: i64 = next_state;
             let body_s: i64 = next_state + 1;
             let after_s: i64 = next_state + 2;
@@ -840,7 +792,7 @@ fn async_emit_stmts(
             async_emit_jump(out, hdr_s);
             async_emit_case_label(out, hdr_s);
             fmx_str_push_cstr(out, "        if (");
-            emit_async_expr_range(tv, out, ctx, cs, lb, fields, n_fields);
+            emit_async_expr_range(stream, src, out, ctx, cs, lb, fields, n_fields);
             fmx_str_push_cstr(out, ") {\n            self->state = ");
             fmx_str_push_i64(out, body_s);
             fmx_str_push_cstr(out, "U;\n            continue;\n        } else {\n            self->state = ");
@@ -848,7 +800,7 @@ fn async_emit_stmts(
             fmx_str_push_cstr(out, "U;\n            continue;\n        }\n");
             async_emit_case_label(out, body_s);
             var body_open: bool = true;
-            async_emit_stmts(tv, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, hdr_s, inout next_state, inout next_leaf, inout body_open);
+            async_emit_stmts(stream, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, hdr_s, inout next_state, inout next_leaf, inout body_open);
             if body_open {
                 async_emit_jump(out, hdr_s);
             }
@@ -857,16 +809,16 @@ fn async_emit_stmts(
             sp = rb;
             continue;
         }
-        if at_is_kw(tv, sp, "loop") && sp + 1 < end && at_kind(tv, sp + 1) == TOK_LBRACE {
+        if tok_is_kw(stream, src, sp, "loop") && sp + 1 < end && tok_kind(stream, sp + 1) == TOK_LBRACE {
             let lb: i64 = sp + 1;
-            let rb: i64 = at_skip(tv, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
             let body_s: i64 = next_state;
             let after_s: i64 = next_state + 1;
             next_state += 2;
             async_emit_jump(out, body_s);
             async_emit_case_label(out, body_s);
             var body_open: bool = true;
-            async_emit_stmts(tv, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, body_s, inout next_state, inout next_leaf, inout body_open);
+            async_emit_stmts(stream, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, after_s, body_s, inout next_state, inout next_leaf, inout body_open);
             if body_open {
                 async_emit_jump(out, body_s);
             }
@@ -875,111 +827,111 @@ fn async_emit_stmts(
             sp = rb;
             continue;
         }
-        if at_is_kw(tv, sp, "match") {
-            sp = async_emit_match(tv, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open);
+        if tok_is_kw(stream, src, sp, "match") {
+            sp = async_emit_match(stream, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open);
             continue;
         }
-        if at_is_kw(tv, sp, "break") {
+        if tok_is_kw(stream, src, sp, "break") {
             sp += 1;
-            if sp < end && at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+            if sp < end && tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             if break_s >= 0 {
                 async_emit_jump(out, break_s);
                 is_open = false;
             }
             continue;
         }
-        if at_is_kw(tv, sp, "continue") {
+        if tok_is_kw(stream, src, sp, "continue") {
             sp += 1;
-            if sp < end && at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+            if sp < end && tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             if cont_s >= 0 {
                 async_emit_jump(out, cont_s);
                 is_open = false;
             }
             continue;
         }
-        if at_is_kw(tv, sp, "fail") {
+        if tok_is_kw(stream, src, sp, "fail") {
             let es: i64 = sp + 1;
             var ee: i64 = es;
-            while at_kind(tv, ee) != TOK_SEMI && ee < end {
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
                 ee += 1;
             }
             fmx_str_push_cstr(out, "        {\n            int32_t _err = (int32_t)(");
             if ee > es {
-                emit_async_expr_range(tv, out, ctx, es, ee, fields, n_fields);
+                emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
             } else {
                 fmx_str_push_cstr(out, "1");
             }
             fmx_str_push_cstr(out, ");\n            fmx_future_");
-            at_emit_tok(tv, out, name_pos);
+            emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, "_unwind(self, true);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = _err };\n        }\n");
             is_open = false;
             sp = ee;
-            if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
-        if at_is_kw(tv, sp, "return") {
+        if tok_is_kw(stream, src, sp, "return") {
             let es: i64 = sp + 1;
             var ee: i64 = es;
-            while at_kind(tv, ee) != TOK_SEMI && ee < end {
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
                 ee += 1;
             }
             fmx_str_push_cstr(out, "        {\n            int64_t _ret = (int64_t)(");
             if ee > es {
-                emit_async_expr_range(tv, out, ctx, es, ee, fields, n_fields);
+                emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
             } else {
                 fmx_str_push_cstr(out, "0");
             }
             fmx_str_push_cstr(out, ");\n            fmx_future_");
-            at_emit_tok(tv, out, name_pos);
+            emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, "_unwind(self, false);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_OK, .value = _ret, .err = 0 };\n        }\n");
             is_open = false;
             sp = ee;
-            if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
-        if (at_is_kw(tv, sp, "let") || at_is_kw(tv, sp, "var")) && at_kind(tv, sp + 1) == TOK_IDENT {
+        if (tok_is_kw(stream, src, sp, "let") || tok_is_kw(stream, src, sp, "var")) && tok_kind(stream, sp + 1) == TOK_IDENT {
             let tident: i64 = sp + 1;
             var cur: i64 = sp + 2;
-            if at_kind(tv, cur) == TOK_COLON {
-                cur = at_skip_c_type(tv, cur + 1);
+            if tok_kind(stream, cur) == TOK_COLON {
+                cur = skip_c_type_tokens(expr_tv(stream, src), cur + 1);
             }
-            if at_kind(tv, cur) == TOK_EQ {
+            if tok_kind(stream, cur) == TOK_EQ {
                 let es: i64 = cur + 1;
                 var ee: i64 = es;
-                while at_kind(tv, ee) != TOK_SEMI && ee < end {
+                while tok_kind(stream, ee) != TOK_SEMI && ee < end {
                     ee += 1;
                 }
-                async_emit_simple_stmt(tv, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+                async_emit_simple_stmt(stream, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
                 sp = ee;
-                if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
                 continue;
             }
         }
-        if at_kind(tv, sp) == TOK_IDENT && sp + 1 < end && at_kind(tv, sp + 1) == TOK_EQ {
+        if tok_kind(stream, sp) == TOK_IDENT && sp + 1 < end && tok_kind(stream, sp + 1) == TOK_EQ {
             let tident: i64 = sp;
             let es: i64 = sp + 2;
             var ee: i64 = es;
-            while at_kind(tv, ee) != TOK_SEMI && ee < end {
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
                 ee += 1;
             }
-            async_emit_simple_stmt(tv, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+            async_emit_simple_stmt(stream, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
             sp = ee;
-            if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
         let ss: i64 = sp;
         var se: i64 = ss;
-        while at_kind(tv, se) != TOK_SEMI && se < end {
+        while tok_kind(stream, se) != TOK_SEMI && se < end {
             se += 1;
         }
-        async_emit_simple_stmt(tv, out, ctx, name_pos, ss, se, -1, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
+        async_emit_simple_stmt(stream, src, out, ctx, name_pos, ss, se, -1, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
         sp = se;
-        if at_kind(tv, sp) == TOK_SEMI { sp += 1; }
+        if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
     }
 }
 
 fn emit_async_struct_and_init(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     fn_kw_pos: i64,
     name_pos: i64,
@@ -991,7 +943,7 @@ fn emit_async_struct_and_init(
 ) using (FFI) {
     // 1. Emit struct FmxFuture_<name>
     fmx_str_push_cstr(out, "typedef struct FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " {\n    uint32_t state;\n    uint32_t cleanup_mask;\n");
     if n_subs > 0 {
         fmx_str_push_cstr(out, "    uint32_t _active_sub;\n");
@@ -1002,12 +954,12 @@ fn emit_async_struct_and_init(
         let ftype: i64 = fmx_ast_b(fields, fi2);
         fmx_str_push_cstr(out, "    ");
         if ftype >= 0 {
-            at_emit_c_type(tv, out, ftype);
+            emit_c_type(expr_tv(stream, src), out, ftype);
         } else {
             fmx_str_push_cstr(out, "int64_t");
         }
         fmx_str_push_byte(out, 32);
-        at_emit_tok(tv, out, fident);
+        emit_tok_text(stream, src, out, fident);
         fmx_str_push_cstr(out, ";\n");
         fi2 += 1;
     }
@@ -1015,25 +967,25 @@ fn emit_async_struct_and_init(
     while si < n_subs {
         let cname: i64 = fmx_ast_a(subs, si);
         fmx_str_push_cstr(out, "    FmxFuture_");
-        at_emit_tok(tv, out, cname);
+        emit_tok_text(stream, src, out, cname);
         fmx_str_push_cstr(out, " _sub_");
         fmx_str_push_i64(out, si);
         fmx_str_push_cstr(out, ";\n");
         si += 1;
     }
     fmx_str_push_cstr(out, "} FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, ";\n");
 
     // 2. Emit _Static_assert for @max_future_bytes(N)
-    let max_b: i64 = at_max_future_bytes(tv, fn_kw_pos);
+    let max_b: i64 = fn_max_future_bytes(stream, src, fn_kw_pos);
     if max_b >= 0 {
         fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxFuture_");
-        at_emit_tok(tv, out, name_pos);
+        emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, ") <= ");
         fmx_str_push_i64(out, max_b);
         fmx_str_push_cstr(out, ", \"FmxFuture_");
-        at_emit_tok(tv, out, name_pos);
+        emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, " exceeds @max_future_bytes(");
         fmx_str_push_i64(out, max_b);
         fmx_str_push_cstr(out, ")\");\n#endif\n");
@@ -1042,9 +994,9 @@ fn emit_async_struct_and_init(
 
     // 3. Emit fmx_future_<name>_init
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_init(");
     if n_params == 0 {
         fmx_str_push_cstr(out, "void");
@@ -1054,14 +1006,14 @@ fn emit_async_struct_and_init(
             if pi > 0 { fmx_str_push_cstr(out, ", "); }
             let pident: i64 = fmx_ast_a(fields, pi);
             let ptype: i64 = fmx_ast_b(fields, pi);
-            at_emit_c_type(tv, out, ptype);
+            emit_c_type(expr_tv(stream, src), out, ptype);
             fmx_str_push_byte(out, 32);
-            at_emit_tok(tv, out, pident);
+            emit_tok_text(stream, src, out, pident);
             pi += 1;
         }
     }
     fmx_str_push_cstr(out, ") {\n    FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " _fut = {0};\n    _fut.state = 0U;\n    _fut.cleanup_mask = 0U;\n");
     if n_subs > 0 {
         fmx_str_push_cstr(out, "    _fut._active_sub = 0U;\n");
@@ -1070,9 +1022,9 @@ fn emit_async_struct_and_init(
     while pi2 < n_params {
         let pident: i64 = fmx_ast_a(fields, pi2);
         fmx_str_push_cstr(out, "    _fut.");
-        at_emit_tok(tv, out, pident);
+        emit_tok_text(stream, src, out, pident);
         fmx_str_push_cstr(out, " = ");
-        at_emit_tok(tv, out, pident);
+        emit_tok_text(stream, src, out, pident);
         fmx_str_push_cstr(out, ";\n");
         pi2 += 1;
     }
@@ -1080,7 +1032,7 @@ fn emit_async_struct_and_init(
 }
 
 fn emit_async_unwind_and_cancel(
-    tv: AsyncTokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -1093,9 +1045,9 @@ fn emit_async_unwind_and_cancel(
 ) using (FFI) {
     // 4. Emit fmx_future_<name>_unwind (strict LIFO reverse order)
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " *self, bool is_error_or_cancel) {\n    (void)self;\n    (void)is_error_or_cancel;\n");
     var ci: i64 = n_cleanups - 1;
     while ci >= 0 {
@@ -1107,11 +1059,11 @@ fn emit_async_unwind_and_cancel(
         fmx_str_push_cstr(out, ")) != 0U) {\n");
         if ckind == 1 {
             fmx_str_push_cstr(out, "        if (is_error_or_cancel) {\n            ");
-            emit_async_expr_range(tv, out, ctx, cs, ce, fields, n_fields);
+            emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
             fmx_str_push_cstr(out, "\n        }\n");
         } else {
             fmx_str_push_cstr(out, "        ");
-            emit_async_expr_range(tv, out, ctx, cs, ce, fields, n_fields);
+            emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
             fmx_str_push_cstr(out, "\n");
         }
         fmx_str_push_cstr(out, "        self->cleanup_mask &= ~(1U << ");
@@ -1123,9 +1075,9 @@ fn emit_async_unwind_and_cancel(
 
     // 5. Emit fmx_future_<name>_cancel (idempotent + cascading child cancel)
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_cancel(FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " *self) {\n    if (self == NULL || self->state == 0xFFFFFFFEU || self->state == 0xFFFFFFFFU) {\n        return;\n    }\n");
     if n_subs > 0 {
         fmx_str_push_cstr(out, "    switch (self->_active_sub) {\n");
@@ -1135,7 +1087,7 @@ fn emit_async_unwind_and_cancel(
             fmx_str_push_cstr(out, "    case ");
             fmx_str_push_i64(out, si + 1);
             fmx_str_push_cstr(out, "U:\n        fmx_future_");
-            at_emit_tok(tv, out, cname);
+            emit_tok_text(stream, src, out, cname);
             fmx_str_push_cstr(out, "_cancel(&self->_sub_");
             fmx_str_push_i64(out, si);
             fmx_str_push_cstr(out, ");\n        break;\n");
@@ -1144,7 +1096,7 @@ fn emit_async_unwind_and_cancel(
         fmx_str_push_cstr(out, "    default:\n        break;\n    }\n    self->_active_sub = 0U;\n");
     }
     fmx_str_push_cstr(out, "    fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(self, true);\n    self->state = 0xFFFFFFFFU;\n}\n\n");
 }
 
@@ -1156,22 +1108,24 @@ fn emit_async_future_c23(
     fn_kw_pos: i64,
     name_pos: i64
 ) using (FFI) {
+    let stream: i64 = tv.stream;
+    let src: i64 = tv.src;
     var lp: i64 = name_pos + 1;
-    if at_kind(tv, lp) == TOK_LBRACKET {
-        lp = at_skip(tv, lp, TOK_LBRACKET, TOK_RBRACKET);
+    if tok_kind(stream, lp) == TOK_LBRACKET {
+        lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
     }
-    if at_kind(tv, lp) != TOK_LPAREN {
+    if tok_kind(stream, lp) != TOK_LPAREN {
         return;
     }
-    let rp: i64 = at_skip(tv, lp, TOK_LPAREN, TOK_RPAREN);
+    let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     var lb: i64 = rp;
-    while at_kind(tv, lb) != TOK_LBRACE && at_kind(tv, lb) != TOK_SEMI && at_kind(tv, lb) != TOK_EOF {
+    while tok_kind(stream, lb) != TOK_LBRACE && tok_kind(stream, lb) != TOK_SEMI && tok_kind(stream, lb) != TOK_EOF {
         lb += 1;
     }
-    if at_kind(tv, lb) != TOK_LBRACE {
+    if tok_kind(stream, lb) != TOK_LBRACE {
         return;
     }
-    let rb: i64 = at_skip(tv, lb, TOK_LBRACE, TOK_RBRACE);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
 
     // fields: tag=is_param(1)/local(0), a=ident_pos, b=type_pos, c=0
     let fields: i64 = fmx_ast_new();
@@ -1179,14 +1133,14 @@ fn emit_async_future_c23(
     var n_params: i64 = 0;
     var pp: i64 = lp + 1;
     while pp < rp - 1 {
-        if at_is_kw(tv, pp, "inout") || at_is_kw(tv, pp, "in") || at_is_kw(tv, pp, "sink") || at_is_kw(tv, pp, "let") || at_is_kw(tv, pp, "var") {
+        if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "in") || tok_is_kw(stream, src, pp, "sink") || tok_is_kw(stream, src, pp, "let") || tok_is_kw(stream, src, pp, "var") {
             pp += 1;
         }
-        if at_kind(tv, pp) == TOK_IDENT && at_kind(tv, pp + 1) == TOK_COLON {
+        if tok_kind(stream, pp) == TOK_IDENT && tok_kind(stream, pp + 1) == TOK_COLON {
             fmx_ast_push(fields, 1, pp, pp + 2, 0);
             n_fields += 1;
             n_params += 1;
-            pp = at_skip_c_type(tv, pp + 2);
+            pp = skip_c_type_tokens(expr_tv(stream, src), pp + 2);
         } else {
             pp += 1;
         }
@@ -1196,24 +1150,24 @@ fn emit_async_future_c23(
     var n_cleanups: i64 = 0;
     let subs: i64 = fmx_ast_new();
     var n_subs: i64 = 0;
-    async_collect_body_v2(v2, tv, lb + 1, rb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
+    async_collect_body_v2(v2, stream, src, lb + 1, rb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
 
-    emit_async_struct_and_init(tv, out, fn_kw_pos, name_pos, fields, n_fields, n_params, subs, n_subs);
-    emit_async_unwind_and_cancel(tv, out, ctx, name_pos, fields, n_fields, cleanups, n_cleanups, subs, n_subs);
+    emit_async_struct_and_init(stream, src, out, fn_kw_pos, name_pos, fields, n_fields, n_params, subs, n_subs);
+    emit_async_unwind_and_cancel(stream, src, out, ctx, name_pos, fields, n_fields, cleanups, n_cleanups, subs, n_subs);
 
     // 6. Emit fmx_future_<name>_poll
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxPollI64 fmx_future_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_poll(FmxFuture_");
-    at_emit_tok(tv, out, name_pos);
+    emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " *self, FmxContext *cx) {\n    if (cx != NULL) {\n        cx->poll_count += 1;\n    }\n    for (;;) {\n        switch (self->state) {\n    case 0U:\n");
     var next_state: i64 = 1;
     var next_leaf: i64 = 0;
     var is_open: bool = true;
-    async_emit_stmts(tv, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, -1, -1, inout next_state, inout next_leaf, inout is_open);
+    async_emit_stmts(stream, src, out, ctx, name_pos, lb + 1, rb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, -1, -1, inout next_state, inout next_leaf, inout is_open);
     if is_open {
         fmx_str_push_cstr(out, "        fmx_future_");
-        at_emit_tok(tv, out, name_pos);
+        emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, "_unwind(self, false);\n        self->state = 0xFFFFFFFEU;\n        return (FmxPollI64){ .tag = FMX_POLL_READY_OK, .value = 0, .err = 0 };\n");
     }
     fmx_str_push_cstr(out, "    case 0xFFFFFFFEU:\n    case 0xFFFFFFFFU:\n    default:\n        return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = -99 };\n        }\n    }\n}\n\n");
