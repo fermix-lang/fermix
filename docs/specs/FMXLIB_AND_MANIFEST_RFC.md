@@ -1,5 +1,8 @@
 # RFC #84 / #209: `FMXPKG1` `.fmxlib` Binary Container, Crypto-Agile Inline Signing Envelope & `fermix.toml` / `fermix.lock` Manifest Specification
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > **Status: Design Specification & Zero-Dependency Reference Implementation (`Refs: #84, #209`, 2026-12-17).**
 >
 > **Boundary vs. Shipped Ground Truth:**

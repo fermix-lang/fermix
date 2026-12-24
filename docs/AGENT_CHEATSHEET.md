@@ -1,5 +1,8 @@
 # Fermix Coding-Agent Cheat Sheet / 编码代理速查卡
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2026-12-17`).
 > Authoritative specs: [`SPEC.md`](../SPEC.md), [`docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md`](specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md), [`docs/specs/FMXLIB_AND_MANIFEST_RFC.md`](specs/FMXLIB_AND_MANIFEST_RFC.md).
 > 本卡聚焦 Fermix 与 Rust/C/Zig 的常见语法差异、核心片段、诊断码、CLI 工具链与 Android/JNI 嵌入要点。

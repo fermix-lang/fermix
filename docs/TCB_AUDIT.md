@@ -1,5 +1,8 @@
 # Trusted Computing Base (TCB) Audit & Seed Hygiene
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > **Tracking**: Refs #393 (Item 3: TCB auditability & `bootstrap/seed/fermix1.c` commit-noise hygiene).
 > **Related**: [Threat Model & Security Boundaries](THREAT_MODEL.md), [Stage-0 Freeze & Zero-Rust Self-Hosting Guide](STAGE0_FREEZE.md), [Binary Size Budget](BINARY_SIZE_BUDGET.md), [Security Policy](../SECURITY.md).
 
