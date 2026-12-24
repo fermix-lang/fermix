@@ -2568,6 +2568,12 @@ fn sd_emit_struct_lit_rewritten(
         }
         if fe > fp {
             if tok_kind(toks, fp) == TOK_DOT && fp + 1 < fe && tok_kind(toks, fp + 1) == TOK_DOT {
+                if fp + 2 == fe {
+                    // Bare `..` is a struct rest pattern (`Point.{ x, .. }`), not a struct update.
+                    fmx_ast_free(item_s);
+                    fmx_ast_free(item_e);
+                    return false;
+                }
                 if n_items > 0 || has_update {
                     bad_update_pos = true;
                 } else {
@@ -2860,6 +2866,11 @@ fn sd_rewrite_stmt_range(
             if sidx >= 0 {
                 let lb: i64 = p + 2;
                 let rb: i64 = pb_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                if rb < end_p && ((tok_kind(toks, rb) == TOK_EQ && rb + 1 < end_p && tok_kind(toks, rb + 1) == TOK_GT) || tok_kind(toks, rb) == TOK_PIPE || tok_is_kw(toks, src, rb, "if")) {
+                    // Struct pattern in a `match` arm (`Type.{ ... } =>` / `| ...` / `if guard`), not a struct literal.
+                    p = rb;
+                    continue;
+                }
                 let lit_buf: i64 = fmx_str_new();
                 let did_rw: bool = sd_emit_struct_lit_rewritten(
                     toks, src, orig_toks, orig_src,
