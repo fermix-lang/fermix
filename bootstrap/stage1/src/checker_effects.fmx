@@ -1322,6 +1322,262 @@ fn ct_eval_block(
     return err_kind == 0;
 }
 
+fn ct_body_has_comptime_for(toks: i64, src: i64, start_p: i64, end_p: i64) -> bool using (FFI) {
+    var q: i64 = start_p;
+    while q < end_p && tok_kind(toks, q) != TOK_EOF {
+        if tok_is_kw(toks, src, q, "comptime") && tok_is_kw(toks, src, q + 1, "for") {
+            return true;
+        }
+        q += 1;
+    }
+    return false;
+}
+
+fn ct_check_comptime_for(
+    toks: i64, src: i64,
+    ct_fns: i64, n_ct_fns: i64,
+    pos: i64,
+    env: i64, env_head: i64,
+    depth: i64,
+    inout fuel_used: i64, fuel_limit: i64,
+    diag_out: i64, cur_fn_pos: i64,
+    inout out_next_p: i64
+) -> i64 using (FFI) {
+    var p: i64 = pos + 2;
+    if tok_kind(toks, p) != TOK_IDENT || !tok_is_kw(toks, src, p + 1, "in") {
+        emit_diag_with_hint(
+            diag_out, src, toks, pos, "E0401", cur_fn_pos,
+            "invalid `comptime for` header (expected `comptime for <ident> in <iterable> { ... }`)",
+            "write `comptime for i in 0..N { ... }`, `0..=N`, or `comptime for v in [a, b, c] { ... }`"
+        );
+        out_next_p = pos + 2;
+        return 1;
+    }
+    let var_tok: i64 = p;
+    let iter_s: i64 = p + 2;
+
+    if depth >= MAX_COMPTIME_DEPTH {
+        emit_comptime_depth_diag(diag_out, src, toks, pos, cur_fn_pos, MAX_COMPTIME_DEPTH);
+        out_next_p = iter_s;
+        return 1;
+    }
+
+    var err_kind: i64 = 0;
+    var err_pos: i64 = -1;
+
+    // Case A: Array literal `[c0, c1, ...]`
+    if tok_kind(toks, iter_s) == TOK_LBRACKET {
+        let rb_end: i64 = skip_balanced(toks, iter_s, TOK_LBRACKET, TOK_RBRACKET);
+        if tok_kind(toks, rb_end) != TOK_LBRACE {
+            emit_diag_with_hint(
+                diag_out, src, toks, rb_end, "E0401", cur_fn_pos,
+                "expected `{` body after `comptime for` array literal",
+                "enclose the `comptime for` body in `{ ... }`"
+            );
+            out_next_p = rb_end;
+            return 1;
+        }
+        let body_lb: i64 = rb_end;
+        let body_rb: i64 = skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+        out_next_p = body_rb;
+
+        let elems: i64 = fmx_ast_new();
+        var n_elems: i64 = 0;
+        var ep: i64 = iter_s + 1;
+        while ep < rb_end - 1 && tok_kind(toks, ep) != TOK_EOF {
+            var ee: i64 = ep;
+            while ee < rb_end - 1 && tok_kind(toks, ee) != TOK_EOF {
+                let ek: i64 = tok_kind(toks, ee);
+                if ek == TOK_COMMA { break; }
+                if ek == TOK_LPAREN { ee = skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); continue; }
+                if ek == TOK_LBRACKET { ee = skip_balanced(toks, ee, TOK_LBRACKET, TOK_RBRACKET); continue; }
+                if ek == TOK_LBRACE { ee = skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); continue; }
+                ee += 1;
+            }
+            if ee > ep {
+                var ec: i64 = ep;
+                var eval_v: i64 = 0;
+                let ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout eval_v);
+                if err_kind == 2 {
+                    emit_comptime_depth_diag(diag_out, src, toks, ep, cur_fn_pos, MAX_COMPTIME_DEPTH);
+                    fmx_ast_free(elems);
+                    return 1;
+                }
+                if err_kind == 1 {
+                    emit_comptime_fuel_diag(diag_out, src, toks, ep, cur_fn_pos, fuel_limit);
+                    fmx_ast_free(elems);
+                    return 1;
+                }
+                if !ok || ec != ee {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, ep, "E0401", cur_fn_pos,
+                        "`comptime for` array element must be a compile-time constant expression",
+                        "replace runtime expressions in `[...]` with literals or `const` expressions"
+                    );
+                    fmx_ast_free(elems);
+                    return 1;
+                }
+                fmx_ast_push(elems, eval_v, 0, 0, 0);
+                n_elems += 1;
+            }
+            ep = ee + 1;
+        }
+
+        let has_nested: bool = ct_body_has_comptime_for(toks, src, body_lb + 1, body_rb - 1);
+        var idx: i64 = 0;
+        while idx < n_elems {
+            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+                emit_comptime_fuel_diag(diag_out, src, toks, pos, cur_fn_pos, fuel_limit);
+                fmx_ast_free(elems);
+                return 1;
+            }
+            if has_nested {
+                let val: i64 = fmx_ast_tag(elems, idx);
+                let iter_head: i64 = fmx_ast_push(env, var_tok, val, env_head, 0);
+                var bp: i64 = body_lb + 1;
+                while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
+                    if tok_is_kw(toks, src, bp, "comptime") && tok_is_kw(toks, src, bp + 1, "for") {
+                        var next_bp: i64 = bp + 2;
+                        let nerrs: i64 = ct_check_comptime_for(
+                            toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
+                            inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
+                        );
+                        if nerrs > 0 {
+                            fmx_ast_free(elems);
+                            return nerrs;
+                        }
+                        bp = next_bp;
+                        continue;
+                    }
+                    bp += 1;
+                }
+            }
+            idx += 1;
+        }
+        fmx_ast_free(elems);
+        return 0;
+    }
+
+    // Case B: Range `lo..hi` or `lo..=hi`
+    var dot_pos: i64 = iter_s;
+    while tok_kind(toks, dot_pos) != TOK_EOF && tok_kind(toks, dot_pos) != TOK_LBRACE {
+        let dk: i64 = tok_kind(toks, dot_pos);
+        if dk == TOK_LPAREN { dot_pos = skip_balanced(toks, dot_pos, TOK_LPAREN, TOK_RPAREN); continue; }
+        if dk == TOK_LBRACKET { dot_pos = skip_balanced(toks, dot_pos, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        if dk == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_DOT { break; }
+        dot_pos += 1;
+    }
+    if tok_kind(toks, dot_pos) != TOK_DOT || tok_kind(toks, dot_pos + 1) != TOK_DOT {
+        emit_diag_with_hint(
+            diag_out, src, toks, iter_s, "E0401", cur_fn_pos,
+            "`comptime for` requires a compile-time constant range (`A..B` / `A..=B`) or array literal (`[a, b, c]`)",
+            "use a constant range or constant array literal in `comptime for`"
+        );
+        var skip_p: i64 = dot_pos;
+        if tok_kind(toks, skip_p) == TOK_LBRACE { skip_p = skip_balanced(toks, skip_p, TOK_LBRACE, TOK_RBRACE); }
+        out_next_p = skip_p;
+        return 1;
+    }
+    var is_incl: bool = false;
+    var hi_s: i64 = dot_pos + 2;
+    if tok_kind(toks, hi_s) == TOK_EQ {
+        is_incl = true;
+        hi_s += 1;
+    }
+    var hi_e: i64 = hi_s;
+    while tok_kind(toks, hi_e) != TOK_EOF && tok_kind(toks, hi_e) != TOK_LBRACE {
+        let hk: i64 = tok_kind(toks, hi_e);
+        if hk == TOK_LPAREN { hi_e = skip_balanced(toks, hi_e, TOK_LPAREN, TOK_RPAREN); continue; }
+        if hk == TOK_LBRACKET { hi_e = skip_balanced(toks, hi_e, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        hi_e += 1;
+    }
+    if tok_kind(toks, hi_e) != TOK_LBRACE {
+        emit_diag_with_hint(
+            diag_out, src, toks, hi_e, "E0401", cur_fn_pos,
+            "expected `{` body after `comptime for` range",
+            "enclose the `comptime for` body in `{ ... }`"
+        );
+        out_next_p = hi_e;
+        return 1;
+    }
+    let body_lb: i64 = hi_e;
+    let body_rb: i64 = skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+    out_next_p = body_rb;
+
+    var lo_c: i64 = iter_s;
+    var lo_val: i64 = 0;
+    let lo_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout lo_c, dot_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout lo_val);
+    if err_kind == 2 {
+        emit_comptime_depth_diag(diag_out, src, toks, iter_s, cur_fn_pos, MAX_COMPTIME_DEPTH);
+        return 1;
+    }
+    if err_kind == 1 {
+        emit_comptime_fuel_diag(diag_out, src, toks, iter_s, cur_fn_pos, fuel_limit);
+        return 1;
+    }
+    if !lo_ok || lo_c != dot_pos {
+        emit_diag_with_hint(
+            diag_out, src, toks, iter_s, "E0401", cur_fn_pos,
+            "`comptime for` range start bound must be a compile-time constant expression",
+            "use a constant integer expression (or `const`) for the lower bound of `comptime for`"
+        );
+        return 1;
+    }
+
+    var hi_c: i64 = hi_s;
+    var hi_val: i64 = 0;
+    let hi_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout hi_c, hi_e, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout hi_val);
+    if err_kind == 2 {
+        emit_comptime_depth_diag(diag_out, src, toks, hi_s, cur_fn_pos, MAX_COMPTIME_DEPTH);
+        return 1;
+    }
+    if err_kind == 1 {
+        emit_comptime_fuel_diag(diag_out, src, toks, hi_s, cur_fn_pos, fuel_limit);
+        return 1;
+    }
+    if !hi_ok || hi_c != hi_e {
+        emit_diag_with_hint(
+            diag_out, src, toks, hi_s, "E0401", cur_fn_pos,
+            "`comptime for` range end bound must be a compile-time constant expression",
+            "use a constant integer expression (or `const`) for the upper bound of `comptime for`"
+        );
+        return 1;
+    }
+
+    let has_nested: bool = ct_body_has_comptime_for(toks, src, body_lb + 1, body_rb - 1);
+    var cur: i64 = lo_val;
+    while (if is_incl { cur <= hi_val } else { cur < hi_val }) {
+        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+            emit_comptime_fuel_diag(diag_out, src, toks, pos, cur_fn_pos, fuel_limit);
+            return 1;
+        }
+        if has_nested {
+            let iter_head: i64 = fmx_ast_push(env, var_tok, cur, env_head, 0);
+            var bp: i64 = body_lb + 1;
+            while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
+                if tok_is_kw(toks, src, bp, "comptime") && tok_is_kw(toks, src, bp + 1, "for") {
+                    var next_bp: i64 = bp + 2;
+                    let nerrs: i64 = ct_check_comptime_for(
+                        toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
+                        inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
+                    );
+                    if nerrs > 0 {
+                        return nerrs;
+                    }
+                    bp = next_bp;
+                    continue;
+                }
+                bp += 1;
+            }
+        }
+        if is_incl && cur == hi_val {
+            break;
+        }
+        cur += 1;
+    }
+    return 0;
+}
+
 fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
     // Pass 1: Collect `comptime fn` definitions for bounded evaluation + recursion tracking
     let ct_fns: i64 = fmx_ast_new();
@@ -1424,6 +1680,21 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                 continue;
             }
             p = q + 1;
+            continue;
+        }
+        // `comptime for <ident> in <iterable> { ... }`
+        if tok_is_kw(toks, src, p, "comptime") && tok_is_kw(toks, src, p + 1, "for") {
+            var next_p: i64 = p + 2;
+            let cf_errs: i64 = ct_check_comptime_for(
+                toks, src, ct_fns, n_ct_fns, p, env, env_head, 0,
+                inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_p
+            );
+            if cf_errs > 0 {
+                fmx_ast_free(env);
+                fmx_ast_free(ct_fns);
+                return cf_errs;
+            }
+            p = next_p;
             continue;
         }
         // `comptime { ... }`
