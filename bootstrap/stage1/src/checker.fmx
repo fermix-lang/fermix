@@ -182,6 +182,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
     errs += check_flatten_audit_module(toks, src, diag_out, ctx);
     errs += check_narrow_int_types(toks, src, diag_out, ctx);
+    errs += check_orelse_option_types(toks, src, diag_out, ctx);
     errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
     errs += check_arith_intrinsics(toks, src, diag_out, ctx);
     errs += check_p32_p33(toks, src, diag_out);

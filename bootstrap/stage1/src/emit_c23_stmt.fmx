@@ -347,8 +347,69 @@ fn emit_assign_block_body(stream: i64, src: i64,
         let next_p: i64 = emit_expr_ctx(stream, src, expr_buf, p, ctx, fc, locals_head, cur_top);
         let is_tail_try: bool = tok_kind(stream, next_p) == TOK_QUESTION && tok_kind(stream, next_p + 1) == TOK_RBRACE;
         let is_tail_catch: bool = tok_is_kw(stream, src, next_p, "catch");
-        if tok_kind(stream, next_p) == TOK_RBRACE || is_tail_try || is_tail_catch {
-            if is_tail_catch {
+        let is_tail_orelse: bool = tok_is_kw(stream, src, next_p, "orelse");
+        if tok_kind(stream, next_p) == TOK_RBRACE || is_tail_try || is_tail_catch || is_tail_orelse {
+            if is_tail_orelse {
+                let try_id: i64 = fc_next_try_id(fc);
+                let opt_tp: i64 = infer_expr_type_range(stream, src, p, next_p, ctx, fc, locals_head);
+                var cp: i64 = next_p + 1;
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "{\n");
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "auto __fmx_orelse_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, " = (");
+                fmx_str_push_handle(out, expr_buf);
+                fmx_str_push_cstr(out, ");\n");
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "if (FMX_UNLIKELY(__fmx_orelse_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".tag != ");
+                if opt_tp >= 0 && opt_tp < INFER_TY_BASE {
+                    emit_tok_text(stream, src, out, opt_tp);
+                } else {
+                    fmx_str_push_cstr(out, "Option");
+                }
+                fmx_str_push_cstr(out, "_Tag_Some)) {\n");
+                if tok_kind(stream, cp) == TOK_LBRACE {
+                    cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                } else if tok_is_kw(stream, src, cp, "match") {
+                    cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                } else if tok_is_kw(stream, src, cp, "return") || tok_is_kw(stream, src, cp, "break") || tok_is_kw(stream, src, cp, "continue") || tok_is_kw(stream, src, cp, "fail") {
+                    cp = emit_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2);
+                } else if is_return {
+                    cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                } else {
+                    let fb_buf: i64 = fmx_str_new();
+                    cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                    emit_indent(out, depth + 2);
+                    emit_assign_target_name(stream, src, out, assign_target);
+                    fmx_str_push_cstr(out, " = (");
+                    fmx_str_push_handle(out, fb_buf);
+                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_free(fb_buf);
+                }
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "} else {\n");
+                if is_return {
+                    emit_indent(out, depth + 2);
+                    fmx_str_push_cstr(out, "return __fmx_orelse_");
+                    fmx_str_push_i64(out, try_id);
+                    fmx_str_push_cstr(out, ".data.Some.f0;\n");
+                } else {
+                    emit_indent(out, depth + 2);
+                    emit_assign_target_name(stream, src, out, assign_target);
+                    fmx_str_push_cstr(out, " = __fmx_orelse_");
+                    fmx_str_push_i64(out, try_id);
+                    fmx_str_push_cstr(out, ".data.Some.f0;\n");
+                }
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "}\n");
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "}\n");
+                fmx_str_free(expr_buf);
+                p = cp;
+            } else if is_tail_catch {
                 let try_id: i64 = fc_next_try_id(fc);
                 var cp: i64 = next_p + 1;
                 var err_var_pos: i64 = -1;
@@ -1279,6 +1340,91 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
         fmx_str_push_cstr(out, "}\n");
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
+    } else if tok_is_kw(stream, src, p, "orelse") {
+        let try_id: i64 = fc_next_try_id(fc);
+        let opt_tp: i64 = infer_expr_type_range(stream, src, eq_pos + 1, p, ctx, fc, locals_head);
+        let is_div: bool = tok_is_kw(stream, src, p + 1, "return")
+            || tok_is_kw(stream, src, p + 1, "break")
+            || tok_is_kw(stream, src, p + 1, "continue")
+            || tok_is_kw(stream, src, p + 1, "fail");
+        p += 1;
+        if is_div {
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "auto __fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(__fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".tag != ");
+            if opt_tp >= 0 && opt_tp < INFER_TY_BASE {
+                emit_tok_text(stream, src, out, opt_tp);
+            } else {
+                fmx_str_push_cstr(out, "Option");
+            }
+            fmx_str_push_cstr(out, "_Tag_Some)) {\n");
+            p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+            emit_indent(out, depth);
+            fmx_str_push_handle(out, type_buf);
+            fmx_str_push_cstr(out, " ");
+            emit_c_ident(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = __fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".data.Some.f0;\n");
+        } else {
+            emit_indent(out, depth);
+            fmx_str_push_handle(out, type_buf);
+            fmx_str_push_cstr(out, " ");
+            emit_c_ident(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "{\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "auto __fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(__fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".tag != ");
+            if opt_tp >= 0 && opt_tp < INFER_TY_BASE {
+                emit_tok_text(stream, src, out, opt_tp);
+            } else {
+                fmx_str_push_cstr(out, "Option");
+            }
+            fmx_str_push_cstr(out, "_Tag_Some)) {\n");
+            if tok_kind(stream, p) == TOK_LBRACE {
+                p = emit_assign_block_body(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            } else if tok_is_kw(stream, src, p, "match") {
+                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            } else {
+                let fb_buf: i64 = fmx_str_new();
+                p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
+                emit_indent(out, depth + 2);
+                emit_c_ident(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, " = (");
+                fmx_str_push_handle(out, fb_buf);
+                fmx_str_push_cstr(out, ");\n");
+                fmx_str_free(fb_buf);
+            }
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "} else {\n");
+            emit_indent(out, depth + 2);
+            emit_c_ident(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = __fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".data.Some.f0;\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "}\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+        }
     } else {
         emit_indent(out, depth);
         fmx_str_push_handle(out, type_buf);
@@ -1352,6 +1498,12 @@ fn emit_let_var_stmt(stream: i64, src: i64,
         if tok_kind(stream, p) == TOK_EQ {
             let rhs_end: i64 = find_infer_expr_end(stream, src, p + 1);
             inf_tp = infer_expr_type_range(stream, src, p + 1, rhs_end, ctx, fc, locals_head);
+            if tok_is_kw(stream, src, rhs_end, "orelse") && inf_tp >= 0 && inf_tp < INFER_TY_BASE {
+                let unwrapped_tp: i64 = ctx_option_some_payload_type(ctx, stream, src, inf_tp);
+                if unwrapped_tp >= 0 {
+                    inf_tp = unwrapped_tp;
+                }
+            }
         }
         if inf_tp >= INFER_TY_BASE {
             if !emit_inferred_c_type(type_buf, inf_tp) {
