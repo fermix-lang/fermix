@@ -46,7 +46,7 @@ fn main() -> i32 {
 - **Tooling**: [Dual-track packaging (`fermix-full`)](tools/fermix-full/README.md) · [Formatter (`fermix-fmt`)](tools/fermix-fmt/README.md) · [Language Server (`fermix-lsp`)](tools/fermix-lsp/README.md) · [VS Code extension](editors/vscode-fermix/README.md) · [Binary Size Budget](docs/BINARY_SIZE_BUDGET.md)
 - **Roadmap & Benchmarks**: [Discussion #33 — Roadmap](https://github.com/fermix-lang/fermix/discussions/33) · [Discussion #63 — Performance Hub](https://github.com/fermix-lang/fermix/discussions/63)
 - **Ecosystem**: [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) (Lean 4 proofs) · [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) (<!-- SSOT:fermix_wheels_count -->59<!-- /SSOT --> pure-Fermix systems libraries) · [`fermix-os`](https://github.com/fermix-lang/fermix-os) (bare-metal `x86_64` kernel) · [`.github`](https://github.com/fermix-lang/.github) (org control plane)
-- **Contributor & Governance**: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · [Architecture Decisions (ADR)](docs/DECISIONS.en.md) · [Stage-0 Freeze & Bootstrap](docs/STAGE0_FREEZE.md) · [Doc Tavern Audit (#149)](https://github.com/fermix-lang/fermix/discussions/149) · [SECURITY.md](SECURITY.md)
+- **Contributor & Governance**: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · [Architecture Decisions (ADR)](docs/DECISIONS.en.md) · [Stage-0 Freeze & Bootstrap](docs/STAGE0_FREEZE.md) · [Threat Model](docs/THREAT_MODEL.md) · [Doc Tavern Audit (#149)](https://github.com/fermix-lang/fermix/discussions/149) · [SECURITY.md](SECURITY.md)
 
 ## Trophy Case — Upstream Bugs Caught During Porting
 

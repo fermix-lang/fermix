@@ -53,15 +53,18 @@ class TestNativeGuards(unittest.TestCase):
         build = _load_build_module()
         cls.build = build
         cc = build.find_cc()
-        cls.stage1 = build.build_stage1(cc=cc, out=cls.work / "fermix1_stage1")
-        cls.native_bin = build.emit_and_build(
+        cls.cc = cc
+        cls.stage1 = build.resolve_stage1(cc=cc, work=cls.work)
+        cls.native_bin = build.resolve_native_bin(
+            "FERMIX_NATIVE_BIN",
             cls.stage1,
             NATIVE_DIR / "fermix_native.fmx",
             cls.work / "fermix-native",
             cc=cc,
             work=cls.work,
         )
-        cls.n1_bin = build.emit_and_build(
+        cls.n1_bin = build.resolve_native_bin(
+            "FERMIX_N1_BIN",
             cls.stage1,
             NATIVE_DIR / "fcore_to_x86_64.fmx",
             cls.work / "fcore_to_x86_64",
@@ -135,8 +138,9 @@ class TestNativeGuards(unittest.TestCase):
             self.stage1,
             src_path,
             self.work / "elf64_direct_overflow",
-            cc=self.build.find_cc(),
+            cc=self.cc,
             work=self.work,
+            opt_flag="-O0",
         )
         proc = _run([str(binary)])
         self.assertNotEqual(proc.returncode, 0, "elf64_direct must fail closed on overflow")
@@ -166,8 +170,9 @@ class TestNativeGuards(unittest.TestCase):
             self.stage1,
             src_path,
             self.work / f"elf64_direct_{name}",
-            cc=self.build.find_cc(),
+            cc=self.cc,
             work=self.work,
+            opt_flag="-O0",
         )
         proc = _run([str(binary)])
         return proc.returncode, proc.stderr, out_dir
