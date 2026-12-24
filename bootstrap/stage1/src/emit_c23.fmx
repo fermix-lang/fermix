@@ -549,7 +549,7 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     }
 }
 
-fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64) using (FFI) {
+fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64, a_u: i64, a_i0: i64, a_i1: i64) using (FFI) {
     if (h & PRL_H_VOLATILE) != 0 {
         emit_volatile_rw_helpers(out);
     }
@@ -557,7 +557,7 @@ fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64) using (FFI) {
         emit_idx_check_helper(out, ctx);
     }
     if (h & PRL_H_ARITH) != 0 {
-        emit_arith_helpers(out, ctx);
+        emit_arith_helpers_granular(out, ctx, a_u, a_i0, a_i1);
     }
     if (h & PRL_H_BITFIELD) != 0 {
         emit_bitfield_helpers(out);
@@ -604,10 +604,17 @@ fn emit_pruned_preamble_and_body(
     var h: i64 = extra_h;
     scan_c_prelude_refs(body_buf, inout m, inout h);
 
+    var a_u: i64 = 0;
+    var a_i0: i64 = 0;
+    var a_i1: i64 = 0;
+    if (h & PRL_H_ARITH) != 0 {
+        scan_c_arith_refs(body_buf, inout a_u, inout a_i0, inout a_i1);
+    }
+
     let closure_buf: i64 = fmx_str_new();
     emit_c_closure_typedefs_pruned(closure_buf, h);
     let helpers_buf: i64 = fmx_str_new();
-    emit_c_preamble_helpers_pruned(helpers_buf, ctx, h);
+    emit_c_preamble_helpers_pruned(helpers_buf, ctx, h, a_u, a_i0, a_i1);
 
     // Transitive scan over emitted typedefs and preamble helpers.
     scan_c_prelude_refs(closure_buf, inout m, inout h);
