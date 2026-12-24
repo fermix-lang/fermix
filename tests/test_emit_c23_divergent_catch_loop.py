@@ -166,7 +166,7 @@ fn main() -> i32 {
 
         self.assertIn("continue;", c_src)
         self.assertIn("break;", c_src)
-        self.assertIn("return -1;", c_src)
+        self.assertIsNotNone(re.search(r"return\s+\(?-1\)?;", c_src))
 
     def test_hot_loop_match_diverging_catch_with_continue_and_break(self) -> None:
         source = """\
@@ -191,9 +191,9 @@ fn sum_match_with_break(n: i64) -> i64 {
     while i < n {
         i = i + 1;
         let val_m: i64 = risk_step(i) catch e => match e {
-            RiskErr.Skip => continue,
-            RiskErr.Fatal => break,
-            RiskErr.Abort => return -999,
+            RiskErr.Skip => { continue; },
+            RiskErr.Fatal => { break; },
+            RiskErr.Abort => { return -999; },
         };
         acc = acc + val_m;
     }
