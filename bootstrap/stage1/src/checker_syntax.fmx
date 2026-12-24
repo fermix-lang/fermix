@@ -682,6 +682,12 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         let k: i64 = tok_kind(toks, p);
+        if k == TOK_BAD_LIT {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "malformed character or numeric literal", "use valid `'a'`, `'\\n'`, `'\\xNN'`, `'\\u{...}'`, `0b...`, or `0o...` literal syntax");
+            errs += 1;
+            p += 1;
+            continue;
+        }
         if k == TOK_COLON && tok_kind(toks, p + 1) == TOK_COLON {
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "legacy `::` path separator is forbidden under strict LL(2); use `.`", "replace `Enum::Variant` with `Enum.Variant`");
             errs += 1;
