@@ -56,13 +56,13 @@ def verify_slice_views_and_bounds_elim(
     c_text = c_path.read_text(encoding="utf-8")
 
     expected_header_sigs = (
-        "uint8_t xor_checksum(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len);",
-        "void transform_xor_inplace(uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, uint8_t mask);",
-        "uint32_t parse_frame_hdr(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len);",
-        "uint8_t read_at_proven(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, size_t idx);",
-        "uint32_t sum_u16_slice(const uint16_t * FMX_RESTRICT vals_ptr, size_t vals_len);",
-        "uint8_t read_at_unchecked_dynamic(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, size_t idx);",
-        "uint8_t scale_and_sum(uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, uint8_t mask);",
+        "uint8_t xor_checksum(const uint8_t * FMX_RESTRICT buf, size_t buf_len);",
+        "void transform_xor_inplace(uint8_t * FMX_RESTRICT buf, size_t buf_len, uint8_t mask);",
+        "uint32_t parse_frame_hdr(const uint8_t * FMX_RESTRICT buf, size_t buf_len);",
+        "uint8_t read_at_proven(const uint8_t * FMX_RESTRICT buf, size_t buf_len, size_t idx);",
+        "uint32_t sum_u16_slice(const uint16_t * FMX_RESTRICT vals, size_t vals_len);",
+        "uint8_t read_at_unchecked_dynamic(const uint8_t * FMX_RESTRICT buf, size_t buf_len, size_t idx);",
+        "uint8_t scale_and_sum(uint8_t * FMX_RESTRICT buf, size_t buf_len, uint8_t mask);",
     )
     for sig in expected_header_sigs:
         if sig not in h_text:

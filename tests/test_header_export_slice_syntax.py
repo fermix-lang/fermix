@@ -183,14 +183,14 @@ class TestHeaderExportSliceSyntax(unittest.TestCase):
 
         # Exact C ABI declarations matching [T] lowering.
         expected_decls = [
-            "FMX_EXPORT int32_t parse_vless_header(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, uint32_t flags);",
-            "FMX_EXPORT int32_t parse_vless_header_bracket(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len, uint32_t flags);",
-            "FMX_EXPORT int32_t fill_buf(uint8_t * FMX_RESTRICT out_ptr, size_t out_len, uint8_t val);",
-            "FMX_EXPORT int32_t fill_buf_bracket(uint8_t * FMX_RESTRICT out_ptr, size_t out_len, uint8_t val);",
-            "FMX_EXPORT int32_t sum_i32(const int32_t * FMX_RESTRICT xs_ptr, size_t xs_len, int32_t n);",
-            "FMX_EXPORT int32_t sum_i32_bracket(const int32_t * FMX_RESTRICT xs_ptr, size_t xs_len, int32_t n);",
-            "FMX_EXPORT int32_t count_pkts(const Pkt * FMX_RESTRICT pkts_ptr, size_t pkts_len, int32_t bonus);",
-            "FMX_EXPORT int32_t count_pkts_bracket(const Pkt * FMX_RESTRICT pkts_ptr, size_t pkts_len, int32_t bonus);",
+            "FMX_EXPORT int32_t parse_vless_header(const uint8_t * FMX_RESTRICT buf, size_t buf_len, uint32_t flags);",
+            "FMX_EXPORT int32_t parse_vless_header_bracket(const uint8_t * FMX_RESTRICT buf, size_t buf_len, uint32_t flags);",
+            "FMX_EXPORT int32_t fill_buf(uint8_t * FMX_RESTRICT out, size_t out_len, uint8_t val);",
+            "FMX_EXPORT int32_t fill_buf_bracket(uint8_t * FMX_RESTRICT out, size_t out_len, uint8_t val);",
+            "FMX_EXPORT int32_t sum_i32(const int32_t * FMX_RESTRICT xs, size_t xs_len, int32_t n);",
+            "FMX_EXPORT int32_t sum_i32_bracket(const int32_t * FMX_RESTRICT xs, size_t xs_len, int32_t n);",
+            "FMX_EXPORT int32_t count_pkts(const Pkt * FMX_RESTRICT pkts, size_t pkts_len, int32_t bonus);",
+            "FMX_EXPORT int32_t count_pkts_bracket(const Pkt * FMX_RESTRICT pkts, size_t pkts_len, int32_t bonus);",
         ]
         for decl in expected_decls:
             self.assertIn(decl, hdr_text, f"Missing expected declaration: {decl}\n{hdr_text}")

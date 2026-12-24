@@ -89,17 +89,6 @@ _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-fre
 extern "C" {
 #endif
 
-#ifndef FMX_STR_T_DEFINED
-#define FMX_STR_T_DEFINED
-typedef struct fmx_str_t { const uint8_t *ptr; size_t len; } fmx_str_t;
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(fmx_str_t) == 2 * sizeof(size_t), "fmx_str_t size");
-_Static_assert(offsetof(fmx_str_t, ptr) == 0, "fmx_str_t ptr offset");
-_Static_assert(offsetof(fmx_str_t, len) == sizeof(void *), "fmx_str_t len offset");
-_Static_assert(_Alignof(fmx_str_t) == _Alignof(void *), "fmx_str_t align");
-#endif
-#endif
-
 /* Fermix ABI v1.0 canonical "FMX1" Value Witness Table (.rodata const) */
 /* v1.0 producers MUST zero-initialize reserved[0] = 0; reserved[1] = 0; */
 /* consumers MUST NOT read reserved[2] unless the corresponding feature flag is set. */
