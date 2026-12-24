@@ -89,9 +89,9 @@ _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-fre
 extern "C" {
 #endif
 
-/* Fermix ABI v1.0 canonical "FMX1" Value Witness Table (.rodata const) */
+/* Fermix ABI v1.0 canonical "FMX1" Value Witness Table (.rodata / .data.rel.ro const) */
 /* v1.0 producers MUST zero-initialize reserved[0] = 0; reserved[1] = 0; */
-/* consumers MUST NOT read reserved[2] unless the corresponding feature flag is set. */
+/* consumers MUST NOT read reserved[0..1] unless the corresponding feature flag is set. */
 #ifndef FERMIX_VWT_T_DEFINED
 #define FERMIX_VWT_T_DEFINED
 #define FERMIX_VWT_MAGIC UINT32_C(0x464D5831)
