@@ -23,11 +23,11 @@ STMT_IR_PATH = SRC_DIR / "fcore_v2_stmt.fmx"
 # Exact baseline counts of `*TokView` references per C23 emitter module.
 # Future Thin C23 Backend PRs may only lower these ceilings toward 0.
 TOKVIEW_CEILINGS: dict[str, tuple[str, int]] = {
-    "emit_c23.fmx": ("C23TokView", 10),
-    "emit_c23_stmt.fmx": ("C23TokView", 16),
-    "emit_c23_types.fmx": ("C23TokView", 11),
-    "emit_c23_bounds.fmx": ("C23TokView", 17),
-    "emit_async.fmx": ("AsyncTokView", 4),
+    "emit_c23.fmx": ("C23TokView", 0),
+    "emit_c23_stmt.fmx": ("C23TokView", 0),
+    "emit_c23_types.fmx": ("C23TokView", 0),
+    "emit_c23_bounds.fmx": ("C23TokView", 0),
+    "emit_async.fmx": ("AsyncTokView", 0),
 }
 
 EXPECTED_STMT_KINDS: dict[str, int] = {

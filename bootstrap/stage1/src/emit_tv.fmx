@@ -1635,13 +1635,13 @@ fn tvcb_collect_guards(tv: TvTokView, src: i64, start: i64, end: i64, guards: i6
         var sl_t: i64 = -1;
         var m_val: i64 = -1;
         if ce - cs >= 7 && tv_kind(tv, cs) == TOK_IDENT && tv_kind(tv, cs + 1) == TOK_PLUS && tv_kind(tv, cs + 2) == TOK_INT && (tv_kind(tv, cs + 3) == TOK_LE || tv_kind(tv, cs + 3) == TOK_LT) {
-            let st: i64 = c23_match_slice_len_tok(c23_tv(tv.stream, src), cs + 4, ce);
+            let st: i64 = core_match_slice_len_tok(tv.stream, src, cs + 4, ce);
             if st >= 0 {
                 cur_t = cs; sl_t = st; m_val = tv_c(tv, cs + 2);
                 if tv_kind(tv, cs + 3) == TOK_LT { m_val += 1; }
             }
         } else if ce - cs >= 7 && tv_kind(tv, ce - 3) == TOK_IDENT && tv_kind(tv, ce - 2) == TOK_PLUS && tv_kind(tv, ce - 1) == TOK_INT && (tv_kind(tv, ce - 4) == TOK_GE || tv_kind(tv, ce - 4) == TOK_GT) {
-            let st: i64 = c23_match_slice_len_tok(c23_tv(tv.stream, src), cs, ce - 4);
+            let st: i64 = core_match_slice_len_tok(tv.stream, src, cs, ce - 4);
             if st >= 0 {
                 cur_t = ce - 3; sl_t = st; m_val = tv_c(tv, ce - 1);
                 if tv_kind(tv, ce - 4) == TOK_GT { m_val += 1; }
