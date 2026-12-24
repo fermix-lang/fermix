@@ -211,7 +211,10 @@ jobs:
 
       - name: Run standalone native backend guard tests (shard 4/4)
         if: needs.route.outputs.docs_only != 'true' && matrix.shard == 4 && needs.route.outputs.native_backend == 'true'
-        run: python3 -m unittest discover -s backends/native/tests -p 'test_*.py' -v
+        run: |
+          export FERMIX1_BIN="$HOME/.cache/fermix-bootstrap/fermix1_stage2"
+          export FERMIX_STAGE1_BIN="$HOME/.cache/fermix-bootstrap/fermix1_stage2"
+          python3 scripts/run_native_tests_parallel.py
 
   lean-triple-check:
     name: Lean 4.36 Triple-Check Gate

@@ -115,14 +115,16 @@ class TestFcoreV2WireEnvelope(unittest.TestCase):
         cls.work = Path(cls._tmp.name)
         cls.cc = os.environ.get("CC") or build.find_cc()
         cls.stage1 = build.resolve_stage1(cc=cls.cc, work=cls.work)
-        cls.elf_bin = build.emit_and_build(
+        cls.elf_bin = build.resolve_native_bin(
+            "FERMIX_NATIVE_BIN",
             cls.stage1,
             ELF_DRIVER_FMX,
             cls.work / "fermix-native",
             cc=cls.cc,
             work=cls.work,
         )
-        cls.asm_bin = build.emit_and_build(
+        cls.asm_bin = build.resolve_native_bin(
+            "FERMIX_N1_BIN",
             cls.stage1,
             X86_EMITTER_FMX,
             cls.work / "fcore_to_x86_64",
