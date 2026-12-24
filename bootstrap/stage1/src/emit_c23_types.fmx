@@ -1941,9 +1941,9 @@ fn emit_mono_drop_sig(stream: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2
     fmx_str_push_cstr(out, " self)");
 }
 
-fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
-    abi_emit_generic_decls(tv.stream, tv.src, out, 0);
-    abi_emit_pwt_c_decls_mode(tv.stream, tv.src, ctx, out, false, true);
+fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
+    abi_emit_generic_decls(stream, src, out, 0);
+    abi_emit_pwt_c_decls_mode(stream, src, ctx, out, false, true);
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
@@ -1957,43 +1957,43 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
         if dk == FC2_DECL_GLOBAL {
             let is_const: bool = (df & FC2_DFLAG_CONST) != 0;
             p += 1;
-            if !is_const && c23_is_kw(tv, p, "var") { p += 1; }
+            if !is_const && tok_is_kw(stream, src, p, "var") { p += 1; }
             let name_pos: i64 = p;
             p += 1;
-            if c23_kind(tv, p) == TOK_COLON { p += 1; }
-            if is_const && is_slice_type(tv.stream, tv.src, p) {
-                let after_sl: i64 = skip_slice_type(tv.stream, tv.src, p);
-                if c23_kind(tv, after_sl) == TOK_EQ && c23_kind(tv, after_sl + 1) == TOK_AT && c23_is_kw(tv, after_sl + 2, "embed_bytes") && c23_kind(tv, after_sl + 3) == TOK_LPAREN && c23_kind(tv, after_sl + 4) == TOK_STR {
-                    emit_embed_bytes_decl(tv, out, ctx, name_pos, after_sl + 4, decl_start, 0);
+            if tok_kind(stream, p) == TOK_COLON { p += 1; }
+            if is_const && is_slice_type(stream, src, p) {
+                let after_sl: i64 = skip_slice_type(stream, src, p);
+                if tok_kind(stream, after_sl) == TOK_EQ && tok_kind(stream, after_sl + 1) == TOK_AT && tok_is_kw(stream, src, after_sl + 2, "embed_bytes") && tok_kind(stream, after_sl + 3) == TOK_LPAREN && tok_kind(stream, after_sl + 4) == TOK_STR {
+                    emit_embed_bytes_decl(stream, src, out, ctx, name_pos, after_sl + 4, decl_start, 0);
                     di += 1;
                     continue;
                 }
             }
             if is_extern {
                 fmx_str_push_cstr(out, "extern ");
-            } else if is_const || (!is_pub && !is_export && !decl_has_attr(expr_tv(tv.stream, tv.src), decl_start, "weak")) {
+            } else if is_const || (!is_pub && !is_export && !decl_has_attr(expr_tv(stream, src), decl_start, "weak")) {
                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
             }
-            emit_decl_attrs(expr_tv(tv.stream, tv.src), out, decl_start, false);
-            emit_global_typed_var(tv.stream, tv.src, out, ctx, p, name_pos, decl_start, is_const, is_extern);
+            emit_decl_attrs(expr_tv(stream, src), out, decl_start, false);
+            emit_global_typed_var(stream, src, out, ctx, p, name_pos, decl_start, is_const, is_extern);
         } else if dk == FC2_DECL_IMPL {
-            emit_impl_protos_and_trampolines(tv.stream, tv.src, out, ctx, decl_start);
+            emit_impl_protos_and_trampolines(stream, src, out, ctx, decl_start);
         } else if dk == FC2_DECL_FN {
             let name_pos: i64 = p + 1;
             if (df & FC2_DFLAG_ASYNC) != 0 {
                 // Lowered as FmxFuture_<name> state machine in emit_definitions_pass
             } else if is_extern {
-                emit_fn_sig_full(tv.stream, tv.src, out, ctx, name_pos, LINK_EXTERN, -1, -1, -1);
-                emit_decl_link_name(expr_tv(tv.stream, tv.src), out, p);
+                emit_fn_sig_full(stream, src, out, ctx, name_pos, LINK_EXTERN, -1, -1, -1);
+                emit_decl_link_name(expr_tv(stream, src), out, p);
                 fmx_str_push_cstr(out, ";\n");
             } else if (df & FC2_DFLAG_EXPORT_GENERIC) != 0 {
                 var tp1: i64 = -1;
                 var tp2: i64 = -1;
-                extract_generic_tparams(tv.stream, name_pos, inout tp1, inout tp2);
+                extract_generic_tparams(stream, name_pos, inout tp1, inout tp2);
                 if !lib_mode && tp1 >= 0 {
                     let tp2s: i64 = if tp2 >= 0 { -2 } else { -1 };
                     let gfc: i64 = make_fn_ctx_core(tp1, -2, tp2, tp2s, -1, -1, -1, -1, -1, -1, 0);
-                    emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
+                    emit_fn_sig_full_2(stream, src, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
                     fmx_str_push_cstr(out, ";\n");
                     fmx_ast_free(gfc);
                 }
@@ -2001,11 +2001,11 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
                 let exported_sym: bool = is_export || (lib_mode && is_pub);
                 if !(lib_mode && exported_sym) {
                     let link: i64 = if is_export { LINK_EXPORT } else { LINK_STATIC };
-                    emit_fn_sig_full(tv.stream, tv.src, out, ctx, name_pos, link, -1, -1, -1);
-                    emit_decl_link_name(expr_tv(tv.stream, tv.src), out, p);
+                    emit_fn_sig_full(stream, src, out, ctx, name_pos, link, -1, -1, -1);
+                    emit_decl_link_name(expr_tv(stream, src), out, p);
                     fmx_str_push_cstr(out, ";\n");
-                    if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(expr_tv(tv.stream, tv.src), ctx, name_pos) {
-                        emit_unchecked_fn_sig(tv.stream, tv.src, out, ctx, name_pos, -1);
+                    if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(expr_tv(stream, src), ctx, name_pos) {
+                        emit_unchecked_fn_sig(stream, src, out, ctx, name_pos, -1);
                         fmx_str_push_cstr(out, ";\n");
                     }
                 }
@@ -2022,9 +2022,9 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
         if fmx_ast_tag(d_arr, ddi) == 2 {
             let sname_pos: i64 = fmx_ast_a(d_arr, ddi);
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
-            c23_emit_tok(tv, out, sname_pos);
+            emit_tok_text(stream, src, out, sname_pos);
             fmx_str_push_cstr(out, "_drop(");
-            c23_emit_tok(tv, out, sname_pos);
+            emit_tok_text(stream, src, out, sname_pos);
             fmx_str_push_cstr(out, " self);\n");
         }
         ddi += 1;
@@ -2041,7 +2041,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
             let ta1: i64 = fmx_ast_a(ms_arr, msi);
             let ta2: i64 = fmx_ast_b(ms_arr, msi);
             let sname: i64 = fmx_ast_a(gs_arr, gs_idx);
-            emit_mono_drop_sig(tv.stream, tv.src, out, sname, ta1, ta2);
+            emit_mono_drop_sig(stream, src, out, sname, ta1, ta2);
             fmx_str_push_cstr(out, ";\n");
         }
         msi += 1;
@@ -2061,7 +2061,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
         let dummy_loc: i64 = fmx_ast_new();
         let dummy_cln: i64 = fmx_ast_new();
         let fc: i64 = make_fn_ctx_2(tparam_pos, targ_pos, tparam_pos2, targ_pos2, -1, -1, dummy_loc, dummy_cln);
-        emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
+        emit_fn_sig_full_2(stream, src, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
         fmx_str_push_cstr(out, ";\n");
         fmx_ast_free(fc);
         fmx_ast_free(dummy_cln);

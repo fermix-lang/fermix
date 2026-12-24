@@ -177,7 +177,7 @@ fn is_subslice_proven_safe(
             }
         }
     }
-    let hi_sl_tok: i64 = if hi_empty { -1 } else { c23_match_slice_len_tok(c23_tv(tv.stream, tv.src), hi_s, hi_e) };
+    let hi_sl_tok: i64 = if hi_empty { -1 } else { core_match_slice_len_tok(tv.stream, tv.src, hi_s, hi_e) };
     let hi_is_base_len: bool = hi_empty || (hi_sl_tok >= 0 && etv_eq(tv, hi_sl_tok, base_pos));
     let base_a: i64 = etv_a(tv, base_pos);
     let base_b: i64 = etv_b(tv, base_pos);

@@ -6,18 +6,6 @@ import prescan;
 import emit_expr;
 import fcore_v2;
 
-// ---- Encapsulated token-stream view for async emitter passes (#447) ----
-// Centralizes legacy token-buffer reads behind a single boundary struct so
-// emit_async passes avoid threading raw token buffers through internal helpers.
-pub struct AsyncTokView {
-    pub stream: i64,
-    pub src: i64,
-}
-
-fn at_tv(stream: i64, src: i64) -> AsyncTokView {
-    return AsyncTokView.{ stream: stream, src: src };
-}
-
 // ============================================================================
 // Stackless Coroutine (`async fn` / `.await`) State-Machine Emitter
 //
@@ -1102,14 +1090,13 @@ fn emit_async_unwind_and_cancel(
 
 fn emit_async_future_c23(
     v2: FcoreV2Module,
-    tv: AsyncTokView,
+    stream: i64,
+    src: i64,
     out: i64,
     ctx: i64,
     fn_kw_pos: i64,
     name_pos: i64
 ) using (FFI) {
-    let stream: i64 = tv.stream;
-    let src: i64 = tv.src;
     var lp: i64 = name_pos + 1;
     if tok_kind(stream, lp) == TOK_LBRACKET {
         lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
