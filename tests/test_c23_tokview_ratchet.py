@@ -24,9 +24,9 @@ STMT_IR_PATH = SRC_DIR / "fcore_v2_stmt.fmx"
 # Future Thin C23 Backend PRs may only lower these ceilings toward 0.
 TOKVIEW_CEILINGS: dict[str, tuple[str, int]] = {
     "emit_c23.fmx": ("C23TokView", 10),
-    "emit_c23_stmt.fmx": ("C23TokView", 22),
-    "emit_c23_types.fmx": ("C23TokView", 43),
-    "emit_c23_bounds.fmx": ("C23TokView", 85),
+    "emit_c23_stmt.fmx": ("C23TokView", 16),
+    "emit_c23_types.fmx": ("C23TokView", 11),
+    "emit_c23_bounds.fmx": ("C23TokView", 47),
     "emit_async.fmx": ("AsyncTokView", 33),
 }
 
