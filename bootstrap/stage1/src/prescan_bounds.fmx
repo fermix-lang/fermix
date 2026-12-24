@@ -160,6 +160,8 @@ fn resolve_type_pos(toks: i64, src: i64, fc: i64, type_pos: i64) -> i64 using (F
     return type_pos;
 }
 
+const MONO_LOCAL_TY_BASE: i64 = 300000000;
+
 fn encode_local_tag(eff_tp: i64, kind: i64) -> i64 {
     if eff_tp >= 0 {
         return eff_tp * 4 + kind;
@@ -175,7 +177,11 @@ fn encode_local_tag(eff_tp: i64, kind: i64) -> i64 {
 
 fn local_tag_type(tag: i64) -> i64 {
     if tag >= 0 {
-        return tag / 4;
+        let tp: i64 = tag / 4;
+        if tp >= MONO_LOCAL_TY_BASE {
+            return -100 - (tp - MONO_LOCAL_TY_BASE);
+        }
+        return tp;
     }
     return -1;
 }
