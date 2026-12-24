@@ -723,7 +723,7 @@ fn check_mvs_block(
                 }
             }
             let op: i64 = tok_kind(toks, after_lhs);
-            if op == TOK_EQ || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_AMP_EQ || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ {
+            if (op == TOK_EQ && tok_kind(toks, after_lhs + 1) != TOK_GT) || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_AMP_EQ || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ {
                 let mut_state: i64 = env_lookup(env, src, cur_head, fmx_ast_a(toks, lhs_pos), fmx_ast_b(toks, lhs_pos));
                 if mut_state == 0 {
                     emit_diag_ident_with_hint(diag_out, src, toks, lhs_pos, "E1008", fn_pos, "cannot assign to immutable `let` binding `", lhs_pos, "`", "declare this binding with `var` instead of `let` if it needs to be mutated");
@@ -1855,6 +1855,190 @@ fn check_match_range(
     return errs;
 }
 
+fn struct_pat_is_irrefutable(toks: i64, src: i64, lb_pos: i64, rb_pos: i64) -> bool using (FFI) {
+    var p: i64 = lb_pos + 1;
+    while p < rb_pos - 1 && tok_kind(toks, p) != TOK_EOF {
+        // `..` rest pattern ignores remaining fields
+        if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_DOT {
+            p += 2;
+            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_IDENT {
+            p += 1;
+            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COLON {
+                p += 1;
+                // Sub-pattern after `field:`
+                if tok_is_kw(toks, src, p, "_") {
+                    p += 1;
+                } else if tok_kind(toks, p) == TOK_IDENT
+                    && tok_kind(toks, p + 1) == TOK_DOT
+                    && tok_kind(toks, p + 2) == TOK_LBRACE {
+                    let nlb: i64 = p + 2;
+                    let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                    if !struct_pat_is_irrefutable(toks, src, nlb, nrb) {
+                        return false;
+                    }
+                    p = nrb;
+                } else if tok_kind(toks, p) == TOK_IDENT
+                    && tok_kind(toks, p + 1) != TOK_DOT
+                    && tok_kind(toks, p + 1) != TOK_COLON {
+                    // Bare variable binding `field: local`
+                    p += 1;
+                } else {
+                    // Literal or enum variant sub-pattern -> refutable
+                    return false;
+                }
+            }
+            // Shorthand `field` binding is irrefutable
+        } else {
+            return false;
+        }
+        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return true;
+}
+
+fn check_struct_pat_fields(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    struct_tp: i64,
+    lb_pos: i64,
+    rb_pos: i64,
+    fn_pos: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let struct_lb: i64 = ctx_find_struct_lbrace(ctx, toks, src, struct_tp);
+    if struct_lb < 0 {
+        return 0;
+    }
+    var p: i64 = lb_pos + 1;
+    while p < rb_pos - 1 && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_DOT {
+            p += 2;
+            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
+        if tok_kind(toks, p) != TOK_IDENT {
+            p += 1;
+            continue;
+        }
+        let field_pos: i64 = p;
+        let field_tp: i64 = ctx_find_struct_field_type_pos(ctx, toks, src, struct_tp, field_pos);
+        if field_tp < 0 {
+            emit_diag_with_hint(diag_out, src, toks, field_pos, "E1006", fn_pos, "unknown field in struct pattern", "check field name on the struct definition");
+            errs += 1;
+        }
+        p += 1;
+        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COLON {
+            p += 1;
+            if tok_is_kw(toks, src, p, "_") {
+                p += 1;
+            } else if tok_kind(toks, p) == TOK_MINUS && tok_kind(toks, p + 1) == TOK_INT {
+                if field_tp >= 0 && classify_int_type(toks, src, field_tp) == NTY_UNKNOWN {
+                    emit_diag_with_hint(diag_out, src, toks, p, "E1006", fn_pos, "integer literal pattern does not match struct field type", "use a sub-pattern matching the field's declared type");
+                    errs += 1;
+                }
+                p += 2;
+            } else if tok_kind(toks, p) == TOK_INT {
+                if field_tp >= 0 && classify_int_type(toks, src, field_tp) == NTY_UNKNOWN {
+                    emit_diag_with_hint(diag_out, src, toks, p, "E1006", fn_pos, "integer literal pattern does not match struct field type", "use a sub-pattern matching the field's declared type");
+                    errs += 1;
+                }
+                p += 1;
+            } else if tok_is_kw(toks, src, p, "true") || tok_is_kw(toks, src, p, "false") {
+                if field_tp >= 0 && !tok_is_kw(toks, src, field_tp, "bool") {
+                    emit_diag_with_hint(diag_out, src, toks, p, "E1006", fn_pos, "bool literal pattern does not match struct field type", "use a sub-pattern matching the field's declared type");
+                    errs += 1;
+                }
+                p += 1;
+            } else if tok_kind(toks, p) == TOK_IDENT
+                && tok_kind(toks, p + 1) == TOK_DOT
+                && tok_kind(toks, p + 2) == TOK_LBRACE {
+                let nested_tp: i64 = p;
+                let nlb: i64 = p + 2;
+                let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                errs += check_struct_pat_fields(toks, src, diag_out, ctx, nested_tp, nlb, nrb, fn_pos);
+                p = nrb;
+            } else if tok_kind(toks, p) == TOK_IDENT
+                && tok_kind(toks, p + 1) == TOK_DOT
+                && tok_kind(toks, p + 2) == TOK_IDENT {
+                p += 3;
+                if tok_kind(toks, p) == TOK_LPAREN {
+                    p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                } else if tok_kind(toks, p) == TOK_LBRACE {
+                    p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                }
+            } else if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
+                p += 2;
+                if tok_kind(toks, p) == TOK_LPAREN {
+                    p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                } else if tok_kind(toks, p) == TOK_LBRACE {
+                    p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                }
+            } else {
+                p += 1;
+            }
+        }
+        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return errs;
+}
+
+fn guard_expr_is_bool(
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    tenv: i64,
+    thead: i64,
+    g_start: i64,
+    g_end: i64
+) -> bool using (FFI) {
+    let s: i64 = strip_outer_parens_start(toks, g_start, g_end);
+    let e: i64 = strip_outer_parens_end(toks, g_start, g_end);
+    if s >= e {
+        return false;
+    }
+    // Single literal rejection for clearly non-bool literals
+    if s + 1 == e {
+        let k: i64 = tok_kind(toks, s);
+        if k == TOK_INT || k == TOK_STR {
+            return false;
+        }
+        if tok_is_kw(toks, src, s, "true") || tok_is_kw(toks, src, s, "false") {
+            return true;
+        }
+    }
+    if s + 2 == e && tok_kind(toks, s) == TOK_MINUS && tok_kind(toks, s + 1) == TOK_INT {
+        return false;
+    }
+    if scrutinee_is_bool_expr(toks, src, s, e) {
+        return true;
+    }
+    // Check known variable/field/fn-return type
+    let tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, s, e);
+    if tp >= 0 {
+        if tok_is_kw(toks, src, tp, "bool") {
+            return true;
+        }
+        if classify_int_type(toks, src, tp) != NTY_UNKNOWN || ctx_is_enum(ctx, toks, src, tp) {
+            return false;
+        }
+    }
+    // Permissive for pattern-bound variables / complex expressions whose type isn't in outer tenv
+    return true;
+}
+
 fn check_one_match(
     toks: i64,
     src: i64,
@@ -1875,25 +2059,59 @@ fn check_one_match(
     var has_false: bool = false;
     var saw_bool_pat: bool = false;
     var saw_int_pat: bool = false;
+    var saw_struct_pat: bool = false;
     var pat_enum_pos: i64 = -1;
 
     var ap: i64 = lbrace_pos + 1;
     while ap < match_end - 1 && tok_kind(toks, ap) != TOK_EOF {
-        // Parse arm pattern(s) up to `=>`
+        var arm_has_guard: bool = false;
+        var arm_has_wildcard: bool = false;
+        var arm_has_true: bool = false;
+        var arm_has_false: bool = false;
+        let arm_variants: i64 = fmx_ast_new();
+        var arm_variants_n: i64 = 0;
+
+        // Parse arm pattern(s) and optional `if <guard>` up to `=>`
         while ap < match_end - 1 && tok_kind(toks, ap) != TOK_EOF {
             if tok_kind(toks, ap) == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
                 ap += 2;
                 break;
             }
+            if tok_is_kw(toks, src, ap, "if") {
+                arm_has_guard = true;
+                let g_start: i64 = ap + 1;
+                ap += 1;
+                while ap < match_end - 1 && tok_kind(toks, ap) != TOK_EOF {
+                    if tok_kind(toks, ap) == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
+                        break;
+                    }
+                    let gk: i64 = tok_kind(toks, ap);
+                    if gk == TOK_LPAREN {
+                        ap = skip_balanced(toks, ap, TOK_LPAREN, TOK_RPAREN);
+                    } else if gk == TOK_LBRACKET {
+                        ap = skip_balanced(toks, ap, TOK_LBRACKET, TOK_RBRACKET);
+                    } else if gk == TOK_LBRACE {
+                        ap = skip_balanced(toks, ap, TOK_LBRACE, TOK_RBRACE);
+                    } else {
+                        ap += 1;
+                    }
+                }
+                let g_end: i64 = ap;
+                if !guard_expr_is_bool(toks, src, ctx, tenv, thead, g_start, g_end) {
+                    emit_diag_with_hint(diag_out, src, toks, g_start, "E1006", fn_pos, "match guard condition must have type `bool`", "use a boolean expression after `if`");
+                    errs += 1;
+                }
+                continue;
+            }
             if tok_is_kw(toks, src, ap, "_") {
-                has_wildcard = true;
+                arm_has_wildcard = true;
                 ap += 1;
             } else if tok_is_kw(toks, src, ap, "true") {
-                has_true = true;
+                arm_has_true = true;
                 saw_bool_pat = true;
                 ap += 1;
             } else if tok_is_kw(toks, src, ap, "false") {
-                has_false = true;
+                arm_has_false = true;
                 saw_bool_pat = true;
                 ap += 1;
             } else if tok_kind(toks, ap) == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT {
@@ -1902,12 +2120,23 @@ fn check_one_match(
             } else if tok_kind(toks, ap) == TOK_INT {
                 saw_int_pat = true;
                 ap += 1;
+            } else if tok_kind(toks, ap) == TOK_IDENT && tok_kind(toks, ap + 1) == TOK_DOT && tok_kind(toks, ap + 2) == TOK_LBRACE {
+                // Struct pattern `StructName.{ ... }`
+                saw_struct_pat = true;
+                let st_tp: i64 = ap;
+                let slb: i64 = ap + 2;
+                let srb: i64 = skip_balanced(toks, slb, TOK_LBRACE, TOK_RBRACE);
+                errs += check_struct_pat_fields(toks, src, diag_out, ctx, st_tp, slb, srb, fn_pos);
+                if struct_pat_is_irrefutable(toks, src, slb, srb) {
+                    arm_has_wildcard = true;
+                }
+                ap = srb;
             } else if tok_kind(toks, ap) == TOK_IDENT && tok_kind(toks, ap + 1) == TOK_DOT && tok_kind(toks, ap + 2) == TOK_IDENT {
                 if pat_enum_pos < 0 {
                     pat_enum_pos = ap;
                 }
-                fmx_ast_push(covered, 1, ap + 2, 0, 0);
-                covered_n += 1;
+                fmx_ast_push(arm_variants, 1, ap + 2, 0, 0);
+                arm_variants_n += 1;
                 ap += 3;
                 if tok_kind(toks, ap) == TOK_LPAREN {
                     ap = skip_balanced(toks, ap, TOK_LPAREN, TOK_RPAREN);
@@ -1918,8 +2147,8 @@ fn check_one_match(
                 if pat_enum_pos < 0 {
                     pat_enum_pos = ap;
                 }
-                fmx_ast_push(covered, 1, ap + 3, 0, 0);
-                covered_n += 1;
+                fmx_ast_push(arm_variants, 1, ap + 3, 0, 0);
+                arm_variants_n += 1;
                 ap += 4;
                 if tok_kind(toks, ap) == TOK_LPAREN {
                     ap = skip_balanced(toks, ap, TOK_LPAREN, TOK_RPAREN);
@@ -1934,6 +2163,26 @@ fn check_one_match(
                 ap += 1;
             }
         }
+
+        // Soundness rule: a guarded arm NEVER contributes to E3005 exhaustiveness.
+        if !arm_has_guard {
+            if arm_has_wildcard {
+                has_wildcard = true;
+            }
+            if arm_has_true {
+                has_true = true;
+            }
+            if arm_has_false {
+                has_false = true;
+            }
+            var vi: i64 = 0;
+            while vi < arm_variants_n {
+                fmx_ast_push(covered, 1, fmx_ast_a(arm_variants, vi), 0, 0);
+                covered_n += 1;
+                vi += 1;
+            }
+        }
+        fmx_ast_free(arm_variants);
 
         // Parse & recursively check arm body
         if ap < match_end - 1 && tok_kind(toks, ap) == TOK_LBRACE {
@@ -2032,6 +2281,9 @@ fn check_one_match(
             emit_diag_with_hint(diag_out, src, toks, match_pos, "E3005", fn_pos, "non-exhaustive match on integer: missing wildcard `_` arm", "add a wildcard arm: _ => ...");
             errs += 1;
         }
+    } else if saw_struct_pat && !has_wildcard {
+        emit_diag_with_hint(diag_out, src, toks, match_pos, "E3005", fn_pos, "non-exhaustive match on struct: missing wildcard `_` arm", "add a wildcard arm: _ => ...");
+        errs += 1;
     }
 
     fmx_ast_free(covered);

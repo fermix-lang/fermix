@@ -861,6 +861,128 @@ fn check_print_intrinsics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
     return errs;
 }
 
+fn check_fmt_str_literal(toks: i64, src: i64, diag_out: i64, str_pos: i64) -> i64 using (FFI) {
+    let raw_start: i64 = fmx_ast_a(toks, str_pos);
+    let raw_end: i64 = fmx_ast_b(toks, str_pos);
+    if raw_end - raw_start < 2 {
+        return 0;
+    }
+    var i: i64 = raw_start + 1;
+    let lim: i64 = raw_end - 1;
+    while i < lim {
+        let ch: i64 = fmx_str_byte_at(src, i);
+        if ch == 92 { // '\'
+            i += 2;
+            continue;
+        }
+        if ch == 123 { // '{'
+            if i + 1 < lim && fmx_str_byte_at(src, i + 1) == 123 {
+                i += 2;
+                continue;
+            }
+            // Placeholder `{expr}`
+            var j: i64 = i + 1;
+            var found_close: bool = false;
+            while j < lim {
+                let c2: i64 = fmx_str_byte_at(src, j);
+                if c2 == 92 {
+                    j += 2;
+                    continue;
+                }
+                if c2 == 125 { // '}'
+                    found_close = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !found_close {
+                emit_diag_with_hint(
+                    diag_out, src, toks, str_pos, "E1007", -1,
+                    "unclosed `{` in `@fmt` format string",
+                    "close the placeholder with `}` or escape a literal brace as `{{`"
+                );
+                return 1;
+            }
+            if j == i + 1 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, str_pos, "E1007", -1,
+                    "empty `{}` placeholder in `@fmt` format string",
+                    "provide an expression inside `{...}` or escape a literal brace as `{{}}`"
+                );
+                return 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if ch == 125 { // '}'
+            if i + 1 < lim && fmx_str_byte_at(src, i + 1) == 125 {
+                i += 2;
+                continue;
+            }
+            emit_diag_with_hint(
+                diag_out, src, toks, str_pos, "E1007", -1,
+                "unmatched `}` in `@fmt` format string",
+                "escape a literal closing brace as `}}`"
+            );
+            return 1;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn check_fmt_intrinsics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT && tok_is_kw(toks, src, p + 1, "fmt") && tok_kind(toks, p + 2) == TOK_LPAREN {
+            let lp: i64 = p + 2;
+            let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            let argc: i64 = count_intrinsic_call_args(toks, lp, rp);
+            if argc != 2 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E1007", -1,
+                    "`@fmt` requires exactly 2 arguments: `@fmt(inout writer, \"fmt\")`",
+                    "pass a mutable writer and a string literal format template"
+                );
+                errs += 1;
+                p = rp;
+                continue;
+            }
+            // Find comma separating arg0 and arg1
+            var cp: i64 = lp + 1;
+            var depth: i64 = 0;
+            while cp < rp - 1 && tok_kind(toks, cp) != TOK_EOF {
+                let ck: i64 = tok_kind(toks, cp);
+                if ck == TOK_LPAREN || ck == TOK_LBRACKET || ck == TOK_LBRACE {
+                    depth += 1;
+                } else if ck == TOK_RPAREN || ck == TOK_RBRACKET || ck == TOK_RBRACE {
+                    if depth > 0 { depth -= 1; }
+                } else if ck == TOK_COMMA && depth == 0 {
+                    break;
+                }
+                cp += 1;
+            }
+            let fmt_pos: i64 = cp + 1;
+            if fmt_pos >= rp - 1 || tok_kind(toks, fmt_pos) != TOK_STR || fmt_pos + 1 != rp - 1 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E1007", -1,
+                    "`@fmt` format argument must be a string literal",
+                    "use a compile-time string literal like `@fmt(inout w, \"id={id}\")`"
+                );
+                errs += 1;
+                p = rp;
+                continue;
+            }
+            errs += check_fmt_str_literal(toks, src, diag_out, fmt_pos);
+            p = rp;
+            continue;
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 
 fn check_method_call_modes(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
