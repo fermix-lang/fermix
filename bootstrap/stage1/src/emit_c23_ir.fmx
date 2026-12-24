@@ -314,22 +314,21 @@ fn c23_ir_emit_int_lit(out: i64, val: i64, target_ty: i64) -> bool using (FFI) {
         if val == -9223372036854775807 - 1 {
             fmx_str_push_cstr(out, "INT64_MIN");
         } else if val >= -2147483647 && val <= 2147483647 {
-            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_cstr(out, "(int64_t)");
             fmx_str_push_i64(out, val);
-            fmx_str_push_cstr(out, ")");
         } else if val > 2147483647 && val <= 4294967295 {
-            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_cstr(out, "(int64_t)");
             fmx_str_push_i64(out, val);
-            fmx_str_push_cstr(out, "UL)");
+            fmx_str_push_cstr(out, "UL");
         } else {
-            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_cstr(out, "(int64_t)");
             fmx_str_push_i64(out, val);
-            fmx_str_push_cstr(out, "LL)");
+            fmx_str_push_cstr(out, "LL");
         }
         return true;
     }
     if c23_ir_is_int(target_ty) {
-        fmx_str_push_cstr(out, "((");
+        fmx_str_push_cstr(out, "(");
         c23_ir_push_ctype(out, target_ty);
         fmx_str_push_cstr(out, ")");
         if val == -9223372036854775807 - 1 {
@@ -343,7 +342,6 @@ fn c23_ir_emit_int_lit(out: i64, val: i64, target_ty: i64) -> bool using (FFI) {
             fmx_str_push_i64(out, val);
             fmx_str_push_cstr(out, "LL");
         }
-        fmx_str_push_cstr(out, ")");
         return true;
     }
     return false;
@@ -459,6 +457,14 @@ fn c23_ir_emit_shift(
     return true;
 }
 
+fn c23_ir_is_atomic_node(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs {
+        return false;
+    }
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    return op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_BOOL || op == FC2_EXPR_IDENT;
+}
+
 fn c23_ir_emit_expr_node(
     m: FcoreV2Module,
     stream: i64,
@@ -531,20 +537,27 @@ fn c23_ir_emit_expr_node(
             return false;
         }
         if aux == TOK_BANG {
-            fmx_str_push_cstr(out, "(!(");
+            let atom_l: bool = c23_ir_is_atomic_node(m, lhs);
+            if depth > 0 { fmx_str_push_cstr(out, "("); }
+            fmx_str_push_cstr(out, "!");
+            if !atom_l { fmx_str_push_cstr(out, "("); }
             let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, "))");
+            if !atom_l { fmx_str_push_cstr(out, ")"); }
+            if depth > 0 { fmx_str_push_cstr(out, ")"); }
             return ok;
         }
         if aux == TOK_TILDE {
             if !c23_ir_is_int(lty) { return false; }
+            let atom_l: bool = c23_ir_is_atomic_node(m, lhs);
             fmx_str_push_cstr(out, "((");
             c23_ir_push_ctype(out, lty);
             fmx_str_push_cstr(out, ")(~(");
             c23_ir_push_utype(out, lty);
-            fmx_str_push_cstr(out, ")(");
+            fmx_str_push_cstr(out, ")");
+            if !atom_l { fmx_str_push_cstr(out, "("); }
             let ok: bool = c23_ir_emit_expr_node(m, stream, src, lhs, lty, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, ")))");
+            if !atom_l { fmx_str_push_cstr(out, ")"); }
+            fmx_str_push_cstr(out, "))");
             return ok;
         }
         if aux == TOK_MINUS {
@@ -707,16 +720,22 @@ fn c23_ir_emit_expr_node(
             return ok_l && ok_r;
         }
         if aux == TOK_EQEQ || aux == TOK_NE || aux == TOK_LT || aux == TOK_LE || aux == TOK_GT || aux == TOK_GE {
-            fmx_str_push_cstr(out, "((");
+            let atom_l: bool = c23_ir_is_atomic_node(m, lhs);
+            let atom_r: bool = c23_ir_is_atomic_node(m, rhs);
+            if depth > 0 { fmx_str_push_cstr(out, "("); }
+            if !atom_l { fmx_str_push_cstr(out, "("); }
             let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, cty, fc, locals_head, out, depth + 1);
-            if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") == ("); }
-            else if aux == TOK_NE { fmx_str_push_cstr(out, ") != ("); }
-            else if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
-            else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
-            else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
-            else { fmx_str_push_cstr(out, ") >= ("); }
+            if !atom_l { fmx_str_push_cstr(out, ")"); }
+            if aux == TOK_EQEQ { fmx_str_push_cstr(out, " == "); }
+            else if aux == TOK_NE { fmx_str_push_cstr(out, " != "); }
+            else if aux == TOK_LT { fmx_str_push_cstr(out, " < "); }
+            else if aux == TOK_LE { fmx_str_push_cstr(out, " <= "); }
+            else if aux == TOK_GT { fmx_str_push_cstr(out, " > "); }
+            else { fmx_str_push_cstr(out, " >= "); }
+            if !atom_r { fmx_str_push_cstr(out, "("); }
             let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, cty, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, "))");
+            if !atom_r { fmx_str_push_cstr(out, ")"); }
+            if depth > 0 { fmx_str_push_cstr(out, ")"); }
             return ok_l && ok_r;
         }
         return false;

@@ -357,8 +357,11 @@ class C23DeadPreludePruningTest(unittest.TestCase):
 
     def test_arith_intrinsics_emit_arith_helpers(self) -> None:
         c_text = self._emit_compile_run("arith_pos", ARITH_INTRINSIC_FMX)
-        self.assertIn("FMX_DEF_U_ARITH", c_text)
-        self.assertIn("FMX_DEF_I_ARITH", c_text)
+        self.assertIn("fmx_sat_add_u32", c_text)
+        self.assertNotIn("FMX_DEF_U_ARITH", c_text)
+        self.assertNotIn("FMX_DEF_I_ARITH", c_text)
+        self.assertNotIn("fmx_sat_add_u8", c_text)
+        self.assertNotIn("fmx_sat_add_i16", c_text)
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
         self.assertNotIn("fmx_idx_check", c_text)
         self.assertNotIn("FmxClosure", c_text)
@@ -366,8 +369,11 @@ class C23DeadPreludePruningTest(unittest.TestCase):
 
     def test_ordinary_arith_op_emits_arith_helpers(self) -> None:
         c_text = self._emit_compile_run("arith_op_pos", ARITH_OP_FMX)
-        self.assertIn("FMX_DEF_U_ARITH", c_text)
-        self.assertIn("FMX_DEF_I_ARITH", c_text)
+        self.assertIn("fmx_wrap_add_i64", c_text)
+        self.assertIn("fmx_from_u_i64", c_text)
+        self.assertNotIn("FMX_DEF_U_ARITH", c_text)
+        self.assertNotIn("FMX_DEF_I_ARITH", c_text)
+        self.assertNotIn("fmx_wrap_add_u8", c_text)
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
         self.assertNotIn("FmxClosure", c_text)
 

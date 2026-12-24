@@ -1498,6 +1498,182 @@ fn prl_close_deps(inout m: i64, h: i64, ctx: i64, use_lib_trap: bool) using (FFI
     }
 }
 
+// --- Tier-3 granular (op, type) arithmetic helper demand tracking (#530) ---
+// Unsigned mask `a_u`: ty (0=u8,1=u16,2=u32,3=u64) * 11 + op
+//   op: 0=wrap_add, 1=wrap_sub, 2=wrap_mul, 3=sat_add, 4=sat_sub,
+//       5=sat_mul, 6=sat_clamp, 7=checked_add, 8=checked_sub,
+//       9=checked_mul, 10=checked_div
+// Signed mask `a_i0`: ty (0=i8,1=i16,2=i32,3=i64,4=isize) * 11 + op
+//   op: 0=from_u, 1=wrap_add, 2=wrap_sub, 3=wrap_mul, 4=wrap_neg,
+//       5=wrap_div, 6=wrap_mod, 7=sat_add, 8=sat_sub, 9=sat_mul, 10=sat_clamp
+// Signed mask `a_i1`: ty * 4 + op (0=checked_add, 1=checked_sub, 2=checked_mul,
+//   3=checked_div), plus bit 20=fmx_arith_trap, 21=wrap_shl_i64, 22=wrap_shr_i64.
+const ARITH_BIT_TRAP: i64 = 1048576;     // 1 << 20
+const ARITH_BIT_SHL_I64: i64 = 2097152;  // 1 << 21
+const ARITH_BIT_SHR_I64: i64 = 4194304;  // 1 << 22
+
+fn arith_bit(shift: i64) -> i64 {
+    return 1 << shift;
+}
+
+fn arith_parse_u_ty(buf: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if prl_slice_eq_cstr(buf, s, e, "u8") { return 0; }
+    if prl_slice_eq_cstr(buf, s, e, "u16") { return 1; }
+    if prl_slice_eq_cstr(buf, s, e, "u32") { return 2; }
+    if prl_slice_eq_cstr(buf, s, e, "u64") { return 3; }
+    return -1;
+}
+
+fn arith_parse_i_ty(buf: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if prl_slice_eq_cstr(buf, s, e, "i8") { return 0; }
+    if prl_slice_eq_cstr(buf, s, e, "i16") { return 1; }
+    if prl_slice_eq_cstr(buf, s, e, "i32") { return 2; }
+    if prl_slice_eq_cstr(buf, s, e, "i64") { return 3; }
+    if prl_slice_eq_cstr(buf, s, e, "isize") { return 4; }
+    return -1;
+}
+
+fn arith_mark_pair(buf: i64, s: i64, e: i64, u_op: i64, i0_op: i64, i1_op: i64, inout a_u: i64, inout a_i0: i64, inout a_i1: i64) using (FFI) {
+    if u_op >= 0 {
+        let ut: i64 = arith_parse_u_ty(buf, s, e);
+        if ut >= 0 {
+            a_u = a_u | arith_bit(ut * 11 + u_op);
+            return;
+        }
+    }
+    let it: i64 = arith_parse_i_ty(buf, s, e);
+    if it >= 0 {
+        if i0_op >= 0 {
+            a_i0 = a_i0 | arith_bit(it * 11 + i0_op);
+        } else if i1_op >= 0 {
+            a_i1 = a_i1 | arith_bit(it * 4 + i1_op);
+        }
+    }
+}
+
+fn scan_c_arith_refs(buf: i64, inout a_u: i64, inout a_i0: i64, inout a_i1: i64) using (FFI) {
+    let n: i64 = fmx_str_len(buf);
+    var i: i64 = 0;
+    while i < n {
+        let c: i64 = fmx_str_byte_at(buf, i);
+        if c == 47 && i + 1 < n && fmx_str_byte_at(buf, i + 1) == 47 {
+            i += 2;
+            while i < n && fmx_str_byte_at(buf, i) != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < n && fmx_str_byte_at(buf, i + 1) == 42 {
+            i += 2;
+            while i + 1 < n && !(fmx_str_byte_at(buf, i) == 42 && fmx_str_byte_at(buf, i + 1) == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == 34 || c == 39 {
+            let q: i64 = c;
+            i += 1;
+            while i < n {
+                let sc: i64 = fmx_str_byte_at(buf, i);
+                if sc == 92 && i + 1 < n {
+                    i += 2;
+                } else if sc == q {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if c >= 48 && c <= 57 {
+            i += 1;
+            while i < n && prl_is_ident_cont(fmx_str_byte_at(buf, i)) {
+                i += 1;
+            }
+            continue;
+        }
+        if !prl_is_ident_start(c) {
+            i += 1;
+            continue;
+        }
+        let s: i64 = i;
+        i += 1;
+        while i < n && prl_is_ident_cont(fmx_str_byte_at(buf, i)) {
+            i += 1;
+        }
+        let e: i64 = i;
+        if c != 102 || (e - s) < 13 {
+            continue;
+        }
+        if !prl_slice_starts_cstr(buf, s, e, "fmx_", 4) {
+            continue;
+        }
+        if prl_slice_eq_cstr(buf, s, e, "fmx_arith_trap") {
+            a_i1 = a_i1 | ARITH_BIT_TRAP;
+        } else if prl_slice_eq_cstr(buf, s, e, "fmx_wrap_shl_i64") {
+            a_i1 = a_i1 | ARITH_BIT_SHL_I64;
+        } else if prl_slice_eq_cstr(buf, s, e, "fmx_wrap_shr_i64") {
+            a_i1 = a_i1 | ARITH_BIT_SHR_I64;
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_from_u_", 11) {
+            arith_mark_pair(buf, s + 11, e, -1, 0, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_add_", 13) {
+            arith_mark_pair(buf, s + 13, e, 0, 1, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_sub_", 13) {
+            arith_mark_pair(buf, s + 13, e, 1, 2, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_mul_", 13) {
+            arith_mark_pair(buf, s + 13, e, 2, 3, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_neg_", 13) {
+            arith_mark_pair(buf, s + 13, e, -1, 4, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_div_", 13) {
+            arith_mark_pair(buf, s + 13, e, -1, 5, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_mod_", 13) {
+            arith_mark_pair(buf, s + 13, e, -1, 6, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_sat_add_", 12) {
+            arith_mark_pair(buf, s + 12, e, 3, 7, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_sat_sub_", 12) {
+            arith_mark_pair(buf, s + 12, e, 4, 8, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_sat_mul_", 12) {
+            arith_mark_pair(buf, s + 12, e, 5, 9, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_sat_clamp_", 14) {
+            arith_mark_pair(buf, s + 14, e, 6, 10, -1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_checked_add_", 16) {
+            arith_mark_pair(buf, s + 16, e, 7, -1, 0, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_checked_sub_", 16) {
+            arith_mark_pair(buf, s + 16, e, 8, -1, 1, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_checked_mul_", 16) {
+            arith_mark_pair(buf, s + 16, e, 9, -1, 2, inout a_u, inout a_i0, inout a_i1);
+        } else if prl_slice_starts_cstr(buf, s, e, "fmx_checked_div_", 16) {
+            arith_mark_pair(buf, s + 16, e, 10, -1, 3, inout a_u, inout a_i0, inout a_i1);
+        }
+    }
+}
+
+fn arith_close_deps(inout a_i0: i64, inout a_i1: i64) {
+    if (a_i1 & (ARITH_BIT_SHL_I64 | ARITH_BIT_SHR_I64)) != 0 {
+        a_i1 = a_i1 | ARITH_BIT_TRAP;
+    }
+    var ty: i64 = 0;
+    while ty < 5 {
+        let b0: i64 = ty * 11;
+        let b1: i64 = ty * 4;
+        if (a_i0 & arith_bit(b0 + 9)) != 0 { a_i1 = a_i1 | arith_bit(b1 + 2); }
+        if (a_i1 & arith_bit(b1 + 0)) != 0 { a_i0 = a_i0 | arith_bit(b0 + 1); }
+        if (a_i1 & arith_bit(b1 + 1)) != 0 { a_i0 = a_i0 | arith_bit(b0 + 2); }
+        if (a_i1 & arith_bit(b1 + 2)) != 0 { a_i0 = a_i0 | arith_bit(b0 + 3); }
+        if (a_i0 & arith_bit(b0 + 7)) != 0 { a_i0 = a_i0 | arith_bit(b0 + 1); }
+        if (a_i0 & arith_bit(b0 + 8)) != 0 { a_i0 = a_i0 | arith_bit(b0 + 2); }
+        if (a_i0 & (arith_bit(b0 + 1) | arith_bit(b0 + 2) | arith_bit(b0 + 3) | arith_bit(b0 + 4))) != 0 {
+            a_i0 = a_i0 | arith_bit(b0 + 0);
+        }
+        if (a_i0 & (arith_bit(b0 + 5) | arith_bit(b0 + 6))) != 0 {
+            a_i1 = a_i1 | ARITH_BIT_TRAP;
+        }
+        ty += 1;
+    }
+}
+
 fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64) using (FFI) {
     var _once: bool = true;
     while _once {

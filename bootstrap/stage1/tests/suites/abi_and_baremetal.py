@@ -380,7 +380,7 @@ def verify_three_state_arith(
         env=env,
     )
     c99_text = c99_path.read_text(encoding="utf-8")
-    if "#include <stdio.h>" in c99_text or "FMX_DEF_I_ARITH" not in c99_text:
+    if "#include <stdio.h>" in c99_text or "fmx_sat_add_i8" not in c99_text or "FMX_DEF_I_ARITH" in c99_text:
         raise RuntimeError("Stage-1 freestanding C99 three-state arith output missing helpers or leaked libc header")
     run_cmd(
         [cc, "-std=c99", "-pedantic", "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror", "-c", str(c99_path), "-o", str(obj99)],
