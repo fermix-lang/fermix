@@ -367,6 +367,58 @@ class TestCIManifestRouter(unittest.TestCase):
             },
         )
 
+    def test_stage1_and_unit_tests_pr_skips_leaf_lanes(self) -> None:
+        pr_routed_manifest = {
+            **self.manifest,
+            "docs_only_routable_events": ["merge_group"],
+        }
+        # Combined Stage-1 + unit test PR must not trigger leaf lanes.
+        res = _evaluate_org_ci_route_contract(
+            pr_routed_manifest,
+            event="pull_request",
+            files=["bootstrap/stage1/src/checker.fmx", "tests/test_example.py"],
+        )
+        self.assertEqual(res["mode"], "pr-routed")
+        self.assertTrue(res["lanes"]["governance"])
+        self.assertTrue(res["lanes"]["compiler_bootstrap"])
+        self.assertTrue(res["lanes"]["abi_and_examples"])
+        self.assertTrue(res["lanes"]["stress_and_asm"])
+        self.assertTrue(res["lanes"]["lean_formal"])
+        self.assertFalse(res["lanes"]["native_backend"])
+        self.assertFalse(res["lanes"]["tools_fmt"])
+        for leaf in LEAF_LANES:
+            self.assertFalse(res["lanes"][leaf], f"Unexpected leaf lane {leaf} enabled")
+
+        # Non-golden unit test PR alone routes to compiler_bootstrap only (+ governance).
+        unit_res = _evaluate_org_ci_route_contract(
+            pr_routed_manifest,
+            event="pull_request",
+            files=["tests/test_example.py"],
+        )
+        self.assertEqual(unit_res["mode"], "pr-routed")
+        self.assertEqual(
+            unit_res["lanes"],
+            {
+                "governance": True,
+                "compiler_bootstrap": True,
+                "abi_and_examples": False,
+                "stress_and_asm": False,
+                "lean_formal": False,
+                **{lane: False for lane in LEAF_LANES},
+            },
+        )
+
+        # Golden ABI test files still trigger abi_and_examples.
+        golden_res = _evaluate_org_ci_route_contract(
+            pr_routed_manifest,
+            event="pull_request",
+            files=["tests/abi_v1_rc_golden/sample.fmx"],
+        )
+        self.assertEqual(golden_res["mode"], "pr-routed")
+        self.assertTrue(golden_res["lanes"]["abi_and_examples"])
+        self.assertFalse(golden_res["lanes"]["native_backend"])
+        self.assertFalse(golden_res["lanes"]["tools_fmt"])
+
     def test_always_full_path_forces_full(self) -> None:
         for full_path in (
             ".github/ci-routes.json",
