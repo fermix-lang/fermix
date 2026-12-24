@@ -493,7 +493,7 @@ class TestCIManifestRouter(unittest.TestCase):
                 ci_text,
                 f"Required job display name missing from ci.yml: {required_name}",
             )
-        for job_id in ("governance-and-lint", "lean-triple-check", "test-matrix"):
+        for job_id in ("governance-and-lint", "lean-triple-check", "test-matrix-core"):
             m = re.search(
                 rf"(?m)^  {re.escape(job_id)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 ci_text,
@@ -509,6 +509,15 @@ class TestCIManifestRouter(unittest.TestCase):
                 r"(?m)^    if:",
                 f"Job {job_id!r} must not have a job-level `if:` skip (breaks Rulesets)",
             )
+        m_gate = re.search(
+            r"(?m)^  test-matrix:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
+            ci_text,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m_gate, "Aggregator job 'test-matrix' not found in ci.yml")
+        gate_header = m_gate.group(1)[: m_gate.group(1).find("\n    steps:")]
+        self.assertIn("needs: [route, governance-and-lint, test-matrix-core, test-shards-ubuntu]", gate_header)
+        self.assertIn("if: always()", gate_header)
 
 
 if __name__ == "__main__":
