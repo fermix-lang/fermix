@@ -86,7 +86,7 @@ fn tv_ident_id(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 // Find the next `;` at balanced paren/brace/bracket depth 0 within [start, end_pos).
-fn tv_find_semi(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
+fn tv_find_semi(stream: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
     var p: i64 = start;
     var depth: i64 = 0;
     while p < end_pos && tok_kind(stream, p) != TOK_EOF {
@@ -348,7 +348,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
 
     // 4. `return [ok|err] [expr];`
     if tok_is_kw(stream, src, p, "return") {
-        let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
@@ -371,7 +371,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
 
     // 5. `fail <expr>;`
     if tok_is_kw(stream, src, p, "fail") {
-        let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
         let ec: i64 = tv_eval_int(stream, src, p + 1, semi);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
@@ -409,7 +409,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
 
     // 7. `let` / `var` binding (including `let owned = sink w; w = ...;` -> `sinkReinit`)
     if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
-        let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
@@ -435,7 +435,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
             let target_pos: i64 = eq_pos + 2;
             let vid: i64 = tv_ident_id(stream, src, target_pos);
             if q + 2 < end_pos && tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, target_pos) && tok_kind(stream, q + 1) == TOK_EQ {
-                let reinit_semi: i64 = tv_find_semi(stream, src, q + 2, end_pos);
+                let reinit_semi: i64 = tv_find_semi(stream, q + 2, end_pos);
                 let rval: i64 = tv_eval_int(stream, src, q + 2, reinit_semi);
                 var q2: i64 = reinit_semi;
                 if q2 < end_pos && tok_kind(stream, q2) == TOK_SEMI {
@@ -460,13 +460,13 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
     if tok_is_kw(stream, src, p, "sink") && p + 1 < end_pos && tok_kind(stream, p + 1) == TOK_IDENT {
         let target_pos: i64 = p + 1;
         let vid: i64 = tv_ident_id(stream, src, target_pos);
-        let semi: i64 = tv_find_semi(stream, src, p + 2, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
         }
         if q + 2 < end_pos && tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, target_pos) && tok_kind(stream, q + 1) == TOK_EQ {
-            let reinit_semi: i64 = tv_find_semi(stream, src, q + 2, end_pos);
+            let reinit_semi: i64 = tv_find_semi(stream, q + 2, end_pos);
             let rval: i64 = tv_eval_int(stream, src, q + 2, reinit_semi);
             var q2: i64 = reinit_semi;
             if q2 < end_pos && tok_kind(stream, q2) == TOK_SEMI {
@@ -483,7 +483,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
     if tok_kind(stream, p) == TOK_IDENT && p + 1 < end_pos {
         let nk: i64 = tok_kind(stream, p + 1);
         if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ {
-            let semi: i64 = tv_find_semi(stream, src, p + 2, end_pos);
+            let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
             let vid: i64 = tv_ident_id(stream, src, p);
             let val: i64 = tv_eval_int(stream, src, p + 2, semi);
             var q: i64 = semi;
@@ -495,7 +495,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
         }
         // 10. Direct function call `<ident>(...);`
         if nk == TOK_LPAREN {
-            let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
             let fid: i64 = tv_ident_id(stream, src, p);
             var q: i64 = semi;
             if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
@@ -507,7 +507,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
     }
 
     // Fallback: skip unrecognized statement to next `;`
-    let semi: i64 = tv_find_semi(stream, src, p, end_pos);
+    let semi: i64 = tv_find_semi(stream, p, end_pos);
     var q: i64 = semi;
     if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
         q += 1;
@@ -814,7 +814,7 @@ fn tvd_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos
 
     // 3. `let` / `var` binding (with optional `sink <src>` move)
     if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
-        let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
@@ -851,7 +851,7 @@ fn tvd_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos
     // 4. Standalone `sink <ident>;`
     if tok_is_kw(stream, src, p, "sink") && p + 1 < end_pos && tok_kind(stream, p + 1) == TOK_IDENT {
         let vid: i64 = tv_ident_id(stream, src, p + 1);
-        let semi: i64 = tv_find_semi(stream, src, p + 2, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
@@ -862,7 +862,7 @@ fn tvd_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos
 
     // 5. Overwrite assignment `<ident> = [sink <src> | <rhs>];`
     if tok_kind(stream, p) == TOK_IDENT && p + 1 < end_pos && tok_kind(stream, p + 1) == TOK_EQ {
-        let semi: i64 = tv_find_semi(stream, src, p + 2, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
         let vid: i64 = tv_ident_id(stream, src, p);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
@@ -879,7 +879,7 @@ fn tvd_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos
     }
 
     // 6. General statement: scan for any `sink <ident>` argument moves (e.g. `consume(sink x);`)
-    let semi: i64 = tv_find_semi(stream, src, p, end_pos);
+    let semi: i64 = tv_find_semi(stream, p, end_pos);
     var out_node: i64 = 0;
     var k: i64 = p;
     while k + 1 < semi {
@@ -1193,7 +1193,7 @@ fn tvb_parse_one_stmt(arena: i64, env_arena: i64, inout env_head: i64, stream: i
 
     // 3. `let` / `var` binding: track constant/array lengths and scan RHS indexing
     if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
-        let semi: i64 = tv_find_semi(stream, src, p + 1, end_pos);
+        let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
         var q: i64 = semi;
         if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
             q += 1;
@@ -1258,7 +1258,7 @@ fn tvb_parse_one_stmt(arena: i64, env_arena: i64, inout env_head: i64, stream: i
     }
 
     // 4. General statement: scan for slice/array indexing `arr[idx]`
-    let semi: i64 = tv_find_semi(stream, src, p, end_pos);
+    let semi: i64 = tv_find_semi(stream, p, end_pos);
     let idx_nodes: i64 = tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p, semi);
     var q: i64 = semi;
     if q < end_pos && tok_kind(stream, q) == TOK_SEMI {
@@ -1522,7 +1522,7 @@ fn tvcb_lookup_margin(guards: i64, g_head: i64, stream: i64, src: i64, cur_tok: 
     return -1;
 }
 
-fn tvcb_parse_off(stream: i64, src: i64, s: i64, e: i64, inout cur_tok: i64, inout off_val: i64) -> bool using (FFI) {
+fn tvcb_parse_off(stream: i64, s: i64, e: i64, inout cur_tok: i64, inout off_val: i64) -> bool using (FFI) {
     var a: i64 = s;
     var b: i64 = e;
     while a < b && tok_kind(stream, a) == TOK_LPAREN && skip_balanced(stream, a, TOK_LPAREN, TOK_RPAREN) == b {
@@ -1691,7 +1691,7 @@ fn tvcb_scan_block(
                     var ct: i64 = -1;
                     var ov: i64 = 0;
                     var elided: bool = false;
-                    if a0e == a0s + 1 && tvcb_parse_off(stream, src, a1s, a1e, inout ct, inout ov) && ct >= 0 && ov >= 0 {
+                    if a0e == a0s + 1 && tvcb_parse_off(stream, a1s, a1e, inout ct, inout ov) && ct >= 0 && ov >= 0 {
                         let m: i64 = tvcb_lookup_margin(guards, g_head, stream, src, ct, a0s);
                         if ov + w <= m { elided = true; }
                     }
@@ -1707,10 +1707,10 @@ fn tvcb_scan_block(
                     var dct: i64 = -1; var dov: i64 = 0;
                     var sct: i64 = -1; var sov: i64 = 0;
                     var ok_d: bool = false; var ok_s: bool = false;
-                    if a0e == a0s + 1 && tvcb_parse_off(stream, src, a1s, a1e, inout dct, inout dov) && dct >= 0 && dov >= 0 {
+                    if a0e == a0s + 1 && tvcb_parse_off(stream, a1s, a1e, inout dct, inout dov) && dct >= 0 && dov >= 0 {
                         if dov + w <= tvcb_lookup_margin(guards, g_head, stream, src, dct, a0s) { ok_d = true; }
                     }
-                    if a2e == a2s + 1 && tvcb_parse_off(stream, src, a3s, a3e, inout sct, inout sov) && sct >= 0 && sov >= 0 {
+                    if a2e == a2s + 1 && tvcb_parse_off(stream, a3s, a3e, inout sct, inout sov) && sct >= 0 && sov >= 0 {
                         if sov + w <= tvcb_lookup_margin(guards, g_head, stream, src, sct, a2s) { ok_s = true; }
                     }
                     var rep_ov: i64 = sov;
@@ -1728,7 +1728,7 @@ fn tvcb_scan_block(
                 let rb: i64 = skip_balanced(stream, p + 1, TOK_LBRACKET, TOK_RBRACKET);
                 var ct: i64 = -1;
                 var ov: i64 = 0;
-                if tvcb_parse_off(stream, src, p + 2, rb - 1, inout ct, inout ov) && ct >= 0 && ov >= 0 {
+                if tvcb_parse_off(stream, p + 2, rb - 1, inout ct, inout ov) && ct >= 0 && ov >= 0 {
                     let m: i64 = tvcb_lookup_margin(guards, g_head, stream, src, ct, p);
                     tvcb_push_access(acc_out, inout n_acc, "idx", ov, 1, ov + 1 <= m);
                 }

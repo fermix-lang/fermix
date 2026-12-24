@@ -220,7 +220,7 @@ fn lean_pow2_minus1_str(out: i64, bits: i64) using (FFI) {
     fmx_str_push_i64(out, v - 1);
 }
 
-fn lean_find_arg_end(stream: i64, src: i64, start: i64, limit: i64) -> i64 using (FFI) {
+fn lean_find_arg_end(stream: i64, start: i64, limit: i64) -> i64 using (FFI) {
     var p: i64 = start;
     var depth: i64 = 0;
     while p < limit && tok_kind(stream, p) != TOK_EOF {
@@ -240,7 +240,7 @@ fn lean_find_arg_end(stream: i64, src: i64, start: i64, limit: i64) -> i64 using
     return p;
 }
 
-fn lean_find_semi(stream: i64, src: i64, start: i64, limit: i64) -> i64 using (FFI) {
+fn lean_find_semi(stream: i64, start: i64, limit: i64) -> i64 using (FFI) {
     var p: i64 = start;
     var depth: i64 = 0;
     while p < limit && tok_kind(stream, p) != TOK_EOF {
@@ -417,7 +417,7 @@ fn lean_emit_int_lit(stream: i64, src: i64, out: i64, pos: i64) -> bool using (F
     return true;
 }
 
-fn lean_range_has_cmp_or_logic(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> bool using (FFI) {
+fn lean_range_has_cmp_or_logic(stream: i64, start_pos: i64, end_pos: i64) -> bool using (FFI) {
     var p: i64 = start_pos;
     var depth: i64 = 0;
     while p < end_pos && tok_kind(stream, p) != TOK_EOF {
@@ -505,19 +505,19 @@ fn lean_emit_trailing_fields(stream: i64, src: i64, out: i64, p_in: i64, end_pos
     return p;
 }
 
-fn lean_is_generic_call_hdr(stream: i64, src: i64, p: i64) -> bool using (FFI) {
+fn lean_is_generic_call_hdr(stream: i64, p: i64) -> bool using (FFI) {
     return tok_kind(stream, p + 2) == TOK_DOT
         && tok_kind(stream, p + 3) == TOK_LBRACKET
         && tok_kind(stream, p + 5) == TOK_RBRACKET
         && tok_kind(stream, p + 6) == TOK_LPAREN;
 }
 
-fn lean_next_is_eq_op(stream: i64, src: i64, p: i64, end_pos: i64) -> bool using (FFI) {
+fn lean_next_is_eq_op(stream: i64, p: i64, end_pos: i64) -> bool using (FFI) {
     return p < end_pos && (tok_kind(stream, p) == TOK_EQEQ || tok_kind(stream, p) == TOK_NE);
 }
 
-fn lean_emit_bool_lit(stream: i64, src: i64, out: i64, p: i64, end_pos: i64, prop_mode: bool, after_eq_op: bool, is_true: bool) using (FFI) {
-    let as_prop: bool = prop_mode && !after_eq_op && !lean_next_is_eq_op(stream, src, p + 1, end_pos);
+fn lean_emit_bool_lit(stream: i64, out: i64, p: i64, end_pos: i64, prop_mode: bool, after_eq_op: bool, is_true: bool) using (FFI) {
+    let as_prop: bool = prop_mode && !after_eq_op && !lean_next_is_eq_op(stream, p + 1, end_pos);
     if is_true {
         if as_prop { fmx_str_push_cstr(out, "True"); } else { fmx_str_push_cstr(out, "true"); }
     } else {
@@ -566,13 +566,13 @@ fn lean_extract_bf_get(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, bv_mode
     let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     let lim: i64 = rp_end - 1;
     let a0_s: i64 = lp + 1;
-    let a0_e: i64 = lean_find_arg_end(stream, src, a0_s, lim);
+    let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
     if a0_e <= a0_s || tok_kind(stream, a0_e) != TOK_COMMA { return -1; }
     let a1_s: i64 = a0_e + 1;
-    let a1_e: i64 = lean_find_arg_end(stream, src, a1_s, lim);
+    let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
     if a1_e != a1_s + 1 || tok_kind(stream, a1_s) != TOK_INT || tok_kind(stream, a1_e) != TOK_COMMA { return -1; }
     let a2_s: i64 = a1_e + 1;
-    let a2_e: i64 = lean_find_arg_end(stream, src, a2_s, lim);
+    let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
     if a2_e != a2_s + 1 || tok_kind(stream, a2_s) != TOK_INT { return -1; }
     let off_v: i64 = fmx_ast_c(stream, a1_s);
     let w_v: i64 = fmx_ast_c(stream, a2_s);
@@ -657,10 +657,10 @@ fn lean_extract_arith_intrinsic(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64
     let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     let lim: i64 = rp_end - 1;
     let a0_s: i64 = lp + 1;
-    let a0_e: i64 = lean_find_arg_end(stream, src, a0_s, lim);
+    let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
     if a0_e <= a0_s || tok_kind(stream, a0_e) != TOK_COMMA { return -1; }
     let a1_s: i64 = a0_e + 1;
-    let a1_e: i64 = lean_find_arg_end(stream, src, a1_s, lim);
+    let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
     if a1_e <= a1_s { return -1; }
     let b0: i64 = fmx_str_new();
     let b1: i64 = fmx_str_new();
@@ -678,7 +678,7 @@ fn lean_extract_arith_intrinsic(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64
             return -1;
         }
         let a2_s: i64 = a1_e + 1;
-        let a2_e: i64 = lean_find_arg_end(stream, src, a2_s, lim);
+        let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
         let b2: i64 = fmx_str_new();
         let ok2: bool = lean_extract_expr(amod, lctx, b2, a2_s, a2_e, bv_mode, false);
         if !ok2 {
@@ -732,7 +732,7 @@ fn lean_extract_struct_lit(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, sli
             return -1;
         }
         let fval_s: i64 = fp + 2;
-        let fval_e: i64 = lean_find_arg_end(stream, src, fval_s, srb - 1);
+        let fval_e: i64 = lean_find_arg_end(stream, fval_s, srb - 1);
         if fval_e <= fval_s {
             return -1;
         }
@@ -796,7 +796,7 @@ fn lean_extract_fn_call(
     var ap: i64 = p_in + 2;
     var acnt: i64 = 0;
     while ap < rp_end - 1 && tok_kind(stream, ap) != TOK_EOF {
-        let ae: i64 = lean_find_arg_end(stream, src, ap, rp_end - 1);
+        let ae: i64 = lean_find_arg_end(stream, ap, rp_end - 1);
         if ae <= ap {
             fmx_str_free(call_buf);
             return -1;
@@ -820,7 +820,7 @@ fn lean_extract_fn_call(
     }
     fmx_str_push_cstr(call_buf, ")");
     let p: i64 = lean_emit_trailing_fields(stream, src, call_buf, rp_end, end_pos);
-    if prop_mode && fret_k == 2 && !after_eq_op && !lean_next_is_eq_op(stream, src, p, end_pos) {
+    if prop_mode && fret_k == 2 && !after_eq_op && !lean_next_is_eq_op(stream, p, end_pos) {
         fmx_str_push_cstr(out, "(");
         fmx_str_push_handle(out, call_buf);
         fmx_str_push_cstr(out, " = true)");
@@ -845,7 +845,7 @@ fn lean_extract_ident_var(lctx: LeanCtx, out: i64, p_in: i64, end_pos: i64, prop
     lean_emit_ident(stream, src, vbuf, p_in);
     let p: i64 = lean_emit_trailing_fields(stream, src, vbuf, p_in + 1, end_pos);
     let has_field: bool = p > p_in + 1;
-    if prop_mode && vk == 2 && !has_field && !after_eq_op && !lean_next_is_eq_op(stream, src, p, end_pos) {
+    if prop_mode && vk == 2 && !has_field && !after_eq_op && !lean_next_is_eq_op(stream, p, end_pos) {
         fmx_str_push_cstr(out, "(");
         fmx_str_push_handle(out, vbuf);
         fmx_str_push_cstr(out, " = true)");
@@ -943,7 +943,7 @@ fn lean_extract_expr(
 
     // In value mode (def body), if the expression uses comparison/logical operators,
     // lift it cleanly to `Bool` via `decide (...)` with `prop_mode = true`.
-    if !prop_mode && lean_range_has_cmp_or_logic(stream, src, start_pos, end_pos) {
+    if !prop_mode && lean_range_has_cmp_or_logic(stream, start_pos, end_pos) {
         let pbuf: i64 = fmx_str_new();
         let ok_p: bool = lean_extract_expr(amod, lctx, pbuf, start_pos, end_pos, bv_mode, true);
         if !ok_p {
@@ -993,7 +993,7 @@ fn lean_extract_expr(
             continue;
         }
         if k == TOK_AT && p + 6 < end_pos {
-            if tok_is_kw(stream, src, p + 1, "bf_get") && lean_is_generic_call_hdr(stream, src, p) {
+            if tok_is_kw(stream, src, p + 1, "bf_get") && lean_is_generic_call_hdr(stream, p) {
                 let np: i64 = lean_extract_bf_get(amod, lctx, out, p, bv_mode);
                 if np < 0 { return false; }
                 p = np;
@@ -1002,7 +1002,7 @@ fn lean_extract_expr(
                 continue;
             }
             let ak: i64 = arith_intrinsic_kind(stream, src, p + 1);
-            if ak >= 1 && ak <= 7 && lean_is_generic_call_hdr(stream, src, p) {
+            if ak >= 1 && ak <= 7 && lean_is_generic_call_hdr(stream, p) {
                 let np: i64 = lean_extract_arith_intrinsic(amod, lctx, out, p, ak, bv_mode);
                 if np < 0 { return false; }
                 p = np;
@@ -1024,7 +1024,7 @@ fn lean_extract_expr(
             continue;
         }
         if tok_is_kw(stream, src, p, "true") || tok_is_kw(stream, src, p, "false") {
-            lean_emit_bool_lit(stream, src, out, p, end_pos, prop_mode, after_eq_op, tok_is_kw(stream, src, p, "true"));
+            lean_emit_bool_lit(stream, out, p, end_pos, prop_mode, after_eq_op, tok_is_kw(stream, src, p, "true"));
             p += 1;
             prev_atom = true;
             after_eq_op = false;
@@ -1073,7 +1073,7 @@ fn lean_extract_block(
 
     // 1. `return <expr>;`
     if tok_is_kw(stream, src, b_start, "return") {
-        let semi: i64 = lean_find_semi(stream, src, b_start + 1, b_end);
+        let semi: i64 = lean_find_semi(stream, b_start + 1, b_end);
         if semi < 0 || semi + 1 != b_end {
             return false;
         }
@@ -1111,7 +1111,7 @@ fn lean_extract_block(
         if q >= b_end || tok_kind(stream, q) != TOK_EQ {
             return false;
         }
-        let semi: i64 = lean_find_semi(stream, src, q + 1, b_end);
+        let semi: i64 = lean_find_semi(stream, q + 1, b_end);
         if semi < 0 || semi + 1 >= b_end {
             return false;
         }
@@ -1163,7 +1163,7 @@ fn lean_extract_block(
     if tok_kind(stream, b_start) == TOK_IDENT && b_start + 2 < b_end && tok_kind(stream, b_start + 1) == TOK_EQ {
         let lk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, stream, src, b_start);
         if lk > 0 {
-            let semi: i64 = lean_find_semi(stream, src, b_start + 2, b_end);
+            let semi: i64 = lean_find_semi(stream, b_start + 2, b_end);
             if semi < 0 || semi + 1 >= b_end {
                 return false;
             }
@@ -1322,7 +1322,7 @@ fn lean_extract_block(
                 }
                 ap = arm_rb;
             } else {
-                let arm_e: i64 = lean_find_arg_end(stream, src, arm_s, mrb - 1);
+                let arm_e: i64 = lean_find_arg_end(stream, arm_s, mrb - 1);
                 if arm_e <= arm_s {
                     fmx_str_free(scr_buf);
                     fmx_str_free(arms_buf);
@@ -1356,7 +1356,7 @@ fn lean_extract_block(
     }
 
     // 6. Bare expression (e.g., inside a match arm `{ expr }`)
-    if lean_find_semi(stream, src, b_start, b_end) < 0 {
+    if lean_find_semi(stream, b_start, b_end) < 0 {
         return lean_extract_expr(amod, lctx, out, b_start, b_end, bv_mode, false);
     }
     return false;
@@ -1419,13 +1419,13 @@ fn lean_project_tokens_full(
                 let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
                 let lim: i64 = rp_end - 1;
                 let a0_s: i64 = lp + 1;
-                let a0_e: i64 = lean_find_arg_end(stream, src, a0_s, lim);
+                let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
                 if a0_e > a0_s && tok_kind(stream, a0_e) == TOK_COMMA {
                     let a1_s: i64 = a0_e + 1;
-                    let a1_e: i64 = lean_find_arg_end(stream, src, a1_s, lim);
+                    let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
                     if a1_e == a1_s + 1 && tok_kind(stream, a1_s) == TOK_INT && tok_kind(stream, a1_e) == TOK_COMMA {
                         let a2_s: i64 = a1_e + 1;
-                        let a2_e: i64 = lean_find_arg_end(stream, src, a2_s, lim);
+                        let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
                         if a2_e == a2_s + 1 && tok_kind(stream, a2_s) == TOK_INT {
                             let off_v: i64 = fmx_ast_c(stream, a1_s);
                             let w_v: i64 = fmx_ast_c(stream, a2_s);
@@ -1488,10 +1488,10 @@ fn lean_project_tokens_full(
                 let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
                 let lim: i64 = rp_end - 1;
                 let a0_s: i64 = lp + 1;
-                let a0_e: i64 = lean_find_arg_end(stream, src, a0_s, lim);
+                let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
                 if a0_e <= a0_s || tok_kind(stream, a0_e) != TOK_COMMA { return false; }
                 let a1_s: i64 = a0_e + 1;
-                let a1_e: i64 = lean_find_arg_end(stream, src, a1_s, lim);
+                let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
                 if a1_e <= a1_s { return false; }
                 let b0: i64 = fmx_str_new();
                 let b1: i64 = fmx_str_new();
@@ -1509,7 +1509,7 @@ fn lean_project_tokens_full(
                         return false;
                     }
                     let a2_s: i64 = a1_e + 1;
-                    let a2_e: i64 = lean_find_arg_end(stream, src, a2_s, lim);
+                    let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
                     let b2: i64 = fmx_str_new();
                     let ok2: bool = lean_project_tokens_full(amod, stream, src, b2, a2_s, a2_e, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars);
                     if !ok2 {
@@ -1684,7 +1684,7 @@ fn lean_project_tokens_full(
                             var acnt: i64 = 0;
                             var args_ok: bool = true;
                             while ap < rp_end - 1 && tok_kind(stream, ap) != TOK_EOF {
-                                let ae: i64 = lean_find_arg_end(stream, src, ap, rp_end - 1);
+                                let ae: i64 = lean_find_arg_end(stream, ap, rp_end - 1);
                                 if ae <= ap { args_ok = false; break; }
                                 fmx_str_push_cstr(cbuf, " (");
                                 if !lean_project_tokens_full(amod, stream, src, cbuf, ap, ae, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars) {
