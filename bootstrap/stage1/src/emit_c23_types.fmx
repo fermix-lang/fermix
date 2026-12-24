@@ -999,7 +999,7 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
         fmx_str_push_cstr(out, "typedef struct ");
         emit_res_type_name(stream, src, out, ok_p, err_p);
         fmx_str_push_cstr(out, " {\n    uint8_t is_ok;\n    union {\n        ");
-        if tok_kind(stream, ok_p) == TOK_LPAREN || tok_is_kw(stream, src, ok_p, "void") {
+        if core_is_unit_type_tok(stream, src, ok_p) {
             fmx_str_push_cstr(out, "uint8_t _unit;\n        ");
         } else {
             emit_c_type(stream, src, out, ok_p);
