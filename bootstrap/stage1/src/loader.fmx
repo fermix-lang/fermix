@@ -2531,7 +2531,7 @@ fn sd_emit_struct_lit_rewritten(
     toks: i64, src: i64,
     orig_toks: i64, orig_src: i64,
     drop_types: i64, drops_n: i64,
-    structs: i64, smeta: i64, structs_n: i64,
+    structs: i64, smeta: i64,
     fields: i64, fdefs: i64,
     sidx: i64,
     name_tok: i64,
@@ -2875,7 +2875,7 @@ fn sd_rewrite_stmt_range(
                 let did_rw: bool = sd_emit_struct_lit_rewritten(
                     toks, src, orig_toks, orig_src,
                     drop_types, drops_n,
-                    structs, smeta, structs_n, fields, fdefs,
+                    structs, smeta, fields, fdefs,
                     sidx, p, lb, rb,
                     lit_buf, hoist_buf, inout tmp_id, inout rewrote, inout had_error
                 );
