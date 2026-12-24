@@ -54,7 +54,7 @@ class StdlibMethodContractTests(unittest.TestCase):
 
         for required in (
             "impl AtomicI64 {",
-            "fn load(inout self: AtomicI64) -> i64",
+            "fn load(in self: AtomicI64) -> i64",
             "fn store(inout self: AtomicI64, val: i64)",
             "fn fetch_add(inout self: AtomicI64, delta: i64) -> i64",
             "fn fetch_sub(inout self: AtomicI64, delta: i64) -> i64",
@@ -257,12 +257,15 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if p1 != 10 || p2 != 15 { return 1; }
     if !counter.compare_exchange(13, 42) { return 2; }
     if counter.compare_exchange(13, 99) { return 3; }
-    if atomic_load(in counter) != 42 { return 4; }
+    if counter.load() != 42 { return 4; }
     counter.inout.store(7);
-    if !counter.inout.cas(7, 9) || atomic_load(in counter) != 9 { return 5; }
+    if !counter.inout.cas(7, 9) || counter.load() != 9 { return 5; }
     if atomic_fetch_add(inout counter, 1) != 9 { return 6; }
     atomic_store(inout counter, 20);
-    if !atomic_cas(inout counter, 20, 21) || atomic_load(in counter) != 21 { return 7; }
+    if !atomic_cas(inout counter, 20, 21) || counter.load() != 21 { return 7; }
+    let c_ro: AtomicI64 = atomic_new(7);
+    let v_ro: i64 = c_ro.load();
+    if v_ro != 7 || c_ro.load() != 7 { return 20; }
 
     // 2. Arc[T] generic UFCS + Arc[AtomicI64] helpers
     var ac: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(100));
