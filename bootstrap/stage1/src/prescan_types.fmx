@@ -1219,3 +1219,221 @@ fn ctx_find_closure_idx(ctx: i64, fn_pos: i64) -> i64 using (FFI) {
     }
     return -1;
 }
+
+// ---- Subscript indexing resolution helpers (`q[i]` / `inout q[i]`, #549) ----
+fn subscript_count_index_args(toks: i64, lbrack_pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, lbrack_pos) != TOK_LBRACKET {
+        return -1;
+    }
+    let rb_end: i64 = skip_balanced(toks, lbrack_pos, TOK_LBRACKET, TOK_RBRACKET);
+    let lim: i64 = rb_end - 1;
+    if lbrack_pos + 1 >= lim {
+        return 0;
+    }
+    var count: i64 = 1;
+    var q: i64 = lbrack_pos + 1;
+    var depth: i64 = 0;
+    while q < lim && tok_kind(toks, q) != TOK_EOF {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth > 0 {
+                depth -= 1;
+            }
+        } else if depth == 0 && k == TOK_DOT && q + 1 < lim && tok_kind(toks, q + 1) == TOK_DOT {
+            // Range/subslice syntax `a[lo..hi]` is not a `subscript` call.
+            return -1;
+        } else if depth == 0 && k == TOK_COMMA && q + 1 < lim {
+            count += 1;
+        }
+        q += 1;
+    }
+    return count;
+}
+
+fn sub_header_count_params(
+    toks: i64,
+    src: i64,
+    lparen_pos: i64,
+    inout p0_type_pos: i64,
+    inout p0_is_inout: bool,
+    inout p0_is_in: bool,
+    inout p0_is_mut_or_sink: bool
+) -> i64 using (FFI) {
+    p0_type_pos = -1;
+    p0_is_inout = false;
+    p0_is_in = false;
+    p0_is_mut_or_sink = false;
+    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
+        return -1;
+    }
+    let rp_end: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    var p: i64 = lparen_pos + 1;
+    var count: i64 = 0;
+    while p < rp_end - 1 && tok_kind(toks, p) != TOK_EOF {
+        var is_inout: bool = false;
+        var is_in: bool = false;
+        var is_mut_or_sink: bool = false;
+        if tok_is_kw(toks, src, p, "inout") {
+            is_inout = true;
+            is_mut_or_sink = true;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "in") {
+            is_in = true;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "var") {
+            is_mut_or_sink = true;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "let") {
+            p += 1;
+        }
+        if p >= rp_end - 1 {
+            break;
+        }
+        p += 1;
+        var tp: i64 = -1;
+        if p < rp_end - 1 && tok_kind(toks, p) == TOK_COLON {
+            p += 1;
+            if p < rp_end - 1 {
+                tp = p;
+            }
+        }
+        if count == 0 {
+            p0_type_pos = tp;
+            p0_is_inout = is_inout;
+            p0_is_in = is_in;
+            p0_is_mut_or_sink = is_mut_or_sink;
+        }
+        count += 1;
+        p = skip_param_to_comma(toks, p, rp_end);
+    }
+    return count;
+}
+
+// Resolve a `subscript` declaration for user type `recv_tp` and `nargs` index arguments.
+// `want_mut`: `1` = mutable (`-> inout`) only, `-1` = read-only only, `0` = read-only preferred then mutable.
+fn find_subscript_decl_for_type(
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    recv_tp: i64,
+    nargs: i64,
+    want_mut: i64,
+    inout is_impl: bool,
+    inout is_mut_sub: bool,
+    inout wants_ptr_self: bool,
+    inout ret_tp: i64
+) -> i64 using (FFI) {
+    is_impl = false;
+    is_mut_sub = false;
+    wants_ptr_self = false;
+    ret_tp = -1;
+    if ctx < 0 || nargs < 0 || recv_tp < 0 || recv_tp >= INFER_TY_BASE {
+        return -1;
+    }
+    if tok_kind(toks, recv_tp) != TOK_IDENT || tok_kind(toks, recv_tp + 1) == TOK_LBRACKET {
+        return -1;
+    }
+    if ctx_find_struct_lbrace(ctx, toks, src, recv_tp) < 0 && !ctx_is_enum(ctx, toks, src, recv_tp) {
+        return -1;
+    }
+    var pass: i64 = 0;
+    while pass < 2 {
+        let match_mut: bool = (want_mut == 1) || (want_mut == 0 && pass == 1);
+        if (want_mut == 1 && pass == 1) || (want_mut == -1 && pass == 1) {
+            break;
+        }
+        // 1. Prefer inherent `impl <TypeName> { subscript ... }` accessors.
+        var p: i64 = 0;
+        while tok_kind(toks, p) != TOK_EOF {
+            if tok_is_kw(toks, src, p, "impl")
+                && tok_kind(toks, p + 1) == TOK_IDENT
+                && tok_eq_tok(toks, src, p + 1, recv_tp)
+                && !tok_is_kw(toks, src, p + 2, "for") {
+                var lb: i64 = skip_where_clause(toks, src, p + 2);
+                if tok_kind(toks, lb) == TOK_LBRACE {
+                    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                    var cur: i64 = lb + 1;
+                    while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
+                        if tok_is_kw(toks, src, cur, "subscript")
+                            && tok_kind(toks, cur + 1) == TOK_IDENT
+                            && tok_kind(toks, cur + 2) == TOK_LPAREN {
+                            let sname: i64 = cur + 1;
+                            let lp: i64 = cur + 2;
+                            let after_p: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                            if tok_kind(toks, after_p) == TOK_ARROW {
+                                let sub_is_mut: bool = tok_is_kw(toks, src, after_p + 1, "inout");
+                                if sub_is_mut == match_mut {
+                                    var p0_tp: i64 = -1;
+                                    var p0_inout: bool = false;
+                                    var p0_in: bool = false;
+                                    var p0_mut_sink: bool = false;
+                                    let pcount: i64 = sub_header_count_params(toks, src, lp, inout p0_tp, inout p0_inout, inout p0_in, inout p0_mut_sink);
+                                    if pcount == 1 + nargs {
+                                        is_impl = true;
+                                        is_mut_sub = sub_is_mut;
+                                        // `impl` methods compile with `allow_const_ptr = false`.
+                                        wants_ptr_self = p0_inout || p0_in;
+                                        ret_tp = if sub_is_mut { after_p + 2 } else { after_p + 1 };
+                                        return sname;
+                                    }
+                                }
+                            }
+                        }
+                        if tok_kind(toks, cur) == TOK_LBRACE {
+                            cur = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        } else {
+                            cur += 1;
+                        }
+                    }
+                    p = rb;
+                    continue;
+                }
+            }
+            if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                p += 1;
+            }
+        }
+        // 2. Fallback to top-level free `subscript <name>(recv: TypeName, ...)`.
+        p = 0;
+        while tok_kind(toks, p) != TOK_EOF {
+            if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
+            if tok_is_kw(toks, src, p, "subscript")
+                && tok_kind(toks, p + 1) == TOK_IDENT
+                && tok_kind(toks, p + 2) == TOK_LPAREN {
+                let sname: i64 = p + 1;
+                let lp: i64 = p + 2;
+                let after_p: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                if tok_kind(toks, after_p) == TOK_ARROW {
+                    let sub_is_mut: bool = tok_is_kw(toks, src, after_p + 1, "inout");
+                    if sub_is_mut == match_mut {
+                        var p0_tp: i64 = -1;
+                        var p0_inout: bool = false;
+                        var p0_in: bool = false;
+                        var p0_mut_sink: bool = false;
+                        let pcount: i64 = sub_header_count_params(toks, src, lp, inout p0_tp, inout p0_inout, inout p0_in, inout p0_mut_sink);
+                        if pcount == 1 + nargs && p0_tp >= 0 && tok_eq_tok(toks, src, p0_tp, recv_tp) {
+                            is_impl = false;
+                            is_mut_sub = sub_is_mut;
+                            // Free-standing static functions compile with `allow_const_ptr = true`.
+                            wants_ptr_self = p0_inout || p0_in || (!p0_mut_sink && ctx_is_large_struct(ctx, toks, src, recv_tp));
+                            ret_tp = if sub_is_mut { after_p + 2 } else { after_p + 1 };
+                            return sname;
+                        }
+                    }
+                }
+                p = after_p;
+                continue;
+            }
+            p += 1;
+        }
+        pass += 1;
+    }
+    return -1;
+}

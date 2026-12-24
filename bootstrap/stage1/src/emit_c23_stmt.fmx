@@ -2641,12 +2641,35 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
     }
 
     let lhs_start_pos: i64 = p;
-    let lhs_tmp_buf: i64 = fmx_str_new();
+    var lhs_tmp_buf: i64 = fmx_str_new();
     let lhs_end_pos: i64 = emit_expr_ctx(stream, src, lhs_tmp_buf, p, ctx, fc, locals_head, cur_top);
     let assign_op: i64 = tok_kind(stream, lhs_end_pos);
     let is_assign_op: bool = assign_op == TOK_EQ || assign_op == TOK_PLUS_EQ || assign_op == TOK_MINUS_EQ
         || assign_op == TOK_AMP_EQ || assign_op == TOK_PIPE_EQ || assign_op == TOK_CARET_EQ
         || assign_op == TOK_SHL_EQ || assign_op == TOK_SHR_EQ;
+    if is_assign_op && tok_kind(stream, lhs_start_pos) == TOK_IDENT && tok_kind(stream, lhs_start_pos + 1) == TOK_LBRACKET {
+        var mut_sub_ret_tp: i64 = -1;
+        let mut_lhs_buf: i64 = fmx_str_new();
+        let mut_sub_end: i64 = try_emit_subscript_index_expr(stream, src, mut_lhs_buf, lhs_start_pos, lhs_start_pos + 1, ctx, fc, locals_head, cur_top, 1, false, inout mut_sub_ret_tp);
+        if mut_sub_end >= 0 {
+            if mut_sub_end == lhs_end_pos {
+                fmx_str_free(lhs_tmp_buf);
+                lhs_tmp_buf = mut_lhs_buf;
+            } else if tok_kind(stream, mut_sub_end) == TOK_DOT {
+                let final_end: i64 = emit_ident_postfix_ctx(stream, src, mut_lhs_buf, mut_sub_end, lhs_start_pos, -1, mut_sub_ret_tp, PARAM_VAL, false, ctx, fc, locals_head, cur_top);
+                if final_end == lhs_end_pos {
+                    fmx_str_free(lhs_tmp_buf);
+                    lhs_tmp_buf = mut_lhs_buf;
+                } else {
+                    fmx_str_free(mut_lhs_buf);
+                }
+            } else {
+                fmx_str_free(mut_lhs_buf);
+            }
+        } else {
+            fmx_str_free(mut_lhs_buf);
+        }
+    }
     if is_assign_op && tok_is_kw(stream, src, lhs_end_pos + 1, "raw") {
         p = emit_raw_cap_header(stream, src, out, lhs_end_pos + 2, depth);
         p = emit_raw_assign_block(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, -1, assign_op, lhs_tmp_buf);
