@@ -20,10 +20,10 @@ SRC_DIR = REPO_ROOT / "bootstrap" / "stage1" / "src"
 # Exact baseline counts of `ExprTokView` references per expression emitter module.
 # Future Thin C23 Backend PRs (#504) may only lower these ceilings toward 0.
 EXPR_TOKVIEW_CEILINGS: dict[str, int] = {
-    "emit_expr.fmx": 49,
-    "emit_expr_calls.fmx": 40,
+    "emit_expr.fmx": 8,
+    "emit_expr_calls.fmx": 6,
     "emit_expr_contracts.fmx": 5,
-    "emit_expr_infer.fmx": 7,
+    "emit_expr_infer.fmx": 4,
     "emit_expr_types.fmx": 46,
 }
 

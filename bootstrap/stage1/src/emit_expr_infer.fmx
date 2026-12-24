@@ -303,7 +303,7 @@ fn infer_method_call_type_end(
         return -1;
     }
     let recv_tp: i64 = infer_expr_type_range(expr_tv(stream, src), start, recv_end, ctx, fc, locals_head);
-    if is_simd_type_tok(expr_tv(stream, src), recv_tp) {
+    if is_simd_type_tok_ss(stream, src, recv_tp) {
         if tok_is_kw(stream, src, method_pos, "reduce_add") { return recv_tp + 2; }
         if tok_is_kw(stream, src, method_pos, "splat") { return recv_tp; }
     }
@@ -359,7 +359,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
             if frp2 <= end {
                 let fa_e: i64 = prescan_find_arg_end(stream, p + 2, frp2 - 1);
                 let fatp2: i64 = infer_expr_type_range(expr_tv(stream, src), p + 2, fa_e, ctx, fc, locals_head);
-                if is_simd_type_tok(expr_tv(stream, src), fatp2) {
+                if is_simd_type_tok_ss(stream, src, fatp2) {
                     return fatp2 + 2;
                 }
             }
@@ -524,7 +524,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
                 return resolve_type_pos(stream, src, fc, lp + 2);
             }
             if lp < end && tok_kind(stream, lp) == TOK_LPAREN {
-                return infer_arith_intrinsic_type(expr_tv(stream, src), lp, ctx, fc, locals_head);
+                return infer_arith_intrinsic_type(stream, src, lp, ctx, fc, locals_head);
             }
             return INFER_TY_I64;
         }
@@ -750,35 +750,35 @@ fn infer_expr_type_range(tv: ExprTokView, start: i64, end: i64, ctx: i64, fc: i6
     return -1;
 }
 
-fn infer_arith_intrinsic_type(tv: ExprTokView, lp: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+fn infer_arith_intrinsic_type(stream: i64, src: i64, lp: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
     while true {
-    if etv_kind(tv, lp) != TOK_LPAREN {
+    if tok_kind(stream, lp) != TOK_LPAREN {
         return -1;
     }
-    let rp_end: i64 = etv_skip(tv, lp, TOK_LPAREN, TOK_RPAREN);
+    let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     let lim: i64 = rp_end - 1;
     var ap: i64 = lp + 1;
     var lit_fallback: i64 = -1;
-    while ap < lim && etv_kind(tv, ap) != TOK_EOF {
-        let a_end: i64 = find_expr_arg_end(tv.stream, ap, lim);
+    while ap < lim && tok_kind(stream, ap) != TOK_EOF {
+        let a_end: i64 = find_expr_arg_end(stream, ap, lim);
         if a_end > ap {
             var es: i64 = ap;
-            if etv_is_kw(tv, es, "inout") {
+            if tok_is_kw(stream, src, es, "inout") {
                 es += 1;
             }
-            let is_pure_lit: bool = (a_end == es + 1 && etv_kind(tv, es) == TOK_INT)
-                || (a_end == es + 2 && etv_kind(tv, es) == TOK_MINUS && etv_kind(tv, es + 1) == TOK_INT);
+            let is_pure_lit: bool = (a_end == es + 1 && tok_kind(stream, es) == TOK_INT)
+                || (a_end == es + 2 && tok_kind(stream, es) == TOK_MINUS && tok_kind(stream, es + 1) == TOK_INT);
             if is_pure_lit {
                 lit_fallback = INFER_TY_I64;
             } else {
-                let itp: i64 = infer_expr_type_range(tv, es, a_end, ctx, fc, locals_head);
-                if is_fixed_arith_tok_or_infer(tv.stream, tv.src, itp) {
+                let itp: i64 = infer_expr_type_range(expr_tv(stream, src), es, a_end, ctx, fc, locals_head);
+                if is_fixed_arith_tok_or_infer(stream, src, itp) {
                     return itp;
                 }
             }
         }
         ap = a_end;
-        if etv_kind(tv, ap) == TOK_COMMA {
+        if tok_kind(stream, ap) == TOK_COMMA {
             ap += 1;
         }
     }
@@ -814,7 +814,7 @@ fn emit_arith_intrinsic_prefix(out: i64, akind: i64) using (FFI) {
     }
 }
 
-fn lookup_struct_field_array_len(ctx: i64, tv: ExprTokView, struct_type_pos: i64, field_pos: i64) -> i64 using (FFI) {
+fn lookup_struct_field_array_len(ctx: i64, stream: i64, src: i64, struct_type_pos: i64, field_pos: i64) -> i64 using (FFI) {
     if ctx < 0 || struct_type_pos < 0 || field_pos < 0 {
         return -1;
     }
@@ -822,31 +822,31 @@ fn lookup_struct_field_array_len(ctx: i64, tv: ExprTokView, struct_type_pos: i64
     let sd_n: i64 = fmx_ast_a(ctx, CTX_STRUCT_DEFS);
     var si: i64 = 0;
     while si < sd_n {
-        if etv_eq(tv, fmx_ast_a(sd_arr, si), struct_type_pos) {
+        if tok_eq_tok(stream, src, fmx_ast_a(sd_arr, si), struct_type_pos) {
             let slb: i64 = fmx_ast_b(sd_arr, si);
             var fp: i64 = slb + 1;
-            while etv_kind(tv, fp) != TOK_RBRACE && etv_kind(tv, fp) != TOK_EOF {
-                if etv_is_kw(tv, fp, "pub") {
+            while tok_kind(stream, fp) != TOK_RBRACE && tok_kind(stream, fp) != TOK_EOF {
+                if tok_is_kw(stream, src, fp, "pub") {
                     fp += 1;
                 }
                 let fname_pos: i64 = fp;
                 fp += 1;
-                if etv_kind(tv, fp) == TOK_COLON {
+                if tok_kind(stream, fp) == TOK_COLON {
                     fp += 1;
                 }
-                if etv_eq(tv, fname_pos, field_pos) {
-                    return resolve_fixed_array_len(tv, fp);
+                if tok_eq_tok(stream, src, fname_pos, field_pos) {
+                    return resolve_fixed_array_len(expr_tv(stream, src), fp);
                 }
-                while etv_kind(tv, fp) != TOK_COMMA && etv_kind(tv, fp) != TOK_SEMI && etv_kind(tv, fp) != TOK_RBRACE && etv_kind(tv, fp) != TOK_EOF {
-                    if etv_kind(tv, fp) == TOK_LBRACKET {
-                        fp = etv_skip(tv, fp, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if etv_kind(tv, fp) == TOK_LPAREN {
-                        fp = etv_skip(tv, fp, TOK_LPAREN, TOK_RPAREN);
+                while tok_kind(stream, fp) != TOK_COMMA && tok_kind(stream, fp) != TOK_SEMI && tok_kind(stream, fp) != TOK_RBRACE && tok_kind(stream, fp) != TOK_EOF {
+                    if tok_kind(stream, fp) == TOK_LBRACKET {
+                        fp = skip_balanced(stream, fp, TOK_LBRACKET, TOK_RBRACKET);
+                    } else if tok_kind(stream, fp) == TOK_LPAREN {
+                        fp = skip_balanced(stream, fp, TOK_LPAREN, TOK_RPAREN);
                     } else {
                         fp += 1;
                     }
                 }
-                if etv_kind(tv, fp) == TOK_COMMA || etv_kind(tv, fp) == TOK_SEMI {
+                if tok_kind(stream, fp) == TOK_COMMA || tok_kind(stream, fp) == TOK_SEMI {
                     fp += 1;
                 }
             }
@@ -859,7 +859,7 @@ fn lookup_struct_field_array_len(ctx: i64, tv: ExprTokView, struct_type_pos: i64
 
 fn infer_struct_field_chain_array_len(
     ctx: i64,
-    tv: ExprTokView,
+    stream: i64, src: i64,
     fc: i64,
     init_tp: i64,
     start_q: i64,
@@ -869,15 +869,15 @@ fn infer_struct_field_chain_array_len(
         var cur_tp: i64 = init_tp;
         var q: i64 = start_q;
         while q < end_q && cur_tp >= 0 {
-            if etv_kind(tv, q) == TOK_DOT && q + 1 < end_q && etv_kind(tv, q + 1) == TOK_IDENT {
-                let ftp: i64 = ctx_find_struct_field_type_pos(ctx, tv.stream, tv.src, cur_tp, q + 1);
+            if tok_kind(stream, q) == TOK_DOT && q + 1 < end_q && tok_kind(stream, q + 1) == TOK_IDENT {
+                let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, cur_tp, q + 1);
                 if ftp < 0 {
                     return -1;
                 }
-                let rftp: i64 = resolve_type_pos(tv.stream, tv.src, fc, ftp);
+                let rftp: i64 = resolve_type_pos(stream, src, fc, ftp);
                 if q + 2 == end_q {
-                    if rftp >= 0 && etv_kind(tv, rftp) == TOK_LBRACKET {
-                        return resolve_fixed_array_len(tv, rftp);
+                    if rftp >= 0 && tok_kind(stream, rftp) == TOK_LBRACKET {
+                        return resolve_fixed_array_len(expr_tv(stream, src), rftp);
                     }
                     return -1;
                 }
