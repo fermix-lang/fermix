@@ -78,19 +78,17 @@ class TestX8664ControlFlowAndABI(unittest.TestCase):
         cls.work = Path(cls._tmp.name)
         cls.build = _load_build_module()
         cls.cc = _select_cc(cls.build)
-        env_stage1 = os.environ.get("FERMIX1")
-        if env_stage1 and Path(env_stage1).is_file():
-            cls.stage1 = Path(env_stage1)
-        else:
-            cls.stage1 = cls.build.build_stage1(cc=cls.cc, out=cls.work / "fermix1_stage1")
-        cls.native_bin = cls.build.emit_and_build(
+        cls.stage1 = cls.build.resolve_stage1(cc=cls.cc, work=cls.work)
+        cls.native_bin = cls.build.resolve_native_bin(
+            "FERMIX_NATIVE_BIN",
             cls.stage1,
             NATIVE_DIR / "fermix_native.fmx",
             cls.work / "fermix-native",
             cc=cls.cc,
             work=cls.work,
         )
-        cls.n1_bin = cls.build.emit_and_build(
+        cls.n1_bin = cls.build.resolve_native_bin(
+            "FERMIX_N1_BIN",
             cls.stage1,
             NATIVE_DIR / "fcore_to_x86_64.fmx",
             cls.work / "fcore_to_x86_64",
