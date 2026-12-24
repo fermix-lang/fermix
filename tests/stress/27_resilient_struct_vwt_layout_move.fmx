@@ -60,7 +60,7 @@ export "C" fn resilient_state_step(inout st: FragileState, delta: i64) -> i64 {
     return state_value(st);
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     // Frozen transparent layout must stay 16 bytes / 8-byte aligned on LP64.
     @assert(sizeof(FrozenPair) == 16);
     @assert(alignof(FrozenPair) == 8);

@@ -90,7 +90,7 @@ fn fallible_loop_errdefer(fail_iter: i64) -> i64 ! LoopErr using (Mem) {
     return 77;
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     // 1. while + per-iteration defer
     reset_counters();
     let acc: i64 = while_loop_per_iter_defer();

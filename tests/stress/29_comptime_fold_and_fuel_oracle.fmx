@@ -33,7 +33,7 @@ fn bounded_table(index: i64) -> i64
     return (index * MIX_A) + MIX_D;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     // MIX_A = 17*3+5 = 56
     // MIX_B = (56-4)*2-6 = 104-6 = 98
     // MIX_C = 98/8 = 12

@@ -92,7 +92,7 @@ export "C" fn ffi_fabric_generation(fab: SwitchFabric) -> i64 {
     return fab.generation + fab.ingress.ring.count + fab.egress.ring.count;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var fab: SwitchFabric = SwitchFabric.{
         generation: 0,
         ingress: Channel.{ id: 1, ring: make_ring(10), checksum: 0 },

@@ -1434,7 +1434,7 @@ fn add_imm(x: i64) -> i64 using (Asm) {
     return acc;
 }
 
-fn main() -> i32 using (FFI, Asm) {
+fn main() -> i32 using (FFI, Asm, IO) {
     let a: i32 = fmx_gasm_ret_7();
     let b: i32 = fmx_naked_ret_35();
     if a + b != 42 {

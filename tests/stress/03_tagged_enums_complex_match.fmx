@@ -117,7 +117,7 @@ fn state_score(st: State) -> i64 {
     };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var st: State = State.Idle;
     @assert(state_score(st) == 0);
 

@@ -81,7 +81,7 @@ fn synthesize_event(mode: i64, a: i64, b: i64) -> Event {
     };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @assert(event_score(Event.Idle) == 0);
     @assert(event_score(Event.Tick(258)) == 2);
     @assert(event_score(Event.Delta(4, 3)) == 12 + 15);
