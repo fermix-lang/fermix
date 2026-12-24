@@ -161,7 +161,7 @@ typedef struct __fmx_res_unit_IoErr {
 
 FMX_EXPORT uint64_t abi_inspect_header(const PacketHeader * FMX_RESTRICT hdr);
 FMX_EXPORT __fmx_res_unit_IoErr abi_check_unit_fallible(uint32_t code);
-FMX_EXPORT size_t abi_cap_erased_read(const uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len);
+FMX_EXPORT size_t abi_cap_erased_read(const uint8_t * FMX_RESTRICT buf, size_t buf_len);
 FMX_EXPORT int64_t abi_cstr_and_closure(const char * path, FmxClosure cb);
 #ifdef __cplusplus
 }

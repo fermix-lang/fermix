@@ -89,17 +89,6 @@ _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-fre
 extern "C" {
 #endif
 
-#ifndef FMX_STR_T_DEFINED
-#define FMX_STR_T_DEFINED
-typedef struct fmx_str_t { const uint8_t *ptr; size_t len; } fmx_str_t;
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(fmx_str_t) == 2 * sizeof(size_t), "fmx_str_t size");
-_Static_assert(offsetof(fmx_str_t, ptr) == 0, "fmx_str_t ptr offset");
-_Static_assert(offsetof(fmx_str_t, len) == sizeof(void *), "fmx_str_t len offset");
-_Static_assert(_Alignof(fmx_str_t) == _Alignof(void *), "fmx_str_t align");
-#endif
-#endif
-
 /* Fermix ABI v1.0 freestanding No-Unwind trap contract */
 #ifndef FMX_TRAP_OOB
 #define FMX_TRAP_OOB 1
@@ -142,11 +131,11 @@ typedef struct PtrWidthSpan {
 } PtrWidthSpan;
 
 FMX_EXPORT uint64_t abi_scalar_mix(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f, int64_t g, uint64_t h, size_t n, ptrdiff_t off, float x, double y, bool flag);
-FMX_EXPORT size_t abi_slice_sum(const uint8_t * FMX_RESTRICT data_ptr, size_t data_len);
-FMX_EXPORT size_t abi_slice_xor(uint8_t * FMX_RESTRICT data_ptr, size_t data_len, uint8_t mask);
+FMX_EXPORT size_t abi_slice_sum(const uint8_t * FMX_RESTRICT data, size_t data_len);
+FMX_EXPORT size_t abi_slice_xor(uint8_t * FMX_RESTRICT data, size_t data_len, uint8_t mask);
 FMX_EXPORT AbiStatus abi_bump_span(PtrWidthSpan * FMX_RESTRICT span, size_t step);
 FMX_EXPORT uint64_t abi_frame_lane_sum(FixedLayoutFrame frame);
-FMX_EXPORT uint8_t abi_checked_index(const uint8_t * FMX_RESTRICT data_ptr, size_t data_len, size_t idx);
+FMX_EXPORT uint8_t abi_checked_index(const uint8_t * FMX_RESTRICT data, size_t data_len, size_t idx);
 FMX_EXPORT uint32_t abi_contract_guard(uint32_t v);
 #ifdef __cplusplus
 }
