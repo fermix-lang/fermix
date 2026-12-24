@@ -253,6 +253,7 @@ pub extern "C" fn fmx_mutex_free(h: i64) -> unit;
 pub extern "C" fn fmx_chan_new(capacity: i64) -> i64;
 pub extern "C" fn fmx_chan_send(h: i64, val: i64) -> i64;
 pub extern "C" fn fmx_chan_recv(h: i64) -> i64;
+pub extern "C" fn fmx_chan_recv_opt(h: i64, inout out_val: i64) -> i64;
 pub extern "C" fn fmx_chan_close(h: i64) -> unit;
 pub extern "C" fn fmx_chan_free(h: i64) -> unit;
 

@@ -161,6 +161,11 @@ class RuntimeSyncSliceSafetyTests(unittest.TestCase):
         text = SYNC_FMX.read_text(encoding="utf-8")
         self.assertIn('fermix_trap("thread_scope_spawn exceeded THREAD_SCOPE_MAX")', text)
         self.assertNotIn("if s.count >= THREAD_SCOPE_MAX {\n        return;\n    }", text)
+        self.assertIn("pub enum OptionI64", text)
+        self.assertIn("fmx_chan_recv_opt", text)
+        self.assertNotIn("fmx_chan_recv(", text)
+        self.assertIn("pub fn chan_recv(inout ch: ChannelI64) -> OptionI64", text)
+        self.assertIn("pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> OptionI64", text)
         for fn_name in (
             "arc_clone",
             "arc_ptr",
@@ -228,10 +233,16 @@ int main(int argc, char **argv) {
         assert(fmx_mutex_with_add(m, 7) == 27);
         fmx_mutex_free(m);
 
-        int64_t ch = fmx_chan_new(2);
+        int64_t ch = fmx_chan_new(4);
+        int64_t ch_val = -1;
+        assert(fmx_chan_send(ch, 0) == 1);
         assert(fmx_chan_send(ch, 99) == 1);
+        assert(fmx_chan_recv_opt(ch, &ch_val) == 1 && ch_val == 0);
         assert(fmx_chan_recv(ch) == 99);
         fmx_chan_close(ch);
+        ch_val = 123;
+        assert(fmx_chan_recv_opt(ch, &ch_val) == 0 && ch_val == 0);
+        assert(fmx_chan_recv_opt(ch, NULL) == 0);
         fmx_chan_free(ch);
 
         /* Thread join twice returns -1 safely instead of crashing. */
@@ -262,6 +273,11 @@ int main(int argc, char **argv) {
     }
     if (strcmp(mode, "chan_forged") == 0) {
         (void)fmx_chan_recv(INT64_MIN);
+        return 0;
+    }
+    if (strcmp(mode, "chan_opt_forged") == 0) {
+        int64_t v = 0;
+        (void)fmx_chan_recv_opt(INT64_MIN, &v);
         return 0;
     }
     if (strcmp(mode, "mutex_double_free") == 0) {
@@ -299,6 +315,7 @@ int main(int argc, char **argv) {
             ("atomic_double_free", "invalid or double-freed AtomicI64 handle"),
             ("mutex_wrong_kind", "invalid or freed MutexI64 handle"),
             ("chan_forged", "invalid or freed ChannelI64 handle"),
+            ("chan_opt_forged", "invalid or freed ChannelI64 handle"),
             ("mutex_double_free", "invalid or double-freed MutexI64 handle"),
             ("chan_double_free", "invalid or double-freed ChannelI64 handle"),
             ("arc_misaligned", "invalid Arc refcount address"),
