@@ -80,6 +80,7 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
             "library_trap_hook",
             "json_diagnostics",
             "diagnostic_fix_ids",
+            "sarif_diagnostics",
             "explain_abi",
         ):
             self.assertIn(feat, features)
@@ -197,6 +198,64 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
                     self.assertIn("hint", d)
                     self.assertIn("fix_id", d)
                     self.assertIsInstance(d["fix_id"], str)
+
+    def test_check_format_sarif_matches_adapter_and_validates_schema(self) -> None:
+        import sys
+
+        try:
+            from scripts.diag_to_sarif import diagnostics_to_sarif
+            from tests.test_sarif_adapter import _assert_valid_sarif_2_1_0
+        except ModuleNotFoundError:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from scripts.diag_to_sarif import diagnostics_to_sarif
+            from tests.test_sarif_adapter import _assert_valid_sarif_2_1_0
+
+        # 1. Clean module produces empty valid SARIF 2.1.0 with exit code 0.
+        good = self.write_file("sarif_good.fmx", "module sarif_good;\nfn main() -> i32 { return 0; }\n")
+        good_proc = _run(self.stage1, ["check", "--format=sarif", str(good)])
+        self.assertEqual(good_proc.returncode, 0, good_proc.stderr)
+        good_sarif = json.loads(good_proc.stdout)
+        _assert_valid_sarif_2_1_0(self, good_sarif)
+        self.assertEqual(good_sarif["runs"][0]["tool"]["driver"]["rules"], [])
+        self.assertEqual(good_sarif["runs"][0]["results"], [])
+
+        # 2. Diagnostics emitted via --format=sarif match standalone adapter over --format=json.
+        bad = self.write_file(
+            "sarif_bad.fmx",
+            "module sarif_bad;\n"
+            "fn helper() -> i64 using (FFI) { return 42; }\n"
+            "fn main() -> i32 { let x: i64 = true; return x; }\n",
+        )
+        json_proc = _run(self.stage1, ["check", "--format=json", str(bad)])
+        self.assertEqual(json_proc.returncode, 1, json_proc.stderr)
+        expected_sarif = diagnostics_to_sarif(json.loads(json_proc.stdout))
+
+        for fmt_args in (["--format=sarif"], ["--format", "sarif"]):
+            with self.subTest(args=fmt_args):
+                sarif_proc = _run(self.stage1, ["check", *fmt_args, str(bad)])
+                self.assertEqual(sarif_proc.returncode, 1, sarif_proc.stderr)
+                actual_sarif = json.loads(sarif_proc.stdout)
+                _assert_valid_sarif_2_1_0(self, actual_sarif)
+                self.assertEqual(actual_sarif, expected_sarif)
+
+        # 3. File output path emits trailing newline and valid SARIF 2.1.0.
+        out_sarif = self.work / "out.sarif.json"
+        file_proc = _run(self.stage1, ["check", "--format=sarif", str(bad), str(out_sarif)])
+        self.assertEqual(file_proc.returncode, 1, file_proc.stderr)
+        raw_file = out_sarif.read_text(encoding="utf-8")
+        self.assertTrue(raw_file.endswith("\n"))
+        self.assertEqual(json.loads(raw_file), expected_sarif)
+
+        # 4. --deny-unknown-attr keeps stdout valid SARIF 2.1.0 while reporting E1015 on stderr.
+        vendor_bad = self.write_file(
+            "sarif_vendor_deny.fmx",
+            "module sarif_vendor_deny;\n@acme.note(\"strict\")\nfn main() -> i32 { return 0; }\n",
+        )
+        deny_proc = _run(self.stage1, ["check", "--format=sarif", "--deny-unknown-attr", str(vendor_bad)])
+        self.assertNotEqual(deny_proc.returncode, 0)
+        self.assertIn("E1015", deny_proc.stderr)
+        deny_sarif = json.loads(deny_proc.stdout)
+        _assert_valid_sarif_2_1_0(self, deny_sarif)
 
 
 if __name__ == "__main__":

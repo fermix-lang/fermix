@@ -20,8 +20,8 @@ Fermix 1.0 is governed by a three-pillar North Star constitution:
 
 1. **Versioned, Checksummed `FcoreV2` / `HirCfg` Wire Envelope:** External analyzers, proof exporters, and alternative backends consume canonical, schema-versioned, checksummed IR snapshots serialized at the `FcoreV2` and `HirCfg` boundaries. Consumers validate the version header and integrity digest before reading; unknown incompatible versions fail closed.
 2. **Namespaced Attributes (`@vendor.attr(...)`):** Vendor- and tool-specific annotations use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005` rather than `::`). Unrecognized namespaced attributes are preserved in AST/IR metadata for external tools without affecting core type-checking semantics unless explicitly registered in the compiler's attribute allowlist.
-3. **Canonical Diagnostic JSON + Thin SARIF Adapter:** All compiler diagnostics emit a single canonical JSON schema (Section 5) carrying stable `code`, `severity`, `span`, `labels`, `help`, and `fix_id` fields. SARIF 2.1.0 and editor-specific diagnostic formats are produced by thin, out-of-core adapters over that JSON stream.
-4. **Out-of-Process Pure IR Analyzers (and Optional Future Wasm-Sandboxed Lint Passes):** Custom lints, static audits, and domain verifiers execute out-of-process against read-only IR/diagnostic artifacts (with optional future Wasm-sandboxed lint passes restricted to deterministic, pure, side-effect-free execution). They never execute inside the compiler's address space.
+3. **Canonical Diagnostic JSON + Thin SARIF Adapter:** All compiler diagnostics emit a single canonical JSON schema (Section 5) carrying stable `code`, `severity`, `span`, `labels`, `help`, and `fix_id` fields. SARIF 2.1.0 is produced by a thin adapter strictly outside `checker*.fmx` (`fermix check --format=sarif` and `scripts/diag_to_sarif.py`) over that JSON stream.
+4. **Out-of-Process Pure IR Analyzers (and Optional Future Wasm-Sandboxed Lint Passes):** Custom lints, static audits, and domain verifiers execute out-of-process against read-only IR/diagnostic artifacts per [docs/ANALYZER_CONTRACT.md](docs/ANALYZER_CONTRACT.md) (with optional future Wasm-sandboxed lint passes restricted to deterministic, pure, side-effect-free execution). They never execute inside the compiler's address space.
 5. **`edition` & `fermix capabilities` Gating:** Breaking surface cleanups and opt-in language/tooling features are gated by explicit module/project editions and advertised via the machine-readable `fermix capabilities --format=json` manifest (`fmx-capabilities-v1`). Tools probe declared capabilities instead of sniffing compiler version strings.
 6. **`fermix-pkg` Build-Graph Separation:** Dependency resolution, container packaging (`FMXPKG1` `.fmxlib`), cryptographic envelope policy, and workspace build-graph orchestration live in `fermix-pkg` outside the core compiler (`fermix`), keeping the compiler TCB focused on single-unit checking, verification, and lowering.
 
@@ -590,7 +590,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 }
 ```
 
-> **Canonical `fix_id` & `labels` Contract:** `"fix_id": "none"` (as well as `null` or an omitted field in legacy producers) denotes that no automated fix applies; out-of-core adapters such as `scripts/diag_to_sarif.py` treat all three identically and map non-empty `labels` entries to SARIF 2.1.0 `relatedLocations` with sequential 1-based `id`s.
+> **Canonical `fix_id` & `labels` Contract:** `"fix_id": "none"` (as well as `null` or an omitted field in legacy producers) denotes that no automated fix applies; thin SARIF 2.1.0 adapters (`fermix check --format=sarif` in `cli.fmx`, strictly outside `checker*.fmx`, and `scripts/diag_to_sarif.py`) treat all three identically, and `scripts/diag_to_sarif.py` maps non-empty `labels` entries to SARIF 2.1.0 `relatedLocations` with sequential 1-based `id`s.
 
 ### Frontend & Comptime Diagnostic Code Ranges
 
@@ -701,7 +701,7 @@ Fermix targets bit-reproducible numeric semantics across `x86_64`, `AArch64`, `R
 
 ## 10. Extension Seams, Namespaced Attributes, Editions & Deprecation Lifecycle *(1.0 Pre-Freeze, Normative)*
 
-- **Open Extension Seams:** Third-party tools integrate strictly via the 6 seams in Section 0.1 (`FcoreV2`/`HirCfg` wire envelope, `@vendor.attr(...)`, canonical diagnostic JSON + SARIF adapter, out-of-process pure IR analyzers / optional future Wasm-sandboxed lint passes, `edition`/`fermix capabilities` gating, and `fermix-pkg` build-graph separation). Extensions MUST obey the 3 sealed redlines in Section 0.2.
+- **Open Extension Seams:** Third-party tools integrate strictly via the 6 seams in Section 0.1 (`FcoreV2`/`HirCfg` wire envelope, `@vendor.attr(...)`, canonical diagnostic JSON + SARIF adapter, out-of-process pure IR analyzers per [docs/ANALYZER_CONTRACT.md](docs/ANALYZER_CONTRACT.md) / optional future Wasm-sandboxed lint passes, `edition`/`fermix capabilities` gating, and `fermix-pkg` build-graph separation). Extensions MUST obey the 3 sealed redlines in Section 0.2.
 - **Namespaced Attributes (`@vendor.attr(...)`):**
   - Core compiler attributes use single identifiers (`@packed`, `@must_use`, `@align(N)`).
   - External/vendor attributes MUST use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005`, never `::`). Unrecognized `@vendor.*` attributes are syntax-checked as `Attribute` nodes (Section 4), preserved verbatim in AST/IR metadata, and MUST NOT alter core type-checking, ownership, or ABI layout semantics unless explicitly implemented by an opted-in compiler extension contract.

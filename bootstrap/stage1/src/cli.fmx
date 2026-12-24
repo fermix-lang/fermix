@@ -229,13 +229,13 @@ fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, 
 // ============================================================================
 
 fn print_global_help() using (FFI) {
-    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json)\n  emit               Emit C23/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
+    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json|sarif)\n  emit               Emit C23/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
 }
 
 fn print_subcmd_help(sub: str) -> bool using (FFI) {
     while true {
     if cstr_eq(sub, "check") {
-        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json>       Diagnostic output format (default: text)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json|sarif> Diagnostic output format (default: text)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit") {
@@ -390,7 +390,7 @@ fn run_capabilities_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("unexpected argument '", arg, "' for 'capabilities'", "capabilities");
         return 2;
     }
-    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
+    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"sarif_diagnostics\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
     return 0;
     }
     return 0;
@@ -659,6 +659,567 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
     return 0;
 }
 
+// ---- Thin SARIF 2.1.0 Adapter (`--format=sarif`, #433 Seam 3) ----
+// Converts canonical Stage-1 diagnostic JSON into SARIF 2.1.0 strictly outside
+// `checker*.fmx` without altering any semantic checking behavior.
+
+fn sarif_skip_ws(buf: i64, p: i64, n: i64) -> i64 using (FFI) {
+    var i: i64 = p;
+    while i < n {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    return i;
+}
+
+fn sarif_ascii_lower(b: i64) -> i64 {
+    if b >= 65 && b <= 90 {
+        return b + 32;
+    }
+    return b;
+}
+
+fn sarif_trim_start(buf: i64, st: i64, en: i64) -> i64 using (FFI) {
+    var i: i64 = st;
+    while i < en {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    return i;
+}
+
+fn sarif_trim_end(buf: i64, st: i64, en: i64) -> i64 using (FFI) {
+    var i: i64 = en;
+    while i > st {
+        let b: i64 = fmx_str_byte_at(buf, i - 1) & 255;
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    return i;
+}
+
+fn sarif_range_eq_cstr_ci(buf: i64, st: i64, en: i64, lit: str) -> bool using (FFI) {
+    let lh: i64 = fmx_str_from_cstr(lit);
+    let ln: i64 = fmx_str_len(lh);
+    if en - st != ln {
+        fmx_str_free(lh);
+        return false;
+    }
+    var i: i64 = 0;
+    while i < ln {
+        let a: i64 = sarif_ascii_lower(fmx_str_byte_at(buf, st + i) & 255);
+        let b: i64 = sarif_ascii_lower(fmx_str_byte_at(lh, i) & 255);
+        if a != b {
+            fmx_str_free(lh);
+            return false;
+        }
+        i += 1;
+    }
+    fmx_str_free(lh);
+    return true;
+}
+
+fn sarif_range_eq_range(buf: i64, a_st: i64, a_en: i64, b_st: i64, b_en: i64) -> bool using (FFI) {
+    let len_a: i64 = a_en - a_st;
+    if len_a != b_en - b_st {
+        return false;
+    }
+    var i: i64 = 0;
+    while i < len_a {
+        if (fmx_str_byte_at(buf, a_st + i) & 255) != (fmx_str_byte_at(buf, b_st + i) & 255) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn sarif_scan_json_str_end(buf: i64, q_start: i64, n: i64) -> i64 using (FFI) {
+    if q_start >= n || (fmx_str_byte_at(buf, q_start) & 255) != 34 {
+        return -1;
+    }
+    var i: i64 = q_start + 1;
+    while i < n {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        if b == 92 {
+            if i + 1 >= n {
+                return -1;
+            }
+            i += 2;
+            continue;
+        }
+        if b == 34 {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sarif_scan_json_val_end(buf: i64, p: i64, n: i64) -> i64 using (FFI) {
+    if p >= n {
+        return -1;
+    }
+    let first: i64 = fmx_str_byte_at(buf, p) & 255;
+    if first == 34 {
+        let qe: i64 = sarif_scan_json_str_end(buf, p, n);
+        if qe < 0 {
+            return -1;
+        }
+        return qe + 1;
+    }
+    if first == 123 || first == 91 {
+        var depth: i64 = 0;
+        var i: i64 = p;
+        while i < n {
+            let b: i64 = fmx_str_byte_at(buf, i) & 255;
+            if b == 34 {
+                let qe: i64 = sarif_scan_json_str_end(buf, i, n);
+                if qe < 0 {
+                    return -1;
+                }
+                i = qe + 1;
+                continue;
+            }
+            if b == 123 || b == 91 {
+                depth += 1;
+            } else if b == 125 || b == 93 {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            i += 1;
+        }
+        return -1;
+    }
+    var i: i64 = p;
+    while i < n {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        if b == 44 || b == 125 || b == 93 || b == 32 || b == 9 || b == 13 || b == 10 {
+            break;
+        }
+        i += 1;
+    }
+    if i == p {
+        return -1;
+    }
+    return i;
+}
+
+fn sarif_push_raw_slice(out: i64, buf: i64, st: i64, en: i64) using (FFI) {
+    var i: i64 = st;
+    while i < en {
+        fmx_str_push_byte(out, fmx_str_byte_at(buf, i) & 255);
+        i += 1;
+    }
+}
+
+fn sarif_parse_pos_int(buf: i64, st: i64, en: i64) -> i64 using (FFI) {
+    if st >= en {
+        return -1;
+    }
+    var val: i64 = 0;
+    var i: i64 = st;
+    while i < en {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        if b < 48 || b > 57 {
+            return -1;
+        }
+        if val > 900000000000000000 {
+            return -1;
+        }
+        val = val * 10 + (b - 48);
+        i += 1;
+    }
+    if val >= 1 {
+        return val;
+    }
+    return -1;
+}
+
+fn sarif_push_mapped_level(out: i64, buf: i64, has_sev: bool, sev_st: i64, sev_en: i64) using (FFI) {
+    if !has_sev {
+        fmx_str_push_cstr(out, "warning");
+        return;
+    }
+    let st: i64 = sarif_trim_start(buf, sev_st, sev_en);
+    let en: i64 = sarif_trim_end(buf, st, sev_en);
+    if sarif_range_eq_cstr_ci(buf, st, en, "error")
+        || sarif_range_eq_cstr_ci(buf, st, en, "fatal")
+        || sarif_range_eq_cstr_ci(buf, st, en, "critical")
+        || sarif_range_eq_cstr_ci(buf, st, en, "bug") {
+        fmx_str_push_cstr(out, "error");
+        return;
+    }
+    if sarif_range_eq_cstr_ci(buf, st, en, "warning")
+        || sarif_range_eq_cstr_ci(buf, st, en, "warn") {
+        fmx_str_push_cstr(out, "warning");
+        return;
+    }
+    if sarif_range_eq_cstr_ci(buf, st, en, "note")
+        || sarif_range_eq_cstr_ci(buf, st, en, "info")
+        || sarif_range_eq_cstr_ci(buf, st, en, "information")
+        || sarif_range_eq_cstr_ci(buf, st, en, "help")
+        || sarif_range_eq_cstr_ci(buf, st, en, "hint") {
+        fmx_str_push_cstr(out, "note");
+        return;
+    }
+    fmx_str_push_cstr(out, "warning");
+}
+
+fn sarif_rule_exists(rules_arena: i64, rule_count: i64, buf: i64, is_default: bool, st: i64, en: i64) -> bool using (FFI) {
+    var ri: i64 = 0;
+    while ri < rule_count {
+        let tag: i64 = fmx_ast_tag(rules_arena, ri);
+        let rs: i64 = fmx_ast_a(rules_arena, ri);
+        let re: i64 = fmx_ast_b(rules_arena, ri);
+        if is_default {
+            if tag == 2 || buf_range_eq_cstr(buf, rs, re, "FERMIX0000") {
+                return true;
+            }
+        } else {
+            if tag == 2 {
+                if buf_range_eq_cstr(buf, st, en, "FERMIX0000") {
+                    return true;
+                }
+            } else if sarif_range_eq_range(buf, rs, re, st, en) {
+                return true;
+            }
+        }
+        ri += 1;
+    }
+    return false;
+}
+
+fn diag_json_to_sarif(diag_json: i64, sarif_out: i64) -> bool using (FFI) {
+    let n: i64 = fmx_str_len(diag_json);
+    var p: i64 = sarif_skip_ws(diag_json, 0, n);
+    if p >= n || (fmx_str_byte_at(diag_json, p) & 255) != 91 {
+        return false;
+    }
+    p = sarif_skip_ws(diag_json, p + 1, n);
+
+    let rules_arena: i64 = fmx_ast_new();
+    var rule_count: i64 = 0;
+    let results_buf: i64 = fmx_str_new();
+    var result_count: i64 = 0;
+
+    if p < n && (fmx_str_byte_at(diag_json, p) & 255) == 93 {
+        p += 1;
+    } else {
+        while p < n {
+            if (fmx_str_byte_at(diag_json, p) & 255) != 123 {
+                fmx_str_free(results_buf);
+                fmx_ast_free(rules_arena);
+                return false;
+            }
+            p = sarif_skip_ws(diag_json, p + 1, n);
+
+            var has_file: bool = false;
+            var file_st: i64 = 0;
+            var file_en: i64 = 0;
+            var has_sev: bool = false;
+            var sev_st: i64 = 0;
+            var sev_en: i64 = 0;
+            var line_val: i64 = -1;
+            var col_val: i64 = -1;
+            var end_line_val: i64 = -1;
+            var end_col_val: i64 = -1;
+            var has_code: bool = false;
+            var code_st: i64 = 0;
+            var code_en: i64 = 0;
+            var has_func: bool = false;
+            var func_st: i64 = 0;
+            var func_en: i64 = 0;
+            var has_msg: bool = false;
+            var msg_st: i64 = 0;
+            var msg_en: i64 = 0;
+            var has_hint: bool = false;
+            var hint_st: i64 = 0;
+            var hint_en: i64 = 0;
+            var has_help: bool = false;
+            var help_st: i64 = 0;
+            var help_en: i64 = 0;
+            var has_fix_id: bool = false;
+            var fix_st: i64 = 0;
+            var fix_en: i64 = 0;
+
+            if p < n && (fmx_str_byte_at(diag_json, p) & 255) == 125 {
+                p += 1;
+            } else {
+                while p < n {
+                    if (fmx_str_byte_at(diag_json, p) & 255) != 34 {
+                        fmx_str_free(results_buf);
+                        fmx_ast_free(rules_arena);
+                        return false;
+                    }
+                    let key_q_end: i64 = sarif_scan_json_str_end(diag_json, p, n);
+                    if key_q_end < 0 {
+                        fmx_str_free(results_buf);
+                        fmx_ast_free(rules_arena);
+                        return false;
+                    }
+                    let key_st: i64 = p + 1;
+                    let key_en: i64 = key_q_end;
+                    p = sarif_skip_ws(diag_json, key_q_end + 1, n);
+                    if p >= n || (fmx_str_byte_at(diag_json, p) & 255) != 58 {
+                        fmx_str_free(results_buf);
+                        fmx_ast_free(rules_arena);
+                        return false;
+                    }
+                    p = sarif_skip_ws(diag_json, p + 1, n);
+                    let val_end: i64 = sarif_scan_json_val_end(diag_json, p, n);
+                    if val_end < 0 {
+                        fmx_str_free(results_buf);
+                        fmx_ast_free(rules_arena);
+                        return false;
+                    }
+                    let val_is_str: bool = (fmx_str_byte_at(diag_json, p) & 255) == 34;
+                    let val_in_st: i64 = p + 1;
+                    let val_in_en: i64 = val_end - 1;
+
+                    if buf_range_eq_cstr(diag_json, key_st, key_en, "file") && val_is_str {
+                        has_file = true;
+                        file_st = val_in_st;
+                        file_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "severity") && val_is_str {
+                        has_sev = true;
+                        sev_st = val_in_st;
+                        sev_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "line") && !val_is_str {
+                        line_val = sarif_parse_pos_int(diag_json, p, val_end);
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "col") && !val_is_str {
+                        col_val = sarif_parse_pos_int(diag_json, p, val_end);
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "end_line") && !val_is_str {
+                        end_line_val = sarif_parse_pos_int(diag_json, p, val_end);
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "end_col") && !val_is_str {
+                        end_col_val = sarif_parse_pos_int(diag_json, p, val_end);
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "code") && val_is_str {
+                        has_code = true;
+                        code_st = val_in_st;
+                        code_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "function") && val_is_str {
+                        has_func = true;
+                        func_st = val_in_st;
+                        func_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "message") && val_is_str {
+                        has_msg = true;
+                        msg_st = val_in_st;
+                        msg_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "hint") && val_is_str {
+                        has_hint = true;
+                        hint_st = val_in_st;
+                        hint_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "help") && val_is_str {
+                        has_help = true;
+                        help_st = val_in_st;
+                        help_en = val_in_en;
+                    } else if buf_range_eq_cstr(diag_json, key_st, key_en, "fix_id") && val_is_str {
+                        has_fix_id = true;
+                        fix_st = val_in_st;
+                        fix_en = val_in_en;
+                    }
+
+                    p = sarif_skip_ws(diag_json, val_end, n);
+                    if p >= n {
+                        fmx_str_free(results_buf);
+                        fmx_ast_free(rules_arena);
+                        return false;
+                    }
+                    let sep: i64 = fmx_str_byte_at(diag_json, p) & 255;
+                    if sep == 44 {
+                        p = sarif_skip_ws(diag_json, p + 1, n);
+                        continue;
+                    }
+                    if sep == 125 {
+                        p += 1;
+                        break;
+                    }
+                    fmx_str_free(results_buf);
+                    fmx_ast_free(rules_arena);
+                    return false;
+                }
+            }
+
+            var rule_st: i64 = 0;
+            var rule_en: i64 = 0;
+            var is_default_rule: bool = true;
+            if has_code {
+                let ts: i64 = sarif_trim_start(diag_json, code_st, code_en);
+                let te: i64 = sarif_trim_end(diag_json, ts, code_en);
+                if te > ts {
+                    rule_st = ts;
+                    rule_en = te;
+                    is_default_rule = false;
+                }
+            }
+            if !sarif_rule_exists(rules_arena, rule_count, diag_json, is_default_rule, rule_st, rule_en) {
+                if is_default_rule {
+                    fmx_ast_push(rules_arena, 2, 0, 0, 0);
+                } else {
+                    fmx_ast_push(rules_arena, 1, rule_st, rule_en, 0);
+                }
+                rule_count += 1;
+            }
+
+            if result_count > 0 {
+                fmx_str_push_byte(results_buf, 44);
+            }
+            fmx_str_push_cstr(results_buf, "{\"ruleId\":\"");
+            if is_default_rule {
+                fmx_str_push_cstr(results_buf, "FERMIX0000");
+            } else {
+                sarif_push_raw_slice(results_buf, diag_json, rule_st, rule_en);
+            }
+            fmx_str_push_cstr(results_buf, "\",\"level\":\"");
+            sarif_push_mapped_level(results_buf, diag_json, has_sev, sev_st, sev_en);
+            fmx_str_push_cstr(results_buf, "\",\"message\":{\"text\":\"");
+            if has_msg {
+                sarif_push_raw_slice(results_buf, diag_json, msg_st, msg_en);
+            }
+            fmx_str_push_cstr(results_buf, "\"}");
+
+            if has_file || line_val >= 1 {
+                fmx_str_push_cstr(results_buf, ",\"locations\":[{\"physicalLocation\":{");
+                if has_file {
+                    fmx_str_push_cstr(results_buf, "\"artifactLocation\":{\"uri\":\"");
+                    sarif_push_raw_slice(results_buf, diag_json, file_st, file_en);
+                    fmx_str_push_cstr(results_buf, "\"}");
+                }
+                if line_val >= 1 {
+                    if has_file {
+                        fmx_str_push_byte(results_buf, 44);
+                    }
+                    fmx_str_push_cstr(results_buf, "\"region\":{\"startLine\":");
+                    fmx_str_push_i64(results_buf, line_val);
+                    if col_val >= 1 {
+                        fmx_str_push_cstr(results_buf, ",\"startColumn\":");
+                        fmx_str_push_i64(results_buf, col_val);
+                    }
+                    let valid_end_line: bool = end_line_val >= line_val;
+                    if valid_end_line {
+                        fmx_str_push_cstr(results_buf, ",\"endLine\":");
+                        fmx_str_push_i64(results_buf, end_line_val);
+                    }
+                    if end_col_val >= 1 {
+                        if (valid_end_line && end_line_val > line_val)
+                            || (!valid_end_line && (col_val < 1 || end_col_val >= col_val))
+                            || (valid_end_line && end_line_val == line_val && (col_val < 1 || end_col_val >= col_val)) {
+                            fmx_str_push_cstr(results_buf, ",\"endColumn\":");
+                            fmx_str_push_i64(results_buf, end_col_val);
+                        }
+                    }
+                    fmx_str_push_byte(results_buf, 125);
+                }
+                fmx_str_push_cstr(results_buf, "}}]");
+            }
+
+            let emit_fix: bool = has_fix_id && fix_en > fix_st && !buf_range_eq_cstr(diag_json, fix_st, fix_en, "none");
+            var emit_hint: bool = has_hint && hint_en > hint_st;
+            var use_hint_st: i64 = hint_st;
+            var use_hint_en: i64 = hint_en;
+            if !emit_hint && has_help && help_en > help_st {
+                emit_hint = true;
+                use_hint_st = help_st;
+                use_hint_en = help_en;
+            }
+            let emit_func: bool = has_func && func_en > func_st;
+            if emit_fix || emit_hint || emit_func {
+                fmx_str_push_cstr(results_buf, ",\"properties\":{");
+                var prop_n: i64 = 0;
+                if emit_fix {
+                    fmx_str_push_cstr(results_buf, "\"fix_id\":\"");
+                    sarif_push_raw_slice(results_buf, diag_json, fix_st, fix_en);
+                    fmx_str_push_byte(results_buf, 34);
+                    prop_n += 1;
+                }
+                if emit_hint {
+                    if prop_n > 0 {
+                        fmx_str_push_byte(results_buf, 44);
+                    }
+                    fmx_str_push_cstr(results_buf, "\"hint\":\"");
+                    sarif_push_raw_slice(results_buf, diag_json, use_hint_st, use_hint_en);
+                    fmx_str_push_byte(results_buf, 34);
+                    prop_n += 1;
+                }
+                if emit_func {
+                    if prop_n > 0 {
+                        fmx_str_push_byte(results_buf, 44);
+                    }
+                    fmx_str_push_cstr(results_buf, "\"function\":\"");
+                    sarif_push_raw_slice(results_buf, diag_json, func_st, func_en);
+                    fmx_str_push_byte(results_buf, 34);
+                }
+                fmx_str_push_byte(results_buf, 125);
+            }
+
+            fmx_str_push_byte(results_buf, 125);
+            result_count += 1;
+
+            p = sarif_skip_ws(diag_json, p, n);
+            if p >= n {
+                fmx_str_free(results_buf);
+                fmx_ast_free(rules_arena);
+                return false;
+            }
+            let arr_sep: i64 = fmx_str_byte_at(diag_json, p) & 255;
+            if arr_sep == 44 {
+                p = sarif_skip_ws(diag_json, p + 1, n);
+                continue;
+            }
+            if arr_sep == 93 {
+                p += 1;
+                break;
+            }
+            fmx_str_free(results_buf);
+            fmx_ast_free(rules_arena);
+            return false;
+        }
+    }
+
+    p = sarif_skip_ws(diag_json, p, n);
+    if p != n {
+        fmx_str_free(results_buf);
+        fmx_ast_free(rules_arena);
+        return false;
+    }
+
+    fmx_str_push_cstr(sarif_out, "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"fermix\",\"rules\":[");
+    var ri: i64 = 0;
+    while ri < rule_count {
+        if ri > 0 {
+            fmx_str_push_byte(sarif_out, 44);
+        }
+        fmx_str_push_cstr(sarif_out, "{\"id\":\"");
+        if fmx_ast_tag(rules_arena, ri) == 2 {
+            fmx_str_push_cstr(sarif_out, "FERMIX0000");
+        } else {
+            sarif_push_raw_slice(sarif_out, diag_json, fmx_ast_a(rules_arena, ri), fmx_ast_b(rules_arena, ri));
+        }
+        fmx_str_push_cstr(sarif_out, "\"}");
+        ri += 1;
+    }
+    fmx_str_push_cstr(sarif_out, "]}},\"results\":[");
+    fmx_str_push_handle(sarif_out, results_buf);
+    fmx_str_push_cstr(sarif_out, "]}]}");
+
+    fmx_str_free(results_buf);
+    fmx_ast_free(rules_arena);
+    return true;
+}
+
 fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     while true {
     if argc < 3 {
@@ -670,6 +1231,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     var diag_path: str = "";
     var has_diag: bool = false;
     var json_mode: bool = false;
+    var sarif_mode: bool = false;
     var json_contracts_mode: bool = false;
     var deny_unknown_attr: bool = false;
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
@@ -714,11 +1276,19 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
         }
         if cstr_eq(arg, "--format=json") {
             json_mode = true;
+            sarif_mode = false;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--format=sarif") {
+            sarif_mode = true;
+            json_mode = false;
             i += 1;
             continue;
         }
         if cstr_eq(arg, "--format=text") {
             json_mode = false;
+            sarif_mode = false;
             i += 1;
             continue;
         }
@@ -730,10 +1300,15 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
             let fv: str = fermix_os_argv(i + 1);
             if cstr_eq(fv, "json") {
                 json_mode = true;
+                sarif_mode = false;
+            } else if cstr_eq(fv, "sarif") {
+                sarif_mode = true;
+                json_mode = false;
             } else if cstr_eq(fv, "text") {
                 json_mode = false;
+                sarif_mode = false;
             } else {
-                eprint_cli_err("invalid format '", fv, "' (expected 'text' or 'json')", "check");
+                eprint_cli_err("invalid format '", fv, "' (expected 'text', 'json', or 'sarif')", "check");
                 return 2;
             }
             i += 2;
@@ -792,29 +1367,42 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
 
     let toks: i64 = fmx_ast_new();
     let tok_count: i64 = lex_source(src, toks);
-    let diag_out: i64 = fmx_str_new();
+    var diag_out: i64 = fmx_str_new();
     var errs: i64 = 0;
 
     if tok_count >= 0 {
         if json_contracts_mode {
             errs = check_module_contracts_json(toks, src, in_path, diag_out, fuel_limit);
-        } else if json_mode {
+        } else if json_mode || sarif_mode {
             errs = check_module_json_with_fuel(toks, src, in_path, diag_out, fuel_limit);
+            if sarif_mode {
+                let sarif_out: i64 = fmx_str_new();
+                if !diag_json_to_sarif(diag_out, sarif_out) {
+                    fmx_str_free(sarif_out);
+                    fmx_str_free(diag_out);
+                    fmx_ast_free(toks);
+                    fmx_str_free(src);
+                    eprintln_cstr("error: failed to convert diagnostic JSON to SARIF 2.1.0");
+                    return 1;
+                }
+                fmx_str_free(diag_out);
+                diag_out = sarif_out;
+            }
         } else {
             errs = check_module_with_path_and_fuel(toks, src, in_path, diag_out, fuel_limit);
         }
         if deny_unknown_attr {
-            errs += enforce_unknown_vendor_attrs_or_stderr(toks, src, json_mode || json_contracts_mode, diag_out);
+            errs += enforce_unknown_vendor_attrs_or_stderr(toks, src, json_mode || json_contracts_mode || sarif_mode, diag_out);
         }
     }
 
     var wr: i64 = 0;
     if has_diag {
-        if json_mode || json_contracts_mode {
+        if json_mode || json_contracts_mode || sarif_mode {
             fmx_str_push_byte(diag_out, 10);
         }
         wr = fmx_file_write(diag_path, diag_out);
-    } else if json_mode || json_contracts_mode || errs > 0 || fmx_str_len(diag_out) > 0 {
+    } else if json_mode || json_contracts_mode || sarif_mode || errs > 0 || fmx_str_len(diag_out) > 0 {
         puts(fmx_str_as_cstr(diag_out));
     }
 
