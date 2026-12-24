@@ -26,8 +26,8 @@ TOKVIEW_CEILINGS: dict[str, tuple[str, int]] = {
     "emit_c23.fmx": ("C23TokView", 10),
     "emit_c23_stmt.fmx": ("C23TokView", 16),
     "emit_c23_types.fmx": ("C23TokView", 11),
-    "emit_c23_bounds.fmx": ("C23TokView", 47),
-    "emit_async.fmx": ("AsyncTokView", 33),
+    "emit_c23_bounds.fmx": ("C23TokView", 17),
+    "emit_async.fmx": ("AsyncTokView", 4),
 }
 
 EXPECTED_STMT_KINDS: dict[str, int] = {
