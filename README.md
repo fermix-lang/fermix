@@ -14,7 +14,7 @@ module packet;
 enum ParseErr { TooShort }
 
 fn sum_payload(buf: [u8], inout checksum: u64) -> usize ! ParseErr
-    where requires buf.len <= 65536
+    where requires(buf.len <= 65536)
 {
     if buf.len < 2 { fail ParseErr.TooShort; }
     var i: usize = 0;
@@ -185,7 +185,9 @@ See [tools/fermix-full/README.md](tools/fermix-full/README.md) for the bundle ar
 
 ## Current Proven Boundary vs. Open Roadmap
 
-### Proven in CI (`1.0.0-beta.2`)
+### Proven in CI (`1.0.0-beta.2` Pre-Release Line)
+> *Note*: Per [docs/abi.md](docs/abi.md), the **Fermix ABI `1.0.0-beta.2` (`"FMX1"`)** specification and cryptographic registry are frozen and anchored by `fermix-formal` `v1.0.0-beta.2`, while the Stage-1 compiler `1.0.0-beta.2` release remains upcoming on `main`.
+
 - **Self-hosted 3-stage compiler (`<= 8 MiB` budget)**: `bootstrap/stage1/` (`fermix1.fmx`, `stdlib_core.fmx`, `stdlib_generic.fmx`, `src/`, `tests/`) compiles itself to a byte-for-byte SHA-256 fixed point in `bootstrap/seed/fermix1.c` (stripped binary within the `8 MiB` budget; verify locally with `python3 scripts/verify-bootstrap.py`).
 - **ABI v1.0.0-beta.2 (`1.0.0-beta.2`) golden gate**: C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` VWT outputs are verified byte-for-byte across `LP64` and `ILP32` (`python3 scripts/verify-abi-v1-rc.py`), including `E4001` rejection of non-`frozen` structs on `export "C"`.
 - **Memory safety, BCE, and formal extraction**: Bounds checks on arrays and slices by default, bitmask / fixed-array / multi-slice `min(len)` / fixed-window offset BCE, `@flatten` assembly audit, and Lean 4.36 extraction (obligation schema `fmx-lean-v1`, bridge schema `fmx-lean-v2`) + translation validation (`fmx-tv-v3`).

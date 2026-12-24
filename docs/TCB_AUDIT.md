@@ -1,6 +1,6 @@
 # Trusted Computing Base (TCB) Audit & Seed Hygiene
 
-> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 > **Tracking**: Refs #393 (Item 3: TCB auditability & `bootstrap/seed/fermix1.c` commit-noise hygiene).
@@ -8,16 +8,16 @@
 
 ## 1. TCB Surface Inventory
 
-Baseline measured on `origin/main` (`0f65632`):
+Baseline measured on `main` (`d4c7ae8`):
 
 | Component | Path | Lines | Bytes | SHA-256 | Role |
 | --- | --- | ---: | ---: | --- | --- |
-| Zero-Rust Stage-1 C23 seed | `bootstrap/seed/fermix1.c` | 57,494 | 2,823,287 (~2.69 MiB) | `5e3a90df291ec75bb0e3dddca59510e9031f82705b9700b1b8201b571864749f` | Deterministically generated plain-text ISO C23 compiler seed; compiled into `stage1_seed` and replaced only via fixed-point refresh. |
-| Pure C23 runtime | `runtime/fermix_std.c` | 2,292 | 67,182 (~65.6 KiB) | `a56460a5ff26e9364bfce436f6f48c3a08ef124e3627d790972577c2f34f259a` | Handwritten freestanding/hosted runtime helpers linked into Stage-1 and compiled Fermix programs. |
-| Runtime ABI header | `runtime/fermix_std.h` | 325 | 12,279 (~12.0 KiB) | *(measured by test)* | Public C23 runtime interface declarations. |
+| Zero-Rust Stage-1 C23 seed | `bootstrap/seed/fermix1.c` | 67,430 | 3,495,651 (~3.33 MiB) | `9a339dfdcde35d184c68140a21fcfdcc95f46c4fe5542fbf9d793c8a96178840` | Deterministically generated plain-text ISO C23 compiler seed; compiled into `stage1_seed` and replaced only via fixed-point refresh. |
+| Pure C23 runtime | `runtime/fermix_std.c` | 2,305 | 67,634 (~66.0 KiB) | `94b76efa62d0c9d05e47e50890e2308e884d4fa357a97038cc19122f6f43be71` | Handwritten freestanding/hosted runtime helpers linked into Stage-1 and compiled Fermix programs. |
+| Runtime ABI header | `runtime/fermix_std.h` | 365 | 13,263 (~13.0 KiB) | `658b85a902c96e95df30df3e212c54ff99281f1acda70c566ed57908eeab3c69` | Public C23 runtime interface declarations. |
 | Host C23 compiler boundary | `gcc` / `clang` / `CC` | external | external | host toolchain | Compiles `bootstrap/seed/fermix1.c` + `runtime/fermix_std.c` with `-std=c23 -O2 -Wall -Wextra -Werror`. |
 
-Total checked-in C/H TCB footprint: **60,111 lines / 2,902,748 bytes** (of which **97.3%** by bytes is the generated seed `bootstrap/seed/fermix1.c`, and **2.7%** is the handwritten runtime `runtime/fermix_std.{c,h}`).
+Total checked-in C/H TCB footprint: **70,100 lines / 3,576,548 bytes** (of which **97.7%** by bytes is the generated seed `bootstrap/seed/fermix1.c`, and **2.3%** is the handwritten runtime `runtime/fermix_std.{c,h}`).
 
 ## 2. Commit-Noise & Diff Hygiene
 
