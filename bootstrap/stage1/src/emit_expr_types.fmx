@@ -1215,22 +1215,86 @@ fn emit_print_expr(
     return p;
 }
 
+// Single source of truth for top-level C preamble macros authorized by
+// `FMX_PREAMBLE_ABI` v1 (`fermix emit-preamble-abi`). Reused verbatim by
+// `emit_portable_macros` and `emit_volatile_rw_helpers` to prevent drift.
+const PREAMBLE_ABI_MACRO_COUNT: i64 = 8;
+
+fn preamble_macro_link_name() -> str {
+    return "#define FMX_LINK_NAME(sym) __asm__(sym)\n";
+}
+
+fn preamble_macro_trap_freestanding() -> str {
+    return "#define FMX_TRAP(code) do { fermix_trap_code((uint32_t)(code)); for (;;) {} } while (0)\n";
+}
+
+fn preamble_macro_trap_hosted() -> str {
+    return "#define FMX_TRAP(code) do { fprintf(stderr, \"FERMIX TRAP: code %d\\n\", (int)(code)); fflush(stderr); abort(); } while (0)\n";
+}
+
+fn preamble_macro_trap_msg_freestanding() -> str {
+    return "#define FMX_TRAP_MSG(code, msg) do { (void)(msg); FMX_TRAP(code); } while (0)\n";
+}
+
+fn preamble_macro_trap_msg_hosted() -> str {
+    return "#define FMX_TRAP_MSG(code, msg) do { (void)(code); fprintf(stderr, \"%s\\n\", (msg)); fflush(stderr); abort(); } while (0)\n";
+}
+
+fn preamble_macro_unreachable_fallback() -> str {
+    return "#define FMX_UNREACHABLE() FMX_TRAP(FMX_TRAP_UNREACHABLE)\n";
+}
+
+fn preamble_macro_mmio_barrier() -> str {
+    return "#define FMX_MMIO_BARRIER() __asm__ __volatile__(\"\" ::: \"memory\")\n";
+}
+
+fn preamble_macro_define_volatile_rw() -> str {
+    return "#define FMX_DEFINE_VOLATILE_RW(TAG, T, ALIGN) \\\nFMX_MAYBE_UNUSED static FMX_INLINE T fmx_vol_read_##TAG(const volatile void *p) { \\\n    T v; \\\n    if (FMX_UNLIKELY((((uintptr_t)p) & ((uintptr_t)(ALIGN) - 1u)) != 0u)) { FMX_TRAP(FMX_TRAP_CONTRACT); } \\\n    FMX_MMIO_BARRIER(); \\\n    v = *(const volatile T *)p; \\\n    FMX_MMIO_BARRIER(); \\\n    return v; \\\n} \\\nFMX_MAYBE_UNUSED static FMX_INLINE void fmx_vol_write_##TAG(volatile void *p, T v) { \\\n    if (FMX_UNLIKELY((((uintptr_t)p) & ((uintptr_t)(ALIGN) - 1u)) != 0u)) { FMX_TRAP(FMX_TRAP_CONTRACT); } \\\n    FMX_MMIO_BARRIER(); \\\n    *(volatile T *)p = v; \\\n    FMX_MMIO_BARRIER(); \\\n}\n";
+}
+
+fn preamble_macro_source(idx: i64) -> str {
+    if idx == 0 { return preamble_macro_link_name(); }
+    if idx == 1 { return preamble_macro_trap_freestanding(); }
+    if idx == 2 { return preamble_macro_trap_hosted(); }
+    if idx == 3 { return preamble_macro_trap_msg_freestanding(); }
+    if idx == 4 { return preamble_macro_trap_msg_hosted(); }
+    if idx == 5 { return preamble_macro_unreachable_fallback(); }
+    if idx == 6 { return preamble_macro_mmio_barrier(); }
+    if idx == 7 { return preamble_macro_define_volatile_rw(); }
+    return "";
+}
+
 fn emit_portable_macros(out: i64, ctx: i64) using (FFI) {
     var _once: bool = true;
     while _once {
         _once = false;
     fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n#ifndef FMX_ALWAYS_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_ALWAYS_INLINE __attribute__((always_inline)) FMX_INLINE\n#else\n#define FMX_ALWAYS_INLINE FMX_INLINE\n#endif\n#endif\n#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n#ifndef FMX_INTERRUPT\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(__x86_64__) && !defined(__i386__)\n#define FMX_INTERRUPT __attribute__((interrupt))\n#else\n#define FMX_INTERRUPT\n#endif\n#endif\n#ifndef FMX_PACKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_PACKED __attribute__((packed))\n#else\n#define FMX_PACKED\n#endif\n#endif\n#ifndef FMX_NAKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_NAKED __attribute__((naked))\n#else\n#define FMX_NAKED\n#endif\n#endif\n#ifndef FMX_MS_ABI\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_MS_ABI __attribute__((ms_abi))\n#else\n#define FMX_MS_ABI\n#endif\n#endif\n");
-    fmx_str_push_cstr(out, "#ifndef FMX_USED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_USED __attribute__((used))\n#else\n#define FMX_USED\n#endif\n#endif\n#ifndef FMX_WEAK\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_WEAK __attribute__((weak))\n#else\n#define FMX_WEAK\n#endif\n#endif\n#ifndef FMX_FLATTEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_FLATTEN __attribute__((flatten))\n#else\n#define FMX_FLATTEN\n#endif\n#endif\n#ifndef FMX_LINK_NAME\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_LINK_NAME(sym) __asm__(sym)\n#else\n#define FMX_LINK_NAME(sym)\n#endif\n#endif\n#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_NORETURN [[noreturn]]\n#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
+    fmx_str_push_cstr(out, "#ifndef FMX_USED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_USED __attribute__((used))\n#else\n#define FMX_USED\n#endif\n#endif\n#ifndef FMX_WEAK\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_WEAK __attribute__((weak))\n#else\n#define FMX_WEAK\n#endif\n#endif\n#ifndef FMX_FLATTEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_FLATTEN __attribute__((flatten))\n#else\n#define FMX_FLATTEN\n#endif\n#endif\n#ifndef FMX_LINK_NAME\n#if defined(__GNUC__) || defined(__clang__)\n");
+    fmx_str_push_cstr(out, preamble_macro_link_name());
+    fmx_str_push_cstr(out, "#else\n#define FMX_LINK_NAME(sym)\n#endif\n#endif\n#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_NORETURN [[noreturn]]\n#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
     fmx_str_push_cstr(out, "#ifndef FMX_EXPORT\n#if defined(_WIN32) || defined(__CYGWIN__)\n#define FMX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define FMX_EXPORT\n#endif\n#endif\n#ifndef FMX_HIDDEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_HIDDEN __attribute__((visibility(\"hidden\")))\n#else\n#define FMX_HIDDEN\n#endif\n#endif\n#ifndef FMX_ALIGNOF\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_ALIGNOF(T) _Alignof(T)\n#else\n#define FMX_ALIGNOF(T) offsetof(struct { char c; T x; }, x)\n#endif\n#endif\n#ifndef FMX_LIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_LIKELY(x) __builtin_expect(!!(x), 1)\n#else\n#define FMX_LIKELY(x) (x)\n#endif\n#endif\n#ifndef FMX_UNLIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNLIKELY(x) __builtin_expect(!!(x), 0)\n#else\n#define FMX_UNLIKELY(x) (x)\n#endif\n#endif\n#ifndef FMX_TRAP_OOB\n#define FMX_TRAP_OOB 1\n#endif\n#ifndef FMX_TRAP_CONTRACT\n#define FMX_TRAP_CONTRACT 2\n#endif\n#ifndef FMX_TRAP_UNREACHABLE\n#define FMX_TRAP_UNREACHABLE 3\n#endif\n#ifndef FMX_TRAP_AUDIT\n#define FMX_TRAP_AUDIT 4\n#endif\n#ifndef FMX_TRAP_ARITH\n#define FMX_TRAP_ARITH 5\n#endif\n");
     if ctx_is_freestanding(ctx) {
-        fmx_str_push_cstr(out, "#ifndef FMX_TRAP_DECLARED\n#define FMX_TRAP_DECLARED\nFMX_NORETURN void fermix_trap_code(uint32_t trap_code);\n#endif\n#ifndef FMX_TRAP\n#define FMX_TRAP(code) do { fermix_trap_code((uint32_t)(code)); for (;;) {} } while (0)\n#endif\n#ifndef FMX_TRAP_MSG\n#define FMX_TRAP_MSG(code, msg) do { (void)(msg); FMX_TRAP(code); } while (0)\n#endif\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_TRAP_DECLARED\n#define FMX_TRAP_DECLARED\nFMX_NORETURN void fermix_trap_code(uint32_t trap_code);\n#endif\n#ifndef FMX_TRAP\n");
+        fmx_str_push_cstr(out, preamble_macro_trap_freestanding());
+        fmx_str_push_cstr(out, "#endif\n#ifndef FMX_TRAP_MSG\n");
+        fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
+        fmx_str_push_cstr(out, "#endif\n");
     } else {
-        fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n#define FMX_TRAP(code) do { fprintf(stderr, \"FERMIX TRAP: code %d\\n\", (int)(code)); fflush(stderr); abort(); } while (0)\n#define FMX_TRAP_MSG(code, msg) do { (void)(code); fprintf(stderr, \"%s\\n\", (msg)); fflush(stderr); abort(); } while (0)\n#else\n#define FMX_TRAP_MSG(code, msg) do { (void)(msg); FMX_TRAP(code); } while (0)\n#endif\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n");
+        fmx_str_push_cstr(out, preamble_macro_trap_hosted());
+        fmx_str_push_cstr(out, preamble_macro_trap_msg_hosted());
+        fmx_str_push_cstr(out, "#else\n");
+        fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
+        fmx_str_push_cstr(out, "#endif\n");
     }
     if ctx_c_std(ctx) == C_STD_C23 {
-        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNREACHABLE() __builtin_unreachable()\n#else\n#define FMX_UNREACHABLE() FMX_TRAP(FMX_TRAP_UNREACHABLE)\n#endif\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNREACHABLE() __builtin_unreachable()\n#else\n");
+        fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
+        fmx_str_push_cstr(out, "#endif\n#endif\n\n");
     } else {
-        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n#define FMX_UNREACHABLE() FMX_TRAP(FMX_TRAP_UNREACHABLE)\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n");
+        fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
+        fmx_str_push_cstr(out, "#endif\n\n");
     }
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_copy_raw(void *dst, const void *src, size_t n) {\n#if defined(__GNUC__) || defined(__clang__)\n    __builtin_memcpy(dst, src, n);\n#else\n    uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src; size_t i; for (i = 0; i < n; ++i) { d[i] = s[i]; }\n#endif\n}\n");
     fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_AUTO auto\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
@@ -1239,8 +1303,11 @@ fn emit_portable_macros(out: i64, ctx: i64) using (FFI) {
 }
 
 fn emit_volatile_rw_helpers(out: i64) using (FFI) {
-    fmx_str_push_cstr(out, "#ifndef FMX_MMIO_BARRIER\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_MMIO_BARRIER() __asm__ __volatile__(\"\" ::: \"memory\")\n#else\n#define FMX_MMIO_BARRIER() do {} while (0)\n#endif\n#endif\n");
-    fmx_str_push_cstr(out, "#ifndef FMX_VOLATILE_RW_DEFINED\n#define FMX_VOLATILE_RW_DEFINED\n#define FMX_DEFINE_VOLATILE_RW(TAG, T, ALIGN) \\\nFMX_MAYBE_UNUSED static FMX_INLINE T fmx_vol_read_##TAG(const volatile void *p) { \\\n    T v; \\\n    if (FMX_UNLIKELY((((uintptr_t)p) & ((uintptr_t)(ALIGN) - 1u)) != 0u)) { FMX_TRAP(FMX_TRAP_CONTRACT); } \\\n    FMX_MMIO_BARRIER(); \\\n    v = *(const volatile T *)p; \\\n    FMX_MMIO_BARRIER(); \\\n    return v; \\\n} \\\nFMX_MAYBE_UNUSED static FMX_INLINE void fmx_vol_write_##TAG(volatile void *p, T v) { \\\n    if (FMX_UNLIKELY((((uintptr_t)p) & ((uintptr_t)(ALIGN) - 1u)) != 0u)) { FMX_TRAP(FMX_TRAP_CONTRACT); } \\\n    FMX_MMIO_BARRIER(); \\\n    *(volatile T *)p = v; \\\n    FMX_MMIO_BARRIER(); \\\n}\n");
+    fmx_str_push_cstr(out, "#ifndef FMX_MMIO_BARRIER\n#if defined(__GNUC__) || defined(__clang__)\n");
+    fmx_str_push_cstr(out, preamble_macro_mmio_barrier());
+    fmx_str_push_cstr(out, "#else\n#define FMX_MMIO_BARRIER() do {} while (0)\n#endif\n#endif\n");
+    fmx_str_push_cstr(out, "#ifndef FMX_VOLATILE_RW_DEFINED\n#define FMX_VOLATILE_RW_DEFINED\n");
+    fmx_str_push_cstr(out, preamble_macro_define_volatile_rw());
     fmx_str_push_cstr(out, "FMX_DEFINE_VOLATILE_RW(u8, uint8_t, 1u)\nFMX_DEFINE_VOLATILE_RW(i8, int8_t, 1u)\nFMX_DEFINE_VOLATILE_RW(bool, bool, 1u)\nFMX_DEFINE_VOLATILE_RW(u16, uint16_t, 2u)\nFMX_DEFINE_VOLATILE_RW(i16, int16_t, 2u)\nFMX_DEFINE_VOLATILE_RW(u32, uint32_t, 4u)\nFMX_DEFINE_VOLATILE_RW(i32, int32_t, 4u)\nFMX_DEFINE_VOLATILE_RW(f32, float, 4u)\nFMX_DEFINE_VOLATILE_RW(u64, uint64_t, 8u)\nFMX_DEFINE_VOLATILE_RW(i64, int64_t, 8u)\nFMX_DEFINE_VOLATILE_RW(f64, double, 8u)\nFMX_DEFINE_VOLATILE_RW(usize, size_t, sizeof(size_t))\nFMX_DEFINE_VOLATILE_RW(isize, ptrdiff_t, sizeof(ptrdiff_t))\n#endif\n\n");
 }
 
