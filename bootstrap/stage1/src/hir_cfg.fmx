@@ -1761,6 +1761,33 @@ fn hir_transfer_move_expr(
             q = core_skip_closure_end(g.toks, g.src, fn_tok);
             continue;
         }
+        if k == TOK_LBRACKET && (q == start_p || tok_kind(g.toks, q - 1) != TOK_IDENT) {
+            let rb: i64 = skip_balanced(g.toks, q, TOK_LBRACKET, TOK_RBRACKET);
+            var scan: i64 = q + 1;
+            var semi_pos: i64 = -1;
+            while scan < rb - 1 && tok_kind(g.toks, scan) != TOK_EOF {
+                let sk: i64 = tok_kind(g.toks, scan);
+                if sk == TOK_LBRACKET {
+                    scan = skip_balanced(g.toks, scan, TOK_LBRACKET, TOK_RBRACKET);
+                } else if sk == TOK_LPAREN {
+                    scan = skip_balanced(g.toks, scan, TOK_LPAREN, TOK_RPAREN);
+                } else if sk == TOK_LBRACE {
+                    scan = skip_balanced(g.toks, scan, TOK_LBRACE, TOK_RBRACE);
+                } else if sk == TOK_SEMI {
+                    semi_pos = scan;
+                    break;
+                } else {
+                    scan += 1;
+                }
+            }
+            if semi_pos > q + 1 {
+                let elem_ti: HirTypeInfo = hir_infer_expr_type(g, q + 1, semi_pos, scope_head, 0);
+                if (elem_ti.flags & HIR_SYM_DROP) != 0 && emit_diags {
+                    emit_diag_with_hint(g.diag_out, g.src, g.toks, q, "E1002", g.fn_pos, "cannot repeat non-Copy `Drop` value in array repeat literal `[val; N]`", "initialize each element individually instead of repeating a `Drop` value");
+                    g.errs += 1;
+                }
+            }
+        }
         if tok_is_kw(g.toks, g.src, q, "sink") && q + 1 < end_p && tok_kind(g.toks, q + 1) == TOK_IDENT {
             let vpos: i64 = q + 1;
             let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, vpos);

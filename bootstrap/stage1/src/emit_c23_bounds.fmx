@@ -1275,9 +1275,10 @@ fn emit_array_binding_stmt(
             let rb: i64 = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
             let semi_pos: i64 = find_array_semi_pos(stream, p, rb);
             if semi_pos >= 0 {
-                let is_zero_rep: bool = semi_pos == p + 2
-                    && (tok_is_kw(stream, src, p + 1, "false")
-                        || (tok_kind(stream, p + 1) == TOK_INT && fmx_ast_c(stream, p + 1) == 0));
+                let is_zero_rep: bool = decl_arr_len == 0
+                    || (semi_pos == p + 2
+                        && (tok_is_kw(stream, src, p + 1, "false")
+                            || (tok_kind(stream, p + 1) == TOK_INT && fmx_ast_c(stream, p + 1) == 0)));
                 if is_zero_rep {
                     fmx_str_push_cstr(out, " = ");
                     emit_zero_init(out, ctx);

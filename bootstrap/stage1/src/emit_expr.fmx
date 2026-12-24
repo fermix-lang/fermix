@@ -680,7 +680,16 @@ fn emit_primary_ctx(
         return p + 1;
     }
     if k == TOK_FLOAT {
-        emit_tok_text(stream, src, out, p);
+        let fa: i64 = fmx_ast_a(stream, p);
+        let fb: i64 = fmx_ast_b(stream, p);
+        var fi: i64 = fa;
+        while fi < fb {
+            let fch: i64 = fmx_str_byte_at(src, fi);
+            if fch != 95 {
+                fmx_str_push_byte(out, fch);
+            }
+            fi += 1;
+        }
         if tok_num_suffix_pos(stream, src, p) >= 0 {
             return p + 2;
         }
