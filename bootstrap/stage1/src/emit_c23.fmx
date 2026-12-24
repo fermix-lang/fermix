@@ -859,6 +859,8 @@ fn core_seed_fn_bounds_into_locals(v2: FcoreV2Module, name_pos: i64, fn_body_lbr
                         head = push_bound_slice_le(locals, head, sl_t, fmx_ast_a(stream, bs_t), fmx_ast_b(stream, bs_t));
                     } else if gk == CORE_BCE_VAR_LE_SLICE && sl_t >= 0 && bs_t >= 0 {
                         head = push_bound_var_le_slice(locals, head, bs_t, fmx_ast_a(stream, sl_t), fmx_ast_b(stream, sl_t));
+                    } else if gk == CORE_BCE_WINDOW && sl_t >= 0 && bs_t >= 0 && ln_t > 0 && nn != 0 {
+                        head = push_bound_window(locals, head, bs_t, ln_t, fmx_ast_a(stream, sl_t), fmx_ast_b(stream, sl_t));
                     }
                 }
             }
@@ -920,6 +922,7 @@ fn emit_single_fn_body_2(
         let init_top: i64 = emit_fn_prologue(stream, src, out, lparen_pos, ctx, fc, false);
         let body_lb: i64 = skip_where_clause(stream, src, where_start);
         u_locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, stream, src, fc, u_locals_head);
+        u_locals_head = seed_where_requires_bounds(stream, src, where_start, fc, u_locals_head);
         p = emit_block_body_tv(stream, src, out, body_lb, ctx, fc, u_locals_head, init_top, 1, 1);
         emit_unchecked_fn_silence_unused_params(stream, src, out, lparen_pos);
         fmx_str_push_cstr(out, "}\n\n");
@@ -952,8 +955,10 @@ fn emit_single_fn_body_2(
             if ctx_is_audit(ctx) && linkage == LINK_EXPORT {
                 emit_export_c_audit_checks(stream, src, out, lparen_pos, ctx, fc, name_pos);
             }
+            let where_start: i64 = p;
             p = lower_where_clauses(stream, src, out, p, ctx, fc, locals_head, 1);
             locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, stream, src, fc, locals_head);
+            locals_head = seed_where_requires_bounds(stream, src, where_start, fc, locals_head);
             if has_where_c89 {
                 fmx_str_push_cstr(out, "    {\n");
                 p = emit_block_body_tv(stream, src, out, p, ctx, fc, locals_head, init_top, 1, 2);

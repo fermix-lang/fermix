@@ -1550,6 +1550,88 @@ fn collect_slice_bounds(stream: i64, src: i64, raw_start: i64, raw_end: i64, fc:
     return head;
 }
 
+// Feed function-entry `where requires` preconditions directly into `collect_slice_bounds` (#561).
+fn seed_where_requires_bounds(stream: i64, src: i64, where_start: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    if fc < 0 || where_start < 0 {
+        return locals_head;
+    }
+    var head: i64 = locals_head;
+    var p: i64 = where_start;
+    while tok_is_kw(stream, src, p, "where") {
+        p += 1;
+        while tok_kind(stream, p) != TOK_LBRACE && tok_kind(stream, p) != TOK_SEMI && tok_kind(stream, p) != TOK_EOF {
+            if tok_is_kw(stream, src, p, "static") {
+                p += 1;
+            }
+            if tok_is_kw(stream, src, p, "requires") {
+                p += 1;
+                var cs: i64 = p;
+                var ce: i64 = p;
+                if tok_kind(stream, p) == TOK_LPAREN {
+                    let rp: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+                    // Only unwrap parens if the entire clause ends right after ')'.
+                    let next_k: i64 = tok_kind(stream, rp);
+                    if next_k == TOK_LBRACE || next_k == TOK_SEMI || next_k == TOK_COMMA || next_k == TOK_EOF
+                        || tok_is_kw(stream, src, rp, "requires") || tok_is_kw(stream, src, rp, "ensures")
+                        || tok_is_kw(stream, src, rp, "invariant") || tok_is_kw(stream, src, rp, "static")
+                        || tok_is_kw(stream, src, rp, "where") {
+                        cs = p + 1;
+                        ce = rp - 1;
+                        p = rp;
+                    } else {
+                        var q: i64 = rp;
+                        while tok_kind(stream, q) != TOK_LBRACE && tok_kind(stream, q) != TOK_SEMI
+                            && tok_kind(stream, q) != TOK_COMMA && tok_kind(stream, q) != TOK_EOF
+                            && !tok_is_kw(stream, src, q, "requires") && !tok_is_kw(stream, src, q, "ensures")
+                            && !tok_is_kw(stream, src, q, "invariant") && !tok_is_kw(stream, src, q, "static")
+                            && !tok_is_kw(stream, src, q, "where") {
+                            let qk: i64 = tok_kind(stream, q);
+                            if qk == TOK_LPAREN {
+                                q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+                            } else if qk == TOK_LBRACKET {
+                                q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+                            } else {
+                                q += 1;
+                            }
+                        }
+                        ce = q;
+                        p = q;
+                    }
+                } else {
+                    var q: i64 = p;
+                    while tok_kind(stream, q) != TOK_LBRACE && tok_kind(stream, q) != TOK_SEMI
+                        && tok_kind(stream, q) != TOK_COMMA && tok_kind(stream, q) != TOK_EOF
+                        && !tok_is_kw(stream, src, q, "requires") && !tok_is_kw(stream, src, q, "ensures")
+                        && !tok_is_kw(stream, src, q, "invariant") && !tok_is_kw(stream, src, q, "static")
+                        && !tok_is_kw(stream, src, q, "where") {
+                        let qk: i64 = tok_kind(stream, q);
+                        if qk == TOK_LPAREN {
+                            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+                        } else if qk == TOK_LBRACKET {
+                            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+                        } else {
+                            q += 1;
+                        }
+                    }
+                    ce = q;
+                    p = q;
+                }
+                if ce > cs {
+                    head = collect_slice_bounds(stream, src, cs, ce, fc, head, false);
+                }
+            } else if tok_kind(stream, p) == TOK_LPAREN {
+                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+            } else {
+                p += 1;
+            }
+            if tok_kind(stream, p) == TOK_COMMA {
+                p += 1;
+            }
+        }
+    }
+    return head;
+}
+
 // Check whether a `{ ... }` block unconditionally exits via top-level `return` or `fail` (#62).
 fn block_always_exits(stream: i64, src: i64, lb: i64, rb: i64) -> bool using (FFI) {
     if tok_kind(stream, lb) != TOK_LBRACE || rb <= lb + 1 {

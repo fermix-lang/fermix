@@ -111,7 +111,9 @@ fn core_iv_push_or_narrow(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64
 
 fn core_iv_init_param_type(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64, ty_pos: i64) -> i64 using (FFI) {
     while true {
-        if tok_kind(toks, ty_pos) == TOK_LBRACKET || (tok_kind(toks, ty_pos) == TOK_AMP && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET) {
+        if tok_kind(toks, ty_pos) == TOK_LBRACKET
+            || (tok_kind(toks, ty_pos) == TOK_AMP && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET)
+            || (tok_is_kw(toks, src, ty_pos, "Slice") && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET) {
             return core_iv_push_or_narrow(iv, n_iv, toks, src, name_pos, true, 0, false, 0, 4);
         }
         if tok_is_kw(toks, src, ty_pos, "u8") {
@@ -694,6 +696,24 @@ fn ir_assume_cond_into_iv_and_bce(
                         ir_it_push_interval(inout itab, CORE_BCE_VAR_LE_SLICE, fi, rs, ls, -1, 1, scope_tok);
                     } else if le - ls == 1 && tok_kind(toks, ls) == TOK_IDENT && (op == TOK_LE || op == TOK_EQEQ) {
                         ir_it_push_interval(inout itab, CORE_BCE_VAR_LE_SLICE, fi, rs, ls, -1, 1, scope_tok);
+                    } else if le - ls == 3 && tok_kind(toks, ls) == TOK_IDENT && tok_kind(toks, ls + 1) == TOK_PLUS && tok_kind(toks, ls + 2) == TOK_INT && (op == TOK_LE || op == TOK_LT) {
+                        let kw_k: i64 = fmx_ast_c(toks, ls + 2);
+                        var win_k: i64 = kw_k;
+                        if op == TOK_LT { win_k = kw_k + 1; }
+                        if kw_k >= 0 && kw_k < CORE_BV64_MAX && win_k > 0 {
+                            var nn_w: i64 = 0;
+                            if core_iv_is_nonneg(iv, n_iv, toks, src, ls) { nn_w = 1; }
+                            ir_it_push_interval(inout itab, CORE_BCE_WINDOW, fi, rs, ls, win_k, nn_w, scope_tok);
+                        }
+                    } else if le - ls == 3 && tok_kind(toks, ls) == TOK_INT && tok_kind(toks, ls + 1) == TOK_PLUS && tok_kind(toks, ls + 2) == TOK_IDENT && (op == TOK_LE || op == TOK_LT) {
+                        let kw_k2: i64 = fmx_ast_c(toks, ls);
+                        var win_k2: i64 = kw_k2;
+                        if op == TOK_LT { win_k2 = kw_k2 + 1; }
+                        if kw_k2 >= 0 && kw_k2 < CORE_BV64_MAX && win_k2 > 0 {
+                            var nn_w2: i64 = 0;
+                            if core_iv_is_nonneg(iv, n_iv, toks, src, ls + 2) { nn_w2 = 1; }
+                            ir_it_push_interval(inout itab, CORE_BCE_WINDOW, fi, rs, ls + 2, win_k2, nn_w2, scope_tok);
+                        }
                     } else if le - ls == 3 && tok_kind(toks, ls) == TOK_IDENT && tok_kind(toks, ls + 1) == TOK_PLUS && tok_kind(toks, ls + 2) == TOK_IDENT && (op == TOK_LE || op == TOK_LT) {
                         var nn1: i64 = 0;
                         if core_iv_is_nonneg(iv, n_iv, toks, src, ls) { nn1 = 1; }
@@ -716,6 +736,24 @@ fn ir_assume_cond_into_iv_and_bce(
                         ir_it_push_interval(inout itab, CORE_BCE_VAR_LE_SLICE, fi, ls, rs, -1, 1, scope_tok);
                     } else if re - rs == 1 && tok_kind(toks, rs) == TOK_IDENT && (op == TOK_GE || op == TOK_EQEQ) {
                         ir_it_push_interval(inout itab, CORE_BCE_VAR_LE_SLICE, fi, ls, rs, -1, 1, scope_tok);
+                    } else if re - rs == 3 && tok_kind(toks, rs) == TOK_IDENT && tok_kind(toks, rs + 1) == TOK_PLUS && tok_kind(toks, rs + 2) == TOK_INT && (op == TOK_GE || op == TOK_GT) {
+                        let kw_k3: i64 = fmx_ast_c(toks, rs + 2);
+                        var win_k3: i64 = kw_k3;
+                        if op == TOK_GT { win_k3 = kw_k3 + 1; }
+                        if kw_k3 >= 0 && kw_k3 < CORE_BV64_MAX && win_k3 > 0 {
+                            var nn_w3: i64 = 0;
+                            if core_iv_is_nonneg(iv, n_iv, toks, src, rs) { nn_w3 = 1; }
+                            ir_it_push_interval(inout itab, CORE_BCE_WINDOW, fi, ls, rs, win_k3, nn_w3, scope_tok);
+                        }
+                    } else if re - rs == 3 && tok_kind(toks, rs) == TOK_INT && tok_kind(toks, rs + 1) == TOK_PLUS && tok_kind(toks, rs + 2) == TOK_IDENT && (op == TOK_GE || op == TOK_GT) {
+                        let kw_k4: i64 = fmx_ast_c(toks, rs);
+                        var win_k4: i64 = kw_k4;
+                        if op == TOK_GT { win_k4 = kw_k4 + 1; }
+                        if kw_k4 >= 0 && kw_k4 < CORE_BV64_MAX && win_k4 > 0 {
+                            var nn_w4: i64 = 0;
+                            if core_iv_is_nonneg(iv, n_iv, toks, src, rs + 2) { nn_w4 = 1; }
+                            ir_it_push_interval(inout itab, CORE_BCE_WINDOW, fi, ls, rs + 2, win_k4, nn_w4, scope_tok);
+                        }
                     } else if re - rs == 3 && tok_kind(toks, rs) == TOK_IDENT && tok_kind(toks, rs + 1) == TOK_PLUS && tok_kind(toks, rs + 2) == TOK_IDENT && (op == TOK_GE || op == TOK_GT) {
                         var nn2: i64 = 0;
                         if core_iv_is_nonneg(iv, n_iv, toks, src, rs) { nn2 = 1; }
@@ -903,8 +941,9 @@ fn ir_analyze_single_fn(inout itab: IrIntervalTables, fi: i64, toks: i64, src: i
                     if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                     continue;
                 }
-                // `let x = K;` or `let idx = y & MASK;`
-                if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
+                // `let x = K;` / `var x = K;` or `let idx = y & MASK;`
+                if (tok_is_kw(toks, src, bp, "let") || tok_is_kw(toks, src, bp, "var")) && tok_kind(toks, bp + 1) == TOK_IDENT {
+                    let is_let_imm: bool = tok_is_kw(toks, src, bp, "let");
                     let lname: i64 = bp + 1;
                     var lp2: i64 = lname + 1;
                     var lty: i64 = -1;
@@ -920,9 +959,9 @@ fn ir_analyze_single_fn(inout itab: IrIntervalTables, fi: i64, toks: i64, src: i
                             else { re += 1; }
                         }
                         var kv: i64 = 0;
-                        if core_parse_signed_int(toks, rs, re, inout kv) {
+                        if is_let_imm && core_parse_signed_int(toks, rs, re, inout kv) {
                             n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, lname, true, kv, true, kv, 0);
-                        } else {
+                        } else if is_let_imm {
                             let bm: i64 = core_eval_bitmask_upper_bound(toks, src, rs, re);
                             if bm >= 0 {
                                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, lname, true, 0, true, bm, 0);
@@ -930,9 +969,21 @@ fn ir_analyze_single_fn(inout itab: IrIntervalTables, fi: i64, toks: i64, src: i
                             } else if lty >= 0 {
                                 n_iv = core_iv_init_param_type(iv, n_iv, toks, src, lname, lty);
                             }
+                        } else if lty >= 0 {
+                            n_iv = core_iv_init_param_type(iv, n_iv, toks, src, lname, lty);
                         }
                         bp = re;
                         if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                        continue;
+                    }
+                }
+                // `while <cond> { ... }` (body-scoped: scope_tok = bp >= fn_body_lbrace)
+                if tok_is_kw(toks, src, bp, "while") {
+                    let wcs: i64 = bp + 1;
+                    let wce: i64 = core_find_expr_end(toks, wcs, true);
+                    if tok_kind(toks, wce) == TOK_LBRACE {
+                        let _wn: i64 = ir_assume_cond_into_iv_and_bce(inout itab, fi, toks, src, wcs, wce, bp, iv, n_iv);
+                        bp = core_skip_balanced(toks, wce, TOK_LBRACE, TOK_RBRACE);
                         continue;
                     }
                 }
