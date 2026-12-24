@@ -24,6 +24,69 @@ ROOT = Path(__file__).resolve().parents[1]
 EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 
 
+ALLOWED_STAGE2_OPT_FLAGS = frozenset({"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og"})
+DEFAULT_MODULE_WEIGHT = 1.0
+
+# Relative weight estimates (approximate cost units) for known heavy test modules
+# so deterministic LPT sharding spreads slow compiler/subprocess suites evenly
+# across CI shards. Unknown modules default to DEFAULT_MODULE_WEIGHT (1.0).
+HEAVY_MODULE_WEIGHTS: dict[str, float] = {
+    "test_stage1_c23_codegen_hygiene": 45.0,
+    "test_hir_cfg_alias_projection": 40.0,
+    "test_sugar_dot_enum_match_or": 35.0,
+    "test_abi_diff": 35.0,
+    "test_stage1_library_trap_hook": 30.0,
+    "test_c23_dead_prelude_pruning": 28.0,
+    "test_runtime_sync_safety": 26.0,
+    "test_stage1_hot_loop_contract_folding": 24.0,
+    "test_signed_wrap_zero_ub_codegen": 24.0,
+    "test_sugar_pattern_bindings": 22.0,
+    "test_stage1_eval_order_mmio_enum": 20.0,
+    "test_std_library": 20.0,
+    "test_cli_contract_matrix": 18.0,
+    "test_tcb_seed_hygiene": 18.0,
+    "test_stage1_wrap_arith_tv_stdio": 16.0,
+    "test_abi_header_portability": 16.0,
+    "test_c23_ir_expr_lowering": 15.0,
+    "test_interface_default_method_codegen": 14.0,
+    "test_abi_v2_e2e": 14.0,
+    "test_stage1_flatten_obs1_guards": 14.0,
+    "test_fcore_v2_anf_eval_order_tv": 14.0,
+    "test_install_sh_security": 12.0,
+    "test_seed_refresh_automation": 12.0,
+    "test_verify_governance": 10.0,
+    "test_verify_translation_validation": 10.0,
+    "test_stage1_parity_diagnostics_comptime": 10.0,
+    "test_sarif_adapter": 8.0,
+}
+
+# Fixed extra gate overhead (relative cost units) on the 4-shard Ubuntu CI matrix
+# (ABI RC & showcase on shard 1, stress & @flatten asm on shard 2, quality gate
+# on shard 3, standalone tool tests on shard 4).
+CI_SHARD_BASE_LOAD_4: tuple[float, float, float, float] = (20.0, 50.0, 20.0, 10.0)
+
+
+def resolve_stage2_opt_flag(env: dict[str, str] | None = None) -> str:
+    """Resolve and validate the GCC optimization flag for Stage-2 bootstrap.
+
+    Precedence:
+    1. Explicit `FERMIX_STAGE2_OPT` env var (validated against ALLOWED_STAGE2_OPT_FLAGS).
+    2. Truthy `CI` env var (`1`, `true`, `yes`) -> `-O1` (faster compile on cache miss).
+    3. Default -> `-O2` (faster Stage-2 runtime for local dev runs).
+    """
+    source = os.environ if env is None else env
+    explicit = (source.get("FERMIX_STAGE2_OPT") or "").strip()
+    if explicit:
+        if explicit not in ALLOWED_STAGE2_OPT_FLAGS:
+            allowed = ", ".join(sorted(ALLOWED_STAGE2_OPT_FLAGS))
+            raise ValueError(f"Invalid FERMIX_STAGE2_OPT={explicit!r}; expected one of: {allowed}")
+        return explicit
+    ci_val = (source.get("CI") or "").strip().lower()
+    if ci_val in {"1", "true", "yes"}:
+        return "-O1"
+    return "-O2"
+
+
 def find_cc() -> str:
     for cand in (os.environ.get("CC"), "gcc", "clang", "cc"):
         if cand:
@@ -58,7 +121,7 @@ def compile_c_binary(cc: str, c_src: Path, runtime_dir: Path, out: Path, opt_fla
     raise RuntimeError(f"Failed to compile {c_src} with {cc}:\n{last_err}")
 
 
-def bootstrap_shared_stage2(root: Path, work: Path) -> Path:
+def bootstrap_shared_stage2(root: Path, work: Path, stage2_opt: str | None = None) -> Path:
     """Compile seed -> emit current stage1 source -> compile shared stage2 binary."""
     seed_c = root / "bootstrap" / "seed" / "fermix1.c"
     stage1_fmx = root / "bootstrap" / "stage1" / "fermix1.fmx"
@@ -66,6 +129,11 @@ def bootstrap_shared_stage2(root: Path, work: Path) -> Path:
     if not seed_c.is_file() or not stage1_fmx.is_file():
         raise RuntimeError(f"Missing bootstrap sources: {seed_c} / {stage1_fmx}")
 
+    resolved_opt = (
+        resolve_stage2_opt_flag()
+        if stage2_opt is None
+        else resolve_stage2_opt_flag({"FERMIX_STAGE2_OPT": stage2_opt})
+    )
     t0 = time.monotonic()
     cc = find_cc()
     seed_bin = work / f"fermix1_seed{EXE_SUFFIX}"
@@ -84,9 +152,9 @@ def bootstrap_shared_stage2(root: Path, work: Path) -> Path:
         err = (emit.stderr or emit.stdout).strip()
         raise RuntimeError(f"Stage-1 emit of {stage1_fmx} failed (rc={emit.returncode}):\n{err}")
 
-    compile_c_binary(cc, stage2_c, runtime_dir, stage2_bin)
+    compile_c_binary(cc, stage2_c, runtime_dir, stage2_bin, opt_flag=resolved_opt)
     elapsed = time.monotonic() - t0
-    print(f"Bootstrapped shared Stage-2 compiler in {elapsed:.2f}s ({stage2_bin.name})", flush=True)
+    print(f"Bootstrapped shared Stage-2 compiler in {elapsed:.2f}s ({stage2_bin.name}, {resolved_opt})", flush=True)
     return stage2_bin
 
 
@@ -97,15 +165,49 @@ def discover_modules(tests_dir: Path, pattern: str) -> list[str]:
     return modules
 
 
-def shard_modules(modules: list[str], shard_index: int, shard_count: int) -> list[str]:
-    """Deterministically partition `modules` across `shard_count` 1-based shards."""
+def module_weight(module: str, weights: dict[str, float] | None = None) -> float:
+    table = HEAVY_MODULE_WEIGHTS if weights is None else weights
+    return float(table.get(module, DEFAULT_MODULE_WEIGHT))
+
+
+def shard_modules(
+    modules: list[str],
+    shard_index: int,
+    shard_count: int,
+    *,
+    weights: dict[str, float] | None = None,
+    base_loads: tuple[float, ...] | list[float] | None = None,
+) -> list[str]:
+    """Deterministically partition `modules` across `shard_count` 1-based shards using LPT.
+
+    Assigns heaviest modules first to the shard with the lowest accumulated load
+    (breaking ties by module count, then shard index). Returning each shard in
+    assignment order also schedules heavy modules first within the shard pool.
+    """
     if shard_count < 1:
         raise ValueError(f"shard_count must be >= 1, got {shard_count}")
     if shard_index < 1 or shard_index > shard_count:
         raise ValueError(f"shard_index must be in 1..{shard_count}, got {shard_index}")
     if shard_count == 1:
         return list(modules)
-    return [mod for idx, mod in enumerate(modules) if idx % shard_count == shard_index - 1]
+
+    table = HEAVY_MODULE_WEIGHTS if weights is None else weights
+    if base_loads is not None:
+        if len(base_loads) != shard_count:
+            raise ValueError(f"base_loads length {len(base_loads)} must equal shard_count {shard_count}")
+        loads = [float(x) for x in base_loads]
+    elif shard_count == 4 and weights is None and len(modules) >= 2 * shard_count:
+        loads = [float(x) for x in CI_SHARD_BASE_LOAD_4]
+    else:
+        loads = [0.0] * shard_count
+
+    buckets: list[list[str]] = [[] for _ in range(shard_count)]
+    ordered = sorted(modules, key=lambda m: (-module_weight(m, table), m))
+    for mod in ordered:
+        target = min(range(shard_count), key=lambda i: (loads[i], len(buckets[i]), i))
+        buckets[target].append(mod)
+        loads[target] += module_weight(mod, table)
+    return buckets[shard_index - 1]
 
 
 def run_module(
