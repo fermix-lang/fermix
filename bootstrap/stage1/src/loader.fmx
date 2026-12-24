@@ -1305,6 +1305,816 @@ fn desugar_pattern_bindings_src(src: i64, inout had_error: bool) -> i64 using (F
     return cur;
 }
 
+// ---- Named value `using(cap: T, inout cap2: U)` & scoped `with(cap = expr, ...)` desugaring (Issue #533) ----
+
+fn nu_tok_str(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    return fmx_str_slice(src, fmx_ast_a(toks, pos), fmx_ast_b(toks, pos));
+}
+
+fn nu_emit_err1(toks: i64, src: i64, code: str, p1: str, t1: i64, p2: str) using (FFI) {
+    let msg: i64 = fmx_str_new();
+    fmx_str_push_cstr(msg, "error[");
+    fmx_str_push_cstr(msg, code);
+    fmx_str_push_cstr(msg, "]: ");
+    fmx_str_push_cstr(msg, p1);
+    let s1: i64 = nu_tok_str(toks, src, t1);
+    fmx_str_push_handle(msg, s1);
+    fmx_str_free(s1);
+    fmx_str_push_cstr(msg, p2);
+    eprintln_cstr(fmx_str_as_cstr(msg));
+    fmx_str_free(msg);
+}
+
+fn nu_emit_err2(toks: i64, src: i64, code: str, p1: str, t1: i64, p2: str, t2: i64, p3: str) using (FFI) {
+    let msg: i64 = fmx_str_new();
+    fmx_str_push_cstr(msg, "error[");
+    fmx_str_push_cstr(msg, code);
+    fmx_str_push_cstr(msg, "]: ");
+    fmx_str_push_cstr(msg, p1);
+    let s1: i64 = nu_tok_str(toks, src, t1);
+    fmx_str_push_handle(msg, s1);
+    fmx_str_free(s1);
+    fmx_str_push_cstr(msg, p2);
+    let s2: i64 = nu_tok_str(toks, src, t2);
+    fmx_str_push_handle(msg, s2);
+    fmx_str_free(s2);
+    fmx_str_push_cstr(msg, p3);
+    eprintln_cstr(fmx_str_as_cstr(msg));
+    fmx_str_free(msg);
+}
+
+fn nu_span_has_top_colon(toks: i64, start: i64, end: i64) -> bool using (FFI) {
+    var dp: i64 = 0;
+    var db: i64 = 0;
+    var dc: i64 = 0;
+    var p: i64 = start;
+    while p < end {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LPAREN {
+            dp += 1;
+        } else if tk == TOK_RPAREN {
+            dp -= 1;
+        } else if tk == TOK_LBRACKET {
+            db += 1;
+        } else if tk == TOK_RBRACKET {
+            db -= 1;
+        } else if tk == TOK_LBRACE {
+            dc += 1;
+        } else if tk == TOK_RBRACE {
+            dc -= 1;
+        } else if tk == TOK_COLON && dp == 0 && db == 0 && dc == 0 {
+            return true;
+        }
+        p += 1;
+    }
+    return false;
+}
+
+fn nu_find_comma_or_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
+    var dp: i64 = 0;
+    var db: i64 = 0;
+    var dc: i64 = 0;
+    var p: i64 = start;
+    while p < limit {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LPAREN {
+            dp += 1;
+        } else if tk == TOK_RPAREN {
+            dp -= 1;
+        } else if tk == TOK_LBRACKET {
+            db += 1;
+        } else if tk == TOK_RBRACKET {
+            db -= 1;
+        } else if tk == TOK_LBRACE {
+            dc += 1;
+        } else if tk == TOK_RBRACE {
+            dc -= 1;
+        } else if tk == TOK_COMMA && dp == 0 && db == 0 && dc == 0 {
+            return p;
+        }
+        p += 1;
+    }
+    return limit;
+}
+
+fn nu_has_any_named_using_or_with(toks: i64, src: i64) -> bool using (FFI) {
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            return true;
+        }
+        if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            let after_u: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if nu_span_has_top_colon(toks, p + 2, after_u - 1) {
+                return true;
+            }
+        }
+        p += 1;
+    }
+    return false;
+}
+
+fn nu_skip_generic_params(toks: i64, pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, pos) == TOK_LBRACKET {
+        return pb_skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    return pos;
+}
+
+fn nu_reverse_list(src_pool: i64, head: i64, dst_pool: i64) -> i64 using (FFI) {
+    var rev: i64 = -1;
+    var cur: i64 = head;
+    while cur >= 0 {
+        rev = fmx_ast_push(dst_pool, fmx_ast_tag(src_pool, cur), fmx_ast_a(src_pool, cur), fmx_ast_b(src_pool, cur), rev);
+        cur = fmx_ast_c(src_pool, cur);
+    }
+    return rev;
+}
+
+fn nu_fn_lookup(fn_list: i64, fn_head: i64, toks: i64, src: i64, name_tok: i64) -> i64 using (FFI) {
+    var cur: i64 = fn_head;
+    while cur >= 0 {
+        if tok_eq_tok(toks, src, fmx_ast_a(fn_list, cur), name_tok) {
+            return cur;
+        }
+        cur = fmx_ast_c(fn_list, cur);
+    }
+    return -1;
+}
+
+fn nu_fn_find_by_id(fn_list: i64, fn_head: i64, fn_id: i64) -> i64 using (FFI) {
+    var cur: i64 = fn_head;
+    while cur >= 0 {
+        if fmx_ast_tag(fn_list, cur) == fn_id {
+            return cur;
+        }
+        cur = fmx_ast_c(fn_list, cur);
+    }
+    return -1;
+}
+
+fn nu_env_lookup(env_pool: i64, env_top: i64, toks: i64, src: i64, name_tok: i64) -> i64 using (FFI) {
+    var cur: i64 = env_top;
+    while cur >= 0 {
+        if tok_eq_tok(toks, src, fmx_ast_a(env_pool, cur), name_tok) {
+            return cur;
+        }
+        cur = fmx_ast_c(env_pool, cur);
+    }
+    return -1;
+}
+
+fn nu_is_cap_used(used_pool: i64, used_head: i64, toks: i64, src: i64, fn_id: i64, name_tok: i64) -> bool using (FFI) {
+    var cur: i64 = used_head;
+    while cur >= 0 {
+        if fmx_ast_tag(used_pool, cur) == fn_id && tok_eq_tok(toks, src, fmx_ast_a(used_pool, cur), name_tok) {
+            return true;
+        }
+        cur = fmx_ast_c(used_pool, cur);
+    }
+    return false;
+}
+
+fn nu_mark_used(used_pool: i64, inout used_head: i64, toks: i64, src: i64, fn_id: i64, name_tok: i64) using (FFI) {
+    if fn_id < 0 {
+        return;
+    }
+    if !nu_is_cap_used(used_pool, used_head, toks, src, fn_id, name_tok) {
+        used_head = fmx_ast_push(used_pool, fn_id, name_tok, 0, used_head);
+    }
+}
+
+fn nu_env_has_with_var_or_name(env_pool: i64, span_pool: i64, env_top: i64, toks: i64, src: i64, ident_tok: i64) -> bool using (FFI) {
+    var cur: i64 = env_top;
+    while cur >= 0 {
+        let flags: i64 = fmx_ast_tag(env_pool, cur);
+        let from_with: bool = (flags / 2) != 0;
+        if from_with {
+            if tok_eq_tok(toks, src, fmx_ast_a(env_pool, cur), ident_tok) {
+                return true;
+            }
+            let sid: i64 = fmx_ast_b(env_pool, cur);
+            let vtok: i64 = fmx_ast_c(span_pool, sid);
+            if vtok >= 0 && tok_eq_tok(toks, src, vtok, ident_tok) {
+                return true;
+            }
+        }
+        cur = fmx_ast_c(env_pool, cur);
+    }
+    return false;
+}
+
+fn nu_emit_span_tokens(out: i64, src: i64, toks: i64, s_tok: i64, e_tok: i64) using (FFI) {
+    if s_tok < e_tok {
+        let b_start: i64 = fmx_ast_a(toks, s_tok);
+        let b_end: i64 = fmx_ast_b(toks, e_tok - 1);
+        ca_push_slice(out, src, b_start, b_end);
+    }
+}
+
+fn nu_emit_fn_body(
+    toks: i64,
+    src: i64,
+    out: i64,
+    start_tok: i64,
+    end_tok: i64,
+    fn_list: i64,
+    fn_head: i64,
+    fn_sig2: i64,
+    cap_pool: i64,
+    span_pool: i64,
+    env_pool: i64,
+    env_top: i64,
+    cur_fn_id: i64,
+    used_pool: i64,
+    inout used_head: i64,
+    with_depth: i64,
+    inout rewrote: bool,
+    inout had_error: bool
+) using (FFI) {
+    if start_tok >= end_tok {
+        return;
+    }
+    var copy_byte: i64 = fmx_ast_a(toks, start_tok);
+    var p: i64 = start_tok;
+    while p < end_tok {
+        if had_error {
+            return;
+        }
+        // Check `with(...) { ... }` scoped capability provider
+        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            let after_wp: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            let wp_rp: i64 = after_wp - 1;
+            if tok_kind(toks, after_wp) != TOK_LBRACE {
+                eprintln_cstr("error[E1007]: expected `{` block after `with(...)`");
+                had_error = true;
+                return;
+            }
+            let after_wb: i64 = pb_skip_balanced(toks, after_wp, TOK_LBRACE, TOK_RBRACE);
+            let wb_rb: i64 = after_wb - 1;
+
+            // Parse bindings inside `with(...)`
+            var inner_env: i64 = env_top;
+            var inout_vars_head: i64 = -1;
+            var it: i64 = p + 2;
+            while it < wp_rp {
+                let it_end: i64 = nu_find_comma_or_end(toks, it, wp_rp);
+                if it_end > it {
+                    if tok_kind(toks, it) != TOK_IDENT || tok_kind(toks, it + 1) != TOK_EQ || it + 2 >= it_end {
+                        eprintln_cstr("error[E1007]: expected `cap = expr` or `cap = inout place` in `with(...)`");
+                        had_error = true;
+                        return;
+                    }
+                    let cap_name_tok: i64 = it;
+                    var is_inout: i64 = 0;
+                    var expr_s: i64 = it + 2;
+                    if tok_is_kw(toks, src, expr_s, "inout") {
+                        is_inout = 1;
+                        expr_s += 1;
+                    }
+                    if expr_s >= it_end {
+                        eprintln_cstr("error[E1007]: missing expression in `with(...)` binding");
+                        had_error = true;
+                        return;
+                    }
+                    var var_tok: i64 = -1;
+                    if (it_end - expr_s) == 1 && tok_kind(toks, expr_s) == TOK_IDENT {
+                        var_tok = expr_s;
+                    } else if is_inout == 1 && tok_kind(toks, expr_s) == TOK_IDENT {
+                        var_tok = expr_s;
+                    }
+                    // E1003: duplicate `inout` alias in same `with(...)` header
+                    if is_inout == 1 && var_tok >= 0 {
+                        var chk: i64 = inout_vars_head;
+                        while chk >= 0 {
+                            if tok_eq_tok(toks, src, fmx_ast_a(span_pool, chk), var_tok) {
+                                nu_emit_err1(toks, src, "E1003", "duplicate `inout` aliasing of `", var_tok, "` in `with(...)`");
+                                had_error = true;
+                                return;
+                            }
+                            chk = fmx_ast_c(span_pool, chk);
+                        }
+                        inout_vars_head = fmx_ast_push(span_pool, 0, var_tok, 0, inout_vars_head);
+                    }
+                    // Mark outer capability used if RHS directly references an unshadowed outer cap
+                    if cur_fn_id >= 0 && var_tok >= 0 {
+                        let outer_b: i64 = nu_env_lookup(env_pool, env_top, toks, src, var_tok);
+                        if outer_b >= 0 && (fmx_ast_tag(env_pool, outer_b) / 2) == 0 {
+                            nu_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, var_tok);
+                        }
+                    }
+                    let sid: i64 = fmx_ast_push(span_pool, 0, expr_s, it_end, var_tok);
+                    let flags: i64 = is_inout + 2; // bit 0 = is_inout, bit 1 = from_with (1)
+                    inner_env = fmx_ast_push(env_pool, flags, cap_name_tok, sid, inner_env);
+                }
+                it = it_end + 1;
+            }
+
+            // Flush before `with`, replace `with(...) {` with `{`
+            ca_push_slice(out, src, copy_byte, fmx_ast_a(toks, p));
+            fmx_str_push_cstr(out, "{ ");
+            rewrote = true;
+            nu_emit_fn_body(
+                toks, src, out,
+                after_wp + 1, wb_rb,
+                fn_list, fn_head, fn_sig2, cap_pool, span_pool, env_pool, inner_env,
+                cur_fn_id, used_pool, inout used_head, with_depth + 1,
+                inout rewrote, inout had_error
+            );
+            if had_error {
+                return;
+            }
+            fmx_str_push_cstr(out, " }");
+            copy_byte = fmx_ast_b(toks, wb_rb);
+            p = after_wb;
+            continue;
+        }
+
+        // E1004: non-escape check for `with(...)` bindings in `return` statements
+        if with_depth > 0 && tok_is_kw(toks, src, p, "return") {
+            var r_end: i64 = p + 1;
+            var r_dp: i64 = 0;
+            var r_db: i64 = 0;
+            var r_dc: i64 = 0;
+            while r_end < end_tok {
+                let rk: i64 = tok_kind(toks, r_end);
+                if rk == TOK_LPAREN {
+                    r_dp += 1;
+                } else if rk == TOK_RPAREN {
+                    r_dp -= 1;
+                } else if rk == TOK_LBRACKET {
+                    r_db += 1;
+                } else if rk == TOK_RBRACKET {
+                    r_db -= 1;
+                } else if rk == TOK_LBRACE {
+                    r_dc += 1;
+                } else if rk == TOK_RBRACE {
+                    r_dc -= 1;
+                } else if rk == TOK_SEMI && r_dp == 0 && r_db == 0 && r_dc == 0 {
+                    break;
+                }
+                r_end += 1;
+            }
+            let r_len: i64 = r_end - (p + 1);
+            if r_len == 1 && tok_kind(toks, p + 1) == TOK_IDENT {
+                if nu_env_has_with_var_or_name(env_pool, span_pool, env_top, toks, src, p + 1) {
+                    nu_emit_err1(toks, src, "E1004", "`with(...)` capability binding `", p + 1, "` cannot escape its lexical scope");
+                    had_error = true;
+                    return;
+                }
+            } else if r_len >= 4 && tok_kind(toks, p + 1) == TOK_AT && tok_kind(toks, p + 2) == TOK_IDENT && tok_kind(toks, p + 3) == TOK_LPAREN {
+                if tok_is_kw(toks, src, p + 2, "ptr_of") && r_len == 5 && tok_kind(toks, p + 4) == TOK_IDENT {
+                    if nu_env_has_with_var_or_name(env_pool, span_pool, env_top, toks, src, p + 4) {
+                        nu_emit_err1(toks, src, "E1004", "`with(...)` capability binding `", p + 4, "` cannot escape its lexical scope");
+                        had_error = true;
+                        return;
+                    }
+                } else if tok_is_kw(toks, src, p + 2, "ptr_mut") && r_len == 6 && tok_is_kw(toks, src, p + 4, "inout") && tok_kind(toks, p + 5) == TOK_IDENT {
+                    if nu_env_has_with_var_or_name(env_pool, span_pool, env_top, toks, src, p + 5) {
+                        nu_emit_err1(toks, src, "E1004", "`with(...)` capability binding `", p + 5, "` cannot escape its lexical scope");
+                        had_error = true;
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Check call site `callee(...)` where `callee` declares named `using(...)` capabilities
+        if tok_kind(toks, p) == TOK_IDENT && tok_kind(toks, p + 1) == TOK_LPAREN {
+            var is_method: bool = false;
+            if p > start_tok && tok_kind(toks, p - 1) == TOK_DOT {
+                is_method = true;
+            }
+            if p > start_tok && tok_is_kw(toks, src, p - 1, "fn") {
+                is_method = true;
+            }
+            if !is_method {
+                let fn_node: i64 = nu_fn_lookup(fn_list, fn_head, toks, src, p);
+                if fn_node >= 0 {
+                    let target_fn_id: i64 = fmx_ast_tag(fn_list, fn_node);
+                    let after_cp: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+                    let cp_rp: i64 = after_cp - 1;
+                    let has_args: bool = cp_rp > (p + 2);
+
+                    ca_push_slice(out, src, copy_byte, fmx_ast_a(toks, p));
+                    let callee_s: i64 = nu_tok_str(toks, src, p);
+                    fmx_str_push_handle(out, callee_s);
+                    fmx_str_free(callee_s);
+                    fmx_str_push_cstr(out, "(");
+                    rewrote = true;
+
+                    if has_args {
+                        nu_emit_fn_body(
+                            toks, src, out,
+                            p + 2, cp_rp,
+                            fn_list, fn_head, fn_sig2, cap_pool, span_pool, env_pool, env_top,
+                            cur_fn_id, used_pool, inout used_head, with_depth,
+                            inout rewrote, inout had_error
+                        );
+                        if had_error {
+                            return;
+                        }
+                    }
+
+                    // Thread each required named capability from current lexical env
+                    var ccur: i64 = fmx_ast_c(fn_sig2, target_fn_id);
+                    var need_comma: bool = has_args;
+                    while ccur >= 0 {
+                        let req_inout: i64 = fmx_ast_tag(cap_pool, ccur);
+                        let req_name_tok: i64 = fmx_ast_a(cap_pool, ccur);
+                        let env_node: i64 = nu_env_lookup(env_pool, env_top, toks, src, req_name_tok);
+                        if env_node < 0 {
+                            nu_emit_err2(toks, src, "E2001", "missing required named capability `", req_name_tok, "` for call to `", p, "`");
+                            had_error = true;
+                            return;
+                        }
+                        let eflags: i64 = fmx_ast_tag(env_pool, env_node);
+                        let got_inout: i64 = eflags - ((eflags / 2) * 2);
+                        let got_from_with: i64 = eflags / 2;
+                        if req_inout == 1 && got_inout == 0 {
+                            nu_emit_err2(toks, src, "E2001", "capability `", req_name_tok, "` requires explicit `inout` for call to `", p, "`");
+                            had_error = true;
+                            return;
+                        }
+                        if got_from_with == 0 && cur_fn_id >= 0 {
+                            nu_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, req_name_tok);
+                        }
+                        if need_comma {
+                            fmx_str_push_cstr(out, ", ");
+                        }
+                        need_comma = true;
+                        if req_inout == 1 {
+                            fmx_str_push_cstr(out, "inout ");
+                        }
+                        let sid: i64 = fmx_ast_b(env_pool, env_node);
+                        nu_emit_span_tokens(out, src, toks, fmx_ast_a(span_pool, sid), fmx_ast_b(span_pool, sid));
+                        ccur = fmx_ast_c(cap_pool, ccur);
+                    }
+
+                    fmx_str_push_cstr(out, ")");
+                    copy_byte = fmx_ast_b(toks, cp_rp);
+                    p = after_cp;
+                    continue;
+                }
+            }
+        }
+
+        // Direct capability usage tracking for E2008
+        if cur_fn_id >= 0 && tok_kind(toks, p) == TOK_IDENT {
+            var is_field: bool = false;
+            if p > start_tok && tok_kind(toks, p - 1) == TOK_DOT {
+                is_field = true;
+            }
+            if !is_field {
+                let env_node: i64 = nu_env_lookup(env_pool, env_top, toks, src, p);
+                if env_node >= 0 && (fmx_ast_tag(env_pool, env_node) / 2) == 0 {
+                    nu_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, p);
+                }
+            }
+        }
+
+        p += 1;
+    }
+    ca_push_slice(out, src, copy_byte, fmx_ast_b(toks, end_tok - 1));
+}
+
+fn desugar_named_using_with_src(src: i64, inout had_error: bool) -> i64 using (FFI) {
+    let toks: i64 = fmx_ast_new();
+    let lex_rc: i64 = lex_source(src, toks);
+    if lex_rc < 0 || !nu_has_any_named_using_or_with(toks, src) {
+        fmx_ast_free(toks);
+        return src;
+    }
+
+    let fn_list: i64 = fmx_ast_new();
+    let fn_sig1: i64 = fmx_ast_new();
+    let fn_sig2: i64 = fmx_ast_new();
+    let cap_tmp: i64 = fmx_ast_new();
+    let cap_pool: i64 = fmx_ast_new();
+    let span_pool: i64 = fmx_ast_new();
+    let env_pool: i64 = fmx_ast_new();
+    let used_pool: i64 = fmx_ast_new();
+
+    var fn_head: i64 = -1;
+    var fn_count: i64 = 0;
+    var used_head: i64 = -1;
+
+    // Pass 1: Collect top-level functions declaring named `using(...)` value capabilities
+    var brace_depth: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LBRACE {
+            brace_depth += 1;
+            p += 1;
+            continue;
+        }
+        if tk == TOK_RBRACE {
+            brace_depth -= 1;
+            p += 1;
+            continue;
+        }
+        if brace_depth == 0 && tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let fn_name_tok: i64 = p + 1;
+            var lp: i64 = nu_skip_generic_params(toks, p + 2);
+            if tok_kind(toks, lp) == TOK_LPAREN {
+                let after_lp: i64 = pb_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                let rp_pos: i64 = after_lp - 1;
+                var hp: i64 = 0;
+                if rp_pos > (lp + 1) {
+                    hp = 1;
+                }
+                var q: i64 = after_lp;
+                while tok_kind(toks, q) != TOK_EOF {
+                    let qk: i64 = tok_kind(toks, q);
+                    if qk == TOK_LBRACE || qk == TOK_SEMI || tok_is_kw(toks, src, q, "using") || tok_is_kw(toks, src, q, "where") {
+                        break;
+                    }
+                    if qk == TOK_LPAREN {
+                        q = pb_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                        continue;
+                    }
+                    if qk == TOK_LBRACKET {
+                        q = pb_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
+                        continue;
+                    }
+                    q += 1;
+                }
+                if tok_is_kw(toks, src, q, "using") && tok_kind(toks, q + 1) == TOK_LPAREN {
+                    let using_pos: i64 = q;
+                    let after_u: i64 = pb_skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
+                    let using_rp: i64 = after_u - 1;
+                    if nu_span_has_top_colon(toks, q + 2, using_rp) {
+                        var rev_caps: i64 = -1;
+                        var anon_count: i64 = 0;
+                        var it: i64 = q + 2;
+                        while it < using_rp {
+                            let it_end: i64 = nu_find_comma_or_end(toks, it, using_rp);
+                            if it_end > it {
+                                if nu_span_has_top_colon(toks, it, it_end) {
+                                    var is_inout: i64 = 0;
+                                    var cs: i64 = it;
+                                    if tok_is_kw(toks, src, cs, "inout") {
+                                        is_inout = 1;
+                                        cs += 1;
+                                    }
+                                    if tok_kind(toks, cs) != TOK_IDENT || tok_kind(toks, cs + 1) != TOK_COLON || (cs + 2) >= it_end {
+                                        eprintln_cstr("error[E1007]: expected `name: Type` or `inout name: Type` in `using(...)`");
+                                        had_error = true;
+                                        break;
+                                    }
+                                    let sid: i64 = fmx_ast_push(span_pool, 0, cs + 2, it_end, -1);
+                                    rev_caps = fmx_ast_push(cap_tmp, is_inout, cs, sid, rev_caps);
+                                } else {
+                                    anon_count += 1;
+                                }
+                            }
+                            it = it_end + 1;
+                        }
+                        if had_error {
+                            break;
+                        }
+                        let cap_head: i64 = nu_reverse_list(cap_tmp, rev_caps, cap_pool);
+                        var bq: i64 = after_u;
+                        while tok_kind(toks, bq) != TOK_EOF && tok_kind(toks, bq) != TOK_LBRACE && tok_kind(toks, bq) != TOK_SEMI {
+                            if tok_kind(toks, bq) == TOK_LPAREN {
+                                bq = pb_skip_balanced(toks, bq, TOK_LPAREN, TOK_RPAREN);
+                                continue;
+                            }
+                            if tok_kind(toks, bq) == TOK_LBRACKET {
+                                bq = pb_skip_balanced(toks, bq, TOK_LBRACKET, TOK_RBRACKET);
+                                continue;
+                            }
+                            bq += 1;
+                        }
+                        var lb_pos: i64 = -1;
+                        var rb_pos: i64 = -1;
+                        if tok_kind(toks, bq) == TOK_LBRACE {
+                            lb_pos = bq;
+                            rb_pos = pb_skip_balanced(toks, bq, TOK_LBRACE, TOK_RBRACE) - 1;
+                        }
+                        let fid: i64 = fn_count;
+                        fn_count += 1;
+                        fn_head = fmx_ast_push(fn_list, fid, fn_name_tok, 0, fn_head);
+                        fmx_ast_push(fn_sig1, hp, rp_pos, using_pos, using_rp);
+                        fmx_ast_push(fn_sig2, anon_count, lb_pos, rb_pos, cap_head);
+                        if rb_pos >= 0 {
+                            p = rb_pos + 1;
+                            continue;
+                        }
+                        p = bq + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        p += 1;
+    }
+
+    if had_error {
+        fmx_ast_free(used_pool);
+        fmx_ast_free(env_pool);
+        fmx_ast_free(span_pool);
+        fmx_ast_free(cap_pool);
+        fmx_ast_free(cap_tmp);
+        fmx_ast_free(fn_sig2);
+        fmx_ast_free(fn_sig1);
+        fmx_ast_free(fn_list);
+        fmx_ast_free(toks);
+        return -1;
+    }
+
+    // Pass 2: Rewrite signatures and bodies (threading capabilities & validating `with(...)` / `E1003` / `E1004` / `E2001`)
+    let out: i64 = fmx_str_new();
+    var copy_byte: i64 = 0;
+    var rewrote: bool = false;
+    brace_depth = 0;
+    p = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if had_error {
+            break;
+        }
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LBRACE {
+            brace_depth += 1;
+            p += 1;
+            continue;
+        }
+        if tk == TOK_RBRACE {
+            brace_depth -= 1;
+            p += 1;
+            continue;
+        }
+        if brace_depth == 0 && tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let fn_node: i64 = nu_fn_lookup(fn_list, fn_head, toks, src, p + 1);
+            if fn_node >= 0 {
+                let fid: i64 = fmx_ast_tag(fn_list, fn_node);
+                let has_params: i64 = fmx_ast_tag(fn_sig1, fid);
+                let rp_pos: i64 = fmx_ast_a(fn_sig1, fid);
+                let using_pos: i64 = fmx_ast_b(fn_sig1, fid);
+                let using_rp: i64 = fmx_ast_c(fn_sig1, fid);
+                let anon_count: i64 = fmx_ast_tag(fn_sig2, fid);
+                let lb_pos: i64 = fmx_ast_a(fn_sig2, fid);
+                let rb_pos: i64 = fmx_ast_b(fn_sig2, fid);
+                let cap_head: i64 = fmx_ast_c(fn_sig2, fid);
+
+                // Emit up to `)` of param list and append trailing capability parameters
+                ca_push_slice(out, src, copy_byte, fmx_ast_a(toks, rp_pos));
+                var ccur: i64 = cap_head;
+                var need_comma: bool = has_params != 0;
+                var fn_env: i64 = -1;
+                while ccur >= 0 {
+                    let is_inout: i64 = fmx_ast_tag(cap_pool, ccur);
+                    let cname_tok: i64 = fmx_ast_a(cap_pool, ccur);
+                    let t_sid: i64 = fmx_ast_b(cap_pool, ccur);
+                    if need_comma {
+                        fmx_str_push_cstr(out, ", ");
+                    }
+                    need_comma = true;
+                    if is_inout == 1 {
+                        fmx_str_push_cstr(out, "inout ");
+                    }
+                    let cns: i64 = nu_tok_str(toks, src, cname_tok);
+                    fmx_str_push_handle(out, cns);
+                    fmx_str_free(cns);
+                    fmx_str_push_cstr(out, ": ");
+                    nu_emit_span_tokens(out, src, toks, fmx_ast_a(span_pool, t_sid), fmx_ast_b(span_pool, t_sid));
+
+                    let esid: i64 = fmx_ast_push(span_pool, 0, cname_tok, cname_tok + 1, cname_tok);
+                    fn_env = fmx_ast_push(env_pool, is_inout, cname_tok, esid, fn_env);
+                    ccur = fmx_ast_c(cap_pool, ccur);
+                }
+                rewrote = true;
+
+                // Emit from `)` through just before `using(...)`
+                ca_push_slice(out, src, fmx_ast_a(toks, rp_pos), fmx_ast_a(toks, using_pos));
+
+                // Keep anonymous 7-bit permission tags in `using(...)` if present
+                if anon_count > 0 {
+                    fmx_str_push_cstr(out, "using(");
+                    var first_a: bool = true;
+                    var ait: i64 = using_pos + 2;
+                    while ait < using_rp {
+                        let ait_end: i64 = nu_find_comma_or_end(toks, ait, using_rp);
+                        if ait_end > ait && !nu_span_has_top_colon(toks, ait, ait_end) {
+                            if !first_a {
+                                fmx_str_push_cstr(out, ", ");
+                            }
+                            first_a = false;
+                            nu_emit_span_tokens(out, src, toks, ait, ait_end);
+                        }
+                        ait = ait_end + 1;
+                    }
+                    fmx_str_push_cstr(out, ")");
+                }
+
+                if lb_pos >= 0 {
+                    ca_push_slice(out, src, fmx_ast_b(toks, using_rp), fmx_ast_b(toks, lb_pos));
+                    nu_emit_fn_body(
+                        toks, src, out,
+                        lb_pos + 1, rb_pos,
+                        fn_list, fn_head, fn_sig2, cap_pool, span_pool, env_pool, fn_env,
+                        fid, used_pool, inout used_head, 0,
+                        inout rewrote, inout had_error
+                    );
+                    if had_error {
+                        break;
+                    }
+                    fmx_str_push_cstr(out, "}");
+                    copy_byte = fmx_ast_b(toks, rb_pos);
+                    p = rb_pos + 1;
+                    continue;
+                }
+                copy_byte = fmx_ast_b(toks, using_rp);
+                p = using_rp + 1;
+                continue;
+            } else {
+                // Regular top-level fn without named `using(...)`: still rewrite its body for `with(...)` and callee calls
+                var lp: i64 = nu_skip_generic_params(toks, p + 2);
+                if tok_kind(toks, lp) == TOK_LPAREN {
+                    var bq: i64 = pb_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                    while tok_kind(toks, bq) != TOK_EOF && tok_kind(toks, bq) != TOK_LBRACE && tok_kind(toks, bq) != TOK_SEMI {
+                        if tok_kind(toks, bq) == TOK_LPAREN {
+                            bq = pb_skip_balanced(toks, bq, TOK_LPAREN, TOK_RPAREN);
+                            continue;
+                        }
+                        if tok_kind(toks, bq) == TOK_LBRACKET {
+                            bq = pb_skip_balanced(toks, bq, TOK_LBRACKET, TOK_RBRACKET);
+                            continue;
+                        }
+                        bq += 1;
+                    }
+                    if tok_kind(toks, bq) == TOK_LBRACE {
+                        let rb_pos: i64 = pb_skip_balanced(toks, bq, TOK_LBRACE, TOK_RBRACE) - 1;
+                        ca_push_slice(out, src, copy_byte, fmx_ast_b(toks, bq));
+                        nu_emit_fn_body(
+                            toks, src, out,
+                            bq + 1, rb_pos,
+                            fn_list, fn_head, fn_sig2, cap_pool, span_pool, env_pool, -1,
+                            -1, used_pool, inout used_head, 0,
+                            inout rewrote, inout had_error
+                        );
+                        if had_error {
+                            break;
+                        }
+                        fmx_str_push_cstr(out, "}");
+                        copy_byte = fmx_ast_b(toks, rb_pos);
+                        p = rb_pos + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        p += 1;
+    }
+
+    // Pass 3: Strict unused named capability check (E2008)
+    if !had_error {
+        var fcur: i64 = fn_head;
+        while fcur >= 0 {
+            let fid: i64 = fmx_ast_tag(fn_list, fcur);
+            let lb_pos: i64 = fmx_ast_a(fn_sig2, fid);
+            if lb_pos >= 0 {
+                var ccur: i64 = fmx_ast_c(fn_sig2, fid);
+                while ccur >= 0 {
+                    let cname_tok: i64 = fmx_ast_a(cap_pool, ccur);
+                    if !nu_is_cap_used(used_pool, used_head, toks, src, fid, cname_tok) {
+                        nu_emit_err1(toks, src, "E2008", "unused named capability `", cname_tok, "` declared in `using(...)`");
+                        had_error = true;
+                    }
+                    ccur = fmx_ast_c(cap_pool, ccur);
+                }
+            }
+            fcur = fmx_ast_c(fn_list, fcur);
+        }
+    }
+
+    let src_len: i64 = fmx_str_len(src);
+    if !had_error && rewrote {
+        ca_push_slice(out, src, copy_byte, src_len);
+    }
+
+    fmx_ast_free(used_pool);
+    fmx_ast_free(env_pool);
+    fmx_ast_free(span_pool);
+    fmx_ast_free(cap_pool);
+    fmx_ast_free(cap_tmp);
+    fmx_ast_free(fn_sig2);
+    fmx_ast_free(fn_sig1);
+    fmx_ast_free(fn_list);
+    fmx_ast_free(toks);
+
+    if had_error {
+        fmx_str_free(out);
+        return -1;
+    }
+    if !rewrote {
+        fmx_str_free(out);
+        return src;
+    }
+    return out;
+}
+
 fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
     let path_h: i64 = fmx_str_from_cstr(in_path);
     let visited_buf: i64 = fmx_str_new();
@@ -1316,14 +2126,23 @@ fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
         fmx_str_free(out_src);
         return -1;
     }
-    var pb_err: bool = false;
-    let pb_src: i64 = desugar_pattern_bindings_src(out_src, inout pb_err);
-    if pb_err || pb_src < 0 {
+    var nu_err: bool = false;
+    let nu_src: i64 = desugar_named_using_with_src(out_src, inout nu_err);
+    if nu_err || nu_src < 0 {
         fmx_str_free(out_src);
         return -1;
     }
-    if pb_src != out_src {
+    if nu_src != out_src {
         fmx_str_free(out_src);
+    }
+    var pb_err: bool = false;
+    let pb_src: i64 = desugar_pattern_bindings_src(nu_src, inout pb_err);
+    if pb_err || pb_src < 0 {
+        fmx_str_free(nu_src);
+        return -1;
+    }
+    if pb_src != nu_src {
+        fmx_str_free(nu_src);
     }
     let desugared: i64 = desugar_compound_assign_src(pb_src);
     if desugared != pb_src {
