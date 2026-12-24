@@ -49,7 +49,8 @@ def _find_cc() -> str:
 
 def _compile_c(cc: str, args: list[str]) -> None:
     for std in ("-std=c23", "-std=c2x"):
-        cmd = [cc, std, *args]
+        extra = ["-Wno-parentheses-equality"] if "clang" in Path(cc).name else []
+        cmd = [cc, std, *args, *extra]
         proc = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
         if proc.returncode == 0:
             return
@@ -66,7 +67,12 @@ def _compile_c(cc: str, args: list[str]) -> None:
 
 
 def _resolve_stage1(cc: str, work: Path) -> Path:
-    cand = os.environ.get("FERMIX1") or shutil.which("fermix1")
+    cand = (
+        os.environ.get("FERMIX1_BIN")
+        or os.environ.get("FERMIX_STAGE1_BIN")
+        or os.environ.get("FERMIX1")
+        or shutil.which("fermix1")
+    )
     if cand and Path(cand).is_file():
         return Path(cand)
     out = work / "fermix1_stage1"
