@@ -136,28 +136,32 @@ class TestNativeEncodingAndLimitsBinary(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        import importlib.util
+
         cls._tmp = tempfile.TemporaryDirectory(prefix="fermix_native_enc_")
         cls.work = Path(cls._tmp.name)
-        cc, std = _find_compiler_and_std()
-        cls.stage1 = cls.work / "fermix1"
-        _compile_c(cc, std, SEED_C, cls.stage1)
-
-        nat_c = cls.work / "fermix_native.c"
-        em1 = _run(
-            [str(cls.stage1), "emit", str(FERMIX_NATIVE_SRC), str(nat_c)],
-            env=dict(os.environ),
+        spec = importlib.util.spec_from_file_location("fermix_native_build", NATIVE_DIR / "build.py")
+        assert spec is not None and spec.loader is not None
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        cc = os.environ.get("CC") or _find_compiler_and_std()[0]
+        cls.stage1 = build.resolve_stage1(cc=cc, work=cls.work)
+        cls.native_bin = build.resolve_native_bin(
+            "FERMIX_NATIVE_BIN",
+            cls.stage1,
+            FERMIX_NATIVE_SRC,
+            cls.work / "fermix-native",
+            cc=cc,
+            work=cls.work,
         )
-        if em1.returncode != 0:
-            raise RuntimeError(f"stage1 emit fermix_native.fmx failed:\n{em1.stderr}")
-        cls.native_bin = cls.work / "fermix-native"
-        _compile_c(cc, std, nat_c, cls.native_bin)
-
-        asm_c = cls.work / "fcore_to_x86_64.c"
-        em2 = _run([str(cls.stage1), "emit", str(FCORE_ASM_SRC), str(asm_c)], env=dict(os.environ))
-        if em2.returncode != 0:
-            raise RuntimeError(f"stage1 emit fcore_to_x86_64.fmx failed:\n{em2.stderr}")
-        cls.asm_bin = cls.work / "fcore_to_x86_64"
-        _compile_c(cc, std, asm_c, cls.asm_bin)
+        cls.asm_bin = build.resolve_native_bin(
+            "FERMIX_N1_BIN",
+            cls.stage1,
+            FCORE_ASM_SRC,
+            cls.work / "fcore_to_x86_64",
+            cc=cc,
+            work=cls.work,
+        )
 
     @classmethod
     def tearDownClass(cls) -> None:

@@ -499,11 +499,7 @@ class TestIsleAegraph(unittest.TestCase):
         cls.work = Path(cls._tmp.name)
         build = _load_build_module()
         cc = build.find_cc()
-        env_stage1 = os.environ.get("FERMIX1")
-        if env_stage1:
-            cls.stage1 = Path(env_stage1)
-        else:
-            cls.stage1 = build.build_stage1(cc=cc, out=cls.work / "fermix1_stage1")
+        cls.stage1 = build.resolve_stage1(cc=cc, work=cls.work)
 
         # Copy standalone modules alongside the driver so relative imports resolve.
         for name in ("isle_rules.fmx", "aegraph.fmx"):
