@@ -27,7 +27,7 @@ extern "C" fn fmx_mutex_free(h: i64);
 
 extern "C" fn fmx_chan_new(capacity: i64) -> i64;
 extern "C" fn fmx_chan_send(h: i64, val: i64) -> i64;
-extern "C" fn fmx_chan_recv(h: i64) -> i64;
+extern "C" fn fmx_chan_recv_opt(h: i64, inout out_val: i64) -> i64;
 extern "C" fn fmx_chan_close(h: i64);
 extern "C" fn fmx_chan_free(h: i64);
 
@@ -227,6 +227,11 @@ pub fn mutex_with_add(inout m: MutexI64, delta: i64) -> i64 using (FFI) {
 // ChannelI64 (RAII Bounded Thread-Safe MPMC Channel)
 // =========================================================================
 
+pub enum OptionI64 {
+    None,
+    Some(i64),
+}
+
 pub struct ChannelI64 {
     handle: i64,
 }
@@ -277,12 +282,16 @@ pub fn chan_send(inout ch: ChannelI64, val: i64) -> bool using (FFI) {
     return ok != 0;
 }
 
-pub fn chan_recv(inout ch: ChannelI64) -> i64 using (FFI) {
+pub fn chan_recv(inout ch: ChannelI64) -> OptionI64 using (FFI) {
     var v: i64 = 0;
+    var ok: i64 = 0;
     raw(FFI) {
-        v = fmx_chan_recv(ch.handle);
+        ok = fmx_chan_recv_opt(ch.handle, inout v);
     }
-    return v;
+    if ok != 0 {
+        return OptionI64.Some(v);
+    }
+    return OptionI64.None;
 }
 
 // Deprecated: prefer `ChannelI64.close` / `ch.inout.close()`.
@@ -690,7 +699,7 @@ pub fn arc_chan_send(inout a: Arc[ChannelI64], val: i64) -> bool using (Mem, FFI
     return ok != 0;
 }
 
-pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> i64 using (Mem, FFI) {
+pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> OptionI64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
             fermix_trap("null Arc handle");
@@ -703,10 +712,14 @@ pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> i64 using (Mem, FFI) {
         h = p[0].value.handle;
     }
     var v: i64 = 0;
+    var ok: i64 = 0;
     raw(FFI) {
-        v = fmx_chan_recv(h);
+        ok = fmx_chan_recv_opt(h, inout v);
     }
-    return v;
+    if ok != 0 {
+        return OptionI64.Some(v);
+    }
+    return OptionI64.None;
 }
 
 // Deprecated: prefer `a.inout.close()`.

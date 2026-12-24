@@ -39,6 +39,26 @@ fn resolve_static_cc_compiler() -> str using (FFI) {
     return "gcc";
 }
 
+fn resolve_c23_std_flag(cc: str) -> str using (FFI) {
+    let os_env: str = fermix_os_getenv("OS");
+    let probe_cmd: i64 = fmx_str_new();
+    if cstr_eq(os_env, "Windows_NT") {
+        fmx_str_push_cstr(probe_cmd, "echo int main(void){return 0;} | ");
+        fmx_str_push_cstr(probe_cmd, cc);
+        fmx_str_push_cstr(probe_cmd, " -std=c23 -x c -fsyntax-only - >nul 2>&1");
+    } else {
+        fmx_str_push_cstr(probe_cmd, "printf 'int main(void){return 0;}\\n' | ");
+        shell_push_quoted_cstr(probe_cmd, cc);
+        fmx_str_push_cstr(probe_cmd, " -std=c23 -x c -fsyntax-only - >/dev/null 2>&1");
+    }
+    let rc: i32 = fermix_os_exec(fmx_str_as_cstr(probe_cmd));
+    fmx_str_free(probe_cmd);
+    if rc == 0 {
+        return "-std=c23";
+    }
+    return "-std=c2x";
+}
+
 fn resolve_native_backend() -> i64 using (FFI) {
     let env_bin: str = fermix_os_getenv("FERMIX_NATIVE_BACKEND");
     if !cstr_eq(env_bin, "") {
@@ -1426,8 +1446,10 @@ fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link:
     if static_link {
         cc = resolve_static_cc_compiler();
     }
+    let c_std_flag: str = resolve_c23_std_flag(cc);
     let flags_h: i64 = fmx_str_new();
-    fmx_str_push_cstr(flags_h, "-std=c23 -O2 -fwrapv -Wall -Wextra -Werror");
+    fmx_str_push_cstr(flags_h, c_std_flag);
+    fmx_str_push_cstr(flags_h, " -O2 -fwrapv -Wall -Wextra -Werror");
     if static_link {
         fmx_str_push_cstr(flags_h, " -static");
     }
@@ -1474,7 +1496,9 @@ fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link:
 
     let cmd: i64 = fmx_str_new();
     fmx_str_push_cstr(cmd, cc);
-    fmx_str_push_cstr(cmd, " -std=c23 -O2 -fwrapv -Wall -Wextra -Werror ");
+    fmx_str_push_cstr(cmd, " ");
+    fmx_str_push_cstr(cmd, c_std_flag);
+    fmx_str_push_cstr(cmd, " -O2 -fwrapv -Wall -Wextra -Werror ");
     if static_link {
         fmx_str_push_cstr(cmd, "-static ");
     }
@@ -2665,9 +2689,12 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     }
 
     let cc: str = resolve_cc_compiler();
+    let c_std_flag: str = resolve_c23_std_flag(cc);
     let cmd: i64 = fmx_str_new();
     fmx_str_push_cstr(cmd, cc);
-    fmx_str_push_cstr(cmd, " -std=c23 -O2 -fwrapv -Wall -Wextra -Werror ");
+    fmx_str_push_cstr(cmd, " ");
+    fmx_str_push_cstr(cmd, c_std_flag);
+    fmx_str_push_cstr(cmd, " -O2 -fwrapv -Wall -Wextra -Werror ");
     shell_push_quoted_handle(cmd, c_path);
     if link_std {
         fmx_str_push_cstr(cmd, " -DFMX_SINGLE_THREADED runtime/fermix_std.c -Iruntime");
