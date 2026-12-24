@@ -1,5 +1,8 @@
 # Fermix Language Specification (`1.0.0-beta.2`)
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 **Status:** Active Specification (`1.0.0-beta.2` — Supersedes v0.1/v0.2 Drafts; see [docs/DECISIONS.md](docs/DECISIONS.md))  
 **Scope:** Lexical structure, context-free grammar (CFG), Mutable Value Semantics, deterministic `Drop` + `@must_use`, non-escaping `subscript`/`yield` projections, definition-site generic checking, explicit capabilities, register error returns, dual-track `where` contracts, compile-time metaprogramming, ABI layout boundaries, memory & zero-data-race concurrency safety (ADR-12), three-state explicit arithmetic, embedded bitfield/MMIO/bounded-loop primitives, compilation profiles (`--profile`, `--c-std`), and canonical diagnostic codes.
 

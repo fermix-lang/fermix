@@ -9,6 +9,9 @@
 
 # Stage-0（Rust）冻结声明与零 Rust 自举指南
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 ## 1. 正式冻结与 CI 机械冻结声明（依据 ADR-10）
 
 依据 [ADR-10](DECISIONS.md#adr-10)，仓库内 `crates/` 下的 Rust Stage-0 编译器工作区现正式进入**仅维护（maintenance-only）且由 CI 机械强制执行**的冻结状态。

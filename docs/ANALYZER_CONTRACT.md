@@ -1,5 +1,8 @@
 # Out-of-Process Pure Analyzer Contract (`FMX-ENV-V1` + `fmx-tv-v3` -> Diagnostics / SARIF 2.1.0)
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > **Status:** Normative (Fermix 1.0 Extension Seam 4, [SPEC.md](../SPEC.md) §0.1 & §10, Issue `#433`).
 > **Single Source of Truth:** Wire envelope validation lives in [`backends/native/native_core.fmx`](../backends/native/native_core.fmx); CLI SARIF adaptation lives in [`bootstrap/stage1/src/cli.fmx`](../bootstrap/stage1/src/cli.fmx) (`diag_json_to_sarif`, strictly outside `checker*.fmx`); standalone out-of-core SARIF conversion lives in [`scripts/diag_to_sarif.py`](../scripts/diag_to_sarif.py).
 

@@ -1,5 +1,8 @@
 # F-Core v2 + Lane-Count-Agnostic `Simd[T, N]` Design
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > **Status: Implemented / shipped (`#167`, `#171`–`#173`).** The F-Core v2
 > four-table schema (`types`/`layouts`, `fn_sigs`/`params`, `exprs`/`loads`/
 > `stores`, `globals`/`data_blob`), lane-count-agnostic `Simd[T, N]`,

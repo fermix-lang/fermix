@@ -9,6 +9,9 @@
 
 # Stage-0 (Rust) Freeze & Zero-Rust Self-Hosting Guide
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 ## 1. Formal & Mechanical Freeze Declaration (Per ADR-10)
 
 In accordance with [ADR-10](DECISIONS.en.md#adr-10), the Rust Stage-0 compiler workspace under `crates/` is formally and **mechanically frozen in CI** in maintenance-only mode.

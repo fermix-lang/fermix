@@ -1,5 +1,8 @@
 # Fermix ABI 1.0.0-beta.2 Specification (Wire-Compatible `"FMX1"` Header)
 
+> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+
 > **Status: Frozen Specification (`1.0.0-beta.2`)** — The **Fermix ABI `1.0.0-beta.2` (`"FMX1"`)** specification and cryptographic registry (`0x0002–0x0009`, `0x0101–0x0103`) are formally frozen and anchored by `fermix-formal` `v1.0.0-beta.2`. The Stage-1 compiler `v1.0.0-beta.2` release remains upcoming on `main` while planned high-level syntax features are completed; the wire protocol remains `"FMX1"` (`0x464D5831`, `abi_major = 1`).
 >
 > **Normative vs. Informative (RFC 2119 / RFC 8174):** The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in all capitals. Sections specifying binary layouts, calling conventions, registries, and compatibility rules are **Normative**; rationale, examples, and roadmap notes are **Informative**.
