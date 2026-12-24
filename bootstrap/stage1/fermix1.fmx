@@ -19,6 +19,7 @@ module fermix1;
 //   fermix export-h <in.fmx> [-o <out.h>] [--profile=hosted|freestanding] [--freestanding] [--c-std=c23|c99|c89]
 //                                                          (emit C23/C99/C89 public ABI header)
 //   fermix bindgen-rust <in.fmx> [-o <out.rs>]            (emit Rust FFI bindings)
+//   fermix emit-preamble-abi [--out <path>]               (emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest)
 //   fermix cache [status|gc|clean] [--format=text|json]   (manage ADR-08 build cache)
 //   fermix version [--format=text|json]                   (print compiler & ABI version)
 //   fermix help [subcommand]                              (print usage help)
@@ -98,6 +99,9 @@ fn main() -> i32 using (FFI) {
     }
     if cstr_eq(cmd, "emit-fmxi") {
         return run_emit_fmxi_cmd(arg_count);
+    }
+    if cstr_eq(cmd, "emit-preamble-abi") {
+        return run_emit_preamble_abi_cmd(arg_count);
     }
     if cstr_eq(cmd, "cache") {
         return run_cache_cmd(arg_count);

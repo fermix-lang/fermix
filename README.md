@@ -149,6 +149,7 @@ fermix explain-abi <file.fmx> [-o <out.txt>]
 fermix import-h <header.h> [out.fmx]
 fermix bindgen-rust [--with-provenance] <file.fmx> -o <out.rs>
 fermix emit-fmxi <file.fmx> <out.fmxi>
+fermix emit-preamble-abi [--out <path>]    # Deterministic FMX_PREAMBLE_ABI v1 JSON manifest
 fermix emit-lean <file.fmx> <out.lean>     # Lean 4 obligation schema: fmx-lean-v1 (bridge: fmx-lean-v2)
 fermix emit-core <file.fmx> <out.fcore>    # F-Core IR
 fermix emit-fcore-v2 <file.fmx> <out.fcore2>  # F-Core v2 IR (4 tables + Expr/Load/Store)

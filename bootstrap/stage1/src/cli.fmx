@@ -229,7 +229,7 @@ fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, 
 // ============================================================================
 
 fn print_global_help() using (FFI) {
-    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check          Run static semantic & safety checks (supports --format=json)\n  emit           Emit C23/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean      Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv        Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build          Compile to a native binary or C source (ADR-08 cached)\n  run            Build and execute a Fermix program\n  test           Discover and run test_*() functions\n  export-h       Emit C23/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi    Print human/agent-readable ABI boundary report from AbiModule\n  import-h       Import C header into Fermix declarations via clang AST\n  bindgen-rust   Emit zero-unsafe Rust FFI bindings\n  emit-fmxi      Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-core      Emit F-Core IR text representation\n  emit-fcore-v2  Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities   Emit machine-readable compiler capabilities JSON manifest\n  cache          Manage ADR-08 build cache (status|gc|clean)\n  version        Print compiler version and ABI identifier\n  help           Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
+    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json)\n  emit               Emit C23/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
 }
 
 fn print_subcmd_help(sub: str) -> bool using (FFI) {
@@ -284,6 +284,10 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
     }
     if cstr_eq(sub, "emit-fmxi") {
         puts("Usage: fermix emit-fmxi [options] <in.fmx> [out.fmxi | -o <out.fmxi>]\n\nEmit a deterministic, human-readable .fmxi stable module interface from AbiModule IR (ABI v1.0 B26).\n\nOptions:\n  -o <out.fmxi>              Output .fmxi file path (default: <stem>.fmxi)\n  -h, --help                 Show this help message");
+        return true;
+    }
+    if cstr_eq(sub, "emit-preamble-abi") {
+        puts("Usage: fermix emit-preamble-abi [--out <path> | -o <path>]\n\nEmit the deterministic FMX_PREAMBLE_ABI v1 JSON manifest derived from Stage-1 C preamble macros.\n\nOptions:\n  -o, --out <path>           Write manifest JSON to file instead of stdout\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "cache") {
@@ -386,7 +390,7 @@ fn run_capabilities_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("unexpected argument '", arg, "' for 'capabilities'", "capabilities");
         return 2;
     }
-    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"vendor_attr_ext\",\"edition_gating\"]}");
+    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
     return 0;
     }
     return 0;
@@ -2588,6 +2592,342 @@ fn run_emit_fmxi_cmd(argc: i64) -> i32 using (FFI) {
     fmx_str_free(fmxi_out);
     fmx_ast_free(toks);
     fmx_str_free(src);
+    if wr != 0 {
+        return 4;
+    }
+    return 0;
+    }
+    return 0;
+}
+
+// ---- `FMX_PREAMBLE_ABI` v1 Manifest Emitter (`emit-preamble-abi`, #484) ----
+// Tokenizes the exact shared C preamble macro definitions from `emit_expr_types`
+// using `SourceCrossCheck.lexSource` semantics, hashes the canonical encoding
+// with FNV-1a-32 (matching `fcore_fnv1a_32_slice` in `native_core.fmx` and
+// `SourceCrossCheck.computePreambleManifestChecksum`), and reuses
+// `cache_push_hex32` for lowercase hex8 formatting.
+
+const PREAMBLE_TOK_IDENT: i64 = 1;
+const PREAMBLE_TOK_NUM: i64 = 2;
+const PREAMBLE_TOK_SYM: i64 = 3;
+const PREAMBLE_TOK_STRLIT: i64 = 4;
+const PREAMBLE_TOK_CHARLIT: i64 = 5;
+
+const PREAMBLE_FNV1A_OFFSET: i64 = 2166136261;
+const PREAMBLE_FNV1A_PRIME: i64 = 16777619;
+const PREAMBLE_U32_MASK: i64 = 4294967295;
+
+fn preamble_is_alpha(c: i64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn preamble_is_digit(c: i64) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn preamble_is_ident_start(c: i64) -> bool {
+    return preamble_is_alpha(c) || c == 95;
+}
+
+fn preamble_is_ident_cont(c: i64) -> bool {
+    return preamble_is_ident_start(c) || preamble_is_digit(c);
+}
+
+fn preamble_lex_c_define(src_h: i64, out_stream: i64) -> i64 using (FFI) {
+    let n: i64 = fmx_str_len(src_h);
+    var i: i64 = 0;
+    var count: i64 = 0;
+    while i < n {
+        let c: i64 = fmx_str_byte_at(src_h, i) & 255;
+        if c == 47 && i + 1 < n {
+            let c2: i64 = fmx_str_byte_at(src_h, i + 1) & 255;
+            if c2 == 47 {
+                while i < n && (fmx_str_byte_at(src_h, i) & 255) != 10 {
+                    i += 1;
+                }
+                continue;
+            }
+            if c2 == 42 {
+                i += 2;
+                while i + 1 < n {
+                    if (fmx_str_byte_at(src_h, i) & 255) == 42 && (fmx_str_byte_at(src_h, i + 1) & 255) == 47 {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if c == 34 || c == 39 {
+            let quote: i64 = c;
+            i += 1;
+            while i < n {
+                let qc: i64 = fmx_str_byte_at(src_h, i) & 255;
+                if qc == 92 {
+                    if i + 1 < n {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                i += 1;
+                if qc == quote {
+                    break;
+                }
+            }
+            if quote == 34 {
+                fmx_ast_push(out_stream, PREAMBLE_TOK_STRLIT, 0, 0, 0);
+            } else {
+                fmx_ast_push(out_stream, PREAMBLE_TOK_CHARLIT, 0, 0, 0);
+            }
+            count += 1;
+            continue;
+        }
+        if c == 92 && i + 1 < n && (fmx_str_byte_at(src_h, i + 1) & 255) == 10 {
+            i += 2;
+            continue;
+        }
+        if c == 92 && i + 2 < n && (fmx_str_byte_at(src_h, i + 1) & 255) == 13 && (fmx_str_byte_at(src_h, i + 2) & 255) == 10 {
+            i += 3;
+            continue;
+        }
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            i += 1;
+            continue;
+        }
+        if preamble_is_ident_start(c) {
+            let st: i64 = i;
+            i += 1;
+            while i < n && preamble_is_ident_cont(fmx_str_byte_at(src_h, i) & 255) {
+                i += 1;
+            }
+            fmx_ast_push(out_stream, PREAMBLE_TOK_IDENT, st, i, 0);
+            count += 1;
+            continue;
+        }
+        if preamble_is_digit(c) {
+            let st: i64 = i;
+            i += 1;
+            while i < n && preamble_is_ident_cont(fmx_str_byte_at(src_h, i) & 255) {
+                i += 1;
+            }
+            fmx_ast_push(out_stream, PREAMBLE_TOK_NUM, st, i, 0);
+            count += 1;
+            continue;
+        }
+        fmx_ast_push(out_stream, PREAMBLE_TOK_SYM, i, i + 1, 0);
+        count += 1;
+        i += 1;
+    }
+    return count;
+}
+
+fn preamble_push_slice(out: i64, src_h: i64, st: i64, en: i64) using (FFI) {
+    var i: i64 = st;
+    while i < en {
+        fmx_str_push_byte(out, fmx_str_byte_at(src_h, i) & 255);
+        i += 1;
+    }
+}
+
+fn preamble_push_json_slice(out: i64, src_h: i64, st: i64, en: i64) using (FFI) {
+    var i: i64 = st;
+    while i < en {
+        let b: i64 = fmx_str_byte_at(src_h, i) & 255;
+        if b == 34 {
+            fmx_str_push_cstr(out, "\\\"");
+        } else if b == 92 {
+            fmx_str_push_cstr(out, "\\\\");
+        } else if b == 10 {
+            fmx_str_push_cstr(out, "\\n");
+        } else if b == 13 {
+            fmx_str_push_cstr(out, "\\r");
+        } else if b == 9 {
+            fmx_str_push_cstr(out, "\\t");
+        } else {
+            fmx_str_push_byte(out, b);
+        }
+        i += 1;
+    }
+}
+
+fn preamble_fnv1a_32_buf(buf: i64) -> i64 using (FFI) {
+    let n: i64 = fmx_str_len(buf);
+    var h: i64 = PREAMBLE_FNV1A_OFFSET;
+    var i: i64 = 0;
+    while i < n {
+        let b: i64 = fmx_str_byte_at(buf, i) & 255;
+        h = (h ^ b) & PREAMBLE_U32_MASK;
+        h = (h * PREAMBLE_FNV1A_PRIME) & PREAMBLE_U32_MASK;
+        i += 1;
+    }
+    return h;
+}
+
+fn preamble_build_manifest_json(out_json: i64) -> bool using (FFI) {
+    let canon: i64 = fmx_str_new();
+    let macros_json: i64 = fmx_str_new();
+    fmx_str_push_cstr(canon, "FMX_PREAMBLE_ABI\nv=1\nabi=1.0.0-beta.2\n");
+    fmx_str_push_cstr(macros_json, "[");
+
+    var mi: i64 = 0;
+    while mi < PREAMBLE_ABI_MACRO_COUNT {
+        let def_src: i64 = fmx_str_from_cstr(preamble_macro_source(mi));
+        let stream: i64 = fmx_ast_new();
+        let n_t: i64 = preamble_lex_c_define(def_src, stream);
+        var ok: bool = false;
+        if n_t >= 4
+            && fmx_ast_tag(stream, 0) == PREAMBLE_TOK_SYM
+            && (fmx_str_byte_at(def_src, fmx_ast_a(stream, 0)) & 255) == 35
+            && fmx_ast_tag(stream, 1) == PREAMBLE_TOK_IDENT
+            && fmx_str_slice_eq_cstr(def_src, fmx_ast_a(stream, 1), fmx_ast_b(stream, 1) - fmx_ast_a(stream, 1), "define") != 0
+            && fmx_ast_tag(stream, 2) == PREAMBLE_TOK_IDENT {
+            ok = true;
+        }
+        if !ok {
+            fmx_ast_free(stream);
+            fmx_str_free(def_src);
+            fmx_str_free(macros_json);
+            fmx_str_free(canon);
+            return false;
+        }
+
+        let name_st: i64 = fmx_ast_a(stream, 2);
+        let name_en: i64 = fmx_ast_b(stream, 2);
+        fmx_str_push_cstr(canon, "M:");
+        preamble_push_slice(canon, def_src, name_st, name_en);
+        fmx_str_push_byte(canon, 10);
+
+        if mi > 0 {
+            fmx_str_push_byte(macros_json, 44);
+        }
+        fmx_str_push_cstr(macros_json, "{\"name\":\"");
+        preamble_push_json_slice(macros_json, def_src, name_st, name_en);
+        fmx_str_push_cstr(macros_json, "\",\"rhs\":[");
+
+        var ti: i64 = 3;
+        while ti < n_t {
+            let tk: i64 = fmx_ast_tag(stream, ti);
+            let ts: i64 = fmx_ast_a(stream, ti);
+            let te: i64 = fmx_ast_b(stream, ti);
+            if ti > 3 {
+                fmx_str_push_byte(macros_json, 44);
+            }
+            if tk == PREAMBLE_TOK_IDENT {
+                fmx_str_push_cstr(canon, "I:");
+                preamble_push_slice(canon, def_src, ts, te);
+                fmx_str_push_byte(canon, 10);
+                fmx_str_push_cstr(macros_json, "[\"ident\",\"");
+                preamble_push_json_slice(macros_json, def_src, ts, te);
+                fmx_str_push_cstr(macros_json, "\"]");
+            } else if tk == PREAMBLE_TOK_NUM {
+                fmx_str_push_cstr(canon, "N:");
+                preamble_push_slice(canon, def_src, ts, te);
+                fmx_str_push_byte(canon, 10);
+                fmx_str_push_cstr(macros_json, "[\"num\",\"");
+                preamble_push_json_slice(macros_json, def_src, ts, te);
+                fmx_str_push_cstr(macros_json, "\"]");
+            } else if tk == PREAMBLE_TOK_SYM {
+                fmx_str_push_cstr(canon, "S:");
+                preamble_push_slice(canon, def_src, ts, te);
+                fmx_str_push_byte(canon, 10);
+                fmx_str_push_cstr(macros_json, "[\"sym\",\"");
+                preamble_push_json_slice(macros_json, def_src, ts, te);
+                fmx_str_push_cstr(macros_json, "\"]");
+            } else if tk == PREAMBLE_TOK_STRLIT {
+                fmx_str_push_cstr(canon, "Q\n");
+                fmx_str_push_cstr(macros_json, "[\"strLit\"]");
+            } else if tk == PREAMBLE_TOK_CHARLIT {
+                fmx_str_push_cstr(canon, "C\n");
+                fmx_str_push_cstr(macros_json, "[\"charLit\"]");
+            }
+            ti += 1;
+        }
+        fmx_str_push_cstr(canon, "E\n");
+        fmx_str_push_cstr(macros_json, "]}");
+        fmx_ast_free(stream);
+        fmx_str_free(def_src);
+        mi += 1;
+    }
+    fmx_str_push_cstr(macros_json, "]");
+
+    let csum: i64 = preamble_fnv1a_32_buf(canon);
+    fmx_str_free(canon);
+
+    fmx_str_push_cstr(out_json, "{\"schema\":\"FMX_PREAMBLE_ABI\",\"version\":1,\"compilerAbi\":\"1.0.0-beta.2\",\"checksum\":\"");
+    cache_push_hex32(out_json, csum);
+    fmx_str_push_cstr(out_json, "\",\"macros\":");
+    fmx_str_push_handle(out_json, macros_json);
+    fmx_str_push_cstr(out_json, "}");
+    fmx_str_free(macros_json);
+    return true;
+}
+
+fn run_emit_preamble_abi_cmd(argc: i64) -> i32 using (FFI) {
+    while true {
+    var out_path_h: i64 = -1;
+    var i: i64 = 2;
+    while i < argc {
+        let arg: str = fermix_os_argv(i);
+        if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
+            if out_path_h >= 0 { fmx_str_free(out_path_h); }
+            print_subcmd_help("emit-preamble-abi");
+            return 0;
+        }
+        if cstr_eq(arg, "-o") || cstr_eq(arg, "--out") {
+            if i + 1 >= argc {
+                if out_path_h >= 0 { fmx_str_free(out_path_h); }
+                eprint_cli_err("missing value for option '", arg, "'", "emit-preamble-abi");
+                return 2;
+            }
+            if out_path_h >= 0 { fmx_str_free(out_path_h); }
+            out_path_h = fmx_str_from_cstr(fermix_os_argv(i + 1));
+            i += 2;
+            continue;
+        }
+        if cstr_starts_with(arg, "--out=") {
+            let ah: i64 = fmx_str_from_cstr(arg);
+            let an: i64 = fmx_str_len(ah);
+            if an <= 6 {
+                fmx_str_free(ah);
+                if out_path_h >= 0 { fmx_str_free(out_path_h); }
+                eprint_cli_err("missing value for option '--out='", "", "", "emit-preamble-abi");
+                return 2;
+            }
+            if out_path_h >= 0 { fmx_str_free(out_path_h); }
+            out_path_h = fmx_str_slice(ah, 6, an);
+            fmx_str_free(ah);
+            i += 1;
+            continue;
+        }
+        if out_path_h >= 0 { fmx_str_free(out_path_h); }
+        if cstr_starts_with_dash(arg) {
+            eprint_cli_err("unknown option '", arg, "' for 'emit-preamble-abi'", "emit-preamble-abi");
+            return 2;
+        }
+        eprint_cli_err("unexpected argument '", arg, "' for 'emit-preamble-abi'", "emit-preamble-abi");
+        return 2;
+    }
+
+    let manifest_out: i64 = fmx_str_new();
+    if !preamble_build_manifest_json(manifest_out) {
+        if out_path_h >= 0 { fmx_str_free(out_path_h); }
+        fmx_str_free(manifest_out);
+        eprintln_cstr("error: failed to construct FMX_PREAMBLE_ABI manifest");
+        return 1;
+    }
+
+    var wr: i64 = 0;
+    if out_path_h >= 0 {
+        fmx_str_push_byte(manifest_out, 10);
+        wr = fmx_file_write(fmx_str_as_cstr(out_path_h), manifest_out);
+        fmx_str_free(out_path_h);
+    } else {
+        puts(fmx_str_as_cstr(manifest_out));
+    }
+    fmx_str_free(manifest_out);
     if wr != 0 {
         return 4;
     }
