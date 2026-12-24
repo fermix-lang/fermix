@@ -2259,7 +2259,7 @@ fn tv_emit_core_ir_v3_module(stream: i64, src: i64, source_path: str, out: i64) 
                         if c_cnt > 0 {
                             core_ops = c_cnt;
                         }
-                        anf_cnt = fc2_collect_fn_anf_seq(v2, fi, anf_seq);
+                        anf_cnt = fc2_collect_fn_anf_seq(v2, fn_id_new(fi), anf_seq);
                         if anf_cnt > 0 {
                             if !first_step {
                                 fmx_str_push_byte(out, 44);

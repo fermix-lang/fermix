@@ -316,8 +316,8 @@ jobs:
         if: needs.route.outputs.lean_formal == 'true'
         run: python3 scripts/verify-translation-validation.py --check-v2 --stage1 /tmp/fermix1_lean --formal-dir "$HOME/.cache/fermix-formal"
 
-  test-matrix:
-    name: Test Matrix (${{ matrix.os }})
+  test-matrix-core:
+    name: Test Core (${{ matrix.os }})
     needs: [route, governance-and-lint]
     strategy:
       fail-fast: false
@@ -387,3 +387,37 @@ jobs:
           else
             python3 scripts/verify-bootstrap.py --out-stage1 /tmp/fermix1_ci
           fi
+
+  test-matrix:
+    name: Test Matrix (${{ matrix.os }})
+    needs: [route, governance-and-lint, test-matrix-core, test-shards-ubuntu]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required core and shard gates
+        env:
+          TARGET_OS: ${{ matrix.os }}
+          GOV_RESULT: ${{ needs.governance-and-lint.result }}
+          CORE_RESULT: ${{ needs.test-matrix-core.result }}
+          SHARDS_RESULT: ${{ needs.test-shards-ubuntu.result }}
+        run: |
+          set -euo pipefail
+          echo "Gate summary for ${TARGET_OS}: governance=${GOV_RESULT}, core=${CORE_RESULT}, ubuntu-shards=${SHARDS_RESULT}"
+          if [ "${GOV_RESULT}" != "success" ]; then
+            echo "::error::Governance, Format & Clippy did not succeed (${GOV_RESULT})."
+            exit 1
+          fi
+          if [ "${CORE_RESULT}" != "success" ]; then
+            echo "::error::Test Core matrix did not succeed (${CORE_RESULT})."
+            exit 1
+          fi
+          if [ "${TARGET_OS}" = "ubuntu-latest" ] && [ "${SHARDS_RESULT}" != "success" ]; then
+            echo "::error::Ubuntu Test Shards (1/4..4/4) did not succeed (${SHARDS_RESULT})."
+            exit 1
+          fi
+          echo "All required checks passed for ${TARGET_OS}."
