@@ -710,6 +710,13 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
         let rb: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
         var q: i64 = lb + 1;
         while q < rb - 1 && tok_kind(toks, q) != TOK_EOF {
+            if tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_DOT {
+                q += 2;
+                if q < rb - 1 && tok_kind(toks, q) == TOK_COMMA {
+                    q += 1;
+                }
+                continue;
+            }
             if tok_kind(toks, q) != TOK_IDENT {
                 return q;
             }
