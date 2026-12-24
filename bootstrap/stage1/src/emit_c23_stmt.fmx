@@ -260,6 +260,310 @@ fn emit_if_value_stmt(stream: i64, src: i64,
     return p;
 }
 
+fn is_catch_direct_jump_kw(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(stream, src, pos, "return")
+        || tok_is_kw(stream, src, pos, "fail")
+        || tok_is_kw(stream, src, pos, "break")
+        || tok_is_kw(stream, src, pos, "continue");
+}
+
+fn skip_catch_stmt_bounded(stream: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    if p < limit && tok_kind(stream, p) == TOK_LBRACE {
+        return skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+    }
+    while p < limit && tok_kind(stream, p) != TOK_EOF {
+        let k: i64 = tok_kind(stream, p);
+        if k == TOK_SEMI {
+            return p + 1;
+        }
+        if k == TOK_LPAREN {
+            p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else if k == TOK_LBRACE {
+            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+        } else {
+            p += 1;
+        }
+    }
+    return p;
+}
+
+fn match_has_unlabeled_break_in_range(stream: i64, src: i64, start: i64, end: i64) -> bool using (FFI) {
+    var q: i64 = start;
+    while q < end && tok_kind(stream, q) != TOK_EOF {
+        if tok_is_kw(stream, src, q, "break") {
+            if !(tok_kind(stream, q + 1) == TOK_COLON && tok_kind(stream, q + 2) == TOK_IDENT) {
+                return true;
+            }
+            q += 3;
+            continue;
+        }
+        // Skip inner loops where unlabeled `break` targets the inner loop
+        if tok_is_kw(stream, src, q, "while") || tok_is_kw(stream, src, q, "for") || tok_is_kw(stream, src, q, "loop") {
+            q += 1;
+            while q < end && tok_kind(stream, q) != TOK_LBRACE && tok_kind(stream, q) != TOK_EOF {
+                let wk: i64 = tok_kind(stream, q);
+                if wk == TOK_LPAREN {
+                    q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+                } else if wk == TOK_LBRACKET {
+                    q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+                } else {
+                    q += 1;
+                }
+            }
+            if q < end && tok_kind(stream, q) == TOK_LBRACE {
+                q = skip_balanced(stream, q, TOK_LBRACE, TOK_RBRACE);
+            }
+            continue;
+        }
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_LPAREN {
+            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            q += 1;
+        }
+    }
+    return false;
+}
+
+fn match_has_unlabeled_break(stream: i64, src: i64, lbrace_pos: i64) -> bool using (FFI) {
+    if tok_kind(stream, lbrace_pos) != TOK_LBRACE {
+        return false;
+    }
+    let m_end: i64 = skip_balanced(stream, lbrace_pos, TOK_LBRACE, TOK_RBRACE);
+    return match_has_unlabeled_break_in_range(stream, src, lbrace_pos + 1, m_end - 1);
+}
+
+fn catch_block_diverges(stream: i64, src: i64, lb: i64, rb: i64, in_switch: bool) -> bool using (FFI) {
+    if tok_kind(stream, lb) != TOK_LBRACE || rb <= lb + 1 {
+        return false;
+    }
+    var p: i64 = lb + 1;
+    while p < rb - 1 && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_SEMI {
+            p += 1;
+            continue;
+        }
+        if catch_arm_diverges(stream, src, p, in_switch) {
+            return true;
+        }
+        if tok_is_kw(stream, src, p, "if") {
+            p = skip_if_chain_end(stream, src, p);
+        } else if tok_is_kw(stream, src, p, "match") {
+            var mp: i64 = p + 1;
+            while mp < rb - 1 && tok_kind(stream, mp) != TOK_LBRACE && tok_kind(stream, mp) != TOK_EOF {
+                let mk: i64 = tok_kind(stream, mp);
+                if mk == TOK_LPAREN {
+                    mp = skip_balanced(stream, mp, TOK_LPAREN, TOK_RPAREN);
+                } else if mk == TOK_LBRACKET {
+                    mp = skip_balanced(stream, mp, TOK_LBRACKET, TOK_RBRACKET);
+                } else {
+                    mp += 1;
+                }
+            }
+            if mp < rb - 1 && tok_kind(stream, mp) == TOK_LBRACE {
+                p = skip_balanced(stream, mp, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                p = mp;
+            }
+        } else if tok_is_kw(stream, src, p, "while") || tok_is_kw(stream, src, p, "for") || tok_is_kw(stream, src, p, "loop") {
+            var lp: i64 = p + 1;
+            while lp < rb - 1 && tok_kind(stream, lp) != TOK_LBRACE && tok_kind(stream, lp) != TOK_EOF {
+                let lk: i64 = tok_kind(stream, lp);
+                if lk == TOK_LPAREN {
+                    lp = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+                } else if lk == TOK_LBRACKET {
+                    lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
+                } else {
+                    lp += 1;
+                }
+            }
+            if lp < rb - 1 && tok_kind(stream, lp) == TOK_LBRACE {
+                p = skip_balanced(stream, lp, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                p = lp;
+            }
+        } else if tok_kind(stream, p) == TOK_LBRACE {
+            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+        } else {
+            p = skip_catch_stmt_bounded(stream, p, rb - 1);
+        }
+    }
+    return false;
+}
+
+fn catch_if_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool using (FFI) {
+    var cur: i64 = pos;
+    while tok_is_kw(stream, src, cur, "if") {
+        cur += 1;
+        while tok_kind(stream, cur) != TOK_LBRACE && tok_kind(stream, cur) != TOK_EOF {
+            let ck: i64 = tok_kind(stream, cur);
+            if ck == TOK_LPAREN {
+                cur = skip_balanced(stream, cur, TOK_LPAREN, TOK_RPAREN);
+            } else if ck == TOK_LBRACKET {
+                cur = skip_balanced(stream, cur, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                cur += 1;
+            }
+        }
+        if tok_kind(stream, cur) != TOK_LBRACE {
+            return false;
+        }
+        let then_rb: i64 = skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
+        if !catch_block_diverges(stream, src, cur, then_rb, in_switch) {
+            return false;
+        }
+        if !tok_is_kw(stream, src, then_rb, "else") {
+            return false;
+        }
+        let after_else: i64 = then_rb + 1;
+        if tok_is_kw(stream, src, after_else, "if") {
+            cur = after_else;
+            continue;
+        }
+        if tok_kind(stream, after_else) == TOK_LBRACE {
+            let else_rb: i64 = skip_balanced(stream, after_else, TOK_LBRACE, TOK_RBRACE);
+            return catch_block_diverges(stream, src, after_else, else_rb, in_switch);
+        }
+        return false;
+    }
+    return false;
+}
+
+fn catch_match_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool using (FFI) {
+    if !tok_is_kw(stream, src, pos, "match") {
+        return false;
+    }
+    var mp: i64 = pos + 1;
+    while tok_kind(stream, mp) != TOK_LBRACE && tok_kind(stream, mp) != TOK_EOF {
+        let mk: i64 = tok_kind(stream, mp);
+        if mk == TOK_LPAREN {
+            mp = skip_balanced(stream, mp, TOK_LPAREN, TOK_RPAREN);
+        } else if mk == TOK_LBRACKET {
+            mp = skip_balanced(stream, mp, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            mp += 1;
+        }
+    }
+    if tok_kind(stream, mp) != TOK_LBRACE {
+        return false;
+    }
+    let mrb: i64 = skip_balanced(stream, mp, TOK_LBRACE, TOK_RBRACE);
+    let arm_in_switch: bool = in_switch || (!match_needs_chain(stream, src, mp) && !match_has_unlabeled_break(stream, src, mp));
+    var ap: i64 = mp + 1;
+    var arm_count: i64 = 0;
+    while ap < mrb - 1 && tok_kind(stream, ap) != TOK_EOF {
+        var found_arrow: bool = false;
+        while ap < mrb - 1 && tok_kind(stream, ap) != TOK_EOF {
+            if tok_kind(stream, ap) == TOK_EQ && tok_kind(stream, ap + 1) == TOK_GT {
+                ap += 2;
+                found_arrow = true;
+                break;
+            }
+            let pk: i64 = tok_kind(stream, ap);
+            if pk == TOK_LPAREN {
+                ap = skip_balanced(stream, ap, TOK_LPAREN, TOK_RPAREN);
+            } else if pk == TOK_LBRACKET {
+                ap = skip_balanced(stream, ap, TOK_LBRACKET, TOK_RBRACKET);
+            } else if pk == TOK_LBRACE {
+                ap = skip_balanced(stream, ap, TOK_LBRACE, TOK_RBRACE);
+            } else {
+                ap += 1;
+            }
+        }
+        if !found_arrow {
+            return false;
+        }
+        arm_count += 1;
+        if ap >= mrb - 1 {
+            return false;
+        }
+        if tok_kind(stream, ap) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(stream, ap, TOK_LBRACE, TOK_RBRACE);
+            if !catch_block_diverges(stream, src, ap, brb, arm_in_switch) {
+                return false;
+            }
+            ap = brb;
+        } else {
+            if !catch_arm_diverges(stream, src, ap, arm_in_switch) {
+                return false;
+            }
+            while ap < mrb - 1 && tok_kind(stream, ap) != TOK_COMMA && tok_kind(stream, ap) != TOK_EOF {
+                let bk: i64 = tok_kind(stream, ap);
+                if bk == TOK_LPAREN {
+                    ap = skip_balanced(stream, ap, TOK_LPAREN, TOK_RPAREN);
+                } else if bk == TOK_LBRACKET {
+                    ap = skip_balanced(stream, ap, TOK_LBRACKET, TOK_RBRACKET);
+                } else if bk == TOK_LBRACE {
+                    ap = skip_balanced(stream, ap, TOK_LBRACE, TOK_RBRACE);
+                } else {
+                    ap += 1;
+                }
+            }
+        }
+        if ap < mrb - 1 && tok_kind(stream, ap) == TOK_COMMA {
+            ap += 1;
+        }
+    }
+    return arm_count > 0;
+}
+
+fn catch_arm_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool using (FFI) {
+    if tok_is_kw(stream, src, pos, "break") {
+        if tok_kind(stream, pos + 1) == TOK_COLON && tok_kind(stream, pos + 2) == TOK_IDENT {
+            return true;
+        }
+        return !in_switch;
+    }
+    if tok_is_kw(stream, src, pos, "return")
+        || tok_is_kw(stream, src, pos, "fail")
+        || tok_is_kw(stream, src, pos, "continue") {
+        return true;
+    }
+    if tok_kind(stream, pos) == TOK_LBRACE {
+        let rb: i64 = skip_balanced(stream, pos, TOK_LBRACE, TOK_RBRACE);
+        return catch_block_diverges(stream, src, pos, rb, in_switch);
+    }
+    if tok_is_kw(stream, src, pos, "if") {
+        return catch_if_diverges(stream, src, pos, in_switch);
+    }
+    if tok_is_kw(stream, src, pos, "match") {
+        return catch_match_diverges(stream, src, pos, in_switch);
+    }
+    return false;
+}
+
+fn emit_catch_diverging_arm(
+    stream: i64, src: i64,
+    out: i64,
+    cp: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if is_catch_direct_jump_kw(stream, src, cp) {
+        return emit_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth);
+    }
+    var end_p: i64 = cp;
+    if tok_kind(stream, cp) == TOK_LBRACE {
+        end_p = emit_block_body_tv(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth);
+    } else if tok_is_kw(stream, src, cp, "match") {
+        end_p = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth, false, -1);
+    } else if tok_is_kw(stream, src, cp, "if") {
+        end_p = emit_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth);
+    }
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "FMX_UNREACHABLE();\n");
+    return end_p;
+}
+
 fn emit_assign_block_body(stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -419,6 +723,7 @@ fn emit_assign_block_body(stream: i64, src: i64,
                     err_var_pos = cp;
                     cp += 3;
                 }
+                let is_div: bool = catch_arm_diverges(stream, src, cp, false);
                 emit_indent(out, depth);
                 fmx_str_push_cstr(out, "{\n");
                 emit_indent(out, depth + 1);
@@ -439,38 +744,56 @@ fn emit_assign_block_body(stream: i64, src: i64,
                     fmx_str_push_i64(out, try_id);
                     fmx_str_push_cstr(out, ".u.err;\n");
                 }
-                if tok_kind(stream, cp) == TOK_LBRACE {
-                    cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                } else if tok_is_kw(stream, src, cp, "match") {
-                    cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                } else if is_return {
-                    cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                if is_div {
+                    cp = emit_catch_diverging_arm(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth, depth + 2);
+                    emit_indent(out, depth + 1);
+                    fmx_str_push_cstr(out, "}\n");
+                    if is_return {
+                        emit_indent(out, depth + 1);
+                        fmx_str_push_cstr(out, "return __fmx_try_");
+                        fmx_str_push_i64(out, try_id);
+                        fmx_str_push_cstr(out, ".u.ok;\n");
+                    } else {
+                        emit_indent(out, depth + 1);
+                        emit_assign_target_name(stream, src, out, assign_target);
+                        fmx_str_push_cstr(out, " = __fmx_try_");
+                        fmx_str_push_i64(out, try_id);
+                        fmx_str_push_cstr(out, ".u.ok;\n");
+                    }
                 } else {
-                    let fb_buf: i64 = fmx_str_new();
-                    cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
-                    emit_indent(out, depth + 2);
-                    emit_assign_target_name(stream, src, out, assign_target);
-                    fmx_str_push_cstr(out, " = (");
-                    fmx_str_push_handle(out, fb_buf);
-                    fmx_str_push_cstr(out, ");\n");
-                    fmx_str_free(fb_buf);
+                    if tok_kind(stream, cp) == TOK_LBRACE {
+                        cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                    } else if tok_is_kw(stream, src, cp, "match") {
+                        cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                    } else if is_return {
+                        cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                    } else {
+                        let fb_buf: i64 = fmx_str_new();
+                        cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                        emit_indent(out, depth + 2);
+                        emit_assign_target_name(stream, src, out, assign_target);
+                        fmx_str_push_cstr(out, " = (");
+                        fmx_str_push_handle(out, fb_buf);
+                        fmx_str_push_cstr(out, ");\n");
+                        fmx_str_free(fb_buf);
+                    }
+                    emit_indent(out, depth + 1);
+                    fmx_str_push_cstr(out, "} else {\n");
+                    if is_return {
+                        emit_indent(out, depth + 2);
+                        fmx_str_push_cstr(out, "return __fmx_try_");
+                        fmx_str_push_i64(out, try_id);
+                        fmx_str_push_cstr(out, ".u.ok;\n");
+                    } else {
+                        emit_indent(out, depth + 2);
+                        emit_assign_target_name(stream, src, out, assign_target);
+                        fmx_str_push_cstr(out, " = __fmx_try_");
+                        fmx_str_push_i64(out, try_id);
+                        fmx_str_push_cstr(out, ".u.ok;\n");
+                    }
+                    emit_indent(out, depth + 1);
+                    fmx_str_push_cstr(out, "}\n");
                 }
-                emit_indent(out, depth + 1);
-                fmx_str_push_cstr(out, "} else {\n");
-                if is_return {
-                    emit_indent(out, depth + 2);
-                    fmx_str_push_cstr(out, "return __fmx_try_");
-                    fmx_str_push_i64(out, try_id);
-                    fmx_str_push_cstr(out, ".u.ok;\n");
-                } else {
-                    emit_indent(out, depth + 2);
-                    emit_assign_target_name(stream, src, out, assign_target);
-                    fmx_str_push_cstr(out, " = __fmx_try_");
-                    fmx_str_push_i64(out, try_id);
-                    fmx_str_push_cstr(out, ".u.ok;\n");
-                }
-                emit_indent(out, depth + 1);
-                fmx_str_push_cstr(out, "}\n");
                 emit_indent(out, depth);
                 fmx_str_push_cstr(out, "}\n");
                 fmx_str_free(expr_buf);
@@ -725,6 +1048,7 @@ fn emit_match_arm_expr(stream: i64, src: i64,
             err_var_pos = cp;
             cp += 3;
         }
+        let is_div: bool = catch_arm_diverges(stream, src, cp, false);
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "{\n");
         emit_indent(out, depth + 1);
@@ -745,38 +1069,56 @@ fn emit_match_arm_expr(stream: i64, src: i64,
             fmx_str_push_i64(out, try_id);
             fmx_str_push_cstr(out, ".u.err;\n");
         }
-        if tok_kind(stream, cp) == TOK_LBRACE {
-            cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-        } else if tok_is_kw(stream, src, cp, "match") {
-            cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-        } else if is_return {
-            cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+        if is_div {
+            cp = emit_catch_diverging_arm(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth, depth + 2);
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "}\n");
+            if is_return {
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "return __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.ok;\n");
+            } else {
+                emit_indent(out, depth + 1);
+                emit_assign_target_name(stream, src, out, assign_target);
+                fmx_str_push_cstr(out, " = __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.ok;\n");
+            }
         } else {
-            let fb_buf: i64 = fmx_str_new();
-            cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
-            emit_indent(out, depth + 2);
-            emit_assign_target_name(stream, src, out, assign_target);
-            fmx_str_push_cstr(out, " = (");
-            fmx_str_push_handle(out, fb_buf);
-            fmx_str_push_cstr(out, ");\n");
-            fmx_str_free(fb_buf);
+            if tok_kind(stream, cp) == TOK_LBRACE {
+                cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+            } else if tok_is_kw(stream, src, cp, "match") {
+                cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+            } else if is_return {
+                cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+            } else {
+                let fb_buf: i64 = fmx_str_new();
+                cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                emit_indent(out, depth + 2);
+                emit_assign_target_name(stream, src, out, assign_target);
+                fmx_str_push_cstr(out, " = (");
+                fmx_str_push_handle(out, fb_buf);
+                fmx_str_push_cstr(out, ");\n");
+                fmx_str_free(fb_buf);
+            }
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "} else {\n");
+            if is_return {
+                emit_indent(out, depth + 2);
+                fmx_str_push_cstr(out, "return __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.ok;\n");
+            } else {
+                emit_indent(out, depth + 2);
+                emit_assign_target_name(stream, src, out, assign_target);
+                fmx_str_push_cstr(out, " = __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.ok;\n");
+            }
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "}\n");
         }
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "} else {\n");
-        if is_return {
-            emit_indent(out, depth + 2);
-            fmx_str_push_cstr(out, "return __fmx_try_");
-            fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, ".u.ok;\n");
-        } else {
-            emit_indent(out, depth + 2);
-            emit_assign_target_name(stream, src, out, assign_target);
-            fmx_str_push_cstr(out, " = __fmx_try_");
-            fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, ".u.ok;\n");
-        }
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "}\n");
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
         fmx_str_free(expr_buf);
@@ -1072,7 +1414,7 @@ fn emit_match_stmt(stream: i64, src: i64,
     let is_payload: bool = mkind == CORE_MATCH_PAYLOAD;
     let is_bool_match: bool = mkind == CORE_MATCH_BOOL;
 
-    if match_needs_chain(stream, src, p) {
+    if match_needs_chain(stream, src, p) || match_has_unlabeled_break(stream, src, p) {
         let next_p: i64 = emit_match_chain_stmt(stream, src, out, scrut_buf, p, is_payload, ctx, fc, locals_head, cur_top, scope_depth, depth, is_return, assign_target);
         fmx_str_free(scrut_buf);
         return next_p;
@@ -1815,56 +2157,87 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             err_var_pos = p;
             p += 3;
         }
-        emit_indent(out, depth);
-        fmx_str_push_handle(out, type_buf);
-        fmx_str_push_cstr(out, " ");
-        emit_tok_text(stream, src, out, name_pos);
-        fmx_str_push_cstr(out, ";\n");
-        emit_indent(out, depth);
-        fmx_str_push_cstr(out, "{\n");
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "auto __fmx_try_");
-        fmx_str_push_i64(out, try_id);
-        fmx_str_push_cstr(out, " = (");
-        fmx_str_push_handle(out, init_buf);
-        fmx_str_push_cstr(out, ");\n");
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
-        fmx_str_push_i64(out, try_id);
-        fmx_str_push_cstr(out, ".is_ok)) {\n");
-        if err_var_pos >= 0 {
-            emit_indent(out, depth + 2);
-            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
-            emit_tok_text(stream, src, out, err_var_pos);
+        if catch_arm_diverges(stream, src, p, false) {
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "auto __fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".is_ok)) {\n");
+            if err_var_pos >= 0 {
+                emit_indent(out, depth + 1);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
+                emit_tok_text(stream, src, out, err_var_pos);
+                fmx_str_push_cstr(out, " = __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.err;\n");
+            }
+            p = emit_catch_diverging_arm(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth + 1);
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+            emit_indent(out, depth);
+            fmx_str_push_handle(out, type_buf);
+            fmx_str_push_cstr(out, " ");
+            emit_c_ident(stream, src, out, name_pos);
             fmx_str_push_cstr(out, " = __fmx_try_");
             fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, ".u.err;\n");
-        }
-        if tok_kind(stream, p) == TOK_LBRACE {
-            p = emit_assign_block_body(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
-        } else if tok_is_kw(stream, src, p, "match") {
-            p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            fmx_str_push_cstr(out, ".u.ok;\n");
         } else {
-            let fb_buf: i64 = fmx_str_new();
-            p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
+            emit_indent(out, depth);
+            fmx_str_push_handle(out, type_buf);
+            fmx_str_push_cstr(out, " ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "{\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "auto __fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".is_ok)) {\n");
+            if err_var_pos >= 0 {
+                emit_indent(out, depth + 2);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
+                emit_tok_text(stream, src, out, err_var_pos);
+                fmx_str_push_cstr(out, " = __fmx_try_");
+                fmx_str_push_i64(out, try_id);
+                fmx_str_push_cstr(out, ".u.err;\n");
+            }
+            if tok_kind(stream, p) == TOK_LBRACE {
+                p = emit_assign_block_body(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            } else if tok_is_kw(stream, src, p, "match") {
+                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            } else {
+                let fb_buf: i64 = fmx_str_new();
+                p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
+                emit_indent(out, depth + 2);
+                emit_tok_text(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, " = (");
+                fmx_str_push_handle(out, fb_buf);
+                fmx_str_push_cstr(out, ");\n");
+                fmx_str_free(fb_buf);
+            }
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "} else {\n");
             emit_indent(out, depth + 2);
             emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, " = (");
-            fmx_str_push_handle(out, fb_buf);
-            fmx_str_push_cstr(out, ");\n");
-            fmx_str_free(fb_buf);
+            fmx_str_push_cstr(out, " = __fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, ".u.ok;\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "}\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
         }
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "} else {\n");
-        emit_indent(out, depth + 2);
-        emit_tok_text(stream, src, out, name_pos);
-        fmx_str_push_cstr(out, " = __fmx_try_");
-        fmx_str_push_i64(out, try_id);
-        fmx_str_push_cstr(out, ".u.ok;\n");
-        emit_indent(out, depth + 1);
-        fmx_str_push_cstr(out, "}\n");
-        emit_indent(out, depth);
-        fmx_str_push_cstr(out, "}\n");
     } else if tok_is_kw(stream, src, p, "orelse") {
         let try_id: i64 = fc_next_try_id(fc);
         let opt_tp: i64 = infer_expr_type_range(stream, src, eq_pos + 1, p, ctx, fc, locals_head);
@@ -3523,11 +3896,15 @@ fn emit_block_body_tv(stream: i64, src: i64,
             locals_head = invalidate_mutated_vars_in_block(stream, src, stmt_ident, p, locals, locals_head);
         }
     }
+    let emit_end_cleanups: bool = cur_top != parent_top
+        && !(tok_kind(stream, pos) == TOK_LBRACE && catch_block_diverges(stream, src, pos, p + 1, false));
     if c89_hoist {
-        emit_scope_cleanups(stream, src, body_buf, cleanups, cur_top, scope_depth, ctx, fc, locals_head, depth);
+        if emit_end_cleanups {
+            emit_scope_cleanups(stream, src, body_buf, cleanups, cur_top, scope_depth, ctx, fc, locals_head, depth);
+        }
         fmx_str_push_handle(out, decl_buf);
         fmx_str_push_handle(out, body_buf);
-    } else {
+    } else if emit_end_cleanups {
         emit_scope_cleanups(stream, src, stmt_out, cleanups, cur_top, scope_depth, ctx, fc, locals_head, depth);
     }
     if parent_top >= 0 {
