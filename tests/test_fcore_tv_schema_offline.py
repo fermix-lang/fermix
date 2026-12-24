@@ -9,11 +9,13 @@ and negative malformed-payload rejection.
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,7 +49,7 @@ V2_CURSOR_OPS = frozenset({"idx", "load_u16_le", "load_u32_le", "load_u64_le", "
 V3_CFG_TERMINATORS = frozenset(
     {"jump", "branch", "switch", "return", "break", "continue", "unreachable"}
 )
-V3_CORE_PASSES = frozenset({"match_enum", "try_catch", "closure_env", "monomorph"})
+V3_CORE_PASSES = frozenset({"match_enum", "try_catch", "closure_env", "monomorph", "anf_seq"})
 V3_C23_ALIGNS = frozenset({1, 2, 4, 8, 16})
 V3_C23_OPS = frozenset({"arith_wrapv", "memcpy_fixed", "bounds_access", "stack_read"})
 V3_C23_COUNTERS = (
@@ -289,6 +291,10 @@ def _validate_v3_core_fn(fn: dict[str, Any], fname: str) -> None:
                 raise ValueError(f"v3 core-ir {fname}: escaping closure rejected")
             if step.get("envStructFields") != len(caps):
                 raise ValueError(f"v3 core-ir {fname}: envStructFields mismatch")
+        elif pkind == "anf_seq":
+            if step.get("evalOrder") != "left-to-right":
+                raise ValueError(f"v3 core-ir {fname}: anf_seq evalOrder must be 'left-to-right'")
+            _as_int(step.get("bindingCount"), f"{fname}.anf_seq.bindingCount", minimum=1)
 
 
 def _validate_v3_c23_fn(fn: dict[str, Any], fname: str) -> None:
@@ -564,6 +570,80 @@ class FcoreTvSchemaOfflineTests(unittest.TestCase):
         for label, payload in invalid_payloads:
             with self.subTest(label=label), self.assertRaises((ValueError, TypeError)):
                 validate_witness(payload)
+
+
+def _load_tv_verifier_module() -> Any:
+    script_path = REPO_ROOT / "scripts" / "verify-translation-validation.py"
+    spec = importlib.util.spec_from_file_location(
+        "verify_translation_validation_anf_seq_test", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_core_ir_witness(step: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": "fmx-tv-v3",
+        "kind": "core-ir",
+        "source": "anf_seq_unit.fmx",
+        "functions": [
+            {
+                "name": "demo",
+                "isGenericInstance": False,
+                "mangledName": "demo",
+                "loweringSteps": [step],
+                "surfaceOpCount": 2,
+                "coreOpCount": 2,
+            }
+        ],
+    }
+
+
+class V3CoreIrAnfSeqSchemaTests(unittest.TestCase):
+    """Pure-Python schema checks for `anf_seq` (no Stage-1 C build required)."""
+
+    tv_mod: Any
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tv_mod = _load_tv_verifier_module()
+
+    def test_valid_anf_seq_accepted(self) -> None:
+        for binding_count in (1, 5):
+            with self.subTest(binding_count=binding_count):
+                witness = _make_core_ir_witness(
+                    {
+                        "pass": "anf_seq",
+                        "evalOrder": "left-to-right",
+                        "bindingCount": binding_count,
+                    }
+                )
+                validate_witness(witness)
+                self.tv_mod.validate_v3_core_ir_witness(witness)
+
+    def test_invalid_anf_seq_rejected(self) -> None:
+        cases: tuple[tuple[str, dict[str, Any]], ...] = (
+            ("missing-eval-order", {"pass": "anf_seq", "bindingCount": 2}),
+            ("wrong-eval-order", {"pass": "anf_seq", "evalOrder": "right-to-left", "bindingCount": 2}),
+            ("non-str-eval-order", {"pass": "anf_seq", "evalOrder": 1, "bindingCount": 2}),
+            ("missing-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right"}),
+            ("bool-true-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": True}),
+            ("bool-false-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": False}),
+            ("zero-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": 0}),
+            ("negative-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": -3}),
+            ("string-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": "2"}),
+            ("float-binding-count", {"pass": "anf_seq", "evalOrder": "left-to-right", "bindingCount": 2.0}),
+        )
+        for label, step in cases:
+            with self.subTest(label=label):
+                witness = _make_core_ir_witness(step)
+                with self.assertRaises((ValueError, TypeError)):
+                    validate_witness(witness)
+                with self.assertRaises(RuntimeError):
+                    self.tv_mod.validate_v3_core_ir_witness(witness)
 
 
 if __name__ == "__main__":

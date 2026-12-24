@@ -51,7 +51,7 @@ V3_CFG_TERMINATORS = frozenset(
     {"jump", "branch", "switch", "return", "break", "continue", "unreachable"}
 )
 V3_CFG_OPS = frozenset({"decl", "move", "assign", "use", "buf_fill", "buf_read"})
-V3_CORE_IR_PASSES = frozenset({"match_enum", "try_catch", "closure_env", "monomorph"})
+V3_CORE_IR_PASSES = frozenset({"match_enum", "try_catch", "closure_env", "monomorph", "anf_seq"})
 V3_C23_VALID_ALIGNS = frozenset({1, 2, 4, 8, 16})
 V3_C23_OP_KINDS = frozenset({"arith_wrapv", "memcpy_fixed", "bounds_access", "stack_read"})
 V3_C23_UB_COUNTERS = (
@@ -783,6 +783,16 @@ def validate_v3_core_ir_witness(witness: dict[str, Any]) -> None:
                     raise RuntimeError(f"v3 core-ir {fname}: monomorph missing instanceName")
                 if not isinstance(step.get("topoOrderIndex"), int) or step["topoOrderIndex"] < 0:
                     raise RuntimeError(f"v3 core-ir {fname}: monomorph invalid topoOrderIndex")
+            elif pkind == "anf_seq":
+                if step.get("evalOrder") != "left-to-right":
+                    raise RuntimeError(
+                        f"v3 core-ir {fname}: anf_seq evalOrder must be 'left-to-right', got {step.get('evalOrder')!r}"
+                    )
+                bcount = step.get("bindingCount")
+                if not isinstance(bcount, int) or isinstance(bcount, bool) or bcount < 1:
+                    raise RuntimeError(
+                        f"v3 core-ir {fname}: anf_seq bindingCount must be a positive int, got {bcount!r}"
+                    )
 
 
 def mutate_v3_cfg_edge_violation(witness: dict[str, Any]) -> bool:
