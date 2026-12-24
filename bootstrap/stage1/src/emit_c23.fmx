@@ -649,8 +649,16 @@ fn emit_pruned_preamble_and_body(
     if emit_lib_trap {
         fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n#define FMX_TRAP(code) do { (void)(code); abort(); } while (0)\n#endif\n");
     }
+    var macro_m: i64 = m;
+    if !include_std_base {
+        var hdr_m: i64 = PRL_M_RESTRICT | PRL_M_MAYBE_UNUSED | PRL_M_NORETURN | PRL_M_EXPORT | PRL_M_HIDDEN | PRL_M_WEAK;
+        if ctx >= 0 && (ctx_is_freestanding(ctx) || ctx_is_library(ctx)) {
+            hdr_m = hdr_m | PRL_M_TRAP_OOB | PRL_M_TRAP_CONTRACT | PRL_M_TRAP_UNREACHABLE | PRL_M_TRAP_AUDIT | PRL_M_TRAP_ARITH | PRL_M_TRAP_DECLARED;
+        }
+        macro_m = m - (m & hdr_m);
+    }
     fmx_str_push_cstr(out, "\n");
-    emit_portable_macros_pruned(out, ctx, m, h);
+    emit_portable_macros_pruned(out, ctx, macro_m, h);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
     fmx_str_push_handle(out, body_buf);
@@ -669,6 +677,7 @@ fn emit_c_module_pruned(
     extra_h: i64
 ) using (FFI) {
     let body_buf: i64 = fmx_str_new();
+    emit_range_in_helpers_if_used(stream, src, body_buf);
     emit_simd_typedefs_v2(v2, body_buf);
     emit_types_pass_v2(stream, src, body_buf, ctx, v2, true);
     emit_checked_discriminant_helpers(stream, src, body_buf, ctx);

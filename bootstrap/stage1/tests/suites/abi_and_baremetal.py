@@ -226,9 +226,9 @@ export "C" fn fill_bytes(inout buf: [u8], val: u8) -> i64 {
     run_cmd([str(stage1), "bindgen-rust", str(slice_fmx), "-o", str(slice_rs)], cwd=root, env=env)
     h_text = slice_h.read_text(encoding="utf-8")
     rs_text = slice_rs.read_text(encoding="utf-8")
-    if "const uint8_t * FMX_RESTRICT data_ptr, size_t data_len" not in h_text:
+    if "const uint8_t * FMX_RESTRICT data, size_t data_len" not in h_text:
         raise RuntimeError(f"Expected read-only slice C header params, got:\n{h_text}")
-    if "uint8_t * FMX_RESTRICT buf_ptr, size_t buf_len" not in h_text:
+    if "uint8_t * FMX_RESTRICT buf, size_t buf_len" not in h_text:
         raise RuntimeError(f"Expected mutable slice C header params, got:\n{h_text}")
     if "data: &[u8]" not in rs_text or "data.as_ptr(), data.len()" not in rs_text:
         raise RuntimeError(f"Expected safe &[u8] wrapper in bindgen-rust, got:\n{rs_text}")
@@ -570,8 +570,8 @@ def verify_abi_v1_rc_contracts(
         "#define FMX_TRAP_ARITH 5",
         "size_t offset;",
         "ptrdiff_t delta;",
-        "const uint8_t * FMX_RESTRICT data_ptr, size_t data_len",
-        "uint8_t * FMX_RESTRICT data_ptr, size_t data_len",
+        "const uint8_t * FMX_RESTRICT data, size_t data_len",
+        "uint8_t * FMX_RESTRICT data, size_t data_len",
     )
 
     # 1. Verify export-h --profile=freestanding across C89, C99, C23.
@@ -1841,6 +1841,10 @@ pub interface Counter {
 }
 
 export "C" fn identity[T](inout x: T) -> i64 {
+    return 0;
+}
+
+export "C" fn str_len_abi(s: str) -> usize {
     return 0;
 }
 """,

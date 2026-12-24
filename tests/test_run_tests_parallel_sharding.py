@@ -16,7 +16,14 @@ CI_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from run_tests_parallel import shard_modules
+from run_tests_parallel import (
+    CI_SHARD_BASE_LOAD_4,
+    HEAVY_MODULE_WEIGHTS,
+    discover_modules,
+    module_weight,
+    resolve_stage2_opt_flag,
+    shard_modules,
+)
 
 
 class TestRunTestsParallelSharding(unittest.TestCase):
@@ -25,18 +32,80 @@ class TestRunTestsParallelSharding(unittest.TestCase):
         for shard_count in (1, 2, 3, 4):
             shards = [shard_modules(items, idx, shard_count) for idx in range(1, shard_count + 1)]
             seen: list[str] = []
-            for s_idx, shard in enumerate(shards, start=1):
-                expected = [m for i, m in enumerate(items) if i % shard_count == s_idx - 1]
-                self.assertEqual(shard, expected)
+            for shard in shards:
                 seen.extend(shard)
             # Zero overlap and zero drops
             self.assertEqual(len(seen), len(items))
             self.assertEqual(set(seen), set(items))
+            # Determinism across repeated calls
+            shards_again = [shard_modules(items, idx, shard_count) for idx in range(1, shard_count + 1)]
+            self.assertEqual(shards, shards_again)
+
+    def test_repo_test_modules_exact_partition_and_balance(self) -> None:
+        all_mods = discover_modules(REPO_ROOT / "tests", "test_*.py")
+        shards = [shard_modules(all_mods, idx, 4) for idx in range(1, 5)]
+        seen: list[str] = []
+        loads: list[float] = []
+        for idx, shard in enumerate(shards):
+            seen.extend(shard)
+            total = CI_SHARD_BASE_LOAD_4[idx] + sum(module_weight(m) for m in shard)
+            loads.append(total)
+        # Exact partition of every discovered test_*.py module
+        self.assertEqual(len(seen), len(all_mods))
+        self.assertEqual(set(seen), set(all_mods))
+        # Shards are pairwise disjoint
+        for i in range(len(shards)):
+            for j in range(i + 1, len(shards)):
+                self.assertEqual(set(shards[i]) & set(shards[j]), set())
+        # LPT keeps total estimated load (modules + CI extra gates) tightly balanced
+        self.assertLessEqual(max(loads) - min(loads), 5.0, f"Imbalanced shard loads: {loads}")
+        # Heavy modules present in the repo are spread across shards
+        present_heavy = [m for m in ("test_stage1_c23_codegen_hygiene", "test_hir_cfg_alias_projection", "test_abi_diff") if m in all_mods]
+        if len(present_heavy) >= 2:
+            owner_shards = {
+                m: next(i for i, s in enumerate(shards) if m in s) for m in present_heavy
+            }
+            self.assertEqual(len(set(owner_shards.values())), len(present_heavy), f"Heavy modules stacked: {owner_shards}")
+
+    def test_lpt_respects_custom_weights_and_base_loads(self) -> None:
+        items = ["test_a", "test_b", "test_c", "test_d"]
+        weights = {"test_a": 40.0, "test_b": 30.0, "test_c": 10.0, "test_d": 10.0}
+        # Shard 1 has a heavy pre-existing gate load, so it should receive fewer heavy modules.
+        shards = [
+            shard_modules(items, idx, 2, weights=weights, base_loads=(50.0, 0.0))
+            for idx in range(1, 3)
+        ]
+        self.assertNotIn("test_a", shards[0])
+        self.assertIn("test_a", shards[1])
+        self.assertEqual(set(shards[0]) | set(shards[1]), set(items))
+        self.assertEqual(set(shards[0]) & set(shards[1]), set())
+
+        with self.assertRaises(ValueError):
+            shard_modules(items, 1, 2, base_loads=(1.0,))
 
     def test_sharding_handles_more_shards_than_modules(self) -> None:
         items = ["test_alpha", "test_beta"]
         shards = [shard_modules(items, idx, 4) for idx in range(1, 5)]
         self.assertEqual(shards, [["test_alpha"], ["test_beta"], [], []])
+
+    def test_stage2_opt_flag_selection_and_validation(self) -> None:
+        self.assertEqual(resolve_stage2_opt_flag({}), "-O2")
+        self.assertEqual(resolve_stage2_opt_flag({"CI": "false"}), "-O2")
+        self.assertEqual(resolve_stage2_opt_flag({"CI": "true"}), "-O1")
+        self.assertEqual(resolve_stage2_opt_flag({"CI": "1"}), "-O1")
+        self.assertEqual(resolve_stage2_opt_flag({"CI": "yes"}), "-O1")
+        self.assertEqual(resolve_stage2_opt_flag({"CI": "true", "FERMIX_STAGE2_OPT": "-O2"}), "-O2")
+        self.assertEqual(resolve_stage2_opt_flag({"FERMIX_STAGE2_OPT": " -Os "}), "-Os")
+        for flag in ("-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og"):
+            self.assertEqual(resolve_stage2_opt_flag({"FERMIX_STAGE2_OPT": flag}), flag)
+        for bad in ("-O9", "-O2 -g", "-fPIC", "--help", "O1", "-O2;id"):
+            with self.assertRaises(ValueError):
+                resolve_stage2_opt_flag({"FERMIX_STAGE2_OPT": bad})
+
+    def test_heavy_weights_table_is_positive(self) -> None:
+        for mod, weight in HEAVY_MODULE_WEIGHTS.items():
+            self.assertTrue(mod.startswith("test_"), f"Unexpected module name: {mod!r}")
+            self.assertGreater(weight, 0.0, f"Non-positive weight for {mod!r}")
 
     def test_sharding_rejects_invalid_arguments(self) -> None:
         items = ["test_a", "test_b"]

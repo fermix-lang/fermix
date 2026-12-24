@@ -12,14 +12,6 @@ typedef unsigned char fmx_bool;
 #endif
 #include <stddef.h>
 #include <stdint.h>
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
-#include <stdatomic.h>
-#if defined(_MSC_VER)
-_Static_assert(ATOMIC_POINTER_LOCK_FREE >= 1, "Fermix ABI v1.0 requires lock-free pointer atomics");
-#else
-_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-free pointer atomics");
-#endif
-#endif
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
 #error "Fermix ABI v1.0 requires a little-endian target"
 #endif
@@ -87,17 +79,6 @@ _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-fre
 
 #ifdef __cplusplus
 extern "C" {
-#endif
-
-#ifndef FMX_STR_T_DEFINED
-#define FMX_STR_T_DEFINED
-typedef struct fmx_str_t { const uint8_t *ptr; size_t len; } fmx_str_t;
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(fmx_str_t) == 2 * sizeof(size_t), "fmx_str_t size");
-_Static_assert(offsetof(fmx_str_t, ptr) == 0, "fmx_str_t ptr offset");
-_Static_assert(offsetof(fmx_str_t, len) == sizeof(void *), "fmx_str_t len offset");
-_Static_assert(_Alignof(fmx_str_t) == _Alignof(void *), "fmx_str_t align");
-#endif
 #endif
 
 typedef uint32_t MathErr;
