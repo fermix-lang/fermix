@@ -53,6 +53,13 @@ SECONDARY_EMITTER_TOKS_CEILINGS: dict[str, int] = {
     "emit_tv.fmx": 0,
 }
 
+# Non-C23 emitter `*TokView` ceilings (permanently 0 once LeanTokView/TvTokView are retired).
+TOKVIEW_CEILINGS: dict[str, tuple[str, int]] = {
+    "emit_lean.fmx": ("LeanTokView", 0),
+    "emit_tv.fmx": ("TvTokView", 0),
+}
+_ANY_TOKVIEW_RE = re.compile(r"\b\w*TokView\b")
+
 # Non-v1 modules in bootstrap/stage1/src/ allowed to reference F-Core v1.
 # Permanently empty after F-Core v1 retirement (#447).
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset()
@@ -168,6 +175,28 @@ class TestIrNonBypassRatchet(unittest.TestCase):
                 f"Retired F-Core v1 file(s) resurrected: {present}. "
                 "Keep the compiler on the single FcoreV2Module -> HirCfg track (#447)."
             ),
+        )
+
+    def test_zero_tokview_in_stage1_src(self) -> None:
+        for filename, (symbol, ceiling) in TOKVIEW_CEILINGS.items():
+            path = SRC_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing emitter file: {path}")
+            text = path.read_text(encoding="utf-8")
+            count = len(re.findall(rf"\b{re.escape(symbol)}\b", text))
+            self.assertLessEqual(
+                count,
+                ceiling,
+                f"`{symbol}` regressed in {filename}: {count} > ceiling {ceiling}.",
+            )
+        remaining: dict[str, int] = {}
+        for path in sorted(SRC_DIR.glob("*.fmx")):
+            hits = _ANY_TOKVIEW_RE.findall(path.read_text(encoding="utf-8"))
+            if hits:
+                remaining[path.name] = len(hits)
+        self.assertEqual(
+            remaining,
+            {},
+            f"Unexpected `*TokView` reference(s) remain in bootstrap/stage1/src/: {remaining}",
         )
 
 
