@@ -3226,6 +3226,13 @@ fn parse_primary(inout c: Compiler) -> i64 {
         emit_lea_slot(inout c, REG_RAX, arr_slot);
         return tid;
     }
+    if k == TOK_AT {
+        if parse_at_print_call(inout c) {
+            return TY_VOID;
+        }
+        emit_mov_ri(inout c, REG_RAX, 0);
+        return TY_I64;
+    }
     if k == TOK_IDENT {
         let id: i64 = cur_v(inout c);
         if str_matches_id(inout c, id, "true") {
@@ -4067,6 +4074,50 @@ fn parse_loop_stmt(inout c: Compiler) {
     emit_label(inout c, exit_lbl);
 }
 
+fn parse_at_print_call(inout c: Compiler) -> bool {
+    if cur_k(inout c) != TOK_AT {
+        return false;
+    }
+    adv(inout c);
+    if cur_k(inout c) != TOK_IDENT {
+        return false;
+    }
+    let id: i64 = cur_v(inout c);
+    if !str_matches_id(inout c, id, "print") && !str_matches_id(inout c, id, "print_kv") {
+        return false;
+    }
+    adv(inout c);
+    skip_nl(inout c);
+    if cur_k(inout c) == TOK_LPAREN { adv(inout c); }
+    if str_matches_id(inout c, id, "print_kv") {
+        let _lty: i64 = parse_expr(inout c);
+        let lslot: i64 = alloc_temp_slot(inout c, 8);
+        emit_store_slot(inout c, lslot, REG_RAX, 8);
+        skip_nl(inout c);
+        if cur_k(inout c) == TOK_COMMA { adv(inout c); }
+        let vty: i64 = parse_expr(inout c);
+        let vslot: i64 = alloc_temp_slot(inout c, 8);
+        if ty_is_float(inout c, vty) {
+            if vty == TY_F32 {
+                n2(inout c, N_MOVSS_SLOT_ST, LK_SLOT, vslot, LK_XMM, 0);
+            } else {
+                n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, vslot, LK_XMM, 0);
+            }
+        } else {
+            emit_store_slot(inout c, vslot, REG_RAX, 8);
+        }
+        skip_nl(inout c);
+        if cur_k(inout c) == TOK_RPAREN { adv(inout c); }
+        emit_print_kv_saved(inout c, lslot, vty, vslot);
+    } else {
+        let ty: i64 = parse_expr(inout c);
+        skip_nl(inout c);
+        if cur_k(inout c) == TOK_RPAREN { adv(inout c); }
+        emit_print_value(inout c, ty);
+    }
+    return true;
+}
+
 fn parse_effect_call(inout c: Compiler) {
     adv(inout c); // CORE_EFFECT_CALL
     if cur_k(inout c) == TOK_LBRACK {
@@ -4074,44 +4125,9 @@ fn parse_effect_call(inout c: Compiler) {
     }
     skip_nl(inout c);
     if cur_k(inout c) == TOK_AT {
-        adv(inout c);
-        if cur_k(inout c) == TOK_IDENT {
-            let id: i64 = cur_v(inout c);
-            if str_matches_id(inout c, id, "print") || str_matches_id(inout c, id, "print_kv") {
-                // parse arguments
-                adv(inout c);
-                skip_nl(inout c);
-                if cur_k(inout c) == TOK_LPAREN { adv(inout c); }
-                if str_matches_id(inout c, id, "print_kv") {
-                    let _lty: i64 = parse_expr(inout c);
-                    let lslot: i64 = alloc_temp_slot(inout c, 8);
-                    emit_store_slot(inout c, lslot, REG_RAX, 8);
-                    skip_nl(inout c);
-                    if cur_k(inout c) == TOK_COMMA { adv(inout c); }
-                    let vty: i64 = parse_expr(inout c);
-                    let vslot: i64 = alloc_temp_slot(inout c, 8);
-                    if ty_is_float(inout c, vty) {
-                        if vty == TY_F32 {
-                            n2(inout c, N_MOVSS_SLOT_ST, LK_SLOT, vslot, LK_XMM, 0);
-                        } else {
-                            n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, vslot, LK_XMM, 0);
-                        }
-                    } else {
-                        emit_store_slot(inout c, vslot, REG_RAX, 8);
-                    }
-                    skip_nl(inout c);
-                    if cur_k(inout c) == TOK_RPAREN { adv(inout c); }
-                    emit_print_kv_saved(inout c, lslot, vty, vslot);
-                } else {
-                    let ty: i64 = parse_expr(inout c);
-                    skip_nl(inout c);
-                    if cur_k(inout c) == TOK_RPAREN { adv(inout c); }
-                    emit_print_value(inout c, ty);
-                }
-                return;
-            }
+        if !parse_at_print_call(inout c) {
+            skip_to_nl(inout c);
         }
-        skip_to_nl(inout c);
         return;
     }
     if cur_k(inout c) == TOK_LBRACE {

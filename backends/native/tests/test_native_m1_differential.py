@@ -224,11 +224,7 @@ fn test_bool_not_and_short_circuit() -> i64 {
   CORE_LET sc_or_norm = expr(0 || 5)
   CORE_LET sc_and_guard = expr(0 && (1 / 0))
   CORE_LET sc_or_guard = expr(1 || (1 / 0))
-  CORE_TAGGED_RET[plain] expr(
-    a * 1 + b * 2 + c * 4 + n0 * 8 + n1 * 16 + n2 * 32
-    + sc_and_norm * 64 + sc_or_norm * 128
-    + sc_and_guard * 16 + sc_or_guard * 1
-  )
+  CORE_TAGGED_RET[plain] expr(a * 1 + b * 2 + c * 4 + n0 * 8 + n1 * 16 + n2 * 32 + sc_and_norm * 64 + sc_or_norm * 128 + sc_and_guard * 16 + sc_or_guard * 1)
 }
 
 fn main() {
@@ -314,6 +310,8 @@ class TestNativeM1SourceContracts(unittest.TestCase):
         self.assertIn("fn native_ir_validate_wire_envelope(inout c: Compiler) -> i64", core)
         self.assertIn("fn native_ir_emit_wire_envelope_header(", core)
         self.assertIn("fn lower_fcore_v2_via_hir_cfg(inout c: Compiler, has_v2: i64) -> i64", core)
+        self.assertIn("fn parse_at_print_call(inout c: Compiler) -> bool", core)
+        self.assertIn("if k == TOK_AT {", core)
         for path in (ELF_DRIVER_FMX, X86_EMITTER_FMX):
             src = path.read_text(encoding="utf-8")
             self.assertIn("lower_fcore_v2_via_hir_cfg(inout c, 1)", src)
