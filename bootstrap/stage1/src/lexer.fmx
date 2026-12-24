@@ -93,6 +93,29 @@ fn hex_digit_val(c: i64) -> i64 {
     return -1;
 }
 
+fn has_num_suffix_at(src: i64, n: i64, pos: i64) -> bool using (FFI) {
+    if pos >= n || !is_alpha(fmx_str_byte_at(src, pos)) {
+        return false;
+    }
+    var end: i64 = pos;
+    while end < n && is_alnum(fmx_str_byte_at(src, end)) {
+        end += 1;
+    }
+    let len: i64 = end - pos;
+    return fmx_str_slice_eq_cstr(src, pos, len, "i8") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "i16") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "i32") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "i64") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "u8") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "u16") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "u32") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "u64") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "usize") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "isize") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "f32") != 0
+        || fmx_str_slice_eq_cstr(src, pos, len, "f64") != 0;
+}
+
 // ---- Lexer: tokenizes `src` into 4-word records in `toks` AST Arena ----
 fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
     let n: i64 = fmx_str_len(src);
@@ -128,39 +151,65 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
             let start: i64 = i;
             var val: i64 = 0;
             if c == 48 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 120 || fmx_str_byte_at(src, i + 1) == 88) {
-                i += 2;
-                while i < n {
-                    let hd: i64 = fmx_str_byte_at(src, i);
+                var j: i64 = i + 2;
+                var ndig: i64 = 0;
+                var prev_us: bool = false;
+                var bad_us: bool = false;
+                while j < n {
+                    let hd: i64 = fmx_str_byte_at(src, j);
                     let hv: i64 = hex_digit_val(hd);
                     if hv >= 0 {
                         val = val * 16 + hv;
-                        i += 1;
+                        ndig += 1;
+                        prev_us = false;
+                        j += 1;
                     } else if hd == 95 {
-                        i += 1;
+                        if ndig == 0 || prev_us {
+                            bad_us = true;
+                        }
+                        prev_us = true;
+                        j += 1;
                     } else {
                         break;
                     }
                 }
-                fmx_ast_push(toks, TOK_INT, start, i, val);
+                let trail_bad: bool = prev_us && !has_num_suffix_at(src, n, j);
+                if ndig == 0 || bad_us || trail_bad {
+                    while j < n && is_alnum(fmx_str_byte_at(src, j)) {
+                        j += 1;
+                    }
+                    fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
+                } else {
+                    fmx_ast_push(toks, TOK_INT, start, j, val);
+                }
+                i = j;
                 count += 1;
                 continue;
             }
             if c == 48 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 98 || fmx_str_byte_at(src, i + 1) == 66) {
                 var j: i64 = i + 2;
                 var ndig: i64 = 0;
+                var prev_us: bool = false;
+                var bad_us: bool = false;
                 while j < n {
                     let bd: i64 = fmx_str_byte_at(src, j);
                     if bd == 48 || bd == 49 {
                         val = val * 2 + (bd - 48);
                         ndig += 1;
+                        prev_us = false;
                         j += 1;
                     } else if bd == 95 {
+                        if ndig == 0 || prev_us {
+                            bad_us = true;
+                        }
+                        prev_us = true;
                         j += 1;
                     } else {
                         break;
                     }
                 }
-                if ndig == 0 || (j < n && is_digit(fmx_str_byte_at(src, j))) {
+                let trail_bad: bool = prev_us && !has_num_suffix_at(src, n, j);
+                if ndig == 0 || bad_us || trail_bad || (j < n && is_digit(fmx_str_byte_at(src, j))) {
                     while j < n && is_alnum(fmx_str_byte_at(src, j)) {
                         j += 1;
                     }
@@ -175,19 +224,27 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
             if c == 48 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 111 || fmx_str_byte_at(src, i + 1) == 79) {
                 var j: i64 = i + 2;
                 var ndig: i64 = 0;
+                var prev_us: bool = false;
+                var bad_us: bool = false;
                 while j < n {
                     let od: i64 = fmx_str_byte_at(src, j);
                     if od >= 48 && od <= 55 {
                         val = val * 8 + (od - 48);
                         ndig += 1;
+                        prev_us = false;
                         j += 1;
                     } else if od == 95 {
+                        if ndig == 0 || prev_us {
+                            bad_us = true;
+                        }
+                        prev_us = true;
                         j += 1;
                     } else {
                         break;
                     }
                 }
-                if ndig == 0 || (j < n && is_digit(fmx_str_byte_at(src, j))) {
+                let trail_bad: bool = prev_us && !has_num_suffix_at(src, n, j);
+                if ndig == 0 || bad_us || trail_bad || (j < n && is_digit(fmx_str_byte_at(src, j))) {
                     while j < n && is_alnum(fmx_str_byte_at(src, j)) {
                         j += 1;
                     }
@@ -199,32 +256,66 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 count += 1;
                 continue;
             }
+            var dec_prev_us: bool = false;
+            var dec_bad_us: bool = false;
             while i < n {
                 let d: i64 = fmx_str_byte_at(src, i);
                 if is_digit(d) {
                     val = val * 10 + (d - 48);
+                    dec_prev_us = false;
                     i += 1;
                 } else if d == 95 {
+                    if dec_prev_us {
+                        dec_bad_us = true;
+                    }
+                    dec_prev_us = true;
                     i += 1;
                 } else {
                     break;
                 }
             }
-            if i + 1 < n && fmx_str_byte_at(src, i) == 46 && is_digit(fmx_str_byte_at(src, i + 1)) {
+            if i + 1 < n && fmx_str_byte_at(src, i) == 46 && (is_digit(fmx_str_byte_at(src, i + 1)) || fmx_str_byte_at(src, i + 1) == 95) {
+                var frac_bad_us: bool = dec_bad_us || dec_prev_us;
+                var frac_prev_us: bool = false;
+                var fdig: i64 = 0;
                 i += 1;
                 while i < n {
                     let fd: i64 = fmx_str_byte_at(src, i);
-                    if is_digit(fd) || fd == 95 {
+                    if is_digit(fd) {
+                        fdig += 1;
+                        frac_prev_us = false;
+                        i += 1;
+                    } else if fd == 95 {
+                        if fdig == 0 || frac_prev_us {
+                            frac_bad_us = true;
+                        }
+                        frac_prev_us = true;
                         i += 1;
                     } else {
                         break;
                     }
                 }
-                fmx_ast_push(toks, TOK_FLOAT, start, i, 0);
+                let ftrail_bad: bool = frac_prev_us && !has_num_suffix_at(src, n, i);
+                if fdig == 0 || frac_bad_us || ftrail_bad {
+                    while i < n && is_alnum(fmx_str_byte_at(src, i)) {
+                        i += 1;
+                    }
+                    fmx_ast_push(toks, TOK_BAD_LIT, start, i, 0);
+                } else {
+                    fmx_ast_push(toks, TOK_FLOAT, start, i, 0);
+                }
                 count += 1;
                 continue;
             }
-            fmx_ast_push(toks, TOK_INT, start, i, val);
+            let dtrail_bad: bool = dec_prev_us && !has_num_suffix_at(src, n, i);
+            if dec_bad_us || dtrail_bad {
+                while i < n && is_alnum(fmx_str_byte_at(src, i)) {
+                    i += 1;
+                }
+                fmx_ast_push(toks, TOK_BAD_LIT, start, i, 0);
+            } else {
+                fmx_ast_push(toks, TOK_INT, start, i, val);
+            }
             count += 1;
             continue;
         }
