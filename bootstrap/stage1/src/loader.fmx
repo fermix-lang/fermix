@@ -1397,21 +1397,40 @@ fn nu_find_comma_or_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
     return limit;
 }
 
-fn nu_has_any_named_using_or_with(toks: i64, src: i64) -> bool using (FFI) {
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+fn nu_span_has_legacy_postfix_inout(toks: i64, src: i64, start: i64, limit: i64) -> bool using (FFI) {
+    var p: i64 = start;
+    while p + 1 < limit {
+        if tok_kind(toks, p) == TOK_COLON && tok_is_kw(toks, src, p + 1, "inout") {
             return true;
-        }
-        if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
-            let after_u: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if nu_span_has_top_colon(toks, p + 2, after_u - 1) {
-                return true;
-            }
         }
         p += 1;
     }
     return false;
+}
+
+fn nu_has_any_named_using_or_with(toks: i64, src: i64) -> bool using (FFI) {
+    var found: bool = false;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            found = true;
+            p += 1;
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            let after_u: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if nu_span_has_legacy_postfix_inout(toks, src, p + 2, after_u - 1) {
+                return false;
+            }
+            if nu_span_has_top_colon(toks, p + 2, after_u - 1) {
+                found = true;
+            }
+            p = after_u;
+            continue;
+        }
+        p += 1;
+    }
+    return found;
 }
 
 fn nu_skip_generic_params(toks: i64, pos: i64) -> i64 using (FFI) {
