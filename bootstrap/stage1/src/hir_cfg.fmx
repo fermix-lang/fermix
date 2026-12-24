@@ -2608,7 +2608,7 @@ fn hir_cfg_lower_fn_from_fcore_v2(
         return g;
     }
     g.anf_seq = fmx_ast_new();
-    g.anf_seq_len = fc2_collect_fn_anf_seq(v2, fn_id.idx, g.anf_seq);
+    g.anf_seq_len = fc2_collect_fn_anf_seq(v2, fn_id, g.anf_seq);
     let body_lb: i64 = fc2_fn_body_start(v2, fn_id);
     let body_end: i64 = fc2_fn_body_end(v2, fn_id);
     let entry_bb: HirBlockId = hir_cfg_alloc_bb_id(inout g);
