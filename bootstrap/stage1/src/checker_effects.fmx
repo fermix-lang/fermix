@@ -2003,6 +2003,370 @@ fn check_invalid_try_propagation(toks: i64, src: i64, diag_out: i64) -> i64 usin
 }
 
 // ============================================================================
+// Check 17b: `fail` Error-Effect Return Signature Check (`E1006`, #561)
+// ============================================================================
+fn fn_ret_err_type_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using (FFI) {
+    var p: i64 = ret_start;
+    var depth: i64 = 0;
+    while p < ret_end && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth > 0 { depth -= 1; }
+        } else if k == TOK_BANG && depth == 0 {
+            if p + 1 < ret_end {
+                return p + 1;
+            }
+            return -1;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+fn skip_closure_ret(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    if tok_kind(toks, p) != TOK_ARROW {
+        return p;
+    }
+    p += 1;
+    while tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LBRACE || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE
+            || k == TOK_EQ
+            || tok_is_kw(toks, src, p, "using") || tok_is_kw(toks, src, p, "where") {
+            return p;
+        }
+        if k == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            p += 1;
+        }
+    }
+    return p;
+}
+
+fn is_prim_err_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if pos < 0 || tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    return tok_is_kw(toks, src, pos, "i8")
+        || tok_is_kw(toks, src, pos, "i16")
+        || tok_is_kw(toks, src, pos, "i32")
+        || tok_is_kw(toks, src, pos, "i64")
+        || tok_is_kw(toks, src, pos, "u8")
+        || tok_is_kw(toks, src, pos, "u16")
+        || tok_is_kw(toks, src, pos, "u32")
+        || tok_is_kw(toks, src, pos, "u64")
+        || tok_is_kw(toks, src, pos, "isize")
+        || tok_is_kw(toks, src, pos, "usize")
+        || tok_is_kw(toks, src, pos, "bool")
+        || tok_is_kw(toks, src, pos, "f32")
+        || tok_is_kw(toks, src, pos, "f64")
+        || tok_is_kw(toks, src, pos, "str")
+        || tok_is_kw(toks, src, pos, "unit");
+}
+
+fn enum_has_variant_tok(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
+    let lb: i64 = ctx_find_enum_lbrace(ctx, toks, src, enum_pos);
+    if lb < 0 {
+        return false;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
+    var p: i64 = lb + 1;
+    while p < rb && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_IDENT {
+            if tok_eq_tok(toks, src, p, var_pos) {
+                return true;
+            }
+            p += 1;
+            if tok_kind(toks, p) == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            }
+            while p < rb && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+                p += 1;
+            }
+            if tok_kind(toks, p) == TOK_COMMA {
+                p += 1;
+            }
+        } else {
+            p += 1;
+        }
+    }
+    return false;
+}
+
+fn emit_fail_type_mismatch_diag(
+    diag_out: i64,
+    src: i64,
+    toks: i64,
+    fail_pos: i64,
+    fn_pos: i64,
+    actual_pos: i64,
+    expected_pos: i64
+) using (FFI) {
+    let msg: i64 = fmx_str_new();
+    if actual_pos >= 0 {
+        fmx_str_push_cstr(msg, "`fail` error type `");
+        emit_tok_text(toks, src, msg, actual_pos);
+        fmx_str_push_cstr(msg, "` does not match declared return error type `");
+    } else {
+        fmx_str_push_cstr(msg, "`fail` literal error value does not match declared return error type `");
+    }
+    emit_tok_text(toks, src, msg, expected_pos);
+    fmx_str_push_cstr(msg, "`");
+    emit_diag_with_hint(
+        diag_out, src, toks, fail_pos, "E1006", fn_pos,
+        fmx_str_as_cstr(msg),
+        "return a value of the declared error type or update the `! <ErrorType>` return signature"
+    );
+    fmx_str_free(msg);
+}
+
+fn is_fail_stmt_end(k: i64) -> bool {
+    return k == TOK_SEMI || k == TOK_RBRACE || k == TOK_COMMA || k == TOK_EOF;
+}
+
+fn check_fail_expr_compat(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    fn_pos: i64,
+    fail_pos: i64,
+    expr_pos: i64,
+    err_type_pos: i64
+) -> i64 using (FFI) {
+    if ctx < 0 || err_type_pos < 0 || tok_kind(toks, err_type_pos) != TOK_IDENT {
+        return 0;
+    }
+    if tok_kind(toks, err_type_pos + 1) == TOK_LBRACKET {
+        return 0;
+    }
+    let decl_is_enum: bool = ctx_is_enum(ctx, toks, src, err_type_pos);
+    let decl_is_struct: bool = ctx_find_struct_lbrace(ctx, toks, src, err_type_pos) >= 0;
+    let decl_is_prim: bool = is_prim_err_type_tok(toks, src, err_type_pos);
+    if !decl_is_enum && !decl_is_struct && !decl_is_prim {
+        return 0;
+    }
+
+    let ep: i64 = expr_pos;
+    let ek: i64 = tok_kind(toks, ep);
+    // Case 1: Enum variant `OtherErr.Variant` (unit, payload, or struct-payload)
+    if ek == TOK_IDENT && tok_kind(toks, ep + 1) == TOK_DOT && tok_kind(toks, ep + 2) == TOK_IDENT
+        && ctx_is_enum(ctx, toks, src, ep)
+        && (enum_has_variant_tok(ctx, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
+        if !tok_eq_tok(toks, src, ep, err_type_pos) {
+            emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
+            return 1;
+        }
+        return 0;
+    }
+    // Case 2: Struct literal `OtherErr.{ ... }`
+    if ek == TOK_IDENT && tok_kind(toks, ep + 1) == TOK_DOT && tok_kind(toks, ep + 2) == TOK_LBRACE
+        && ctx_find_struct_lbrace(ctx, toks, src, ep) >= 0 {
+        if !tok_eq_tok(toks, src, ep, err_type_pos) {
+            emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
+            return 1;
+        }
+        return 0;
+    }
+    // Case 3: Direct call `helper(...)` returning a known concrete non-fallible type
+    if ek == TOK_IDENT && !is_non_call_kw(toks, src, ep) {
+        var call_lp: i64 = ep + 1;
+        if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
+            call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
+        }
+        if tok_kind(toks, call_lp) == TOK_LPAREN {
+            let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
+            if is_fail_stmt_end(tok_kind(toks, call_rp)) {
+                let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, ep);
+                if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) != TOK_BANG {
+                    let ret_is_enum: bool = ctx_is_enum(ctx, toks, src, rtp);
+                    let ret_is_struct: bool = ctx_find_struct_lbrace(ctx, toks, src, rtp) >= 0;
+                    let ret_is_prim: bool = is_prim_err_type_tok(toks, src, rtp);
+                    if (ret_is_enum || ret_is_struct) && !tok_eq_tok(toks, src, rtp, err_type_pos) {
+                        emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
+                        return 1;
+                    }
+                    if ret_is_prim && (decl_is_enum || decl_is_struct) {
+                        emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
+                        return 1;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+    // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`) against enum/struct error type
+    if decl_is_enum || decl_is_struct {
+        let is_lit: bool = (ek == TOK_INT || ek == TOK_FLOAT || ek == TOK_STR
+            || tok_is_kw(toks, src, ep, "true") || tok_is_kw(toks, src, ep, "false"))
+            && is_fail_stmt_end(tok_kind(toks, ep + 1));
+        let is_neg_lit: bool = ek == TOK_MINUS
+            && (tok_kind(toks, ep + 1) == TOK_INT || tok_kind(toks, ep + 1) == TOK_FLOAT)
+            && is_fail_stmt_end(tok_kind(toks, ep + 2));
+        if is_lit || is_neg_lit {
+            emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, -1, err_type_pos);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn find_arrow_closure_expr_end(toks: i64, start_p: i64, limit_p: i64) -> i64 using (FFI) {
+    var p: i64 = start_p;
+    var depth: i64 = 0;
+    while p < limit_p && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth == 0 {
+                return p;
+            }
+            depth -= 1;
+        } else if depth == 0 && (k == TOK_COMMA || k == TOK_SEMI) {
+            return p;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+fn check_fail_in_range(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    fn_pos: i64,
+    start_p: i64,
+    end_p: i64,
+    is_fallible: bool,
+    err_type_pos: i64,
+    is_closure: bool
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var q: i64 = start_p;
+    while q < end_p && tok_kind(toks, q) != TOK_EOF {
+        if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "asm") || tok_is_kw(toks, src, q + 1, "global_asm")) {
+            q += 2;
+            if q < end_p && tok_kind(toks, q) == TOK_LPAREN {
+                q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+            }
+            continue;
+        }
+        // Nested closure (`sink [caps] fn(...) ...` or `fn(...) ...`)
+        var cl_fn: i64 = -1;
+        if tok_is_kw(toks, src, q, "sink") {
+            cl_fn = owned_closure_fn_pos(toks, src, q);
+        } else if tok_is_kw(toks, src, q, "fn") && tok_kind(toks, q + 1) == TOK_LPAREN {
+            cl_fn = q;
+        }
+        if cl_fn >= 0 && cl_fn < end_p {
+            let cl_rp: i64 = skip_balanced(toks, cl_fn + 1, TOK_LPAREN, TOK_RPAREN);
+            let cl_ret_end: i64 = skip_closure_ret(toks, src, cl_rp);
+            let cl_is_fallible: bool = tok_kind(toks, cl_rp) == TOK_ARROW && fn_ret_has_bang(toks, cl_rp + 1, cl_ret_end);
+            let cl_err_tp: i64 = if cl_is_fallible { fn_ret_err_type_pos(toks, cl_rp + 1, cl_ret_end) } else { -1 };
+            var cl_after: i64 = skip_using_clause(toks, src, cl_ret_end);
+            cl_after = skip_where_clause(toks, src, cl_after);
+            if cl_after < end_p && tok_kind(toks, cl_after) == TOK_LBRACE {
+                let cl_end: i64 = skip_balanced(toks, cl_after, TOK_LBRACE, TOK_RBRACE);
+                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
+                q = cl_end;
+                continue;
+            }
+            if cl_after < end_p && tok_kind(toks, cl_after) == TOK_EQ && tok_kind(toks, cl_after + 1) == TOK_GT {
+                let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, end_p);
+                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
+                q = cl_end;
+                continue;
+            }
+            q = cl_after;
+            continue;
+        }
+        // Check `fail` statement/expression
+        if tok_is_kw(toks, src, q, "fail") {
+            let prev_k: i64 = if q > 0 { tok_kind(toks, q - 1) } else { TOK_EOF };
+            let next_k: i64 = tok_kind(toks, q + 1);
+            if prev_k != TOK_DOT && prev_k != TOK_AT && next_k != TOK_COLON && next_k != TOK_EQ {
+                if !is_fallible {
+                    if is_closure {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q, "E1006", fn_pos,
+                            "`fail` expression requires enclosing closure return type `T ! E`",
+                            "add `! <ErrorType>` to the enclosing closure return signature (e.g. `-> T ! ErrorType`)"
+                        );
+                    } else {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, q, "E1006", fn_pos,
+                            "`fail` expression requires enclosing function return type `T ! E`",
+                            "add `! <ErrorType>` to the enclosing function return signature (e.g. `-> T ! ErrorType`)"
+                        );
+                    }
+                    errs += 1;
+                } else {
+                    errs += check_fail_expr_compat(toks, src, diag_out, ctx, fn_pos, q, q + 1, err_type_pos);
+                }
+            }
+        }
+        q += 1;
+    }
+    return errs;
+}
+
+fn check_fail_effect_signature(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "extern") {
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") {
+            p += 1;
+            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                p += 1;
+            }
+            if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            }
+            continue;
+        }
+        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
+            let fn_pos: i64 = p + 1;
+            var lp: i64 = fn_pos + 1;
+            if tok_kind(toks, lp) == TOK_LBRACKET {
+                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp) != TOK_LPAREN {
+                p += 1;
+                continue;
+            }
+            let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+            let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
+            let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
+            var cur: i64 = skip_using_clause(toks, src, ret_end);
+            cur = skip_where_clause(toks, src, cur);
+            if tok_kind(toks, cur) == TOK_LBRACE {
+                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
+                p = body_end;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
+// ============================================================================
 // Check 18: Static Contract Verification (`E3007` Unknown / `E3004` Violated)
 // ============================================================================
 fn sc_eval_cmp_val(lhs: i64, op: i64, rhs: i64) -> bool {

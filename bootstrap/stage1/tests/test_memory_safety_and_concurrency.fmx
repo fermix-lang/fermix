@@ -6,7 +6,7 @@ module test_memory_safety_and_concurrency;
 //   2. Default bounds-checked fixed-size array [i64; 16] & disjoint field inout
 //   3. 4 concurrent OS threads with fmx_atomic_fetch_add (total 20,000)
 //   4. 4 concurrent OS threads with fmx_mutex_with_add (total 8,000)
-//   5. Producer + consumer OS threads over fmx_chan_send/fmx_chan_recv (sum 1..=100 = 5,050)
+//   5. Producer + consumer OS threads over fmx_chan_send/fmx_chan_recv_opt (0 + 1..=100, sum = 5,050)
 //   6. Clean handle deallocation (zero ASan/TSan leaks)
 
 extern "C" fn fmx_atomic_new(init: i64) -> i64;
@@ -24,7 +24,7 @@ extern "C" fn fmx_mutex_free(h: i64);
 
 extern "C" fn fmx_chan_new(capacity: i64) -> i64;
 extern "C" fn fmx_chan_send(h: i64, val: i64) -> i64;
-extern "C" fn fmx_chan_recv(h: i64) -> i64;
+extern "C" fn fmx_chan_recv_opt(h: i64, inout out_val: i64) -> i64;
 extern "C" fn fmx_chan_close(h: i64);
 extern "C" fn fmx_chan_free(h: i64);
 
@@ -67,6 +67,9 @@ fn mutex_worker(handle: i64) using (FFI) {
 }
 
 fn chan_producer(ch: i64) using (FFI) {
+    raw(FFI) {
+        fmx_chan_send(ch, 0);
+    }
     var i: i64 = 1;
     while i <= 100 {
         raw(FFI) {
@@ -80,15 +83,22 @@ fn chan_producer(ch: i64) using (FFI) {
 }
 
 fn chan_consumer(ch: i64) using (FFI) {
-    let out_atom: i64 = raw(FFI) {
-        fmx_chan_recv(ch)
-    };
+    var out_atom: i64 = 0;
+    var has_atom: i64 = 0;
+    raw(FFI) {
+        has_atom = fmx_chan_recv_opt(ch, inout out_atom);
+    }
+    if has_atom == 0 {
+        return;
+    }
     var sum: i64 = 0;
     while true {
-        let v: i64 = raw(FFI) {
-            fmx_chan_recv(ch)
-        };
-        if v == 0 {
+        var v: i64 = 0;
+        var ok: i64 = 0;
+        raw(FFI) {
+            ok = fmx_chan_recv_opt(ch, inout v);
+        }
+        if ok == 0 {
             break;
         }
         sum += v;

@@ -434,6 +434,8 @@ fn prescan_find_method_free_fn(ctx: i64, toks: i64, src: i64, recv_tp: i64, meth
     }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
+    var best_fn: i64 = -1;
+    var best_len: i64 = -1;
     var i: i64 = 0;
     while i < n {
         if fmx_ast_tag(arr, i) == 0 {
@@ -442,13 +444,17 @@ fn prescan_find_method_free_fn(ctx: i64, toks: i64, src: i64, recv_tp: i64, meth
             if ftp >= 0 {
                 let fbase: i64 = ctx_type_base_tok(ctx, toks, src, ftp);
                 if fbase >= 0 && tok_eq_tok(toks, src, fbase, rbase) && tok_ident_ends_with_ident(toks, src, fname, method_pos) {
-                    return fname;
+                    let flen: i64 = fmx_ast_b(toks, fname) - fmx_ast_a(toks, fname);
+                    if best_fn < 0 || flen < best_len {
+                        best_fn = fname;
+                        best_len = flen;
+                    }
                 }
             }
         }
         i += 1;
     }
-    return -1;
+    return best_fn;
 }
 
 fn deducer_bind_param(

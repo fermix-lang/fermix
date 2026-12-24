@@ -79,7 +79,7 @@ class StdlibMethodContractTests(unittest.TestCase):
             sync_code,
         )
         self.assertIn(
-            "pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> i64 using (Mem, FFI)",
+            "pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> OptionI64 using (Mem, FFI)",
             sync_code,
         )
 
@@ -293,13 +293,29 @@ fn main() -> i32 using (Mem, FFI, IO) {
     // 4. ChannelI64 send/close via UFCS + legacy flat aliases (`recv` deferred to #549 1A)
     var ch: ChannelI64 = chan_new(4);
     if !ch.inout.send(42) || !chan_send(inout ch, 43) { return 16; }
-    if chan_recv(inout ch) != 42 || chan_recv(inout ch) != 43 { return 17; }
+    let r1: bool = match chan_recv(inout ch) {
+        OptionI64.Some(v) => v == 42,
+        OptionI64.None => false,
+    };
+    let r2: bool = match chan_recv(inout ch) {
+        OptionI64.Some(v) => v == 43,
+        OptionI64.None => false,
+    };
+    if !r1 || !r2 { return 17; }
     ch.inout.close();
     chan_close(inout ch);
 
     var ach: Arc[ChannelI64] = arc_new.[ChannelI64](chan_new(4));
     if !ach.inout.send(99) || !arc_chan_send(inout ach, 100) { return 18; }
-    if arc_chan_recv(inout ach) != 99 || arc_chan_recv(inout ach) != 100 { return 19; }
+    let ar1: bool = match arc_chan_recv(inout ach) {
+        OptionI64.Some(v) => v == 99,
+        OptionI64.None => false,
+    };
+    let ar2: bool = match arc_chan_recv(inout ach) {
+        OptionI64.Some(v) => v == 100,
+        OptionI64.None => false,
+    };
+    if !ar1 || !ar2 { return 19; }
     ach.inout.close();
     arc_chan_close(inout ach);
 
