@@ -51,6 +51,31 @@ fn cleanup_find_loop_scope(cleanups: i64, top: i64) -> i64 using (FFI) {
     return -1;
 }
 
+fn cleanup_push_label_mark(cleanups: i64, top: i64, label_scope_depth: i64, label_tok: i64, is_loop: bool, has_val: bool) -> i64 using (FFI) {
+    let encoded_tag: i64 = label_scope_depth * 4 + CLEANUP_INOUT;
+    var flags: i64 = 0;
+    if is_loop {
+        flags += 1;
+    }
+    if has_val {
+        flags += 2;
+    }
+    return fmx_ast_push(cleanups, encoded_tag, label_tok, label_tok * 4 + flags, top);
+}
+
+fn cleanup_find_label(cleanups: i64, toks: i64, src: i64, top: i64, label_tok: i64) -> i64 using (FFI) {
+    var cur: i64 = top;
+    while cur >= 0 {
+        let kind: i64 = fmx_ast_tag(cleanups, cur) % 4;
+        let a_tok: i64 = fmx_ast_a(cleanups, cur);
+        if kind == CLEANUP_INOUT && a_tok >= 0 && tok_eq_tok(toks, src, a_tok, label_tok) {
+            return cur;
+        }
+        cur = fmx_ast_c(cleanups, cur);
+    }
+    return -1;
+}
+
 fn has_active_cleanups(cleanups: i64, top: i64) -> bool using (FFI) {
     var cur: i64 = top;
     while cur >= 0 {

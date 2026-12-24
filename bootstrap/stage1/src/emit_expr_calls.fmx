@@ -493,16 +493,27 @@ fn emit_call_args_from(
                 p = sl_direct;
             } else {
             var is_fn_ptr_param: bool = false;
+            var is_extern_cfn_param: bool = false;
             var const_ptr_tp: i64 = -1;
             if ctx >= 0 && fn_name_pos >= 0 {
                 let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, fn_name_pos, arg_idx);
-                if exp_tp >= 0 && tok_is_kw(stream, src, exp_tp, "fn") && tok_kind(stream, exp_tp + 1) == TOK_LPAREN {
+                if exp_tp >= 0 && is_extern_c_fn_ptr_type(stream, src, exp_tp) {
+                    is_extern_cfn_param = true;
+                } else if exp_tp >= 0 && tok_is_kw(stream, src, exp_tp, "fn") && tok_kind(stream, exp_tp + 1) == TOK_LPAREN {
                     is_fn_ptr_param = true;
                 } else {
                     const_ptr_tp = ctx_find_fn_param_const_ptr(ctx, stream, src, fn_name_pos, arg_idx);
                 }
             }
-            if is_fn_ptr_param {
+            if is_extern_cfn_param {
+                if tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN {
+                    fmx_str_push_cstr(out, "__fmx_cfn_cl_");
+                    fmx_str_push_i64(out, p);
+                    p = core_skip_closure_end(stream, src, p);
+                } else {
+                    p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+                }
+            } else if is_fn_ptr_param {
                 var is_cl_expr: bool = tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN;
                 if !is_cl_expr && fc >= 0 && tok_kind(stream, p) == TOK_IDENT {
                     let arg_ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
@@ -890,6 +901,27 @@ fn emit_closure_var_call(
         _w = 1;
         let cl_ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, ident_pos), fmx_ast_b(stream, ident_pos));
         let cl_tp: i64 = local_tag_type(cl_ltag);
+        if cl_tp >= 0 && is_extern_c_fn_ptr_type(stream, src, cl_tp) {
+            emit_tok_text(stream, src, out, ident_pos);
+            fmx_str_push_cstr(out, "(");
+            var cp: i64 = lp + 1;
+            var ci: i64 = 0;
+            while tok_kind(stream, cp) != TOK_RPAREN && tok_kind(stream, cp) != TOK_EOF {
+                if ci > 0 {
+                    fmx_str_push_cstr(out, ", ");
+                }
+                cp = emit_expr_ctx(stream, src, out, cp, ctx, fc, locals_head, cur_top);
+                if tok_kind(stream, cp) == TOK_COMMA {
+                    cp += 1;
+                }
+                ci += 1;
+            }
+            fmx_str_push_cstr(out, ")");
+            if tok_kind(stream, cp) == TOK_RPAREN {
+                cp += 1;
+            }
+            return cp;
+        }
         let is_owned: bool = cl_tp >= 0 && is_owned_closure_type(stream, src, cl_tp);
         let fn_tp: i64 = if is_owned { cl_tp + 1 } else { cl_tp };
         if fn_tp < 0 || !tok_is_kw(stream, src, fn_tp, "fn") || tok_kind(stream, fn_tp + 1) != TOK_LPAREN {

@@ -214,6 +214,46 @@ fn emit_fcore_lifted_closure(
     }
     fmx_str_push_cstr(out, "}\n\n");
 
+    if cap_n == 0 {
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
+        if !is_void_ret {
+            emit_c_type(stream, src, out, ret_pos);
+        } else {
+            fmx_str_push_cstr(out, "void");
+        }
+        fmx_str_push_cstr(out, " __fmx_cfn_cl_");
+        fmx_str_push_i64(out, cl_pos);
+        fmx_str_push_cstr(out, "(");
+        if cp_n == 0 {
+            fmx_str_push_cstr(out, "void");
+        } else {
+            var wi: i64 = 0;
+            while wi < cp_n {
+                if wi > 0 {
+                    fmx_str_push_cstr(out, ", ");
+                }
+                emit_c_type(stream, src, out, fmx_ast_b(cl_params_all, p_start + wi));
+                fmx_str_push_cstr(out, " ");
+                emit_tok_text(stream, src, out, fmx_ast_a(cl_params_all, p_start + wi));
+                wi += 1;
+            }
+        }
+        fmx_str_push_cstr(out, ") { ");
+        if !is_void_ret {
+            fmx_str_push_cstr(out, "return ");
+        }
+        fmx_str_push_cstr(out, "__fmx_cl_");
+        fmx_str_push_i64(out, cl_pos);
+        fmx_str_push_cstr(out, "(NULL");
+        var ai: i64 = 0;
+        while ai < cp_n {
+            fmx_str_push_cstr(out, ", ");
+            emit_tok_text(stream, src, out, fmx_ast_a(cl_params_all, p_start + ai));
+            ai += 1;
+        }
+        fmx_str_push_cstr(out, "); }\n\n");
+    }
+
     if ctx_is_c89(ctx) && cap_n == 0 {
         fmx_str_push_cstr(out, "static FmxClosure __fmx_mkcl_");
         fmx_str_push_i64(out, cl_pos);

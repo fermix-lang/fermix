@@ -559,6 +559,26 @@ fn is_owned_closure_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return pos >= 0 && tok_is_kw(toks, src, pos, "sink") && tok_is_kw(toks, src, pos + 1, "fn") && tok_kind(toks, pos + 2) == TOK_LPAREN;
 }
 
+fn is_extern_c_fn_ptr_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return pos >= 0
+        && tok_is_kw(toks, src, pos, "extern")
+        && tok_kind(toks, pos + 1) == TOK_STR
+        && tok_str_content_eq(toks, src, pos + 1, "C")
+        && tok_is_kw(toks, src, pos + 2, "fn")
+        && tok_kind(toks, pos + 3) == TOK_LPAREN;
+}
+
+fn is_labeled_block_or_loop(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if pos < 0 || tok_kind(toks, pos) != TOK_IDENT || tok_kind(toks, pos + 1) != TOK_COLON {
+        return false;
+    }
+    let k: i64 = pos + 2;
+    return tok_kind(toks, k) == TOK_LBRACE
+        || tok_is_kw(toks, src, k, "for")
+        || tok_is_kw(toks, src, k, "while")
+        || tok_is_kw(toks, src, k, "loop");
+}
+
 fn owned_closure_fn_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if pos < 0 || !tok_is_kw(toks, src, pos, "sink") {
         return -1;
