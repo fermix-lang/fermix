@@ -158,7 +158,7 @@ class TestElf64O0Reloc(unittest.TestCase):
         _compile_c(
             self.cc,
             [
-                "-O2",
+                "-O0",
                 "-Wall",
                 "-Wextra",
                 "-Werror",
