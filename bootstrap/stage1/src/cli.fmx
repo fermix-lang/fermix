@@ -429,18 +429,29 @@ fn enforce_all_checker_passes_or_stderr(toks: i64, src: i64, base_path: str, fue
 
 fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_limit: i64) -> i64 using (FFI) {
     while true {
-    let src: i64 = load_source_with_imports(in_path);
+    var src: i64 = load_source_with_imports(in_path);
     if src < 0 {
         return -1;
     }
 
-    let toks: i64 = fmx_ast_new();
-    let tok_count: i64 = lex_source(src, toks);
+    var toks: i64 = fmx_ast_new();
+    var tok_count: i64 = lex_source(src, toks);
 
     let out: i64 = fmx_str_new();
 
     if tok_count >= 0 {
-        let ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+        var ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+        var rw_errs: i64 = 0;
+        let rw_src: i64 = rewrite_dot_enum_selectors(toks, src, ctx, -1, inout rw_errs);
+        if rw_src != src {
+            free_ctx(ctx);
+            fmx_ast_free(toks);
+            fmx_str_free(src);
+            src = rw_src;
+            toks = fmx_ast_new();
+            tok_count = lex_source(src, toks);
+            ctx = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+        }
         let mdiag: i64 = fmx_str_new();
         if check_owned_closure_alloc_contract(toks, src, mdiag, ctx) > 0 {
             eprint_str_handle(mdiag);

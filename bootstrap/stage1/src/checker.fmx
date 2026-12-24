@@ -164,52 +164,73 @@ fn check_module_with_path_and_fuel(toks: i64, src: i64, base_path: str, diag_out
     return check_module_with_profile_and_fuel(toks, src, base_path, diag_out, fuel_limit, PROFILE_HOSTED, C_STD_C23);
 }
 
+fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    var errs: i64 = 0;
+    errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
+    errs += check_missing_syntax_tokens(toks, src, diag_out);
+    errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
+    errs += check_vendor_attributes(toks, src, diag_out, false);
+    errs += check_syntax_ergonomics(toks, src, diag_out);
+    errs += check_print_intrinsics(toks, src, diag_out);
+    errs += check_method_call_modes(toks, src, diag_out, ctx);
+    errs += check_loop_control(toks, src, diag_out);
+    errs += check_scoped_raw(toks, src, diag_out);
+    errs += check_capability_propagation(toks, src, diag_out);
+    errs += check_unused_capabilities(toks, src, diag_out);
+    errs += check_mvs_immutability_and_aliasing(toks, src, diag_out, ctx);
+    errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
+    errs += check_flatten_audit_module(toks, src, diag_out, ctx);
+    errs += check_narrow_int_types(toks, src, diag_out, ctx);
+    errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
+    errs += check_arith_intrinsics(toks, src, diag_out, ctx);
+    errs += check_p32_p33(toks, src, diag_out);
+    errs += check_packed_atomic_ops(toks, src, diag_out);
+    errs += check_closures_and_aliases(toks, src, diag_out);
+    errs += check_bare_ref_types(toks, src, diag_out);
+    errs += check_v2_inout_and_projection_safety(v2, toks, src, ctx, diag_out);
+    errs += check_must_use(toks, src, diag_out, ctx);
+    errs += check_if_expr_validity(toks, src, diag_out);
+    errs += check_core_lowering_and_exprs(toks, src, diag_out);
+    errs += check_unhandled_fallible_calls(toks, src, diag_out, ctx);
+    errs += check_invalid_try_propagation(toks, src, diag_out);
+    errs += check_resilient_c_abi(toks, src, diag_out);
+    errs += check_simd_surface_and_abi(toks, src, diag_out);
+    errs += check_operator_overloads(toks, src, diag_out);
+    errs += check_dyn_interfaces(toks, src, diag_out, ctx);
+    errs += check_impl_interface_conformance(toks, src, diag_out, ctx);
+    errs += check_generic_def_site_bounds(toks, src, diag_out, ctx);
+    errs += check_owned_closures(toks, src, diag_out);
+    errs += check_async_futures(toks, src, diag_out);
+    errs += check_ghost_purity(toks, src, diag_out);
+    errs += check_embed_bytes(toks, src, base_path, diag_out);
+    errs += check_static_contracts(toks, src, diag_out);
+    errs += check_comptime_fuel(toks, src, diag_out, fuel_limit);
+    fc2_module_free(v2);
+    return errs;
+}
+
 fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, profile: i64, c_std: i64) -> i64 using (FFI) {
     while true {
-        let ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, base_path);
-        let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        let init_ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, base_path);
         var errs: i64 = 0;
-        errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
-        errs += check_missing_syntax_tokens(toks, src, diag_out);
-        errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
-        errs += check_vendor_attributes(toks, src, diag_out, false);
-        errs += check_syntax_ergonomics(toks, src, diag_out);
-        errs += check_print_intrinsics(toks, src, diag_out);
-        errs += check_method_call_modes(toks, src, diag_out, ctx);
-        errs += check_loop_control(toks, src, diag_out);
-        errs += check_scoped_raw(toks, src, diag_out);
-        errs += check_capability_propagation(toks, src, diag_out);
-        errs += check_unused_capabilities(toks, src, diag_out);
-        errs += check_mvs_immutability_and_aliasing(toks, src, diag_out, ctx);
-        errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
-        errs += check_flatten_audit_module(toks, src, diag_out, ctx);
-        errs += check_narrow_int_types(toks, src, diag_out, ctx);
-        errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
-        errs += check_arith_intrinsics(toks, src, diag_out, ctx);
-        errs += check_p32_p33(toks, src, diag_out);
-        errs += check_packed_atomic_ops(toks, src, diag_out);
-        errs += check_closures_and_aliases(toks, src, diag_out);
-        errs += check_bare_ref_types(toks, src, diag_out);
-        errs += check_v2_inout_and_projection_safety(v2, toks, src, ctx, diag_out);
-        errs += check_must_use(toks, src, diag_out, ctx);
-        errs += check_if_expr_validity(toks, src, diag_out);
-        errs += check_core_lowering_and_exprs(toks, src, diag_out);
-        errs += check_unhandled_fallible_calls(toks, src, diag_out, ctx);
-        errs += check_invalid_try_propagation(toks, src, diag_out);
-        errs += check_resilient_c_abi(toks, src, diag_out);
-        errs += check_simd_surface_and_abi(toks, src, diag_out);
-        errs += check_operator_overloads(toks, src, diag_out);
-        errs += check_dyn_interfaces(toks, src, diag_out, ctx);
-        errs += check_impl_interface_conformance(toks, src, diag_out, ctx);
-        errs += check_generic_def_site_bounds(toks, src, diag_out, ctx);
-        errs += check_owned_closures(toks, src, diag_out);
-        errs += check_async_futures(toks, src, diag_out);
-        errs += check_ghost_purity(toks, src, diag_out);
-        errs += check_embed_bytes(toks, src, base_path, diag_out);
-        errs += check_static_contracts(toks, src, diag_out);
-        errs += check_comptime_fuel(toks, src, diag_out, fuel_limit);
-        fc2_module_free(v2);
+        var cur_src: i64 = rewrite_dot_enum_selectors(toks, src, init_ctx, diag_out, inout errs);
+        var cur_toks: i64 = toks;
+        var ctx: i64 = init_ctx;
+        var owned_rw: bool = false;
+        if cur_src != src {
+            ctx_free(init_ctx);
+            cur_toks = fmx_ast_new();
+            lex_source(cur_src, cur_toks);
+            ctx = prescan_module_with_path(cur_toks, cur_src, false, profile, c_std, base_path);
+            owned_rw = true;
+        }
+        errs += check_module_passes_with_ctx(cur_toks, cur_src, ctx, base_path, diag_out, fuel_limit);
         ctx_free(ctx);
+        if owned_rw {
+            fmx_ast_free(cur_toks);
+            fmx_str_free(cur_src);
+        }
         return errs;
         break;
     }
