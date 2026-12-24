@@ -352,6 +352,9 @@ void fmx_mutex_free(int64_t h);
 int64_t fmx_chan_new(int64_t capacity);
 int64_t fmx_chan_send(int64_t h, int64_t val);
 int64_t fmx_chan_recv(int64_t h);
+/* Receives the next value into *out_val (returning 1, including for payload 0),
+ * or writes 0 and returns 0 when the channel is closed and empty. */
+int64_t fmx_chan_recv_opt(int64_t h, int64_t *out_val);
 void fmx_chan_close(int64_t h);
 void fmx_chan_free(int64_t h);
 

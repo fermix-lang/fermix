@@ -27,7 +27,7 @@ extern "C" fn fmx_mutex_free(h: i64);
 
 extern "C" fn fmx_chan_new(capacity: i64) -> i64;
 extern "C" fn fmx_chan_send(h: i64, val: i64) -> i64;
-extern "C" fn fmx_chan_recv(h: i64) -> i64;
+extern "C" fn fmx_chan_recv_opt(h: i64, inout out_val: i64) -> i64;
 extern "C" fn fmx_chan_close(h: i64);
 extern "C" fn fmx_chan_free(h: i64);
 
@@ -55,6 +55,57 @@ impl Drop for AtomicI64 {
     }
 }
 
+impl AtomicI64 {
+    // Note: uses `inout self` to match `atomic_load` / `arc_atomic_load` on
+    // `main`. Switching read-only atomic loads to `in self` is tracked
+    // separately in #549 so this change does not duplicate that fix.
+    fn load(inout self: AtomicI64) -> i64 using (FFI) {
+        var v: i64 = 0;
+        raw(FFI) {
+            v = fmx_atomic_load(self.handle);
+        }
+        return v;
+    }
+
+    fn store(inout self: AtomicI64, val: i64) using (FFI) {
+        raw(FFI) {
+            fmx_atomic_store(self.handle, val);
+        }
+    }
+
+    fn fetch_add(inout self: AtomicI64, delta: i64) -> i64 using (FFI) {
+        var prev: i64 = 0;
+        raw(FFI) {
+            prev = fmx_atomic_fetch_add(self.handle, delta);
+        }
+        return prev;
+    }
+
+    fn fetch_sub(inout self: AtomicI64, delta: i64) -> i64 using (FFI) {
+        var prev: i64 = 0;
+        raw(FFI) {
+            prev = fmx_atomic_fetch_add(self.handle, 0 - delta);
+        }
+        return prev;
+    }
+
+    fn cas(inout self: AtomicI64, expected: i64, desired: i64) -> bool using (FFI) {
+        var ok: i64 = 0;
+        raw(FFI) {
+            ok = fmx_atomic_cas(self.handle, expected, desired);
+        }
+        return ok != 0;
+    }
+
+    fn compare_exchange(inout self: AtomicI64, expected: i64, desired: i64) -> bool using (FFI) {
+        var ok: i64 = 0;
+        raw(FFI) {
+            ok = fmx_atomic_cas(self.handle, expected, desired);
+        }
+        return ok != 0;
+    }
+}
+
 pub fn atomic_new(init: i64) -> AtomicI64 using (FFI) {
     var h: i64 = 0;
     raw(FFI) {
@@ -63,6 +114,7 @@ pub fn atomic_new(init: i64) -> AtomicI64 using (FFI) {
     return AtomicI64.{ handle: h };
 }
 
+// Deprecated: prefer `AtomicI64.load` / `a.inout.load()`.
 pub fn atomic_load(inout a: AtomicI64) -> i64 using (FFI) {
     var v: i64 = 0;
     raw(FFI) {
@@ -71,12 +123,14 @@ pub fn atomic_load(inout a: AtomicI64) -> i64 using (FFI) {
     return v;
 }
 
+// Deprecated: prefer `AtomicI64.store` / `a.inout.store(val)`.
 pub fn atomic_store(inout a: AtomicI64, val: i64) using (FFI) {
     raw(FFI) {
         fmx_atomic_store(a.handle, val);
     }
 }
 
+// Deprecated: prefer `AtomicI64.fetch_add` / `a.inout.fetch_add(delta)`.
 pub fn atomic_fetch_add(inout a: AtomicI64, delta: i64) -> i64 using (FFI) {
     var prev: i64 = 0;
     raw(FFI) {
@@ -85,6 +139,7 @@ pub fn atomic_fetch_add(inout a: AtomicI64, delta: i64) -> i64 using (FFI) {
     return prev;
 }
 
+// Deprecated: prefer `AtomicI64.compare_exchange` / `a.inout.cas(expected, desired)`.
 pub fn atomic_cas(inout a: AtomicI64, expected: i64, desired: i64) -> bool using (FFI) {
     var ok: i64 = 0;
     raw(FFI) {
@@ -111,6 +166,30 @@ impl Drop for MutexI64 {
     }
 }
 
+// Scoped critical-section methods only; unguarded lock/unlock handles are
+// intentionally omitted per ADR-12.
+impl MutexI64 {
+    fn with_lock(inout self: MutexI64, f: fn(i64) -> i64) -> i64 using (FFI) {
+        var cur: i64 = 0;
+        raw(FFI) {
+            cur = fmx_mutex_lock_get(self.handle);
+        }
+        let next: i64 = f(cur);
+        raw(FFI) {
+            fmx_mutex_set_unlock(self.handle, next);
+        }
+        return next;
+    }
+
+    fn with_add(inout self: MutexI64, delta: i64) -> i64 using (FFI) {
+        var next: i64 = 0;
+        raw(FFI) {
+            next = fmx_mutex_with_add(self.handle, delta);
+        }
+        return next;
+    }
+}
+
 pub fn mutex_new(init: i64) -> MutexI64 using (FFI) {
     var h: i64 = 0;
     raw(FFI) {
@@ -119,6 +198,7 @@ pub fn mutex_new(init: i64) -> MutexI64 using (FFI) {
     return MutexI64.{ handle: h };
 }
 
+// Deprecated: prefer `MutexI64.with_lock`.
 // Locks the mutex, invokes the non-escaping closure with the current value,
 // stores the returned value, and unlocks before returning. No guard value is
 // ever exposed to callers, so critical sections cannot outlive their lock.
@@ -134,6 +214,7 @@ pub fn mutex_with(inout m: MutexI64, f: fn(i64) -> i64) -> i64 using (FFI) {
     return next;
 }
 
+// Deprecated: prefer `MutexI64.with_add` / `m.inout.with_add(delta)`.
 pub fn mutex_with_add(inout m: MutexI64, delta: i64) -> i64 using (FFI) {
     var next: i64 = 0;
     raw(FFI) {
@@ -145,6 +226,11 @@ pub fn mutex_with_add(inout m: MutexI64, delta: i64) -> i64 using (FFI) {
 // =========================================================================
 // ChannelI64 (RAII Bounded Thread-Safe MPMC Channel)
 // =========================================================================
+
+pub enum OptionI64 {
+    None,
+    Some(i64),
+}
 
 pub struct ChannelI64 {
     handle: i64,
@@ -160,6 +246,25 @@ impl Drop for ChannelI64 {
     }
 }
 
+// Note: `ChannelI64.recv` is intentionally deferred to integrate cleanly with
+// the `Option[i64]` conversion of `arc_chan_recv` (#549). `is_closed` is also
+// omitted because `runtime/fermix_std.h` does not expose `fmx_chan_is_closed`.
+impl ChannelI64 {
+    fn send(inout self: ChannelI64, val: i64) -> bool using (FFI) {
+        var ok: i64 = 0;
+        raw(FFI) {
+            ok = fmx_chan_send(self.handle, val);
+        }
+        return ok != 0;
+    }
+
+    fn close(inout self: ChannelI64) using (FFI) {
+        raw(FFI) {
+            fmx_chan_close(self.handle);
+        }
+    }
+}
+
 pub fn chan_new(capacity: i64) -> ChannelI64 using (FFI) {
     var h: i64 = 0;
     raw(FFI) {
@@ -168,6 +273,7 @@ pub fn chan_new(capacity: i64) -> ChannelI64 using (FFI) {
     return ChannelI64.{ handle: h };
 }
 
+// Deprecated: prefer `ChannelI64.send` / `ch.inout.send(val)`.
 pub fn chan_send(inout ch: ChannelI64, val: i64) -> bool using (FFI) {
     var ok: i64 = 0;
     raw(FFI) {
@@ -176,14 +282,19 @@ pub fn chan_send(inout ch: ChannelI64, val: i64) -> bool using (FFI) {
     return ok != 0;
 }
 
-pub fn chan_recv(inout ch: ChannelI64) -> i64 using (FFI) {
+pub fn chan_recv(inout ch: ChannelI64) -> OptionI64 using (FFI) {
     var v: i64 = 0;
+    var ok: i64 = 0;
     raw(FFI) {
-        v = fmx_chan_recv(ch.handle);
+        ok = fmx_chan_recv_opt(ch.handle, inout v);
     }
-    return v;
+    if ok != 0 {
+        return OptionI64.Some(v);
+    }
+    return OptionI64.None;
 }
 
+// Deprecated: prefer `ChannelI64.close` / `ch.inout.close()`.
 pub fn chan_close(inout ch: ChannelI64) using (FFI) {
     raw(FFI) {
         fmx_chan_close(ch.handle);
@@ -227,6 +338,10 @@ impl[T] Drop for Arc[T] {
     }
 }
 
+// Note: Stage-1 currently skips generic inherent `impl[T] Arc[T] { ... }`
+// blocks (only `impl[T] Drop for Arc[T]` is monomorphized). The generic free
+// functions below are already callable via Stage-1 UFCS method sugar:
+//   `a.inout.clone()`, `a.inout.addr()`, `a.inout.ptr()`, `a.inout.get()`.
 pub fn arc_new[T](value: T) -> Arc[T] using (Mem) {
     var p: *var ArcCell[T] = @null_ptr.[ArcCell[T]]();
     raw(Mem) {
@@ -241,6 +356,7 @@ pub fn arc_new[T](value: T) -> Arc[T] using (Mem) {
     return Arc.[T].{ addr: addr };
 }
 
+// Deprecated: prefer `a.inout.clone()`.
 pub fn arc_clone[T](inout a: Arc[T]) -> Arc[T] using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -259,10 +375,12 @@ pub fn arc_clone[T](inout a: Arc[T]) -> Arc[T] using (Mem, FFI) {
     return Arc.[T].{ addr: a.addr };
 }
 
+// Deprecated: prefer `a.inout.addr()`.
 pub fn arc_addr[T](inout a: Arc[T]) -> i64 {
     return a.addr;
 }
 
+// Deprecated: prefer `a.inout.ptr()`.
 pub fn arc_ptr[T](inout a: Arc[T]) -> *var T using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -278,6 +396,7 @@ pub fn arc_ptr[T](inout a: Arc[T]) -> *var T using (Mem, FFI) {
     return q;
 }
 
+// Deprecated: prefer `a.inout.get()`.
 pub fn arc_get[T](inout a: Arc[T]) -> T using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -414,6 +533,7 @@ pub fn arc_atomic_load(inout a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
     return v;
 }
 
+// Deprecated: prefer `a.inout.fetch_add(delta)`.
 pub fn arc_atomic_fetch_add(inout a: Arc[AtomicI64], delta: i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -433,6 +553,65 @@ pub fn arc_atomic_fetch_add(inout a: Arc[AtomicI64], delta: i64) -> i64 using (M
     return prev;
 }
 
+// Callable via UFCS as `a.inout.fetch_sub(delta)`.
+pub fn arc_atomic_fetch_sub(inout a: Arc[AtomicI64], delta: i64) -> i64 using (Mem, FFI) {
+    if a.addr == 0 {
+        raw(FFI) {
+            fermix_trap("null Arc handle");
+        }
+    }
+    var p: *var ArcCell[AtomicI64] = @null_ptr.[ArcCell[AtomicI64]]();
+    var h: i64 = 0;
+    raw(Mem) {
+        p = @int_to_ptr.[*var ArcCell[AtomicI64]](a.addr as usize);
+        h = p[0].value.handle;
+    }
+    var prev: i64 = 0;
+    raw(FFI) {
+        prev = fmx_atomic_fetch_add(h, 0 - delta);
+    }
+    return prev;
+}
+
+// Callable via UFCS as `a.inout.store(val)`.
+pub fn arc_atomic_store(inout a: Arc[AtomicI64], val: i64) using (Mem, FFI) {
+    if a.addr == 0 {
+        raw(FFI) {
+            fermix_trap("null Arc handle");
+        }
+    }
+    var p: *var ArcCell[AtomicI64] = @null_ptr.[ArcCell[AtomicI64]]();
+    var h: i64 = 0;
+    raw(Mem) {
+        p = @int_to_ptr.[*var ArcCell[AtomicI64]](a.addr as usize);
+        h = p[0].value.handle;
+    }
+    raw(FFI) {
+        fmx_atomic_store(h, val);
+    }
+}
+
+// Callable via UFCS as `a.inout.cas(expected, desired)`.
+pub fn arc_atomic_cas(inout a: Arc[AtomicI64], expected: i64, desired: i64) -> bool using (Mem, FFI) {
+    if a.addr == 0 {
+        raw(FFI) {
+            fermix_trap("null Arc handle");
+        }
+    }
+    var p: *var ArcCell[AtomicI64] = @null_ptr.[ArcCell[AtomicI64]]();
+    var h: i64 = 0;
+    raw(Mem) {
+        p = @int_to_ptr.[*var ArcCell[AtomicI64]](a.addr as usize);
+        h = p[0].value.handle;
+    }
+    var ok: i64 = 0;
+    raw(FFI) {
+        ok = fmx_atomic_cas(h, expected, desired);
+    }
+    return ok != 0;
+}
+
+// Deprecated: prefer `a.inout.with_lock(f)`.
 pub fn arc_mutex_with(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -456,6 +635,31 @@ pub fn arc_mutex_with(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (M
     return next;
 }
 
+// Callable via UFCS as `a.inout.with_lock(f)`.
+pub fn arc_mutex_with_lock(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (Mem, FFI) {
+    if a.addr == 0 {
+        raw(FFI) {
+            fermix_trap("null Arc handle");
+        }
+    }
+    var p: *var ArcCell[MutexI64] = @null_ptr.[ArcCell[MutexI64]]();
+    var h: i64 = 0;
+    raw(Mem) {
+        p = @int_to_ptr.[*var ArcCell[MutexI64]](a.addr as usize);
+        h = p[0].value.handle;
+    }
+    var cur: i64 = 0;
+    raw(FFI) {
+        cur = fmx_mutex_lock_get(h);
+    }
+    let next: i64 = f(cur);
+    raw(FFI) {
+        fmx_mutex_set_unlock(h, next);
+    }
+    return next;
+}
+
+// Deprecated: prefer `a.inout.with_add(delta)`.
 pub fn arc_mutex_with_add(inout a: Arc[MutexI64], delta: i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -475,6 +679,7 @@ pub fn arc_mutex_with_add(inout a: Arc[MutexI64], delta: i64) -> i64 using (Mem,
     return next;
 }
 
+// Deprecated: prefer `a.inout.send(val)`.
 pub fn arc_chan_send(inout a: Arc[ChannelI64], val: i64) -> bool using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -494,7 +699,7 @@ pub fn arc_chan_send(inout a: Arc[ChannelI64], val: i64) -> bool using (Mem, FFI
     return ok != 0;
 }
 
-pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> i64 using (Mem, FFI) {
+pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> OptionI64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
             fermix_trap("null Arc handle");
@@ -507,12 +712,17 @@ pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> i64 using (Mem, FFI) {
         h = p[0].value.handle;
     }
     var v: i64 = 0;
+    var ok: i64 = 0;
     raw(FFI) {
-        v = fmx_chan_recv(h);
+        ok = fmx_chan_recv_opt(h, inout v);
     }
-    return v;
+    if ok != 0 {
+        return OptionI64.Some(v);
+    }
+    return OptionI64.None;
 }
 
+// Deprecated: prefer `a.inout.close()`.
 pub fn arc_chan_close(inout a: Arc[ChannelI64]) using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {

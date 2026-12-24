@@ -108,6 +108,8 @@ fn run_channel_demo() -> i64 using (Spawn, FFI, Mem, Alloc) {
     var pch: Arc[ChannelI64] = arc_clone.[ChannelI64](inout ch);
 
     let w_producer: sink fn(i64) -> unit = sink [pch] fn(_arg: i64) {
+        // Send a valid 0 payload first to confirm OptionI64.Some(0) is not mistaken for closed.
+        arc_chan_send(inout pch, 0);
         var v: i64 = 1;
         while v <= CHAN_COUNT {
             arc_chan_send(inout pch, v);
@@ -118,11 +120,7 @@ fn run_channel_demo() -> i64 using (Spawn, FFI, Mem, Alloc) {
     var producer: JoinHandle = spawn(sink w_producer, 0);
 
     var sum: i64 = 0;
-    while true {
-        let item: i64 = arc_chan_recv(inout ch);
-        if item == 0 {
-            break;
-        }
+    while let OptionI64.Some(item) = arc_chan_recv(inout ch) {
         sum += item;
     }
 

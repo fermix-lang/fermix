@@ -616,6 +616,13 @@ fn emit_ident_primary_ctx(
         fmx_str_push_cstr(out, "_len");
         return p + 2;
     }
+    if tok_kind(stream, p) == TOK_LBRACKET && cur_type_pos >= 0 && param_kind != PARAM_SLICE && cur_arr_len < 0 {
+        var sub_ret_tp: i64 = -1;
+        let sub_next: i64 = try_emit_subscript_index_expr(stream, src, out, ident_pos, p, ctx, fc, locals_head, cur_top, 0, false, inout sub_ret_tp);
+        if sub_next >= 0 {
+            return emit_ident_postfix_ctx(stream, src, out, sub_next, ident_pos, -1, sub_ret_tp, PARAM_VAL, false, ctx, fc, locals_head, cur_top);
+        }
+    }
     var call_needs_deref: bool = false;
     if tok_kind(stream, p) == TOK_LPAREN && ctx >= 0 {
         let ret_p: i64 = ctx_find_fn_ret(ctx, stream, src, ident_pos);
