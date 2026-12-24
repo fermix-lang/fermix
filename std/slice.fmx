@@ -27,10 +27,66 @@ pub frozen struct SliceSpan {
     pub len: usize,
 }
 
+impl SliceSpan {
+    fn end(self: SliceSpan) -> usize {
+        let max_u: usize = (-1 as i64) as usize;
+        if self.len > max_u - self.start {
+            return max_u;
+        }
+        return self.start + self.len;
+    }
+
+    fn is_empty(self: SliceSpan) -> bool {
+        return self.len == 0;
+    }
+
+    fn contains(self: SliceSpan, idx: usize) -> bool {
+        return idx >= self.start && (idx - self.start) < self.len;
+    }
+
+    fn subspan(self: SliceSpan, rel_start: usize, rel_len: usize) -> SliceSpan
+        where requires(rel_start <= self.len && rel_len <= self.len - rel_start)
+    {
+        return SliceSpan.{
+            start: self.start + rel_start,
+            len: rel_len,
+        };
+    }
+
+    fn try_subspan(self: SliceSpan, rel_start: usize, rel_len: usize) -> SliceSpan ! SliceErr {
+        if rel_start > self.len || rel_len > self.len - rel_start {
+            fail SliceErr.OutOfBounds;
+        }
+        return SliceSpan.{
+            start: self.start + rel_start,
+            len: rel_len,
+        };
+    }
+
+    fn head(self: SliceSpan, count: usize) -> SliceSpan
+        where requires(count <= self.len)
+    {
+        return SliceSpan.{
+            start: self.start,
+            len: count,
+        };
+    }
+
+    fn tail(self: SliceSpan, offset: usize) -> SliceSpan
+        where requires(offset <= self.len)
+    {
+        return SliceSpan.{
+            start: self.start + offset,
+            len: self.len - offset,
+        };
+    }
+}
+
 pub fn span_new(start: usize, len: usize) -> SliceSpan {
     return SliceSpan.{ start: start, len: len };
 }
 
+// Deprecated: prefer `SliceSpan.end` / `s.end()`.
 pub fn span_end(s: SliceSpan) -> usize {
     let max_u: usize = (-1 as i64) as usize;
     if s.len > max_u - s.start {
@@ -39,14 +95,17 @@ pub fn span_end(s: SliceSpan) -> usize {
     return s.start + s.len;
 }
 
+// Deprecated: prefer `SliceSpan.is_empty` / `s.is_empty()`.
 pub fn span_is_empty(s: SliceSpan) -> bool {
     return s.len == 0;
 }
 
+// Deprecated: prefer `SliceSpan.contains` / `s.contains(idx)`.
 pub fn span_contains(s: SliceSpan, idx: usize) -> bool {
     return idx >= s.start && (idx - s.start) < s.len;
 }
 
+// Deprecated: prefer `SliceSpan.subspan` / `s.subspan(rel_start, rel_len)`.
 pub fn span_subspan(s: SliceSpan, rel_start: usize, rel_len: usize) -> SliceSpan
     where requires(rel_start <= s.len && rel_len <= s.len - rel_start)
 {
@@ -56,6 +115,7 @@ pub fn span_subspan(s: SliceSpan, rel_start: usize, rel_len: usize) -> SliceSpan
     };
 }
 
+// Deprecated: prefer `SliceSpan.try_subspan` / `s.try_subspan(rel_start, rel_len)`.
 pub fn span_try_subspan(s: SliceSpan, rel_start: usize, rel_len: usize) -> SliceSpan ! SliceErr {
     if rel_start > s.len || rel_len > s.len - rel_start {
         fail SliceErr.OutOfBounds;
@@ -66,6 +126,7 @@ pub fn span_try_subspan(s: SliceSpan, rel_start: usize, rel_len: usize) -> Slice
     };
 }
 
+// Deprecated: prefer `SliceSpan.head` / `s.head(count)`.
 pub fn span_head(s: SliceSpan, count: usize) -> SliceSpan
     where requires(count <= s.len)
 {
@@ -75,6 +136,7 @@ pub fn span_head(s: SliceSpan, count: usize) -> SliceSpan
     };
 }
 
+// Deprecated: prefer `SliceSpan.tail` / `s.tail(offset)`.
 pub fn span_tail(s: SliceSpan, offset: usize) -> SliceSpan
     where requires(offset <= s.len)
 {
@@ -93,6 +155,31 @@ pub frozen struct WindowIter {
     pub win_size: usize,
     pub step: usize,
     pub pos: usize,
+}
+
+impl WindowIter {
+    fn has_next(self: WindowIter) -> bool {
+        if self.win_size == 0 || self.pos > self.total_len {
+            return false;
+        }
+        return self.win_size <= self.total_len - self.pos;
+    }
+
+    fn next(inout self: WindowIter) -> SliceSpan ! SliceErr {
+        if self.win_size == 0 || self.step == 0 {
+            fail SliceErr.InvalidSize;
+        }
+        if self.pos > self.total_len || self.win_size > self.total_len - self.pos {
+            fail SliceErr.OutOfBounds;
+        }
+        let start: usize = self.pos;
+        if self.step <= self.total_len - self.pos {
+            self.pos = self.pos + self.step;
+        } else {
+            self.pos = self.total_len;
+        }
+        return SliceSpan.{ start: start, len: self.win_size };
+    }
 }
 
 pub fn windows_new(total_len: usize, win_size: usize) -> WindowIter
@@ -126,6 +213,7 @@ pub fn windows_count(total_len: usize, win_size: usize) -> usize
     return (total_len - win_size) + 1;
 }
 
+// Deprecated: prefer `WindowIter.has_next` / `w.has_next()`.
 pub fn windows_has_next(w: WindowIter) -> bool {
     if w.win_size == 0 || w.pos > w.total_len {
         return false;
@@ -133,6 +221,7 @@ pub fn windows_has_next(w: WindowIter) -> bool {
     return w.win_size <= w.total_len - w.pos;
 }
 
+// Deprecated: prefer `WindowIter.next` / `w.inout.next()`.
 pub fn windows_next(inout w: WindowIter) -> SliceSpan ! SliceErr {
     if w.win_size == 0 || w.step == 0 {
         fail SliceErr.InvalidSize;
@@ -157,6 +246,56 @@ pub frozen struct ChunkIter {
     pub total_len: usize,
     pub chunk_size: usize,
     pub pos: usize,
+}
+
+impl ChunkIter {
+    fn has_next(self: ChunkIter) -> bool {
+        return self.chunk_size > 0 && self.pos < self.total_len;
+    }
+
+    fn has_exact_next(self: ChunkIter) -> bool {
+        if self.chunk_size == 0 || self.pos > self.total_len {
+            return false;
+        }
+        return self.chunk_size <= self.total_len - self.pos;
+    }
+
+    fn next(inout self: ChunkIter) -> SliceSpan ! SliceErr {
+        if self.chunk_size == 0 {
+            fail SliceErr.InvalidSize;
+        }
+        if self.pos >= self.total_len {
+            fail SliceErr.OutOfBounds;
+        }
+        let rem: usize = self.total_len - self.pos;
+        let take: usize = if rem < self.chunk_size { rem } else { self.chunk_size };
+        let start: usize = self.pos;
+        self.pos = self.pos + take;
+        return SliceSpan.{ start: start, len: take };
+    }
+
+    fn next_exact(inout self: ChunkIter) -> SliceSpan ! SliceErr {
+        if self.chunk_size == 0 {
+            fail SliceErr.InvalidSize;
+        }
+        if self.pos > self.total_len || self.chunk_size > self.total_len - self.pos {
+            fail SliceErr.OutOfBounds;
+        }
+        let start: usize = self.pos;
+        self.pos = self.pos + self.chunk_size;
+        return SliceSpan.{ start: start, len: self.chunk_size };
+    }
+
+    fn remainder(self: ChunkIter) -> SliceSpan {
+        if self.chunk_size == 0 {
+            return SliceSpan.{ start: 0, len: 0 };
+        }
+        let exact_bytes: usize = (self.total_len / self.chunk_size) * self.chunk_size;
+        return SliceSpan.{
+            start: exact_bytes,
+            len: self.total_len - exact_bytes,
+        };
+    }
 }
 
 pub fn chunks_new(total_len: usize, chunk_size: usize) -> ChunkIter
@@ -184,10 +323,12 @@ pub fn chunks_exact_count(total_len: usize, chunk_size: usize) -> usize
     return total_len / chunk_size;
 }
 
+// Deprecated: prefer `ChunkIter.has_next` / `c.has_next()`.
 pub fn chunks_has_next(c: ChunkIter) -> bool {
     return c.chunk_size > 0 && c.pos < c.total_len;
 }
 
+// Deprecated: prefer `ChunkIter.has_exact_next` / `c.has_exact_next()`.
 pub fn chunks_has_exact_next(c: ChunkIter) -> bool {
     if c.chunk_size == 0 || c.pos > c.total_len {
         return false;
@@ -195,6 +336,7 @@ pub fn chunks_has_exact_next(c: ChunkIter) -> bool {
     return c.chunk_size <= c.total_len - c.pos;
 }
 
+// Deprecated: prefer `ChunkIter.next` / `c.inout.next()`.
 pub fn chunks_next(inout c: ChunkIter) -> SliceSpan ! SliceErr {
     if c.chunk_size == 0 {
         fail SliceErr.InvalidSize;
@@ -209,6 +351,7 @@ pub fn chunks_next(inout c: ChunkIter) -> SliceSpan ! SliceErr {
     return SliceSpan.{ start: start, len: take };
 }
 
+// Deprecated: prefer `ChunkIter.next_exact` / `c.inout.next_exact()`.
 pub fn chunks_next_exact(inout c: ChunkIter) -> SliceSpan ! SliceErr {
     if c.chunk_size == 0 {
         fail SliceErr.InvalidSize;
@@ -221,6 +364,7 @@ pub fn chunks_next_exact(inout c: ChunkIter) -> SliceSpan ! SliceErr {
     return SliceSpan.{ start: start, len: c.chunk_size };
 }
 
+// Deprecated: prefer `ChunkIter.remainder` / `c.remainder()`.
 pub fn chunks_remainder(c: ChunkIter) -> SliceSpan {
     if c.chunk_size == 0 {
         return SliceSpan.{ start: 0, len: 0 };
@@ -344,7 +488,42 @@ pub fn slice_u8_fill_range(
 
 // =========================================================================
 // Endian Word Loads & Stores (Zero-UB, Static-Contract Bounds Preserved)
+//
+// Note: Stage-1 does not yet support inherent `impl` directly on primitive
+// slice syntax `[u8]` (nor storing `[u8]` as a struct field, and `std/slice.fmx`
+// intentionally remains pure freestanding with zero `raw(...)`). These helpers
+// remain free functions until Stage-1 adds slice-receiver UFCS pair lowering.
 // =========================================================================
+
+pub fn slice_u8_read_u16_le(buf: [u8], off: usize) -> u16
+    where requires(off <= buf.len && buf.len - off >= 2)
+{
+    let b0: u16 = buf[off] as u16;
+    let b1: u16 = buf[off + 1] as u16;
+    return b0 | (b1 << 8);
+}
+
+pub fn slice_u8_read_u16_be(buf: [u8], off: usize) -> u16
+    where requires(off <= buf.len && buf.len - off >= 2)
+{
+    let b0: u16 = buf[off] as u16;
+    let b1: u16 = buf[off + 1] as u16;
+    return (b0 << 8) | b1;
+}
+
+pub fn slice_u8_write_u16_le(inout buf: [u8], off: usize, val: u16)
+    where requires(off <= buf.len && buf.len - off >= 2)
+{
+    buf[off] = (val & 0xFF) as u8;
+    buf[off + 1] = ((val >> 8) & 0xFF) as u8;
+}
+
+pub fn slice_u8_write_u16_be(inout buf: [u8], off: usize, val: u16)
+    where requires(off <= buf.len && buf.len - off >= 2)
+{
+    buf[off] = ((val >> 8) & 0xFF) as u8;
+    buf[off + 1] = (val & 0xFF) as u8;
+}
 
 pub fn slice_u8_read_u32_le(buf: [u8], off: usize) -> u32
     where requires(off <= buf.len && buf.len - off >= 4)
