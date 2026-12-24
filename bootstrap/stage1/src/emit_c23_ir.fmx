@@ -846,8 +846,8 @@ fn c23_ir_try_emit_expr(
         return false;
     }
     var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = 0;
-    m.default_bool_tid = 1;
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, start_pos, end_pos, 0, inout root_id, 0, 0);
     if np != end_pos || root_id < 0 {
