@@ -585,6 +585,43 @@ fn ir_assume_cond_into_iv_and_bce(
                 }
                 qp += 1;
             }
+            // Range membership sugar: `x in lo..hi` / `x in lo..=hi`
+            if ce - cs >= 5 && tok_kind(toks, cs) == TOK_IDENT && tok_is_kw(toks, src, cs + 1, "in") {
+                var r_dots: i64 = -1;
+                var rq: i64 = cs + 2;
+                var rdp: i64 = 0;
+                while rq < ce {
+                    let rk: i64 = tok_kind(toks, rq);
+                    if rk == TOK_LPAREN { rdp += 1; }
+                    else if rk == TOK_RPAREN { rdp -= 1; }
+                    else if rdp == 0 && rk == TOK_DOT && rq + 1 < ce && tok_kind(toks, rq + 1) == TOK_DOT {
+                        r_dots = rq;
+                        break;
+                    }
+                    rq += 1;
+                }
+                if r_dots > cs + 2 {
+                    let is_incl_r: bool = r_dots + 2 < ce && tok_kind(toks, r_dots + 2) == TOK_EQ;
+                    let r_hi_s: i64 = if is_incl_r { r_dots + 3 } else { r_dots + 2 };
+                    var lo_v: i64 = 0;
+                    var hi_v: i64 = 0;
+                    let has_lo_c: bool = core_parse_signed_int(toks, cs + 2, r_dots, inout lo_v);
+                    let has_hi_c: bool = r_hi_s < ce && core_parse_signed_int(toks, r_hi_s, ce, inout hi_v);
+                    if has_lo_c {
+                        n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, cs, true, lo_v, false, 0, 0);
+                        if lo_v >= 0 { ir_it_push_interval(inout itab, CORE_BCE_NONNEG, fi, -1, cs, -1, 1, scope_tok); }
+                    }
+                    if has_hi_c {
+                        if is_incl_r {
+                            n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, cs, false, 0, true, hi_v, 0);
+                        } else if hi_v > CORE_BV64_MIN {
+                            n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, cs, false, 0, true, hi_v - 1, 0);
+                        }
+                    }
+                    seg_s = if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND { seg_e + 1 } else { seg_e };
+                    continue;
+                }
+            }
             if op_pos > cs && op_pos + 1 < ce {
                 let op: i64 = tok_kind(toks, op_pos);
                 let ls: i64 = cs;

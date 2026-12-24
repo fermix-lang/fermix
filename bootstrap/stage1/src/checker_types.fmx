@@ -1103,6 +1103,108 @@ fn check_expr_expected_nty(
     return 0;
 }
 
+// Validate that every `lhs orelse rhs` expression has an Option-shaped enum LHS
+// (exactly two variants: unit `None` and single-field tuple `Some(T)`).
+fn check_orelse_option_types(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    var fn_pos: i64 = -1;
+    let tenv: i64 = fmx_ast_new();
+    var thead: i64 = -1;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            fn_pos = p + 1;
+            thead = -1;
+            var pp: i64 = p + 2;
+            if tok_kind(toks, pp) == TOK_DOT && tok_kind(toks, pp + 1) == TOK_LBRACKET {
+                pp = skip_balanced(toks, pp + 1, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, pp) == TOK_LPAREN {
+                let prp: i64 = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN);
+                var q: i64 = pp + 1;
+                while q < prp - 1 {
+                    if tok_is_kw(toks, src, q, "in") || tok_is_kw(toks, src, q, "inout") || tok_is_kw(toks, src, q, "sink") {
+                        q += 1;
+                    }
+                    if tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_COLON {
+                        let pn: i64 = q;
+                        let pt: i64 = q + 2;
+                        thead = fmx_ast_push(tenv, pn, pt, 0, thead);
+                        q = pt + 1;
+                        while q < prp - 1 && tok_kind(toks, q) != TOK_COMMA {
+                            if tok_kind(toks, q) == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
+                            else if tok_kind(toks, q) == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
+                            else { q += 1; }
+                        }
+                        if q < prp - 1 && tok_kind(toks, q) == TOK_COMMA { q += 1; }
+                    } else {
+                        q += 1;
+                    }
+                }
+            }
+        }
+        if (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var")) && tok_kind(toks, p + 1) == TOK_IDENT {
+            let vn: i64 = p + 1;
+            var vp: i64 = p + 2;
+            if tok_kind(toks, vp) == TOK_COLON {
+                thead = fmx_ast_push(tenv, vn, vp + 1, 0, thead);
+            }
+        }
+        if tok_is_kw(toks, src, p, "orelse") {
+            // Find start of LHS (scan back to `=`, `return`, `;`, `{`, `}`, `(`, `,`)
+            var ls: i64 = p - 1;
+            var depth: i64 = 0;
+            while ls >= 0 {
+                let lk: i64 = tok_kind(toks, ls);
+                if lk == TOK_RPAREN || lk == TOK_RBRACKET {
+                    depth += 1;
+                } else if lk == TOK_LPAREN || lk == TOK_LBRACKET {
+                    if depth == 0 { ls += 1; break; }
+                    depth -= 1;
+                } else if depth == 0 && (lk == TOK_EQ || lk == TOK_SEMI || lk == TOK_LBRACE || lk == TOK_RBRACE || lk == TOK_COMMA || tok_is_kw(toks, src, ls, "return")) {
+                    ls += 1;
+                    break;
+                }
+                ls -= 1;
+            }
+            if ls < 0 { ls = 0; }
+            var lhs_tp: i64 = -1;
+            // Direct literal check
+            if tok_kind(toks, ls) == TOK_INT || tok_kind(toks, ls) == TOK_FLOAT || tok_kind(toks, ls) == TOK_STR || tok_is_kw(toks, src, ls, "true") || tok_is_kw(toks, src, ls, "false") {
+                lhs_tp = -2;
+            } else if tok_kind(toks, ls) == TOK_IDENT {
+                // Option.Some(...) / Option.None / Foo.Bar
+                if ls + 1 < p && tok_kind(toks, ls + 1) == TOK_DOT && ctx_is_enum(ctx, toks, src, ls) {
+                    lhs_tp = ls;
+                } else if ls + 1 < p && tok_kind(toks, ls + 1) == TOK_LPAREN {
+                    // Function call: look up return type from context/tokens
+                    lhs_tp = -3;
+                } else {
+                    // Local variable lookup
+                    var cur: i64 = thead;
+                    while cur >= 0 {
+                        if tok_eq_tok(toks, src, fmx_ast_tag(tenv, cur), ls) {
+                            lhs_tp = fmx_ast_a(tenv, cur);
+                            break;
+                        }
+                        cur = fmx_ast_c(tenv, cur);
+                    }
+                }
+            }
+            if lhs_tp == -2 {
+                emit_diag(diag_out, src, toks, p, "E1006", fn_pos, "`orelse` operator requires an Option enum value with `Some(T)` and `None` variants");
+                errs += 1;
+            } else if lhs_tp >= 0 && ctx_option_some_payload_type(ctx, toks, src, lhs_tp) < 0 {
+                emit_diag(diag_out, src, toks, p, "E1006", fn_pos, "`orelse` operator requires an Option enum value with `Some(T)` and `None` variants");
+                errs += 1;
+            }
+        }
+        p += 1;
+    }
+    fmx_ast_free(tenv);
+    return errs;
+}
+
 const CTY_UNKNOWN: i64 = 0;
 const CTY_INT: i64 = 1;
 const CTY_FLOAT: i64 = 2;

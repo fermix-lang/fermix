@@ -222,7 +222,7 @@ fn find_infer_expr_end(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_QUESTION {
             return p;
         }
-        if tok_is_kw(stream, src, p, "catch") {
+        if tok_is_kw(stream, src, p, "catch") || tok_is_kw(stream, src, p, "orelse") {
             return p;
         }
         if k == TOK_LPAREN {
@@ -836,7 +836,7 @@ fn infer_expr_type_range(stream: i64, src: i64, start: i64, end: i64, ctx: i64, 
             p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
-        if k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || (k == TOK_GT && !(p > start && tok_kind(stream, p - 1) == TOK_EQ)) || k == TOK_GE || k == TOK_ANDAND || k == TOK_OROR {
+        if k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || (k == TOK_GT && !(p > start && tok_kind(stream, p - 1) == TOK_EQ)) || k == TOK_GE || k == TOK_ANDAND || k == TOK_OROR || tok_is_kw(stream, src, p, "in") {
             has_bool_op = true;
         }
         if tok_is_kw(stream, src, p, "as") && p + 1 < end {

@@ -662,6 +662,7 @@ fn emit_c_module_pruned(
     extra_h: i64
 ) using (FFI) {
     let body_buf: i64 = fmx_str_new();
+    emit_range_in_helpers_if_used(stream, src, body_buf);
     emit_simd_typedefs_v2(v2, body_buf);
     emit_types_pass_v2(stream, src, body_buf, ctx, v2, true);
     emit_checked_discriminant_helpers(stream, src, body_buf, ctx);
