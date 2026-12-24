@@ -515,9 +515,8 @@ int main(void) {
     bad.slot_count = UINT32_MAX;
     if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 10;
 
-    /* Hot call-site dispatch on full table (including NULL slot fallback) */
+    /* Hot call-site dispatch on full table (valid slots) */
     if (fmx_pwt_call_meter_Meter_value(bound, &dummy) != 42) return 11;
-    if (fmx_pwt_call_meter_Meter_scaled(bound, &dummy, 3) != 0) return 12;
     if (fmx_pwt_call_meter_Meter_bonus(bound, &dummy, 7) != 507) return 13;
 
     /* Hot call-site dispatch on v1.0 prefix table (slot 2 out of bounds -> default thunk: extra + 100) */
@@ -546,6 +545,78 @@ int main(void) {
         self.assertEqual(proc.returncode, 0, f"C ASan build failed:\n{proc.stdout}\n{proc.stderr}")
         proc = _run([str(c_bin)])
         self.assertEqual(proc.returncode, 0, f"C PWT split test failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
+
+        # Verify NULL required slot triggers FMX_PWT_MISSING_SLOT_TRAP() (no fermix_std.c linkage)
+        c_trap_test = self.work / "test_pwt_split_trap.c"
+        c_trap_test.write_text(
+            r"""#include <setjmp.h>
+#include <stddef.h>
+#include <stdint.h>
+
+static jmp_buf g_trap_env;
+static int g_trap_hits = 0;
+
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)
+[[noreturn]]
+#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
+_Noreturn
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+static void test_missing_slot_trap(void) {
+    g_trap_hits += 1;
+    longjmp(g_trap_env, 1);
+}
+
+#define FMX_PWT_MISSING_SLOT_TRAP() test_missing_slot_trap()
+#include "pwt_split_v1_1.h"
+
+static int64_t impl_value(const void *self) {
+    (void)self;
+    return 42;
+}
+static int64_t impl_bonus(const void *self, int64_t extra) {
+    (void)self;
+    return extra + 500;
+}
+
+int main(void) {
+    int dummy = 0;
+    FmxPwt_meter_Meter tbl;
+    const FmxPwtHeader *bound;
+
+    tbl.header.abi_magic = FERMIX_PWT_MAGIC;
+    tbl.header.abi_major = FERMIX_PWT_ABI_MAJOR;
+    tbl.header.abi_minor = 1U;
+    tbl.header.slot_count = 3U;
+    tbl.header.table_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 4U * sizeof(void (*)(void)));
+    tbl.header.interface_hash = FMX_PWT_HASH_meter_Meter;
+    tbl.header.reserved[0] = 0U;
+    tbl.header.reserved[1] = 0U;
+    tbl.drop_fn = NULL;
+    tbl.value = impl_value;
+    tbl.scaled = NULL;
+    tbl.bonus = impl_bonus;
+
+    bound = fmx_pwt_bind_meter_Meter(&tbl.header);
+    if (bound == NULL) return 1;
+    if (setjmp(g_trap_env) == 0) {
+        (void)fmx_pwt_call_meter_Meter_scaled(bound, &dummy, 3);
+        return 2;
+    }
+    if (g_trap_hits != 1) return 3;
+    return 0;
+}
+""",
+            encoding="utf-8",
+        )
+        c_trap_bin = self.work / "test_pwt_split_trap_asan"
+        proc = _run(
+            [self.cc, "-std=c23", "-O1", "-g", "-fsanitize=address,undefined", "-Wall", "-Wextra", "-Werror", f"-I{self.work}", str(c_trap_test), "-o", str(c_trap_bin)]
+        )
+        self.assertEqual(proc.returncode, 0, f"C trap hook ASan build failed:\n{proc.stdout}\n{proc.stderr}")
+        proc = _run([str(c_trap_bin)])
+        self.assertEqual(proc.returncode, 0, f"C trap hook test failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
 
         # Runtime Rust test if rustc is available
         rustc_bin = shutil.which("rustc")
