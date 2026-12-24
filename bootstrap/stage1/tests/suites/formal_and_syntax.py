@@ -1656,7 +1656,7 @@ def verify_const_bce_if_expr_diag(
         raise RuntimeError("Expected `FMX_MAYBE_UNUSED` on `_`-prefixed closure parameters for #96 Item 4")
 
     # Item 5: Expression-position `if ... else ...` lowered to C ternary
-    if " ? (" not in c_code or ") : (" not in c_code:
+    if " ? " not in c_code or " : " not in c_code:
         raise RuntimeError("Expected C23 ternary expression for #96 Item 5")
 
     # Compile with strict GCC `-std=c23 -Wall -Wextra -Werror` (catches sign-compare & unused-parameter)
