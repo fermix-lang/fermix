@@ -1674,12 +1674,21 @@ fn emit_method_sugar(
             }
         }
     } else {
-        let oks0: bool = emit_simple_receiver(stream, src, out, start, recv_end, ctx, fc, locals_head, cur_top, false);
+        let const_ptr_tp: i64 = ctx_find_fn_param_const_ptr(ctx, stream, src, free_fn, 0);
+        let oks0: bool = emit_simple_receiver(stream, src, out, start, recv_end, ctx, fc, locals_head, cur_top, const_ptr_tp >= 0);
         if !oks0 {
+            if const_ptr_tp >= 0 {
+                fmx_str_push_cstr(out, "(const ");
+                emit_tok_text(stream, src, out, const_ptr_tp);
+                fmx_str_push_cstr(out, "[1]){ ");
+            }
             let tmp: i64 = fmx_str_new();
             let _ep: i64 = emit_expr_ctx(stream, src, tmp, start, ctx, fc, locals_head, cur_top);
             fmx_str_push_handle(out, tmp);
             fmx_str_free(tmp);
+            if const_ptr_tp >= 0 {
+                fmx_str_push_cstr(out, " }");
+            }
         }
     }
     let _end_p: i64 = emit_call_args_from(stream, src, out, lparen_pos + 1, ctx, fc, locals_head, cur_top, free_fn, 1, true);
