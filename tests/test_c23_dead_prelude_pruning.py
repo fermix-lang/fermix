@@ -127,6 +127,83 @@ pub fn main() -> i64 {
 """
 
 
+BCE_SLICE_NEG_LIT_FMX = """module bce_parse;
+
+pub fn parse_magic(in buf: [u8]) -> i64 {
+    if buf.len < 2 {
+        return -1;
+    }
+    if buf[0] == 70 && buf[1] == 77 {
+        return 0;
+    }
+    return -2;
+}
+
+pub fn main() -> i64 {
+    let data: [u8; 2] = [70, 77];
+    return parse_magic(in data);
+}
+"""
+
+STRING_LITERAL_NOISE_FMX = """module str_noise;
+
+pub fn main() -> i64 {
+    let _msg: str = "printf malloc memcpy FMX_TRAP FMX_PACKED FMX_INTERRUPT fmx_copy_raw";
+    return 0;
+}
+"""
+
+ATTR_DEMAND_FMX = """module attr_pos;
+
+@packed
+struct WireHdr {
+    tag: u8,
+    len: u16,
+}
+
+@weak
+@used
+@link_name("fmx_attr_custom_sym")
+pub fn attr_sym() -> i64 {
+    return 0;
+}
+
+pub fn main() -> i64 {
+    let h: WireHdr = WireHdr.{ tag: 1, len: 2 };
+    if h.tag == 1 {
+        return attr_sym();
+    }
+    return 1;
+}
+"""
+
+UNUSED_PORTABLE_MACROS = (
+    "FMX_INTERRUPT",
+    "FMX_PACKED",
+    "FMX_NAKED",
+    "FMX_MS_ABI",
+    "FMX_USED",
+    "FMX_WEAK",
+    "FMX_FLATTEN",
+    "FMX_LINK_NAME",
+    "FMX_NORETURN",
+    "FMX_HIDDEN",
+    "FMX_ALIGNOF",
+    "FMX_LIKELY",
+    "FMX_UNLIKELY",
+    "FMX_TRAP",
+    "FMX_UNREACHABLE",
+    "FMX_AUTO",
+    "fmx_copy_raw",
+)
+
+OPTIONAL_STDLIB_HEADERS = (
+    "#include <stdio.h>",
+    "#include <stdlib.h>",
+    "#include <string.h>",
+)
+
+
 class C23DeadPreludePruningTest(unittest.TestCase):
     _tmpdir: tempfile.TemporaryDirectory[str] | None = None
     _stage1_bin: Path | None = None
@@ -160,54 +237,126 @@ class C23DeadPreludePruningTest(unittest.TestCase):
         if cls._tmpdir is not None:
             cls._tmpdir.cleanup()
 
-    def _emit_compile_run(self, name: str, source: str) -> str:
+    def _emit_compile_run(
+        self,
+        name: str,
+        source: str,
+        emit_flags: tuple[str, ...] = (),
+        cc_std: str = "-std=c23",
+        compile_only: bool = False,
+    ) -> str:
         assert self._stage1_bin is not None
-        with tempfile.TemporaryDirectory(prefix=f"fmx_514_{name}_") as td:
+        with tempfile.TemporaryDirectory(prefix=f"fmx_526_{name}_") as td:
             tmp = Path(td)
             src_path = tmp / f"{name}.fmx"
             c_path = tmp / f"{name}.c"
-            bin_path = tmp / name
+            out_path = tmp / (f"{name}.o" if compile_only else name)
             src_path.write_text(source, encoding="utf-8")
 
-            subprocess.run([str(self._stage1_bin), str(src_path), str(c_path)], check=True)
-            c_text = c_path.read_text(encoding="utf-8")
-
             subprocess.run(
-                [
-                    CC,
-                    "-std=c23",
-                    "-O2",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    f"-I{RUNTIME_INC}",
-                    str(c_path),
-                    str(RUNTIME_C),
-                    "-o",
-                    str(bin_path),
-                ],
+                [str(self._stage1_bin), "emit", *emit_flags, str(src_path), str(c_path)],
                 check=True,
             )
-            run = subprocess.run([str(bin_path)], check=False)
-            self.assertEqual(run.returncode, 0, f"{name} exited with {run.returncode}")
+            c_text = c_path.read_text(encoding="utf-8")
+
+            cc_cmd = [
+                CC,
+                cc_std,
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{RUNTIME_INC}",
+            ]
+            if compile_only:
+                cc_cmd.extend(["-c", str(c_path), "-o", str(out_path)])
+            else:
+                cc_cmd.extend([str(c_path), str(RUNTIME_C), "-o", str(out_path)])
+            subprocess.run(cc_cmd, check=True)
+            if not compile_only:
+                run = subprocess.run([str(out_path)], check=False)
+                self.assertEqual(run.returncode, 0, f"{name} exited with {run.returncode}")
             return c_text
 
     def test_pure_logic_omits_unused_prelude_helpers(self) -> None:
         c_text = self._emit_compile_run("pure_logic", PURE_LOGIC_FMX)
-        self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
-        self.assertNotIn("FMX_MMIO_BARRIER", c_text)
-        self.assertNotIn("FMX_DEF_U_ARITH", c_text)
-        self.assertNotIn("FMX_DEF_I_ARITH", c_text)
-        self.assertNotIn("fmx_idx_check", c_text)
-        self.assertNotIn("FmxClosure", c_text)
+        line_count = len(c_text.splitlines())
+        print(f"[#526 metric] pure_logic.c lines={line_count}")
+        self.assertLess(line_count, 45, f"Expected pure_logic.c < 45 lines, got {line_count}:\n{c_text}")
+        for needle in (
+            "FMX_DEFINE_VOLATILE_RW",
+            "FMX_MMIO_BARRIER",
+            "FMX_DEF_U_ARITH",
+            "FMX_DEF_I_ARITH",
+            "fmx_idx_check",
+            "FmxClosure",
+            *UNUSED_PORTABLE_MACROS,
+            *OPTIONAL_STDLIB_HEADERS,
+        ):
+            self.assertNotIn(needle, c_text)
+
+    def test_bce_slice_parser_with_negative_literals_under_45_lines(self) -> None:
+        c_text = self._emit_compile_run("bce_parse", BCE_SLICE_NEG_LIT_FMX)
+        line_count = len(c_text.splitlines())
+        print(f"[#526 metric] bce_parse.c lines={line_count}")
+        self.assertLess(line_count, 45, f"Expected bce_parse.c < 45 lines, got {line_count}:\n{c_text}")
+        for needle in (
+            "FMX_DEF_U_ARITH",
+            "FMX_DEF_I_ARITH",
+            "fmx_idx_check",
+            "FMX_DEFINE_VOLATILE_RW",
+            "FmxClosure",
+            *UNUSED_PORTABLE_MACROS,
+            *OPTIONAL_STDLIB_HEADERS,
+        ):
+            self.assertNotIn(needle, c_text)
+
+    def test_string_literals_do_not_trigger_unused_headers_or_macros(self) -> None:
+        c_text = self._emit_compile_run("str_noise", STRING_LITERAL_NOISE_FMX)
+        line_count = len(c_text.splitlines())
+        print(f"[#526 metric] str_noise.c lines={line_count}")
+        self.assertLess(line_count, 45, f"Expected str_noise.c < 45 lines, got {line_count}:\n{c_text}")
+        for needle in (
+            "#include <stdio.h>",
+            "#include <stdlib.h>",
+            "#include <string.h>",
+            "#define FMX_TRAP",
+            "#define FMX_PACKED",
+            "#define FMX_INTERRUPT",
+            "void fmx_copy_raw(",
+        ):
+            self.assertNotIn(needle, c_text)
+
+    def test_attributes_emitted_only_when_referenced(self) -> None:
+        c_text = self._emit_compile_run("attr_pos", ATTR_DEMAND_FMX)
+        for required in ("#define FMX_PACKED", "#define FMX_WEAK", "#define FMX_USED", "#define FMX_LINK_NAME"):
+            self.assertIn(required, c_text)
+        for omitted in (
+            "#define FMX_INTERRUPT",
+            "#define FMX_NAKED",
+            "#define FMX_MS_ABI",
+            "#define FMX_FLATTEN",
+            "#define FMX_DEF_U_ARITH",
+            "#define FMX_DEF_I_ARITH",
+            "#define FMX_TRAP",
+            "#include <stdio.h>",
+            "#include <stdlib.h>",
+            "#include <string.h>",
+        ):
+            self.assertNotIn(omitted, c_text)
 
     def test_volatile_mmio_emits_volatile_rw_helpers_only(self) -> None:
         c_text = self._emit_compile_run("vol_pos", VOLATILE_FMX)
         self.assertIn("FMX_MMIO_BARRIER", c_text)
         self.assertIn("FMX_DEFINE_VOLATILE_RW", c_text)
+        self.assertIn("#define FMX_UNLIKELY", c_text)
+        self.assertIn("#define FMX_TRAP", c_text)
+        self.assertIn("#define FMX_TRAP_CONTRACT", c_text)
         self.assertNotIn("FMX_DEF_U_ARITH", c_text)
         self.assertNotIn("FMX_DEF_I_ARITH", c_text)
         self.assertNotIn("FmxClosure", c_text)
+        self.assertNotIn("#define FMX_INTERRUPT", c_text)
+        self.assertNotIn("#define FMX_NAKED", c_text)
 
     def test_arith_intrinsics_emit_arith_helpers(self) -> None:
         c_text = self._emit_compile_run("arith_pos", ARITH_INTRINSIC_FMX)
@@ -216,6 +365,7 @@ class C23DeadPreludePruningTest(unittest.TestCase):
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
         self.assertNotIn("fmx_idx_check", c_text)
         self.assertNotIn("FmxClosure", c_text)
+        self.assertNotIn("#define FMX_INTERRUPT", c_text)
 
     def test_ordinary_arith_op_emits_arith_helpers(self) -> None:
         c_text = self._emit_compile_run("arith_op_pos", ARITH_OP_FMX)
@@ -227,14 +377,71 @@ class C23DeadPreludePruningTest(unittest.TestCase):
     def test_slice_indexing_emits_idx_check_helper(self) -> None:
         c_text = self._emit_compile_run("idx_pos", IDX_CHECK_FMX)
         self.assertIn("fmx_idx_check", c_text)
+        self.assertIn("#define FMX_UNLIKELY", c_text)
+        self.assertIn("#define FMX_TRAP_OOB", c_text)
+        self.assertIn("#define FMX_INLINE", c_text)
+        self.assertIn("#define FMX_MAYBE_UNUSED", c_text)
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
         self.assertNotIn("FmxClosure", c_text)
+        self.assertNotIn("#define FMX_PACKED", c_text)
 
     def test_closure_emits_fmx_closure_typedef(self) -> None:
         c_text = self._emit_compile_run("closure_pos", CLOSURE_FMX)
         self.assertIn("FmxClosureFn", c_text)
         self.assertIn("FmxClosure", c_text)
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
+        self.assertNotIn("#define FMX_PACKED", c_text)
+
+    def test_c89_freestanding_and_library_modes(self) -> None:
+        c89_text = self._emit_compile_run(
+            "pure_c89",
+            PURE_LOGIC_FMX,
+            emit_flags=("--c-std=c89",),
+            cc_std="-std=c89",
+            compile_only=True,
+        )
+        self.assertIn("fmx_bool", c89_text)
+        self.assertNotIn("FMX_DEF_I_ARITH", c89_text)
+        self.assertNotIn("FMX_INTERRUPT", c89_text)
+
+        fs_text = self._emit_compile_run(
+            "bce_fs",
+            BCE_SLICE_NEG_LIT_FMX,
+            emit_flags=("--profile=freestanding",),
+            compile_only=True,
+        )
+        self.assertLess(len(fs_text.splitlines()), 45)
+        for banned in (*OPTIONAL_STDLIB_HEADERS, "FMX_DEF_I_ARITH", "FMX_TRAP", "FMX_INTERRUPT"):
+            self.assertNotIn(banned, fs_text)
+
+        fs_idx = self._emit_compile_run(
+            "idx_fs",
+            IDX_CHECK_FMX,
+            emit_flags=("--profile=freestanding",),
+            compile_only=True,
+        )
+        self.assertIn("FMX_NORETURN void fermix_trap_code(uint32_t trap_code);", fs_idx)
+        self.assertIn("#define FMX_NORETURN", fs_idx)
+        for banned in OPTIONAL_STDLIB_HEADERS:
+            self.assertNotIn(banned, fs_idx)
+
+        assert self._stage1_bin is not None
+        with tempfile.TemporaryDirectory(prefix="fmx_526_lib_") as td:
+            tmp = Path(td)
+            src_path = tmp / "lib_pure.fmx"
+            prefix = tmp / "lib_pure"
+            src_path.write_text(BCE_SLICE_NEG_LIT_FMX, encoding="utf-8")
+            subprocess.run(
+                [str(self._stage1_bin), "emit", "--lib", str(src_path), str(prefix)],
+                check=True,
+            )
+            lib_c = (tmp / "lib_pure.c").read_text(encoding="utf-8")
+            for banned in (*OPTIONAL_STDLIB_HEADERS, "FMX_DEF_I_ARITH", "FMX_TRAP", "FMX_INTERRUPT"):
+                self.assertNotIn(banned, lib_c)
+            subprocess.run(
+                [CC, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", str(tmp / "lib_pure.c"), "-o", str(tmp / "lib_pure.o")],
+                check=True,
+            )
 
 
 if __name__ == "__main__":
