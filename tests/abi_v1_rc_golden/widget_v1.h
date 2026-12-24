@@ -147,6 +147,7 @@ _Static_assert(offsetof(fermix_vwt_t, reserved) == 96, "fermix_vwt_t reserved of
 /* Opaque ABI-resilient handle (query layout via const fermix_vwt_t) */
 typedef struct Widget Widget;
 FMX_EXPORT extern const fermix_vwt_t fmx_vwt_widget_Widget;
+FMX_EXPORT const fermix_vwt_t *fmx_get_vwt_widget_Widget(void);
 
 FMX_EXPORT uint32_t widget_abi_version(void);
 FMX_EXPORT uint64_t widget_size(void);

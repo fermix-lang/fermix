@@ -151,6 +151,7 @@ typedef struct Money {
 /* Opaque ABI-resilient handle (query layout via const fermix_vwt_t) */
 typedef struct Account Account;
 FMX_EXPORT extern const fermix_vwt_t fmx_vwt_resilient_export_Account;
+FMX_EXPORT const fermix_vwt_t *fmx_get_vwt_resilient_export_Account(void);
 
 FMX_EXPORT Money money_add(Money a, Money b);
 FMX_EXPORT int64_t account_deposit(Account * FMX_RESTRICT acc, Money amount);
