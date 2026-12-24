@@ -44,6 +44,7 @@ async fn transfer(amount: i64) -> i64 ! i64 using (FFI) {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 static int g_ev[16];

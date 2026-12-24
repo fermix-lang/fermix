@@ -95,19 +95,16 @@ pub fn main() -> i64 {
 
 IDX_CHECK_FMX = """module idx_pos;
 
-pub fn sum_first_two(in xs: [i64]) -> i64 {
-    if xs.len < 2 {
-        return 0;
-    }
-    if xs[0] == 10 && xs[1] == 20 {
-        return 0;
-    }
-    return 1;
+pub fn get_at(in xs: [i64], i: i64) -> i64 {
+    return xs[i];
 }
 
 pub fn main() -> i64 {
     let arr: [i64; 2] = [10, 20];
-    return sum_first_two(in arr);
+    if get_at(in arr, 0) == 10 && get_at(in arr, 1) == 20 {
+        return 0;
+    }
+    return 1;
 }
 """
 

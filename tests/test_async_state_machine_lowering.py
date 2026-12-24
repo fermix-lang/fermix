@@ -44,6 +44,7 @@ async fn branch_pick(flag: i64, x: i64) -> i64 {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 
 int main(void) {
     /* flag == 1 -> takes then-branch await */
@@ -97,6 +98,7 @@ async fn loop_sum(n: i64) -> i64 {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 
 int main(void) {
     /* n=4 skips i=2, adds 10+30+40=80 in while, plus 3 in loop = 83 */
@@ -136,6 +138,7 @@ async fn dispatch_op(op: i64, x: i64) -> i64 {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 
 int main(void) {
     FmxContext cx1 = { .poll_count = 0, .step_ready_on_poll = {2, 0}, .step_err = {0, 0} };
@@ -184,6 +187,7 @@ async fn parent_work(base: i64) -> i64 ! i64 using (FFI) {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 static int g_ev[16];
@@ -261,6 +265,7 @@ async fn fallible_flow(x: i64) -> i64 ! i64 using (FFI) {
 """
         harness = r"""
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 static int g_ev[16];
