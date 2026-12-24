@@ -108,7 +108,7 @@ fn nested_catch_fallback(which: i64) -> i64 using (Mem) {
     return b;
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     trace_reset();
     let r1: i64 = nested_pipeline(1) catch e => err_code(e);
     @assert(r1 == -30);

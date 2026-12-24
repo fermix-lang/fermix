@@ -31,7 +31,7 @@ fn test_shapes() -> bool {
     return total == 117 && curved && !flat;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let c: Shape = Shape.Circle(5);
     let r: Shape = Shape.Rect(6, 7);
     let p: Shape = Shape.Point;

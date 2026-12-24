@@ -1805,7 +1805,7 @@ fn hir_transfer_move_expr(
             q += 2;
             continue;
         }
-        if tok_is_kw(g.toks, g.src, q, "inout") && q + 1 < end_p && tok_kind(g.toks, q + 1) == TOK_IDENT {
+        if (tok_is_kw(g.toks, g.src, q, "inout") || tok_is_kw(g.toks, g.src, q, "in")) && q + 1 < end_p && tok_kind(g.toks, q + 1) == TOK_IDENT {
             let vpos: i64 = q + 1;
             let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, vpos);
             if sym_id >= 0 {

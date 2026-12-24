@@ -19,7 +19,7 @@ fn compute_frame(in fb: FrameBuffer) -> i64 {
     return (signed as i64) + unsigned;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let short: FrameBuffer = FrameBuffer.{ short: 10, int: 20, long: 30, double: 40 };
     let register: i32 = 1;
     let default: i32 = 2;

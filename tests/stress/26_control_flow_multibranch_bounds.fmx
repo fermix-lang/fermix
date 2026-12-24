@@ -100,7 +100,7 @@ fn branch_score(code: i64) -> i64 {
     return out;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @assert(classify_boundary(-129) == -4);
     @assert(classify_boundary(-128) == -3);
     @assert(classify_boundary(-1) == -2);

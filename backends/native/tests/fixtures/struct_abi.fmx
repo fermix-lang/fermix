@@ -6,7 +6,7 @@ fn addp(p: P) -> i64 { return p.x + p.y; }
 fn addq(q: Q) -> f64 { return q.y + (q.x as f64); }
 fn mkq(a: i64, b: f64) -> Q { return Q.{ x: a, y: b }; }
 fn mkS(a: i64, b: f64, c: i64) -> S { return S.{ a: a, b: b, c: c }; }
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let p: P = P.{ x: 1, y: 2 };
     let q: Q = mkq(3, 4.5);
     let s: S = mkS(10, 1.25, 20);

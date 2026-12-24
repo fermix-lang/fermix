@@ -20,7 +20,7 @@ fn double_measure[T](item: T) -> i64
     return item.measure() * 2;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let s: Segment = Segment.{ len: 21 };
     let total: i64 = double_measure.[Segment](s);
     @print_kv("double_measure", total);

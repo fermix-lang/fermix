@@ -16,7 +16,7 @@ fn bump_pair(inout p: Pair, delta: i64) {
     p.b = p.b + delta * 2;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var u: i64 = 11;
     var v: i64 = 99;
     swap(inout u, inout v);

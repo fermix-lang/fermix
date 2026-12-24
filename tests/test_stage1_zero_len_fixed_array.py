@@ -113,7 +113,7 @@ class TestStage1ZeroLenFixedArray(unittest.TestCase):
     }
     return s.len + (s[0] as usize) - (s[0] as usize);
 }
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let a: [u8; 0] = [];
     let v: [u8] = a;
     var count: i32 = 0;

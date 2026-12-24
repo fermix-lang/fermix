@@ -47,7 +47,7 @@ fn classify(v: i64) -> i64 {
     }
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @print(alg_identities(17));
     @print(strength_reduce(3));
     @print(bitwise_mix(45, 2));
