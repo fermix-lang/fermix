@@ -361,6 +361,16 @@ class TestPreambleAbiManifestRuntime(Stage1TestCase):
         authorized = set(validate_manifest_json(proc.stdout, abi))
 
         fmx_plain = self.write_file("plain.fmx", "module plain;\nfn main() -> i32 { return 0; }\n")
+        fmx_link_trap = self.write_file(
+            "link_trap.fmx",
+            "module link_trap;\n"
+            '@link_name("fmx_manifest_sym")\n'
+            "pub fn tagged_idx(in xs: [i64], i: i64) -> i64 {\n"
+            "    @assert(i >= 0);\n"
+            "    return xs[i];\n"
+            "}\n"
+            "fn main() -> i32 { return 0; }\n",
+        )
         fmx_vol = self.write_file(
             "vol.fmx",
             "module vol;\n"
@@ -371,12 +381,24 @@ class TestPreambleAbiManifestRuntime(Stage1TestCase):
             "}\n"
             "fn main() -> i32 { return 0; }\n",
         )
+        # Tier-2 exact dead-prelude pruning (#526): a trivial module emits zero sensitive macros.
+        plain_c = self.work / "plain_pruned.c"
+        em_plain = run_cmd([str(self.stage1), "emit", str(fmx_plain), str(plain_c)])
+        self.assertEqual(em_plain.returncode, 0, em_plain.stdout + em_plain.stderr)
+        plain_defs = extract_c_defines(plain_c.read_text(encoding="utf-8"))
+        for name, rhs in plain_defs:
+            has_sensitive = any(
+                len(t) == 2 and t[0] == "ident" and t[1] in FORBIDDEN_DEFINE_RHS_IDENTS
+                for t in rhs
+            )
+            self.assertFalse(has_sensitive, f"plain.fmx leaked unused sensitive #define {name}")
+
         cases = (
-            ("hosted_c23", ["emit", str(fmx_plain), str(self.work / "plain_hosted.c")]),
-            ("hosted_c99", ["emit", "--c-std=c99", str(fmx_plain), str(self.work / "plain_c99.c")]),
+            ("hosted_c23", ["emit", str(fmx_link_trap), str(self.work / "lt_hosted.c")]),
+            ("hosted_c99", ["emit", "--c-std=c99", str(fmx_link_trap), str(self.work / "lt_c99.c")]),
             (
                 "freestanding",
-                ["emit", "--freestanding", str(fmx_plain), str(self.work / "plain_free.c")],
+                ["emit", "--freestanding", str(fmx_link_trap), str(self.work / "lt_free.c")],
             ),
             (
                 "freestanding_volatile",

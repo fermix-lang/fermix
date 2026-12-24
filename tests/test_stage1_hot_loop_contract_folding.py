@@ -309,6 +309,10 @@ fn main() -> i32 {
     def test_freestanding_c89_always_inline_compiles_cleanly(self) -> None:
         src = """module c89_inline_probe;
 
+fn clamp_pos(pos: u32) -> u32 where requires(pos < 1024) {
+    return pos;
+}
+
 fn read_be16(in buf: [u8], pos: u32) -> u16 where requires((pos as usize) + 2 <= buf.len) {
     let hi: u16 = buf[pos as usize] as u16;
     let lo: u16 = buf[(pos as usize) + 1] as u16;
@@ -319,7 +323,7 @@ export "C" fn probe_sum_be16(in buf: [u8], count: u32) -> u32 {
     var total: u32 = 0;
     var i: u32 = 0;
     while i < count {
-        let pos: u32 = i * 2;
+        let pos: u32 = clamp_pos(i * 2);
         if ((pos as usize) + 2) <= buf.len {
             total += read_be16(in buf, pos) as u32;
         }

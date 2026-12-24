@@ -1264,41 +1264,366 @@ fn preamble_macro_source(idx: i64) -> str {
     return "";
 }
 
-fn emit_portable_macros(out: i64, ctx: i64) using (FFI) {
+// Exact body-driven dead-prelude pruning bitmasks (`#526`).
+// `macro_mask` covers portable C macros and optional stdlib headers;
+// `helper_mask` covers emitted helper/typedef blocks.
+const PRL_HDR_STDIO: i64 = 1;
+const PRL_HDR_STDLIB: i64 = 2;
+const PRL_HDR_STRING: i64 = 4;
+const PRL_M_RESTRICT: i64 = 8;
+const PRL_M_INLINE: i64 = 16;
+const PRL_M_ALWAYS_INLINE: i64 = 32;
+const PRL_M_MAYBE_UNUSED: i64 = 64;
+const PRL_M_INTERRUPT: i64 = 128;
+const PRL_M_PACKED: i64 = 256;
+const PRL_M_NAKED: i64 = 512;
+const PRL_M_MS_ABI: i64 = 1024;
+const PRL_M_USED: i64 = 2048;
+const PRL_M_WEAK: i64 = 4096;
+const PRL_M_FLATTEN: i64 = 8192;
+const PRL_M_LINK_NAME: i64 = 16384;
+const PRL_M_NORETURN: i64 = 32768;
+const PRL_M_EXPORT: i64 = 65536;
+const PRL_M_HIDDEN: i64 = 131072;
+const PRL_M_ALIGNOF: i64 = 262144;
+const PRL_M_LIKELY: i64 = 524288;
+const PRL_M_UNLIKELY: i64 = 1048576;
+const PRL_M_TRAP_OOB: i64 = 2097152;
+const PRL_M_TRAP_CONTRACT: i64 = 4194304;
+const PRL_M_TRAP_UNREACHABLE: i64 = 8388608;
+const PRL_M_TRAP_AUDIT: i64 = 16777216;
+const PRL_M_TRAP_ARITH: i64 = 33554432;
+const PRL_M_TRAP_DECLARED: i64 = 67108864;
+const PRL_M_TRAP: i64 = 134217728;
+const PRL_M_TRAP_MSG: i64 = 268435456;
+const PRL_M_UNREACHABLE: i64 = 536870912;
+const PRL_M_AUTO: i64 = 1073741824;
+
+const PRL_H_COPY_RAW: i64 = 1;
+const PRL_H_VOLATILE: i64 = 2;
+const PRL_H_IDX_CHECK: i64 = 4;
+const PRL_H_ARITH: i64 = 8;
+const PRL_H_BITFIELD: i64 = 16;
+const PRL_H_BYTES: i64 = 32;
+const PRL_H_SLICE_BULK: i64 = 64;
+const PRL_H_OS_ARGS: i64 = 128;
+const PRL_H_PRINT: i64 = 256;
+const PRL_H_CLOSURE: i64 = 512;
+const PRL_H_OWNED_CLOSURE: i64 = 1024;
+const PRL_H_FUTURE: i64 = 2048;
+
+fn prl_is_ident_start(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+fn prl_is_ident_cont(b: i64) -> bool {
+    return prl_is_ident_start(b) || (b >= 48 && b <= 57);
+}
+
+fn prl_slice_eq_cstr(buf: i64, start: i64, end: i64, lit: str) -> bool using (FFI) {
+    return fmx_str_slice_eq_cstr(buf, start, end - start, lit) != 0;
+}
+
+fn prl_slice_starts_cstr(buf: i64, start: i64, end: i64, prefix: str, pre_len: i64) -> bool using (FFI) {
+    return (end - start) >= pre_len && fmx_str_slice_eq_cstr(buf, start, pre_len, prefix) != 0;
+}
+
+// Fast zero-allocation exact-identifier scanner over emitted C text (skips
+// comments, strings, char literals, and numeric literals so literals like
+// `"printf FMX_TRAP"` or `return -1;` never trigger unused prelude blocks).
+fn scan_c_prelude_refs(buf: i64, inout m: i64, inout h: i64) using (FFI) {
+    let n: i64 = fmx_str_len(buf);
+    var i: i64 = 0;
+    while i < n {
+        let c: i64 = fmx_str_byte_at(buf, i);
+        // Line comment `// ...`
+        if c == 47 && i + 1 < n && fmx_str_byte_at(buf, i + 1) == 47 {
+            i += 2;
+            while i < n && fmx_str_byte_at(buf, i) != 10 {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment `/* ... */`
+        if c == 47 && i + 1 < n && fmx_str_byte_at(buf, i + 1) == 42 {
+            i += 2;
+            while i + 1 < n && !(fmx_str_byte_at(buf, i) == 42 && fmx_str_byte_at(buf, i + 1) == 47) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        // String `"..."` or char `'...'` literal
+        if c == 34 || c == 39 {
+            let q: i64 = c;
+            i += 1;
+            while i < n {
+                let sc: i64 = fmx_str_byte_at(buf, i);
+                if sc == 92 && i + 1 < n {
+                    i += 2;
+                } else if sc == q {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Numeric literal (skip suffixes like `0x10u`, `1LL`)
+        if c >= 48 && c <= 57 {
+            i += 1;
+            while i < n && prl_is_ident_cont(fmx_str_byte_at(buf, i)) {
+                i += 1;
+            }
+            continue;
+        }
+        if !prl_is_ident_start(c) {
+            i += 1;
+            continue;
+        }
+        let s: i64 = i;
+        i += 1;
+        while i < n && prl_is_ident_cont(fmx_str_byte_at(buf, i)) {
+            i += 1;
+        }
+        let e: i64 = i;
+        let ln: i64 = e - s;
+        if ln < 3 {
+            continue;
+        }
+        if c == 70 { // 'F'
+            if prl_slice_starts_cstr(buf, s, e, "FMX_", 4) {
+                if prl_slice_eq_cstr(buf, s, e, "FMX_RESTRICT") { m = m | PRL_M_RESTRICT; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_INLINE") { m = m | PRL_M_INLINE; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_ALWAYS_INLINE") { m = m | PRL_M_ALWAYS_INLINE; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_MAYBE_UNUSED") { m = m | PRL_M_MAYBE_UNUSED; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_INTERRUPT") { m = m | PRL_M_INTERRUPT; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_PACKED") { m = m | PRL_M_PACKED; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_NAKED") { m = m | PRL_M_NAKED; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_MS_ABI") { m = m | PRL_M_MS_ABI; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_USED") { m = m | PRL_M_USED; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_WEAK") { m = m | PRL_M_WEAK; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_FLATTEN") { m = m | PRL_M_FLATTEN; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_LINK_NAME") { m = m | PRL_M_LINK_NAME; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_NORETURN") { m = m | PRL_M_NORETURN; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_EXPORT") { m = m | PRL_M_EXPORT; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_HIDDEN") { m = m | PRL_M_HIDDEN; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_ALIGNOF") { m = m | PRL_M_ALIGNOF; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_LIKELY") { m = m | PRL_M_LIKELY; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_UNLIKELY") { m = m | PRL_M_UNLIKELY; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_OOB") { m = m | PRL_M_TRAP_OOB; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_CONTRACT") { m = m | PRL_M_TRAP_CONTRACT; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_UNREACHABLE") { m = m | PRL_M_TRAP_UNREACHABLE; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_AUDIT") { m = m | PRL_M_TRAP_AUDIT; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_ARITH") { m = m | PRL_M_TRAP_ARITH; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_DECLARED") { m = m | PRL_M_TRAP_DECLARED; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP") { m = m | PRL_M_TRAP; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_TRAP_MSG") { m = m | PRL_M_TRAP_MSG; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_UNREACHABLE") { m = m | PRL_M_UNREACHABLE; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_AUTO") { m = m | PRL_M_AUTO; }
+                else if prl_slice_eq_cstr(buf, s, e, "FMX_MMIO_BARRIER") || prl_slice_eq_cstr(buf, s, e, "FMX_DEFINE_VOLATILE_RW") { h = h | PRL_H_VOLATILE; }
+                else if prl_slice_starts_cstr(buf, s, e, "FMX_POLL_", 9) { h = h | PRL_H_FUTURE; }
+            } else if prl_slice_eq_cstr(buf, s, e, "FmxClosure") || prl_slice_eq_cstr(buf, s, e, "FmxClosureFn") {
+                h = h | PRL_H_CLOSURE;
+            } else if prl_slice_eq_cstr(buf, s, e, "FmxOwnedClosure") || prl_slice_eq_cstr(buf, s, e, "FmxClosureVTable") {
+                h = h | PRL_H_OWNED_CLOSURE;
+            } else if prl_slice_eq_cstr(buf, s, e, "FmxPollTag") || prl_slice_eq_cstr(buf, s, e, "FmxPollI64") || prl_slice_eq_cstr(buf, s, e, "FmxContext") {
+                h = h | PRL_H_FUTURE;
+            }
+        } else if c == 102 { // 'f'
+            if prl_slice_starts_cstr(buf, s, e, "fmx_", 4) {
+                if prl_slice_eq_cstr(buf, s, e, "fmx_copy_raw") { h = h | PRL_H_COPY_RAW; }
+                else if prl_slice_starts_cstr(buf, s, e, "fmx_vol_read_", 13) || prl_slice_starts_cstr(buf, s, e, "fmx_vol_write_", 14) { h = h | PRL_H_VOLATILE; }
+                else if prl_slice_eq_cstr(buf, s, e, "fmx_idx_check") || prl_slice_eq_cstr(buf, s, e, "fmx_subslice_off") || prl_slice_eq_cstr(buf, s, e, "fmx_subslice_len") { h = h | PRL_H_IDX_CHECK; }
+                else if prl_slice_starts_cstr(buf, s, e, "fmx_wrap_", 9) || prl_slice_starts_cstr(buf, s, e, "fmx_sat_", 8) || prl_slice_starts_cstr(buf, s, e, "fmx_checked_", 12) || prl_slice_starts_cstr(buf, s, e, "fmx_from_u_", 11) || prl_slice_eq_cstr(buf, s, e, "fmx_arith_trap") { h = h | PRL_H_ARITH; }
+                else if prl_slice_starts_cstr(buf, s, e, "fmx_bf_", 7) { h = h | PRL_H_BITFIELD; }
+                else if prl_slice_eq_cstr(buf, s, e, "fmx_bytes_hash") || prl_slice_eq_cstr(buf, s, e, "fmx_bytes_eq") { h = h | PRL_H_BYTES; }
+                else if prl_slice_eq_cstr(buf, s, e, "fmx_slice_check_range") || prl_slice_eq_cstr(buf, s, e, "fmx_copy_slice_bytes") || prl_slice_eq_cstr(buf, s, e, "fmx_move_slice_bytes") || prl_slice_eq_cstr(buf, s, e, "fmx_memset_u8") || prl_slice_starts_cstr(buf, s, e, "fmx_load_u16_le_", 16) || prl_slice_starts_cstr(buf, s, e, "fmx_load_u32_le_", 16) || prl_slice_starts_cstr(buf, s, e, "fmx_load_u64_le_", 16) || prl_slice_eq_cstr(buf, s, e, "fmx_copy_8_unchecked") || prl_slice_eq_cstr(buf, s, e, "fmx_copy_16_unchecked") { h = h | PRL_H_SLICE_BULK; }
+            } else if prl_slice_eq_cstr(buf, s, e, "fermix_os_init_args") {
+                h = h | PRL_H_OS_ARGS;
+            } else if prl_slice_eq_cstr(buf, s, e, "fermix_trap_code") {
+                m = m | PRL_M_TRAP_DECLARED;
+            } else if prl_slice_eq_cstr(buf, s, e, "fprintf") || prl_slice_eq_cstr(buf, s, e, "fflush") || prl_slice_eq_cstr(buf, s, e, "fputs") || prl_slice_eq_cstr(buf, s, e, "fwrite") || prl_slice_eq_cstr(buf, s, e, "fread") || prl_slice_eq_cstr(buf, s, e, "fopen") || prl_slice_eq_cstr(buf, s, e, "fclose") || prl_slice_eq_cstr(buf, s, e, "fgets") || prl_slice_eq_cstr(buf, s, e, "fgetc") || prl_slice_eq_cstr(buf, s, e, "fscanf") {
+                m = m | PRL_HDR_STDIO;
+            } else if prl_slice_eq_cstr(buf, s, e, "free") {
+                m = m | PRL_HDR_STDLIB;
+            }
+        } else if c == 95 { // '_'
+            if prl_slice_starts_cstr(buf, s, e, "__fmx_print_", 12) { h = h | PRL_H_PRINT; }
+            else if prl_slice_eq_cstr(buf, s, e, "__fmx_ocl_drop") { h = h | PRL_H_OWNED_CLOSURE; }
+            else if prl_slice_eq_cstr(buf, s, e, "_Exit") { m = m | PRL_HDR_STDLIB; }
+        } else if prl_slice_eq_cstr(buf, s, e, "printf") || prl_slice_eq_cstr(buf, s, e, "sprintf") || prl_slice_eq_cstr(buf, s, e, "snprintf") || prl_slice_eq_cstr(buf, s, e, "puts") || prl_slice_eq_cstr(buf, s, e, "putchar") || prl_slice_eq_cstr(buf, s, e, "perror") || prl_slice_eq_cstr(buf, s, e, "remove") || prl_slice_eq_cstr(buf, s, e, "rename") || prl_slice_eq_cstr(buf, s, e, "tmpfile") || prl_slice_eq_cstr(buf, s, e, "scanf") || prl_slice_eq_cstr(buf, s, e, "sscanf") || prl_slice_eq_cstr(buf, s, e, "vprintf") || prl_slice_eq_cstr(buf, s, e, "vfprintf") || prl_slice_eq_cstr(buf, s, e, "vsnprintf") || prl_slice_eq_cstr(buf, s, e, "stdin") || prl_slice_eq_cstr(buf, s, e, "stdout") || prl_slice_eq_cstr(buf, s, e, "stderr") {
+            m = m | PRL_HDR_STDIO;
+        } else if prl_slice_eq_cstr(buf, s, e, "malloc") || prl_slice_eq_cstr(buf, s, e, "calloc") || prl_slice_eq_cstr(buf, s, e, "realloc") || prl_slice_eq_cstr(buf, s, e, "abort") || prl_slice_eq_cstr(buf, s, e, "exit") || prl_slice_eq_cstr(buf, s, e, "atoi") || prl_slice_eq_cstr(buf, s, e, "atol") || prl_slice_eq_cstr(buf, s, e, "atoll") || prl_slice_eq_cstr(buf, s, e, "atof") || prl_slice_eq_cstr(buf, s, e, "strtol") || prl_slice_eq_cstr(buf, s, e, "strtoul") || prl_slice_eq_cstr(buf, s, e, "strtoll") || prl_slice_eq_cstr(buf, s, e, "strtoull") || prl_slice_eq_cstr(buf, s, e, "strtod") || prl_slice_eq_cstr(buf, s, e, "strtof") || prl_slice_eq_cstr(buf, s, e, "qsort") || prl_slice_eq_cstr(buf, s, e, "bsearch") || prl_slice_eq_cstr(buf, s, e, "abs") || prl_slice_eq_cstr(buf, s, e, "labs") || prl_slice_eq_cstr(buf, s, e, "llabs") || prl_slice_eq_cstr(buf, s, e, "rand") || prl_slice_eq_cstr(buf, s, e, "srand") || prl_slice_eq_cstr(buf, s, e, "system") || prl_slice_eq_cstr(buf, s, e, "getenv") {
+            m = m | PRL_HDR_STDLIB;
+        } else if prl_slice_eq_cstr(buf, s, e, "memcpy") || prl_slice_eq_cstr(buf, s, e, "memmove") || prl_slice_eq_cstr(buf, s, e, "memset") || prl_slice_eq_cstr(buf, s, e, "memcmp") || prl_slice_eq_cstr(buf, s, e, "memchr") || prl_slice_eq_cstr(buf, s, e, "strlen") || prl_slice_eq_cstr(buf, s, e, "strcmp") || prl_slice_eq_cstr(buf, s, e, "strncmp") || prl_slice_eq_cstr(buf, s, e, "strcpy") || prl_slice_eq_cstr(buf, s, e, "strncpy") || prl_slice_eq_cstr(buf, s, e, "strcat") || prl_slice_eq_cstr(buf, s, e, "strncat") || prl_slice_eq_cstr(buf, s, e, "strchr") || prl_slice_eq_cstr(buf, s, e, "strrchr") || prl_slice_eq_cstr(buf, s, e, "strstr") || prl_slice_eq_cstr(buf, s, e, "strdup") || prl_slice_eq_cstr(buf, s, e, "strerror") || prl_slice_eq_cstr(buf, s, e, "strspn") || prl_slice_eq_cstr(buf, s, e, "strcspn") || prl_slice_eq_cstr(buf, s, e, "strtok") {
+            m = m | PRL_HDR_STRING;
+        }
+    }
+}
+
+fn prl_close_deps(inout m: i64, h: i64, ctx: i64, use_lib_trap: bool) using (FFI) {
+    let is_fs: bool = ctx_is_freestanding(ctx);
+    if (h & PRL_H_COPY_RAW) != 0 {
+        m = m | PRL_M_MAYBE_UNUSED | PRL_M_INLINE;
+    }
+    if (m & PRL_M_ALWAYS_INLINE) != 0 {
+        m = m | PRL_M_INLINE;
+    }
+    if (m & PRL_M_UNREACHABLE) != 0 {
+        m = m | PRL_M_TRAP | PRL_M_TRAP_UNREACHABLE;
+    }
+    if (m & PRL_M_TRAP_MSG) != 0 {
+        m = m | PRL_M_TRAP;
+        if !is_fs {
+            m = m | PRL_HDR_STDLIB;
+            if !use_lib_trap {
+                m = m | PRL_HDR_STDIO;
+            }
+        }
+    }
+    if (m & PRL_M_TRAP) != 0 {
+        if is_fs {
+            m = m | PRL_M_TRAP_DECLARED;
+        } else {
+            m = m | PRL_HDR_STDLIB;
+            if !use_lib_trap {
+                m = m | PRL_HDR_STDIO;
+            }
+        }
+    }
+    if (m & PRL_M_TRAP_DECLARED) != 0 {
+        m = m | PRL_M_NORETURN;
+    }
+}
+
+fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64) using (FFI) {
     var _once: bool = true;
     while _once {
         _once = false;
-    fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n#ifndef FMX_ALWAYS_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_ALWAYS_INLINE __attribute__((always_inline)) FMX_INLINE\n#else\n#define FMX_ALWAYS_INLINE FMX_INLINE\n#endif\n#endif\n#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n#ifndef FMX_INTERRUPT\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(__x86_64__) && !defined(__i386__)\n#define FMX_INTERRUPT __attribute__((interrupt))\n#else\n#define FMX_INTERRUPT\n#endif\n#endif\n#ifndef FMX_PACKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_PACKED __attribute__((packed))\n#else\n#define FMX_PACKED\n#endif\n#endif\n#ifndef FMX_NAKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_NAKED __attribute__((naked))\n#else\n#define FMX_NAKED\n#endif\n#endif\n#ifndef FMX_MS_ABI\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_MS_ABI __attribute__((ms_abi))\n#else\n#define FMX_MS_ABI\n#endif\n#endif\n");
-    fmx_str_push_cstr(out, "#ifndef FMX_USED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_USED __attribute__((used))\n#else\n#define FMX_USED\n#endif\n#endif\n#ifndef FMX_WEAK\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_WEAK __attribute__((weak))\n#else\n#define FMX_WEAK\n#endif\n#endif\n#ifndef FMX_FLATTEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_FLATTEN __attribute__((flatten))\n#else\n#define FMX_FLATTEN\n#endif\n#endif\n#ifndef FMX_LINK_NAME\n#if defined(__GNUC__) || defined(__clang__)\n");
-    fmx_str_push_cstr(out, preamble_macro_link_name());
-    fmx_str_push_cstr(out, "#else\n#define FMX_LINK_NAME(sym)\n#endif\n#endif\n#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_NORETURN [[noreturn]]\n#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
-    fmx_str_push_cstr(out, "#ifndef FMX_EXPORT\n#if defined(_WIN32) || defined(__CYGWIN__)\n#define FMX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define FMX_EXPORT\n#endif\n#endif\n#ifndef FMX_HIDDEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_HIDDEN __attribute__((visibility(\"hidden\")))\n#else\n#define FMX_HIDDEN\n#endif\n#endif\n#ifndef FMX_ALIGNOF\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_ALIGNOF(T) _Alignof(T)\n#else\n#define FMX_ALIGNOF(T) offsetof(struct { char c; T x; }, x)\n#endif\n#endif\n#ifndef FMX_LIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_LIKELY(x) __builtin_expect(!!(x), 1)\n#else\n#define FMX_LIKELY(x) (x)\n#endif\n#endif\n#ifndef FMX_UNLIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNLIKELY(x) __builtin_expect(!!(x), 0)\n#else\n#define FMX_UNLIKELY(x) (x)\n#endif\n#endif\n#ifndef FMX_TRAP_OOB\n#define FMX_TRAP_OOB 1\n#endif\n#ifndef FMX_TRAP_CONTRACT\n#define FMX_TRAP_CONTRACT 2\n#endif\n#ifndef FMX_TRAP_UNREACHABLE\n#define FMX_TRAP_UNREACHABLE 3\n#endif\n#ifndef FMX_TRAP_AUDIT\n#define FMX_TRAP_AUDIT 4\n#endif\n#ifndef FMX_TRAP_ARITH\n#define FMX_TRAP_ARITH 5\n#endif\n");
-    if ctx_is_freestanding(ctx) {
-        fmx_str_push_cstr(out, "#ifndef FMX_TRAP_DECLARED\n#define FMX_TRAP_DECLARED\nFMX_NORETURN void fermix_trap_code(uint32_t trap_code);\n#endif\n#ifndef FMX_TRAP\n");
-        fmx_str_push_cstr(out, preamble_macro_trap_freestanding());
-        fmx_str_push_cstr(out, "#endif\n#ifndef FMX_TRAP_MSG\n");
-        fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
-        fmx_str_push_cstr(out, "#endif\n");
-    } else {
-        fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n");
-        fmx_str_push_cstr(out, preamble_macro_trap_hosted());
-        fmx_str_push_cstr(out, preamble_macro_trap_msg_hosted());
-        fmx_str_push_cstr(out, "#else\n");
-        fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
-        fmx_str_push_cstr(out, "#endif\n");
-    }
-    if ctx_c_std(ctx) == C_STD_C23 {
-        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNREACHABLE() __builtin_unreachable()\n#else\n");
-        fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
-        fmx_str_push_cstr(out, "#endif\n#endif\n\n");
-    } else {
-        fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n");
-        fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
-        fmx_str_push_cstr(out, "#endif\n\n");
-    }
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_copy_raw(void *dst, const void *src, size_t n) {\n#if defined(__GNUC__) || defined(__clang__)\n    __builtin_memcpy(dst, src, n);\n#else\n    uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src; size_t i; for (i = 0; i < n; ++i) { d[i] = s[i]; }\n#endif\n}\n");
-    fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_AUTO auto\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
-
+        if (m & PRL_M_RESTRICT) != 0 {
+            if ctx_c_std(ctx) == C_STD_C23 {
+                fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#define FMX_RESTRICT restrict\n#endif\n");
+            } else {
+                fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n");
+            }
+        }
+        if (m & PRL_M_INLINE) != 0 {
+            if ctx_c_std(ctx) == C_STD_C23 {
+                fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#define FMX_INLINE inline\n#endif\n");
+            } else {
+                fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n");
+            }
+        }
+        if (m & PRL_M_ALWAYS_INLINE) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_ALWAYS_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_ALWAYS_INLINE __attribute__((always_inline)) FMX_INLINE\n#else\n#define FMX_ALWAYS_INLINE FMX_INLINE\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_MAYBE_UNUSED) != 0 {
+            if ctx_c_std(ctx) == C_STD_C23 {
+                fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#endif\n");
+            } else {
+                fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");
+            }
+        }
+        if (m & PRL_M_INTERRUPT) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_INTERRUPT\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(__x86_64__) && !defined(__i386__)\n#define FMX_INTERRUPT __attribute__((interrupt))\n#else\n#define FMX_INTERRUPT\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_PACKED) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_PACKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_PACKED __attribute__((packed))\n#else\n#define FMX_PACKED\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_NAKED) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_NAKED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_NAKED __attribute__((naked))\n#else\n#define FMX_NAKED\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_MS_ABI) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_MS_ABI\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_MS_ABI __attribute__((ms_abi))\n#else\n#define FMX_MS_ABI\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_USED) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_USED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_USED __attribute__((used))\n#else\n#define FMX_USED\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_WEAK) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_WEAK\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_WEAK __attribute__((weak))\n#else\n#define FMX_WEAK\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_FLATTEN) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_FLATTEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_FLATTEN __attribute__((flatten))\n#else\n#define FMX_FLATTEN\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_LINK_NAME) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_LINK_NAME\n#if defined(__GNUC__) || defined(__clang__)\n");
+            fmx_str_push_cstr(out, preamble_macro_link_name());
+            fmx_str_push_cstr(out, "#else\n#define FMX_LINK_NAME(sym)\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_NORETURN) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_NORETURN [[noreturn]]\n#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_EXPORT) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_EXPORT\n#if defined(_WIN32) || defined(__CYGWIN__)\n#define FMX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define FMX_EXPORT\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_HIDDEN) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_HIDDEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_HIDDEN __attribute__((visibility(\"hidden\")))\n#else\n#define FMX_HIDDEN\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_ALIGNOF) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_ALIGNOF\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_ALIGNOF(T) _Alignof(T)\n#else\n#define FMX_ALIGNOF(T) offsetof(struct { char c; T x; }, x)\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_LIKELY) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_LIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_LIKELY(x) __builtin_expect(!!(x), 1)\n#else\n#define FMX_LIKELY(x) (x)\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_UNLIKELY) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_UNLIKELY\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNLIKELY(x) __builtin_expect(!!(x), 0)\n#else\n#define FMX_UNLIKELY(x) (x)\n#endif\n#endif\n");
+        }
+        if (m & PRL_M_TRAP_OOB) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP_OOB\n#define FMX_TRAP_OOB 1\n#endif\n");
+        }
+        if (m & PRL_M_TRAP_CONTRACT) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP_CONTRACT\n#define FMX_TRAP_CONTRACT 2\n#endif\n");
+        }
+        if (m & PRL_M_TRAP_UNREACHABLE) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP_UNREACHABLE\n#define FMX_TRAP_UNREACHABLE 3\n#endif\n");
+        }
+        if (m & PRL_M_TRAP_AUDIT) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP_AUDIT\n#define FMX_TRAP_AUDIT 4\n#endif\n");
+        }
+        if (m & PRL_M_TRAP_ARITH) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP_ARITH\n#define FMX_TRAP_ARITH 5\n#endif\n");
+        }
+        if ctx_is_freestanding(ctx) {
+            if (m & PRL_M_TRAP_DECLARED) != 0 {
+                fmx_str_push_cstr(out, "#ifndef FMX_TRAP_DECLARED\n#define FMX_TRAP_DECLARED\nFMX_NORETURN void fermix_trap_code(uint32_t trap_code);\n#endif\n");
+            }
+            if (m & (PRL_M_TRAP | PRL_M_TRAP_MSG)) != 0 {
+                fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n");
+                fmx_str_push_cstr(out, preamble_macro_trap_freestanding());
+                fmx_str_push_cstr(out, "#endif\n");
+            }
+            if (m & PRL_M_TRAP_MSG) != 0 {
+                fmx_str_push_cstr(out, "#ifndef FMX_TRAP_MSG\n");
+                fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
+                fmx_str_push_cstr(out, "#endif\n");
+            }
+        } else if (m & (PRL_M_TRAP | PRL_M_TRAP_MSG)) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_TRAP\n");
+            fmx_str_push_cstr(out, preamble_macro_trap_hosted());
+            fmx_str_push_cstr(out, preamble_macro_trap_msg_hosted());
+            fmx_str_push_cstr(out, "#else\n");
+            fmx_str_push_cstr(out, preamble_macro_trap_msg_freestanding());
+            fmx_str_push_cstr(out, "#endif\n");
+        }
+        if (m & PRL_M_UNREACHABLE) != 0 {
+            if ctx_c_std(ctx) == C_STD_C23 {
+                fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_UNREACHABLE() __builtin_unreachable()\n#else\n");
+                fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
+                fmx_str_push_cstr(out, "#endif\n#endif\n");
+            } else {
+                fmx_str_push_cstr(out, "#ifndef FMX_UNREACHABLE\n");
+                fmx_str_push_cstr(out, preamble_macro_unreachable_fallback());
+                fmx_str_push_cstr(out, "#endif\n");
+            }
+        }
+        if (h & PRL_H_COPY_RAW) != 0 {
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_copy_raw(void *dst, const void *src, size_t n) {\n#if defined(__GNUC__) || defined(__clang__)\n    __builtin_memcpy(dst, src, n);\n#else\n    uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src; size_t i; for (i = 0; i < n; ++i) { d[i] = s[i]; }\n#endif\n}\n");
+        }
+        if (m & PRL_M_AUTO) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_AUTO auto\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
+        }
     }
 }
 
