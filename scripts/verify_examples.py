@@ -35,9 +35,24 @@ def extract_fermix_blocks(markdown_text: str) -> list[str]:
     return [match.group(1) for match in FENCED_FERMIX_BLOCK_RE.finditer(markdown_text)]
 
 
-def _stage1_build_flags() -> list[str]:
+def detect_c23_std_flag(cc: str) -> str:
+    """Detect whether `cc` accepts `-std=c23` or falls back to `-std=c2x` (e.g. GCC 13 / Clang 17)."""
+    for flag in ("-std=c23", "-std=c2x"):
+        proc = subprocess.run(
+            [cc, flag, "-x", "c", "-fsyntax-only", "-"],
+            input="int main(void) { return 0; }\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return flag
+    raise RuntimeError(f"Compiler {cc} supports neither -std=c23 nor -std=c2x")
+
+
+def _stage1_build_flags(std_flag: str = "-std=c23") -> list[str]:
     flags = [
-        "-std=c23",
+        std_flag,
         "-O2",
         "-DFMX_SINGLE_THREADED",
         "-fno-asynchronous-unwind-tables",
@@ -76,10 +91,15 @@ def build_stage1_compiler(root: Path, build_dir: Path) -> Path:
         resolved = shutil.which(candidate)
         if resolved is None:
             continue
+        try:
+            std_flag = detect_c23_std_flag(resolved)
+        except RuntimeError as exc:
+            failures.append(f"{candidate}: {exc}")
+            continue
         proc = subprocess.run(
             [
                 resolved,
-                *_stage1_build_flags(),
+                *_stage1_build_flags(std_flag=std_flag),
                 str(seed),
                 str(std_c),
                 f"-I{runtime_dir}",

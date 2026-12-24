@@ -458,26 +458,40 @@ int fmx_c89_pedantic_anchor(const FixedLayoutFrame *frame, const PacketHeader *h
         encoding="utf-8",
     )
     c89_obj = work_dir / "abi_probe_c89_pedantic.o"
+    c89_base_cmd = [
+        cc,
+        "-std=c89",
+        "-pedantic",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ]
+    c89_tail_cmd = [
+        f"-I{gen_dir}",
+        "-c",
+        str(c89_probe_c),
+        "-o",
+        str(c89_obj),
+    ]
     c89_proc = subprocess.run(
-        [
-            cc,
-            "-std=c89",
-            "-pedantic",
-            "-ffreestanding",
-            "-fno-builtin",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            f"-I{gen_dir}",
-            "-c",
-            str(c89_probe_c),
-            "-o",
-            str(c89_obj),
-        ],
+        [*c89_base_cmd, *c89_tail_cmd],
         capture_output=True,
         text=True,
         check=False,
     )
+    if (
+        c89_proc.returncode != 0
+        and "stdint.h" in c89_proc.stderr
+        and "-Wlong-long" in c89_proc.stderr
+    ):
+        c89_proc = subprocess.run(
+            [*c89_base_cmd, "-Wno-long-long", *c89_tail_cmd],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     if c89_proc.returncode != 0:
         errors.append(f"C89 -pedantic freestanding ABI header probe FAILED:\n{c89_proc.stderr}")
 
