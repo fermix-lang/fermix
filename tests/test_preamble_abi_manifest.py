@@ -366,7 +366,7 @@ class TestPreambleAbiManifestRuntime(Stage1TestCase):
             "module link_trap;\n"
             '@link_name("fmx_manifest_sym")\n'
             "pub fn tagged_idx(in xs: [i64], i: i64) -> i64 {\n"
-            "    assert(i >= 0);\n"
+            "    @assert(i >= 0);\n"
             "    return xs[i];\n"
             "}\n"
             "fn main() -> i32 { return 0; }\n",
