@@ -25,7 +25,7 @@ fn sum_payload(buf: [u8], inout checksum: u64) -> usize ! ParseErr
     return buf.len;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let frame: [u8; 4] = [10, 20, 30, 40];
     var sum: u64 = 0;
     let n: usize = sum_payload(frame, inout sum) catch e => 0;
@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/fermix-lang/fermix/main/install.sh 
 ```fermix
 module hello;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @print_kv("hello_fermix", 42);
     return 0;
 }

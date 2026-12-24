@@ -871,6 +871,14 @@ fn check_cap_body_range(
                 }
             }
         }
+        if tok_kind(toks, q) == TOK_AT && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LPAREN {
+            if tok_is_kw(toks, src, q + 1, "print") || tok_is_kw(toks, src, q + 1, "print_kv") || tok_is_kw(toks, src, q + 1, "println") {
+                if !has_flag_io(flags) {
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "built-in I/O intrinsic `@", q + 1, "` requires `using (IO)`", "add `using (IO)` to the enclosing function signature");
+                    errs += 1;
+                }
+            }
+        }
         let is_direct_call: bool = tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LPAREN;
         let is_generic_call: bool = tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_DOT && tok_kind(toks, q + 2) == TOK_LBRACKET;
         if (is_direct_call || is_generic_call) && (q == 0 || tok_kind(toks, q - 1) != TOK_AT) {
@@ -1208,6 +1216,8 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                     || tok_is_kw(toks, src, q + 1, "atomic_store")
                     || tok_is_kw(toks, src, q + 1, "atomic_fetch_add") {
                     df = df | 2;
+                } else if tok_is_kw(toks, src, q + 1, "print") || tok_is_kw(toks, src, q + 1, "print_kv") || tok_is_kw(toks, src, q + 1, "println") {
+                    df = df | 64;
                 } else if tok_is_kw(toks, src, q + 1, "cpu_has") {
                     if tok_kind(toks, q + 3) == TOK_IDENT && tok_is_kw(toks, src, q + 3, "Avx2") {
                         df = df | 16;

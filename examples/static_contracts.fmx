@@ -23,7 +23,7 @@ fn compute(n: i64) -> i64 {
     return guaranteed + guarded;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @print_kv("compute", compute(5));
     return 0;
 }

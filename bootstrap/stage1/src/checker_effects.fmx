@@ -233,6 +233,8 @@ fn scan_closure_body_caps(
                 req = req | 2;
             } else if tok_is_kw(toks, src, t + 1, "asm") || tok_is_kw(toks, src, t + 1, "global_asm") {
                 req = req | 4;
+            } else if tok_is_kw(toks, src, t + 1, "print") || tok_is_kw(toks, src, t + 1, "print_kv") || tok_is_kw(toks, src, t + 1, "println") {
+                req = req | 64;
             } else if tok_is_kw(toks, src, t + 1, "cpu_has") && tok_kind(toks, t + 3) == TOK_IDENT && tok_is_kw(toks, src, t + 3, "Avx2") {
                 req = req | 16;
             }
