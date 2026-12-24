@@ -102,6 +102,9 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if tok_kind(toks, p) == TOK_LBRACKET {
             return core_skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
         }
+        if is_extern_c_fn_ptr_type(toks, src, p) {
+            return core_skip_type(toks, src, p + 2);
+        }
         if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
             return core_skip_type(toks, src, p + 1);
         }

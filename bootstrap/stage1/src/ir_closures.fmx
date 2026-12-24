@@ -274,6 +274,9 @@ fn core_infer_closure_expected_sig(toks: i64, src: i64, cl_pos: i64) -> i64 usin
         return -1;
     }
     let pty: i64 = core_find_fn_param_type(toks, src, callee_pos, arg_idx);
+    if pty >= 0 && is_extern_c_fn_ptr_type(toks, src, pty) {
+        return pty + 2;
+    }
     if pty >= 0 && tok_is_kw(toks, src, pty, "fn") && tok_kind(toks, pty + 1) == TOK_LPAREN {
         return pty;
     }
@@ -382,6 +385,10 @@ fn core_collect_closures_in_range(
                         fn_tok = cl_rb;
                     }
                 }
+            }
+            if is_extern_c_fn_ptr_type(toks, src, bp) {
+                bp = core_skip_type(toks, src, bp);
+                continue;
             }
             if tok_is_kw(toks, src, fn_tok, "fn") && tok_kind(toks, fn_tok + 1) == TOK_LPAREN {
                 let cl_bp_save: i64 = bp;
@@ -838,7 +845,8 @@ fn core_validate_module_exprs(toks: i64, src: i64, errs_out: i64) -> i64 using (
                     let prev_k: i64 = tok_kind(toks, bp - 1);
                     let prev2_k: i64 = if bp >= 2 { tok_kind(toks, bp - 2) } else { TOK_EOF };
                     let in_owned_ty_pos: bool = bp >= 2 && tok_is_kw(toks, src, bp - 1, "sink") && (prev2_k == TOK_COLON || prev2_k == TOK_ARROW || prev2_k == TOK_COMMA || prev2_k == TOK_LPAREN);
-                    let in_type_pos: bool = prev_k == TOK_COLON || prev_k == TOK_ARROW || in_owned_ty_pos;
+                    let in_extern_cfn_pos: bool = bp >= 2 && is_extern_c_fn_ptr_type(toks, src, bp - 2);
+                    let in_type_pos: bool = prev_k == TOK_COLON || prev_k == TOK_ARROW || in_owned_ty_pos || in_extern_cfn_pos;
                     if !in_type_pos {
                         let cl_lp: i64 = bp + 1;
                         let cl_rp: i64 = core_skip_balanced(toks, cl_lp, TOK_LPAREN, TOK_RPAREN);

@@ -1438,6 +1438,74 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
     return p;
 }
 
+fn infer_labeled_break_type(stream: i64, src: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
+    let label_pos: i64 = pos;
+    var p: i64 = pos + 2;
+    while tok_kind(stream, p) != TOK_LBRACE && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_LPAREN {
+            p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tok_kind(stream, p) == TOK_LBRACKET {
+            p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            p += 1;
+        }
+    }
+    if tok_kind(stream, p) != TOK_LBRACE {
+        return -1;
+    }
+    let body_end: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+    var q: i64 = p + 1;
+    while q < body_end - 1 && tok_kind(stream, q) != TOK_EOF {
+        if tok_is_kw(stream, src, q, "break") && tok_kind(stream, q + 1) == TOK_COLON && tok_kind(stream, q + 2) == TOK_IDENT && tok_eq_tok(stream, src, q + 2, label_pos) {
+            let vp: i64 = q + 3;
+            if tok_kind(stream, vp) != TOK_SEMI && tok_kind(stream, vp) != TOK_RBRACE && tok_kind(stream, vp) != TOK_EOF {
+                let ve: i64 = find_infer_expr_end(stream, src, vp);
+                return infer_expr_type_range(stream, src, vp, ve, ctx, fc, locals_head);
+            }
+        }
+        q += 1;
+    }
+    return -1;
+}
+
+fn emit_labeled_construct(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64,
+    has_val: bool
+) -> i64 using (FFI) {
+    let label_pos: i64 = pos;
+    let body_start: i64 = pos + 2;
+    let is_loop_lbl: bool = tok_is_kw(stream, src, body_start, "for")
+        || tok_is_kw(stream, src, body_start, "while")
+        || tok_is_kw(stream, src, body_start, "loop");
+    var lbl_top: i64 = cur_top;
+    if fc >= 0 {
+        lbl_top = cleanup_push_label_mark(fc_cleanups(fc), cur_top, scope_depth + 1, label_pos, is_loop_lbl, has_val);
+    }
+    var next_p: i64 = body_start;
+    if is_loop_lbl {
+        next_p = emit_stmt(stream, src, out, body_start, ctx, fc, locals_head, lbl_top, scope_depth, depth);
+    } else {
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "{\n");
+        next_p = emit_block_body_tv(stream, src, out, body_start, ctx, fc, locals_head, lbl_top, scope_depth + 1, depth + 1);
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "}\n");
+    }
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED __fmx_brk_");
+    fmx_str_push_i64(out, label_pos);
+    fmx_str_push_cstr(out, ": ;\n");
+    return next_p;
+}
+
 fn emit_let_var_stmt(stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -1486,22 +1554,29 @@ fn emit_let_var_stmt(stream: i64, src: i64,
     }
     var decl_tuple_type_pos: i64 = -1;
     var decl_dyn_iface_pos: i64 = -1;
+    var decl_is_cfn_ptr: bool = false;
     if has_colon {
         if is_tuple_type_pos(stream, p) {
             decl_tuple_type_pos = p;
         } else if is_dyn_iface_type(stream, src, p) {
             decl_dyn_iface_pos = p + 1;
+        } else if is_extern_c_fn_ptr_type(stream, src, p) {
+            decl_is_cfn_ptr = true;
         }
         p = emit_c_type_subst(stream, src, type_buf, p, fc);
     } else {
         var inf_tp: i64 = -1;
         if tok_kind(stream, p) == TOK_EQ {
-            let rhs_end: i64 = find_infer_expr_end(stream, src, p + 1);
-            inf_tp = infer_expr_type_range(stream, src, p + 1, rhs_end, ctx, fc, locals_head);
-            if tok_is_kw(stream, src, rhs_end, "orelse") && inf_tp >= 0 && inf_tp < INFER_TY_BASE {
-                let unwrapped_tp: i64 = ctx_option_some_payload_type(ctx, stream, src, inf_tp);
-                if unwrapped_tp >= 0 {
-                    inf_tp = unwrapped_tp;
+            if is_labeled_block_or_loop(stream, src, p + 1) {
+                inf_tp = infer_labeled_break_type(stream, src, p + 1, ctx, fc, locals_head);
+            } else {
+                let rhs_end: i64 = find_infer_expr_end(stream, src, p + 1);
+                inf_tp = infer_expr_type_range(stream, src, p + 1, rhs_end, ctx, fc, locals_head);
+                if tok_is_kw(stream, src, rhs_end, "orelse") && inf_tp >= 0 && inf_tp < INFER_TY_BASE {
+                    let unwrapped_tp: i64 = ctx_option_some_payload_type(ctx, stream, src, inf_tp);
+                    if unwrapped_tp >= 0 {
+                        inf_tp = unwrapped_tp;
+                    }
                 }
             }
         }
@@ -1514,6 +1589,37 @@ fn emit_let_var_stmt(stream: i64, src: i64,
         } else {
             fmx_str_push_cstr(type_buf, "auto");
         }
+    }
+    if decl_is_cfn_ptr && tok_kind(stream, p) == TOK_EQ && tok_is_kw(stream, src, p + 1, "fn") && tok_kind(stream, p + 2) == TOK_LPAREN {
+        let cl_p: i64 = p + 1;
+        emit_indent(out, depth);
+        fmx_str_push_handle(out, type_buf);
+        fmx_str_free(type_buf);
+        fmx_str_push_cstr(out, " ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = __fmx_cfn_cl_");
+        fmx_str_push_i64(out, cl_p);
+        fmx_str_push_cstr(out, ";\n");
+        p = core_skip_closure_end(stream, src, cl_p);
+        return consume_opt_semi_tv(stream, p);
+    }
+    if tok_kind(stream, p) == TOK_EQ && is_labeled_block_or_loop(stream, src, p + 1) {
+        let lbl_id: i64 = p + 1;
+        emit_indent(out, depth);
+        fmx_str_push_handle(out, type_buf);
+        fmx_str_push_cstr(out, " __fmx_expr_");
+        fmx_str_push_i64(out, lbl_id);
+        fmx_str_push_cstr(out, " = {0};\n");
+        p = emit_labeled_construct(stream, src, out, lbl_id, ctx, fc, locals_head, cur_top, scope_depth, depth, true);
+        emit_indent(out, depth);
+        fmx_str_push_handle(out, type_buf);
+        fmx_str_free(type_buf);
+        fmx_str_push_cstr(out, " ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = __fmx_expr_");
+        fmx_str_push_i64(out, lbl_id);
+        fmx_str_push_cstr(out, ";\n");
+        return consume_opt_semi_tv(stream, p);
     }
     if tok_kind(stream, p) == TOK_EQ && tok_is_kw(stream, src, p + 1, "raw") {
         emit_indent(out, depth);
@@ -1964,6 +2070,9 @@ fn emit_stmt(stream: i64, src: i64,
         fmx_str_push_cstr(out, "\n");
         return ip;
     }
+    if is_labeled_block_or_loop(stream, src, p) {
+        return emit_labeled_construct(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, false);
+    }
     if tok_is_kw(stream, src, p, "loop") {
         let loop_tok: i64 = p;
         var lp_pos: i64 = p + 1;
@@ -2129,6 +2238,54 @@ fn emit_stmt(stream: i64, src: i64,
     }
     let is_brk: bool = tok_is_kw(stream, src, p, "break");
     if is_brk || tok_is_kw(stream, src, p, "continue") {
+        if tok_kind(stream, p + 1) == TOK_COLON && tok_kind(stream, p + 2) == TOK_IDENT {
+            let lbl_tok: i64 = p + 2;
+            var next_p: i64 = p + 3;
+            var lbl_entry: i64 = -1;
+            if fc >= 0 && cur_top >= 0 {
+                lbl_entry = cleanup_find_label(fc_cleanups(fc), stream, src, cur_top, lbl_tok);
+            }
+            if lbl_entry >= 0 {
+                let cleanups: i64 = fc_cleanups(fc);
+                let target_sd: i64 = cleanup_entry_scope(cleanups, lbl_entry);
+                let meta: i64 = fmx_ast_b(cleanups, lbl_entry);
+                let lbl_id: i64 = meta / 4;
+                let has_val: bool = ((meta / 2) % 2) == 1;
+                var moved_drop_tok: i64 = -1;
+                if is_brk && has_val && tok_kind(stream, next_p) != TOK_SEMI && tok_kind(stream, next_p) != TOK_RBRACE && tok_kind(stream, next_p) != TOK_EOF {
+                    let vp: i64 = next_p;
+                    emit_indent(out, depth);
+                    fmx_str_push_cstr(out, "__fmx_expr_");
+                    fmx_str_push_i64(out, lbl_id);
+                    fmx_str_push_cstr(out, " = ");
+                    next_p = emit_expr_ctx(stream, src, out, vp, ctx, fc, locals_head, cur_top);
+                    fmx_str_push_cstr(out, ";\n");
+                    if next_p == vp + 1 && tok_kind(stream, vp) == TOK_IDENT && is_drop_local(stream, src, cleanups, cur_top, vp) {
+                        moved_drop_tok = vp;
+                        emit_indent(out, depth);
+                        fmx_str_push_cstr(out, "_fmx_drop_");
+                        emit_tok_text(stream, src, out, moved_drop_tok);
+                        fmx_str_push_cstr(out, " = false;\n");
+                    }
+                } else if is_brk && tok_kind(stream, next_p) != TOK_SEMI && tok_kind(stream, next_p) != TOK_RBRACE && tok_kind(stream, next_p) != TOK_EOF {
+                    let vp: i64 = next_p;
+                    emit_indent(out, depth);
+                    fmx_str_push_cstr(out, "(void)(");
+                    next_p = emit_expr_ctx(stream, src, out, vp, ctx, fc, locals_head, cur_top);
+                    fmx_str_push_cstr(out, ");\n");
+                }
+                emit_scope_cleanups(stream, src, out, cleanups, cur_top, target_sd, ctx, fc, locals_head, depth);
+                emit_indent(out, depth);
+                if is_brk {
+                    fmx_str_push_cstr(out, "goto __fmx_brk_");
+                } else {
+                    fmx_str_push_cstr(out, "goto __fmx_cont_");
+                }
+                fmx_str_push_i64(out, lbl_id);
+                fmx_str_push_cstr(out, ";\n");
+            }
+            return consume_opt_semi_tv(stream, next_p);
+        }
         if fc >= 0 && cur_top >= 0 {
             let loop_sd: i64 = cleanup_find_loop_scope(fc_cleanups(fc), cur_top);
             if loop_sd >= 0 {
@@ -2559,6 +2716,22 @@ fn emit_block_body_tv(stream: i64, src: i64,
         fmx_str_push_handle(out, body_buf);
     } else {
         emit_scope_cleanups(stream, src, stmt_out, cleanups, cur_top, scope_depth, ctx, fc, locals_head, depth);
+    }
+    if parent_top >= 0 {
+        var cont_cand: i64 = parent_top;
+        if (fmx_ast_tag(cleanups, cont_cand) % 4) == CLEANUP_INOUT && fmx_ast_a(cleanups, cont_cand) == -1 {
+            cont_cand = fmx_ast_c(cleanups, cont_cand);
+        }
+        if cont_cand >= 0
+            && (fmx_ast_tag(cleanups, cont_cand) % 4) == CLEANUP_INOUT
+            && fmx_ast_a(cleanups, cont_cand) >= 0
+            && (fmx_ast_b(cleanups, cont_cand) % 2) == 1
+            && cleanup_entry_scope(cleanups, cont_cand) == scope_depth {
+            emit_indent(stmt_out, depth);
+            fmx_str_push_cstr(stmt_out, "FMX_MAYBE_UNUSED __fmx_cont_");
+            fmx_str_push_i64(stmt_out, fmx_ast_b(cleanups, cont_cand) / 4);
+            fmx_str_push_cstr(stmt_out, ": ;\n");
+        }
     }
     fmx_str_free(decl_buf);
     fmx_str_free(body_buf);

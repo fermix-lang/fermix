@@ -518,19 +518,76 @@ fn env_lookup(env: i64, src: i64, head: i64, start: i64, end: i64) -> i64 using 
     return -1;
 }
 
-// Check 1: Loop Control (`E1010`)
-fn check_loop_block(
+// Check 1: Loop Control (`E1010`) and Labeled Block/Loop Break-with-Value (`E1006`, `E1010`)
+fn lbl_infer_break_val_kind(toks: i64, src: i64, vp: i64) -> i64 using (FFI) {
+    let k: i64 = tok_kind(toks, vp);
+    if k == TOK_INT {
+        return 1;
+    }
+    if k == TOK_FLOAT {
+        return 2;
+    }
+    if k == TOK_STR {
+        return 3;
+    }
+    if tok_is_kw(toks, src, vp, "true") || tok_is_kw(toks, src, vp, "false") {
+        return 4;
+    }
+    if k == TOK_MINUS && tok_kind(toks, vp + 1) == TOK_INT {
+        return 1;
+    }
+    if k == TOK_MINUS && tok_kind(toks, vp + 1) == TOK_FLOAT {
+        return 2;
+    }
+    return 0;
+}
+
+fn check_loop_block_lbl(
     toks: i64,
     src: i64,
     diag_out: i64,
     block_start: i64,
     block_end: i64,
     fn_pos: i64,
-    loop_depth: i64
+    loop_depth: i64,
+    lbl_stack: i64,
+    lbl_top: i64,
+    lbl_vals: i64,
+    inout lbl_val_n: i64
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = block_start + 1;
     while p < block_end - 1 && tok_kind(toks, p) != TOK_EOF {
+        if is_labeled_block_or_loop(toks, src, p) {
+            let lbl_tok: i64 = p;
+            let tgt_p: i64 = p + 2;
+            let is_loop_lbl: bool = tok_is_kw(toks, src, tgt_p, "while")
+                || tok_is_kw(toks, src, tgt_p, "for")
+                || tok_is_kw(toks, src, tgt_p, "loop");
+            var lp_b: i64 = tgt_p;
+            if is_loop_lbl {
+                lp_b += 1;
+                while lp_b < block_end && tok_kind(toks, lp_b) != TOK_LBRACE && tok_kind(toks, lp_b) != TOK_EOF {
+                    let lk: i64 = tok_kind(toks, lp_b);
+                    if lk == TOK_LPAREN {
+                        lp_b = skip_balanced(toks, lp_b, TOK_LPAREN, TOK_RPAREN);
+                    } else if lk == TOK_LBRACKET {
+                        lp_b = skip_balanced(toks, lp_b, TOK_LBRACKET, TOK_RBRACKET);
+                    } else {
+                        lp_b += 1;
+                    }
+                }
+            }
+            if lp_b < block_end && tok_kind(toks, lp_b) == TOK_LBRACE {
+                let sub_end: i64 = skip_balanced(toks, lp_b, TOK_LBRACE, TOK_RBRACE);
+                let ltag: i64 = if is_loop_lbl { 1 } else { 0 };
+                let new_top: i64 = fmx_ast_push(lbl_stack, ltag, lbl_tok, 0, lbl_top);
+                let next_loop_d: i64 = if is_loop_lbl { loop_depth + 1 } else { loop_depth };
+                errs += check_loop_block_lbl(toks, src, diag_out, lp_b, sub_end, fn_pos, next_loop_d, lbl_stack, new_top, lbl_vals, inout lbl_val_n);
+                p = sub_end;
+                continue;
+            }
+        }
         if tok_is_kw(toks, src, p, "while") || tok_is_kw(toks, src, p, "for") || tok_is_kw(toks, src, p, "loop") {
             p += 1;
             while p < block_end && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
@@ -545,18 +602,59 @@ fn check_loop_block(
             }
             if p < block_end && tok_kind(toks, p) == TOK_LBRACE {
                 let sub_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                errs += check_loop_block(toks, src, diag_out, p, sub_end, fn_pos, loop_depth + 1);
+                errs += check_loop_block_lbl(toks, src, diag_out, p, sub_end, fn_pos, loop_depth + 1, lbl_stack, lbl_top, lbl_vals, inout lbl_val_n);
                 p = sub_end;
             }
             continue;
         }
         if tok_kind(toks, p) == TOK_LBRACE {
             let sub_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            errs += check_loop_block(toks, src, diag_out, p, sub_end, fn_pos, loop_depth);
+            errs += check_loop_block_lbl(toks, src, diag_out, p, sub_end, fn_pos, loop_depth, lbl_stack, lbl_top, lbl_vals, inout lbl_val_n);
             p = sub_end;
             continue;
         }
         if tok_is_kw(toks, src, p, "break") {
+            if tok_kind(toks, p + 1) == TOK_COLON && tok_kind(toks, p + 2) == TOK_IDENT {
+                let ref_lbl: i64 = p + 2;
+                var cur_l: i64 = lbl_top;
+                var found_l: i64 = -1;
+                while cur_l >= 0 {
+                    if tok_eq_tok(toks, src, fmx_ast_a(lbl_stack, cur_l), ref_lbl) {
+                        found_l = cur_l;
+                        break;
+                    }
+                    cur_l = fmx_ast_c(lbl_stack, cur_l);
+                }
+                if found_l < 0 {
+                    emit_diag_ident(diag_out, src, toks, ref_lbl, "E1010", fn_pos, "unknown label `:", ref_lbl, "` in `break`");
+                    errs += 1;
+                } else {
+                    let vp: i64 = p + 3;
+                    if vp < block_end && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_RBRACE && tok_kind(toks, vp) != TOK_EOF {
+                        let vk: i64 = lbl_infer_break_val_kind(toks, src, vp);
+                        if vk != 0 {
+                            var prev_vk: i64 = 0;
+                            var vi: i64 = 0;
+                            while vi < lbl_val_n {
+                                if fmx_ast_a(lbl_vals, vi) == found_l {
+                                    prev_vk = fmx_ast_b(lbl_vals, vi);
+                                    break;
+                                }
+                                vi += 1;
+                            }
+                            if prev_vk == 0 {
+                                fmx_ast_push(lbl_vals, 1, found_l, vk, 0);
+                                lbl_val_n += 1;
+                            } else if prev_vk != vk {
+                                emit_diag_ident(diag_out, src, toks, vp, "E1006", fn_pos, "mismatched `break :", ref_lbl, "` value types");
+                                errs += 1;
+                            }
+                        }
+                    }
+                }
+                p += 3;
+                continue;
+            }
             if loop_depth == 0 {
                 emit_diag(diag_out, src, toks, p, "E1010", fn_pos, "`break` outside of a `while` or `for` loop");
                 errs += 1;
@@ -565,6 +663,27 @@ fn check_loop_block(
             continue;
         }
         if tok_is_kw(toks, src, p, "continue") {
+            if tok_kind(toks, p + 1) == TOK_COLON && tok_kind(toks, p + 2) == TOK_IDENT {
+                let ref_lbl: i64 = p + 2;
+                var cur_l: i64 = lbl_top;
+                var found_l: i64 = -1;
+                while cur_l >= 0 {
+                    if tok_eq_tok(toks, src, fmx_ast_a(lbl_stack, cur_l), ref_lbl) {
+                        found_l = cur_l;
+                        break;
+                    }
+                    cur_l = fmx_ast_c(lbl_stack, cur_l);
+                }
+                if found_l < 0 {
+                    emit_diag_ident(diag_out, src, toks, ref_lbl, "E1010", fn_pos, "unknown label `:", ref_lbl, "` in `continue`");
+                    errs += 1;
+                } else if fmx_ast_tag(lbl_stack, found_l) == 0 {
+                    emit_diag_ident(diag_out, src, toks, ref_lbl, "E1010", fn_pos, "`continue :", ref_lbl, "` cannot target a non-loop labeled block");
+                    errs += 1;
+                }
+                p += 3;
+                continue;
+            }
             if loop_depth == 0 {
                 emit_diag(diag_out, src, toks, p, "E1010", fn_pos, "`continue` outside of a `while` or `for` loop");
                 errs += 1;
@@ -574,6 +693,24 @@ fn check_loop_block(
         }
         p += 1;
     }
+    return errs;
+}
+
+fn check_loop_block(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    block_start: i64,
+    block_end: i64,
+    fn_pos: i64,
+    loop_depth: i64
+) -> i64 using (FFI) {
+    let lbl_stack: i64 = fmx_ast_new();
+    let lbl_vals: i64 = fmx_ast_new();
+    var lbl_val_n: i64 = 0;
+    let errs: i64 = check_loop_block_lbl(toks, src, diag_out, block_start, block_end, fn_pos, loop_depth, lbl_stack, -1, lbl_vals, inout lbl_val_n);
+    fmx_ast_free(lbl_vals);
+    fmx_ast_free(lbl_stack);
     return errs;
 }
 

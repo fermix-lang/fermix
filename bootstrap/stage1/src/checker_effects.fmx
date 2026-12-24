@@ -504,6 +504,54 @@ fn cap_enclosing_fn_using_pos(toks: i64, src: i64, cl_pos: i64) -> i64 using (FF
     return best_using;
 }
 
+fn check_extern_c_fn_ptr_captures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    let cl_out: i64 = fmx_ast_new();
+    let cl_meta: i64 = fmx_ast_new();
+    let cl_ranges: i64 = fmx_ast_new();
+    let cl_params: i64 = fmx_ast_new();
+    let cl_caps: i64 = fmx_ast_new();
+    var ignore_errs: i64 = 0;
+    let cl_n: i64 = core_collect_module_closures(toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, -1, inout ignore_errs);
+    var errs: i64 = 0;
+    var i: i64 = 0;
+    while i < cl_n {
+        let cl_pos: i64 = fmx_ast_tag(cl_out, i);
+        let meta_idx: i64 = fmx_ast_c(cl_out, i);
+        let cap_n: i64 = fmx_ast_c(cl_meta, meta_idx);
+        if cap_n > 0 {
+            var is_cfn_coercion: bool = false;
+            let exp_sig: i64 = core_infer_closure_expected_sig(toks, src, cl_pos);
+            if exp_sig >= 2 && is_extern_c_fn_ptr_type(toks, src, exp_sig - 2) {
+                is_cfn_coercion = true;
+            }
+            if !is_cfn_coercion && cl_pos >= 5 && tok_kind(toks, cl_pos - 1) == TOK_EQ {
+                var back: i64 = cl_pos - 2;
+                while back >= 0 && tok_kind(toks, back) != TOK_SEMI && tok_kind(toks, back) != TOK_LBRACE && tok_kind(toks, back) != TOK_RBRACE {
+                    if is_extern_c_fn_ptr_type(toks, src, back) {
+                        is_cfn_coercion = true;
+                        break;
+                    }
+                    if tok_is_kw(toks, src, back, "let") || tok_is_kw(toks, src, back, "var") {
+                        break;
+                    }
+                    back -= 1;
+                }
+            }
+            if is_cfn_coercion {
+                emit_diag_with_hint(diag_out, src, toks, cl_pos, "E1006", -1, "capturing closure cannot coerce to stateless `extern \"C\" fn(...)` pointer", "remove captured variables or use `fn(...)` / `sink fn(...)` instead");
+                errs += 1;
+            }
+        }
+        i += 1;
+    }
+    fmx_ast_free(cl_caps);
+    fmx_ast_free(cl_params);
+    fmx_ast_free(cl_ranges);
+    fmx_ast_free(cl_meta);
+    fmx_ast_free(cl_out);
+    return errs;
+}
+
 fn check_owned_closure_alloc_contract(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();

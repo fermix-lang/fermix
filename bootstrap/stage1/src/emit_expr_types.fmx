@@ -34,6 +34,9 @@ fn skip_c_type_tokens(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if tok_kind(stream, p) == TOK_LPAREN {
         return skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
     }
+    if is_extern_c_fn_ptr_type(stream, src, p) {
+        return skip_c_type_tokens(stream, src, p + 2);
+    }
     if tok_is_kw(stream, src, p, "sink") && tok_is_kw(stream, src, p + 1, "fn") && tok_kind(stream, p + 2) == TOK_LPAREN {
         return skip_c_type_tokens(stream, src, p + 1);
     }
@@ -244,6 +247,49 @@ fn emit_c_prim_or_ident(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     return pos + 1;
 }
 
+fn emit_c_extern_fn_ptr_type(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
+    let fn_pos: i64 = pos + 2;
+    let lp: i64 = fn_pos + 1;
+    let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+    var ret_pos: i64 = -1;
+    var after_pos: i64 = rp_end;
+    if tok_kind(stream, rp_end) == TOK_ARROW {
+        ret_pos = rp_end + 1;
+        after_pos = skip_c_type_tokens(stream, src, ret_pos);
+    }
+    fmx_str_push_cstr(out, "typeof(");
+    if ret_pos >= 0 && !tok_is_kw(stream, src, ret_pos, "unit") && !tok_is_kw(stream, src, ret_pos, "void") {
+        emit_c_type_subst(stream, src, out, ret_pos, fc);
+    } else {
+        fmx_str_push_cstr(out, "void");
+    }
+    fmx_str_push_cstr(out, " (*)(");
+    var pp: i64 = lp + 1;
+    var p_cnt: i64 = 0;
+    while pp < rp_end - 1 && tok_kind(stream, pp) != TOK_EOF {
+        if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "in") || tok_is_kw(stream, src, pp, "sink") || tok_is_kw(stream, src, pp, "let") || tok_is_kw(stream, src, pp, "var") {
+            pp += 1;
+        }
+        var tp: i64 = pp;
+        if tok_kind(stream, pp) == TOK_IDENT && tok_kind(stream, pp + 1) == TOK_COLON {
+            tp = pp + 2;
+        }
+        if p_cnt > 0 {
+            fmx_str_push_cstr(out, ", ");
+        }
+        pp = emit_c_type_subst(stream, src, out, tp, fc);
+        p_cnt += 1;
+        if tok_kind(stream, pp) == TOK_COMMA {
+            pp += 1;
+        }
+    }
+    if p_cnt == 0 {
+        fmx_str_push_cstr(out, "void");
+    }
+    fmx_str_push_cstr(out, "))");
+    return after_pos;
+}
+
 fn emit_c_type_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
     if is_tuple_type_pos(stream, pos) {
         return emit_tuple_type_name_subst(stream, src, out, pos, fc);
@@ -251,6 +297,9 @@ fn emit_c_type_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 
     if tok_kind(stream, pos) == TOK_LPAREN && tok_kind(stream, pos + 1) == TOK_RPAREN {
         fmx_str_push_cstr(out, "void");
         return pos + 2;
+    }
+    if is_extern_c_fn_ptr_type(stream, src, pos) {
+        return emit_c_extern_fn_ptr_type(stream, src, out, pos, fc);
     }
     if is_owned_closure_type(stream, src, pos) {
         fmx_str_push_cstr(out, "FmxOwnedClosure");
