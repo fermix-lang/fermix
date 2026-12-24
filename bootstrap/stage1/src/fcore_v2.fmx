@@ -131,6 +131,44 @@ const FC2_BCE_WINDOW: i64 = 7;
 const FC2_CONTRACT_OBSERVE: i64 = 4;
 const FC2_CONTRACT_GHOST_ASSERT: i64 = 5;
 
+// ---- Strongly-Typed F-Core v2 Handle Newtypes ----
+// Declared before `FcoreV2Module` so C23 emits their typedefs before fields referencing them.
+pub struct TypeId {
+    pub idx: i64,
+}
+
+pub struct LayoutId {
+    pub idx: i64,
+}
+
+pub struct FnId {
+    pub idx: i64,
+}
+
+pub struct GlobalId {
+    pub idx: i64,
+}
+
+pub struct ExprId {
+    pub idx: i64,
+}
+
+pub struct LoadId {
+    pub idx: i64,
+}
+
+pub struct StoreId {
+    pub idx: i64,
+}
+
+pub struct DeclId {
+    pub idx: i64,
+}
+
+pub struct SymId {
+    pub idx: i64,
+}
+
 pub struct FcoreV2Module {
     // types[id]: (kind, elem_or_name_pos, count_or_lanes, layout_id)
     // type_flags[id]: (flags, aux_a, aux_b, 0)
@@ -187,43 +225,6 @@ pub struct FcoreV2Module {
     pub n_interval_fns: i64,
     pub contracts: i64,
     pub n_contracts: i64,
-}
-
-// ---- Strongly-Typed F-Core v2 Handle Newtypes ----
-pub struct TypeId {
-    pub idx: i64,
-}
-
-pub struct LayoutId {
-    pub idx: i64,
-}
-
-pub struct FnId {
-    pub idx: i64,
-}
-
-pub struct GlobalId {
-    pub idx: i64,
-}
-
-pub struct ExprId {
-    pub idx: i64,
-}
-
-pub struct LoadId {
-    pub idx: i64,
-}
-
-pub struct StoreId {
-    pub idx: i64,
-}
-
-pub struct DeclId {
-    pub idx: i64,
-}
-
-pub struct SymId {
-    pub idx: i64,
 }
 
 fn type_id_new(v: i64) -> TypeId { return TypeId.{ idx: v }; }
