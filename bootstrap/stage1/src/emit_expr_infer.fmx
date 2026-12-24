@@ -201,7 +201,21 @@ fn infer_postfix_chain_type(
                     if etp >= 0 {
                         cur_tp = resolve_type_pos(stream, src, fc, etp);
                     } else {
-                        return -1;
+                        let nargs: i64 = subscript_count_index_args(stream, q);
+                        if nargs >= 0 {
+                            var s_impl: bool = false;
+                            var s_mut: bool = false;
+                            var s_ptr: bool = false;
+                            var s_ret: i64 = -1;
+                            let s_name: i64 = find_subscript_decl_for_type(stream, src, ctx, cur_tp, nargs, 0, inout s_impl, inout s_mut, inout s_ptr, inout s_ret);
+                            if s_name >= 0 && s_ret >= 0 {
+                                cur_tp = resolve_type_pos(stream, src, fc, s_ret);
+                            } else {
+                                return -1;
+                            }
+                        } else {
+                            return -1;
+                        }
                     }
                 }
                 q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);

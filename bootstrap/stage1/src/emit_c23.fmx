@@ -143,7 +143,7 @@ fn emit_fcore_lifted_closure(
     // Emit lifted static closure function
     fmx_str_push_cstr(out, "static ");
     var is_void_ret: bool = true;
-    if ret_pos >= 0 && !tok_is_kw(stream, src, ret_pos, "unit") && !tok_is_kw(stream, src, ret_pos, "void") {
+    if ret_pos >= 0 && !core_is_unit_type_tok(stream, src, ret_pos) {
         emit_c_type(stream, src, out, ret_pos);
         is_void_ret = false;
     } else {

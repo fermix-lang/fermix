@@ -40,7 +40,7 @@ The following boundaries are permanently sealed for the Fermix 1.x line and MUST
 
 ## 1. Design Principles
 
-1. **Strict Context-Free Grammar (LL(k) + Pratt Expressions):** Every syntactic form is unambiguous without symbol-table feedback. Type parameters and generic arguments use `[T, U]` in declaration/type positions and `.[T, U]` in expression positions (ADR-11), eliminating `< >` shift/comparison ambiguity.
+1. **Strict Context-Free Grammar (LL(2) Dot-Disambiguation + Pratt Expressions):** Every syntactic form is unambiguous without symbol-table feedback. Type parameters and generic arguments use `[T, U]` in declaration/type positions and `.[T, U]` in expression positions (ADR-11), eliminating `< >` shift/comparison ambiguity and distinguishing `f.[T](x)` from array/slice indexing `f[i]` with 2-token lookahead. Struct literals use `Type.{ ... }` (or contextually typed `.{ ... }`), deliberately disambiguating struct construction from block openers in control flow (`if x { ... }`, `while cond { ... }`, `match val { ... }`) without needing parser state like `allow_struct` or symbol-table feedback.
 2. **No Black-Box Macros:** Fermix has no C preprocessor, token-tree macros, or procedural macros. Metaprogramming is expressed solely through fuel-bounded typed `comptime` functions, `comptime` blocks/control flow, and lexical built-in intrinsics (`@name(...)`).
 3. **Zero Lifetime Annotations (`'a`-free) with Complete Resource Safety:** Memory safety is enforced through **Mutable Value Semantics (MVS)**, non-escaping `inout` projections, non-escaping `subscript`/`yield` borrowed views (ADR-03), explicit `sink` ownership transfer, deterministic LIFO `Drop` + `defer` + `@must_use` (ADR-01), and scoped capability arenas.
 4. **Definition-Site Generic Verification:** Generic functions, structs, and enums are type-checked against their declared `where T: Interface` bounds **before** monomorphization (ADR-02), ensuring library code is independently checkable without instantiation-site template noise.
@@ -66,6 +66,8 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 
 **Primitive type keywords / predeclared identifiers:**
 `bool`, `char`, `str`, `unit`, `Never`, `Type`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`
+
+> **Canonical Unit Type (`unit` vs. `()` vs. `void`):** `unit` is the sole canonical unit type in Fermix signatures, closures, and fallible returns (`-> unit`, `-> unit ! ErrorType`). Empty-tuple `()` is accepted only as a compatibility spelling in existing ABI v1.0.0-beta.2 interfaces and legacy `-> () ! E` functions (`return ();`). Bare `void` is **not** a Fermix type and is rejected outside FFI boundaries (`E1005`); C `void` is reserved strictly for `extern "C"` declarations, `extern "C" fn(...)` function-pointer types, opaque raw pointers (`*void` / `*var void`), and emitted C code.
 
 ### 2.3 Literals & Identifiers
 - **Identifier:** `[A-Za-z_][A-Za-z0-9_]*` (excluding reserved keywords).
@@ -154,7 +156,7 @@ fn submit_read(
 - **Capability Set Aliases (E4):** Reusable capability bundles are declared without new keywords via `type KernelCaps = using(Mem, Asm, FFI);` (and may compose other capability aliases such as `type BareMetal = using(Mem, Asm); type Kernel = using(BareMetal, FFI);`). Expanding aliases inside `using(...)` preserves full `E2007`/`E5002` capability checking and call-graph propagation.
 - **Unused Capability Strict Enforcement (`E2008`):** Every function/subscript that declares `using(...)` must consume each declared capability in its body or transitive call subtree (including expanded capability aliases). Any declared capability that is never used is always rejected at compile time with `E2008` plus a `hint:` naming the redundant capability/capabilities to remove; Fermix provides no global relaxed-mode opt-out.
 - **Escaping `sink fn` Capture Boxing & Contravariant Capabilities (`E2001`):** Escaping `sink fn` closures with captures are heap-boxed only when the enclosing function declares `using(Alloc)` (including `IO`, `FsCap`, and `NetCap` capability tracking); missing `Alloc` is rejected in hosted and freestanding profiles rather than silently dropping captures. Capabilities required by `sink` parameters/local `Drop` values, closure-level `using(...)` clauses, and generic `impl` methods dispatched through `dyn Interface` must be declared by the enclosing function or covered contravariantly by the interface method or `dyn Interface using(...)` clause.
-- **Non-Escaping Stack Closures (E2):** Anonymous stack closures (`fn(x: i64) -> i64 => x + offset` or block-bodied `fn(x: i64) -> i64 { ... }`, including arbitrarily nested closures lowered in post-order through F-Core) capture outer locals and enclosing closure parameters by MVS value snapshot into a stack-allocated environment fat pointer (`FmxClosure`) with zero heap allocation and zero `'a` lifetime annotations. Closure types `fn(T...) -> R` are strictly non-escaping (returning a closure, storing `fn(...)` in a `struct` field, or capturing `inout`/slice/fixed-array bindings by value is rejected with `E1004`); malformed closure expressions and unsupported pipe closures (`|x| ...`) are rejected at `check` time with `E1007`.
+- **Unified Closures (Non-Escaping Stack & Escaping `sink fn`, E2):** Both stack closures and escaping owned closures share one unified syntax: `fn(params) [-> R] [using(...)] (=> expr | { ... })` for non-escaping stack closures and `sink [captures] fn(params) [-> R] [using(...)] (=> expr | { ... })` for escaping owned closures. Empty parameter lists are written `fn()`, single-expression bodies use `=> expr`, block bodies use `{ ... }`, and omitting `-> R` is equivalent to `-> unit` (`-> ()` accepted as an empty-tuple compatibility spelling). Non-escaping stack closures (including arbitrarily nested closures lowered in post-order through F-Core) capture outer locals and enclosing closure parameters by MVS value snapshot into a stack-allocated environment fat pointer (`FmxClosure`) with zero heap allocation and zero `'a` lifetime annotations; returning a stack closure, storing `fn(...)` in a `struct` field, or capturing `inout`/slice/fixed-array bindings by value is rejected with `E1004`. Malformed closure expressions and unsupported pipe closures (`|x| ...`) are rejected at `check` time with `E1007`.
 
 ### 3.5.1 Postfix Method-Call Sugar (`.inout.` / `.sink.`, E2 Option A)
 Fermix supports strictly left-associative postfix method-call sugar on receiver expressions, desugared in the frontend directly to existing free-function calls (zero C23 backend or ABI overhead):
@@ -171,7 +173,7 @@ Fermix supports strictly left-associative postfix method-call sugar on receiver 
 - Existing `impl` / interface method calls (`expr.method(args...)` where a bound interface or `impl` defines the method) remain unchanged.
 
 ### 3.6 Register Error Returns (`! ErrorType`)
-Functions that can fail declare `! ErrorType` immediately after the return type (or after the parameter list when returning `unit`):
+Functions that can fail declare `! ErrorType` immediately after the return type (canonically `-> unit ! ErrorType`, or after the parameter list when returning `unit`; `-> () ! ErrorType` is accepted as an empty-tuple compatibility spelling for ABI v1.0.0-beta.2):
 - **ABI:** Lowered to a tagged multi-register return value, never heap-allocated and never unwound.
 - **Returning errors:** `fail err_expr;` exits on the error path; `return val;` exits on the success path.
 - **Propagation & handling:** Postfix `?` propagates errors; `expr catch err => { ... }` or `expr catch fallback` handles errors inline (ADR-11). Unhandled fallible values produce `E2002`.
@@ -199,7 +201,7 @@ Functions that can fail declare `! ErrorType` immediately after the return type 
   - `@int_to_ptr.[*T](addr) -> *T` / `@int_to_ptr.[*var T](addr) -> *var T` (and shorthand `@int_to_ptr.[T](addr) -> *T`): converts an integer address to a raw pointer.
   - `@ptr_to_int(p) -> usize`: converts a raw pointer `*T` or `*var T` to a `usize` address.
   - `@volatile_read.[T](ptr) -> T`: performs a volatile MMIO read of `T` from `*T` or `*var T` (emitted as `(*(volatile <C_T>*)(ptr))`).
-  - `@volatile_write.[T](ptr, val) -> ()`: performs a volatile MMIO write of `val: T` through `*var T` (emitted as `(*(volatile <C_T>*)(ptr) = (val))`).
+  - `@volatile_write.[T](ptr, val) -> unit`: performs a volatile MMIO write of `val: T` through `*var T` (emitted as `(*(volatile <C_T>*)(ptr) = (val))`).
 - Casting between any integer type and any raw pointer type (`*T` / `*var T`) via `as` is forbidden (`E1006`); use `@int_to_ptr` / `@ptr_to_int` inside `raw(Mem)` instead.
 - `export module pkg.path abi("1.0");` — versioned Fermix ABI module boundary.
 - `export "C" fn ...` / `export abi("1.0") fn ...` — exported symbol linkage (`"C"` = unmangled C ABI; `abi("1.0")` = versioned SHA-256 mangled Fermix ABI).
@@ -222,7 +224,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
   - *Saturating*: `@sat_add.[T](a, b) -> T`, `@sat_sub.[T](a, b) -> T`, `@sat_mul.[T](a, b) -> T`, `@sat_clamp.[T](x, lo, hi) -> T`.
   - *Wrapping*: `@wrap_add.[T](a, b) -> T`, `@wrap_sub.[T](a, b) -> T`, `@wrap_mul.[T](a, b) -> T`.
   - *Checked*: `@checked_add.[T](a, b, inout out) -> bool`, `@checked_sub.[T](a, b, inout out) -> bool`, `@checked_mul.[T](a, b, inout out) -> bool`, `@checked_div.[T](a, b, inout out) -> bool` (returns `true` on exact result; returns `false` on overflow, division by zero, or signed `T::MIN / -1` without UB; enforces `inout` mode `E1007`, mutability `E1008`, and non-aliasing `E1003`).
-- **Built-in Output Intrinsics (`@print` / `@print_kv`):** Output built-ins have strict fixed arities — `@print(val)` accepts exactly one argument and prints `val`; `@print_kv(label, val)` accepts exactly two arguments (`label` and `val`) and prints `label = val` using the value's canonical type. Passing any other argument count to either built-in is a compile-time `E1007` error; there is no variadic `@print` or arity-based overloading. *(Stage-1 note: full `using(IO)` enforcement on `@print_kv` and unification of `unit` vs `()` / `void` remain tracked under `#549`.)*
+- **Built-in Output Intrinsics (`@print` / `@print_kv`):** Output built-ins have strict fixed arities — `@print(val)` accepts exactly one argument and prints `val`; `@print_kv(label, val)` accepts exactly two arguments (`label` and `val`) and prints `label = val` using the value's canonical type. Passing any other argument count to either built-in is a compile-time `E1007` error; there is no variadic `@print` or arity-based overloading. *(Stage-1 note: full `using(IO)` enforcement on `@print_kv` remains tracked under `#549`.)*
 - **Compact Packed Bitfields (`@bitfield` / `@bits` / `@bf_get` / `@bf_set`):**
   - `@bitfield(T)` structs (`T ∈ { u8, u16, u32, u64 }`) with `@bits(offset, width)` field annotations statically reject out-of-range offsets/widths, overlapping field ranges, and out-of-width constant initializers (`E3003`).
   - `@bf_get.[T](raw, offset, width) -> T` and `@bf_set.[T](raw, offset, width, val) -> T` perform deterministic shift/mask bitfield access with static offset/width and constant-value bounds checks (`E3003`), projecting bit-width range propositions to Lean 4 under `--profile=verify`.
@@ -348,7 +350,7 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
      typedef struct __fmx_res_<T>_<E> {
          uint8_t is_ok;
          union {
-             C_T ok;      /* uint8_t _unit; when T is () or void */
+             C_T ok;      /* uint8_t _unit; when T is unit or () (or C void at extern "C" boundary) */
              C_E err;
          } u;
      } __fmx_res_<T>_<E>;
@@ -485,11 +487,15 @@ ConstDecl      = [ "comptime" ] "const" Ident ":" TypeExpr "=" Expr ";" ;
 TypeExpr       = "*" [ "var" ] TypeExpr
                | "[" TypeExpr [ ";" Expr ] "]"
                | "(" [ TypeExpr { "," TypeExpr } [ "," ] ] ")"
+               | OwnedClosureType
                | "fn" "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] ")"
                  [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ]
                | "Type"
                | "Never"
                | TypePath ;
+
+OwnedClosureType = "sink" "fn" "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] ")"
+                   [ "->" TypeExpr ] [ UsingClause ] ;
 
 FnTypeParam    = [ ParamMode ] TypeExpr ;
 TypePath       = Ident { "." Ident } [ "[" TypeArg { "," TypeArg } [ "," ] "]" ] ;
@@ -536,18 +542,24 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
                         With, Comptime, Raw, Parallel, ClosureExpr, Continue, @builtin(args)
 *)
 
-(* Struct literals are strictly LL(2) context-free (no `allow_struct` parser state):
-   named `Foo.{ a: 1 }`, generic `Foo.[T].{ a: 1 }`, and contextually typed `.{ a: 1 }`. *)
+(* Struct literals and explicit generic call arguments are strictly LL(2) context-free
+   (no `allow_struct` parser state and no symbol-table feedback):
+   `.` before `{` separates `Foo.{ a: 1 }` / `Foo.[T].{ a: 1 }` / `.{ a: 1 }` from block openers
+   (`if x { ... }`), and `.` before `[` separates `fn.[T](x)` from indexing `arr[i]`. *)
 Path           = Ident { "." Ident } ;
 TypeArgs       = "." "[" TypeArg { "," TypeArg } [ "," ] "]" ;
 StructLit      = [ Path [ TypeArgs ] ] "." "{" [ FieldInit { "," FieldInit } [ "," ] ] "}" ;
 FieldInit      = Ident [ ":" Expr ] ;
 BuiltinCall    = "@" Ident [ TypeArgs ] [ "(" [ CallArg { "," CallArg } [ "," ] ] ")" ] ;
 
-RawExpr        = "raw" "(" Ident { "," Ident } [ "," ] ")" Block ;
-LoopExpr       = "loop" [ "(" "max" "=" Expr ")" ] Block ;
-ParallelExpr   = "parallel" Block ;
-ClosureExpr    = "fn" "(" [ Param { "," Param } [ "," ] ] ")" [ "->" TypeExpr ] ( "=>" Expr | Block ) ;
+RawExpr          = "raw" "(" Ident { "," Ident } [ "," ] ")" Block ;
+LoopExpr         = "loop" [ "(" "max" "=" Expr ")" ] Block ;
+ParallelExpr     = "parallel" Block ;
+ClosureExpr      = "fn" "(" [ Param { "," Param } [ "," ] ] ")"
+                   [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
+OwnedClosureExpr = "sink" [ "[" Ident { "," Ident } [ "," ] "]" ]
+                   "fn" "(" [ Param { "," Param } [ "," ] ] ")"
+                   [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 YieldExpr      = "yield" [ "inout" ] Expr ;
 CallArg        = [ "in" | "inout" | "sink" ] Expr ;
 WithExpr       = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
@@ -615,7 +627,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E1002` | MVS / Ownership | Use of a value after `sink` move |
 | `E1003` | MVS / Ownership | Simultaneous mutable/shared aliasing violation |
 | `E1004` | MVS / Ownership | `inout` reference, non-escaping slice view (`[T]`), closure, or `subscript` projection escapes local scope |
-| `E1005` | Name Resolution | Undefined symbol (variable, function, struct, field, or removed arithmetic alias) |
+| `E1005` | Name Resolution | Undefined symbol (variable, function, struct, field, or removed arithmetic alias) or forbidden legacy/non-canonical syntax (incl. bare non-FFI `void`) |
 | `E1006` | Type System | Type mismatch in expression, binding, call, or return |
 | `E1007` | Type System | Call arity or parameter mode (`let`/`inout`/`sink`) mismatch |
 | `E1008` | MVS / Ownership | Attempt to mutate or `inout`-borrow an immutable binding, write an `RO` MMIO register, or read a `WO` MMIO register |

@@ -58,12 +58,33 @@ STAGE1_SIZE_COMPILE_FLAGS: tuple[str, ...] = (
 )
 
 
-def stage1_build_flags(platform: str | None = None, os_name: str | None = None) -> list[str]:
+def detect_c23_std_flag(cc: str) -> str:
+    """Detect whether `cc` accepts `-std=c23` or falls back to `-std=c2x` (e.g. GCC 13 / Clang 17)."""
+    for flag in ("-std=c23", "-std=c2x"):
+        proc = subprocess.run(
+            [cc, flag, "-x", "c", "-fsyntax-only", "-"],
+            input="int main(void) { return 0; }\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return flag
+    raise RuntimeError(f"Compiler {cc} supports neither -std=c23 nor -std=c2x")
+
+
+def stage1_build_flags(
+    platform: str | None = None,
+    os_name: str | None = None,
+    std_flag: str = "-std=c23",
+    cc: str | None = None,
+) -> list[str]:
     """Return size-efficient, zero-speed-loss C23 build flags for Stage-1 `fermix1`."""
     plat = sys.platform if platform is None else platform
     os_nm = os.name if os_name is None else os_name
+    resolved_std = detect_c23_std_flag(cc) if cc is not None else std_flag
     flags: list[str] = [
-        "-std=c23",
+        resolved_std,
         "-O2",
         "-DFMX_SINGLE_THREADED",
         *STAGE1_SIZE_COMPILE_FLAGS,
@@ -142,7 +163,7 @@ def _compile_stage1_c(
     subprocess.run(
         [
             cc,
-            *stage1_build_flags(),
+            *stage1_build_flags(cc=cc),
             str(c_src),
             str(std_c),
             f"-I{std_inc}",
@@ -239,7 +260,7 @@ def verify_stage1_suite(root: Path, compiler: Path, cc: str, exe: str, work: Pat
         subprocess.run(
             [
                 cc,
-                "-std=c23",
+                detect_c23_std_flag(cc),
                 "-O2",
                 "-Wall",
                 "-Wextra",
@@ -389,7 +410,7 @@ def verify_with_stage0(root: Path, src: Path, cc: str, exe: str) -> int:
         subprocess.run(
             [
                 cc,
-                *stage1_build_flags(),
+                *stage1_build_flags(cc=cc),
                 str(stage2_c),
                 str(std_lib),
                 "-o",

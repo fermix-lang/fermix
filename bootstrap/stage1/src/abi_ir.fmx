@@ -4,6 +4,7 @@ import runtime;
 import lexer;
 import prescan;
 import emit_expr;
+import ir_const;
 import cache;
 
 // ============================================================================
@@ -121,7 +122,7 @@ fn abi_classify_prim(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if tok_kind(toks, pos) != TOK_IDENT {
         return -1;
     }
-    if tok_is_kw(toks, src, pos, "void") { return ABI_PRIM_VOID; }
+    if tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void") { return ABI_PRIM_VOID; }
     if tok_is_kw(toks, src, pos, "bool") { return ABI_PRIM_BOOL; }
     if tok_is_kw(toks, src, pos, "i8") { return ABI_PRIM_I8; }
     if tok_is_kw(toks, src, pos, "i16") { return ABI_PRIM_I16; }
@@ -3231,7 +3232,7 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
             fmx_str_push_handle(wrap_out, w_params);
             fmx_str_push_cstr(wrap_out, ")");
             if is_fallible {
-                let is_unit_ok: bool = tok_kind(toks, ret_ok_pos) == TOK_LPAREN || tok_is_kw(toks, src, ret_ok_pos, "void");
+                let is_unit_ok: bool = core_is_unit_type_tok(toks, src, ret_ok_pos);
                 fmx_str_push_cstr(wrap_out, " -> core::result::Result<");
                 if is_unit_ok {
                     fmx_str_push_cstr(wrap_out, "()");
