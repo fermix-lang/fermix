@@ -1300,6 +1300,19 @@ fn emit_impl_protos_and_trampolines(stream: i64, src: i64, out: i64, ctx: i64, i
                 }
             }
             fmx_str_push_cstr(out, "\n};\n");
+            if abi_pwt_is_exported_iface(stream, src, iname) {
+                fmx_str_push_cstr(out, "FMX_EXPORT const FmxPwt_");
+                abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                fmx_str_push_cstr(out, " *fmx_get_pwt_");
+                abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                fmx_str_push_cstr(out, "_for_");
+                emit_tok_text(stream, src, out, type_pos);
+                fmx_str_push_cstr(out, "(void) {\n    return &fmx_pwt_");
+                abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                fmx_str_push_cstr(out, "_for_");
+                emit_tok_text(stream, src, out, type_pos);
+                fmx_str_push_cstr(out, ";\n}\n");
+            }
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxDyn_");
             emit_tok_text(stream, src, out, iname);
             fmx_str_push_cstr(out, " FmxDyn_");
@@ -2186,7 +2199,11 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
             emit_vwt_trampoline_prefix(stream, src, ctx, sname_pos, out);
             fmx_str_push_cstr(out, "init_with_take,\n    ");
             emit_vwt_trampoline_prefix(stream, src, ctx, sname_pos, out);
-            fmx_str_push_cstr(out, "assign_with_take,\n    { 0, 0 }\n};\n\n");
+            fmx_str_push_cstr(out, "assign_with_take,\n    { 0, 0 }\n};\nFMX_EXPORT const fermix_vwt_t *");
+            abi_emit_vwt_accessor_symbol(stream, src, ctx, sname_pos, out);
+            fmx_str_push_cstr(out, "(void) {\n    return &");
+            abi_emit_vwt_symbol(stream, src, ctx, sname_pos, out);
+            fmx_str_push_cstr(out, ";\n}\n\n");
         }
         gi += 1;
     }
@@ -2274,7 +2291,17 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                         }
                         mp += 1;
                     }
-                    fmx_str_push_cstr(out, "\n};\n\n");
+                    fmx_str_push_cstr(out, "\n};\nFMX_EXPORT const FmxPwt_");
+                    abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, " *fmx_get_pwt_");
+                    abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_for_");
+                    emit_tok_text(stream, src, out, type_pos);
+                    fmx_str_push_cstr(out, "(void) {\n    return &fmx_pwt_");
+                    abi_pwt_emit_prefix(stream, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_for_");
+                    emit_tok_text(stream, src, out, type_pos);
+                    fmx_str_push_cstr(out, ";\n}\n\n");
                 }
                 ii += 1;
             }
