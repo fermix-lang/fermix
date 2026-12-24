@@ -38,7 +38,7 @@ class TypedIrHandlesTests(Stage1TestCase):
         self.assertIn("fc2_decl_sym(v2, did)", checker_src)
 
         emit_src = EMIT_C23_FMX.read_text(encoding="utf-8")
-        self.assertIn("fc2_find_fn_id(v2, tv.stream, tv.src, sym_id_new(name_pos))", emit_src)
+        self.assertIn("fc2_find_fn_id(v2, stream, src, sym_id_new(name_pos))", emit_src)
         self.assertIn("tid: TypeId", emit_src)
 
     def test_typed_handles_compile_and_run_via_c23(self) -> None:
