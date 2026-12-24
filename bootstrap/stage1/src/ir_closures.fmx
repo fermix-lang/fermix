@@ -41,6 +41,9 @@ fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
         var p: i64 = core_skip_balanced(toks, fn_pos + 1, TOK_LPAREN, TOK_RPAREN);
         if tok_kind(toks, p) == TOK_ARROW {
             p = core_skip_type(toks, src, p + 1);
+            if tok_kind(toks, p) == TOK_BANG {
+                p = core_skip_type(toks, src, p + 1);
+            }
         }
         p = core_skip_closure_using(toks, src, p);
         if tok_kind(toks, p) == TOK_LBRACE {
@@ -860,6 +863,9 @@ fn core_validate_module_exprs(toks: i64, src: i64, errs_out: i64) -> i64 using (
                         var after_cl: i64 = cl_rp;
                         if tok_kind(toks, after_cl) == TOK_ARROW {
                             after_cl = core_skip_type(toks, src, after_cl + 1);
+                            if tok_kind(toks, after_cl) == TOK_BANG {
+                                after_cl = core_skip_type(toks, src, after_cl + 1);
+                            }
                         }
                         after_cl = core_skip_closure_using(toks, src, after_cl);
                         let has_body: bool = tok_kind(toks, after_cl) == TOK_LBRACE || (tok_kind(toks, after_cl) == TOK_EQ && tok_kind(toks, after_cl + 1) == TOK_GT);

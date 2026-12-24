@@ -105,6 +105,7 @@ class DecoupledAndRefreshExecutionTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with (
+                mock.patch.object(bootstrap, "detect_c23_std_flag", return_value="-std=c23"),
                 mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
                 mock.patch.object(bootstrap.shutil, "which", return_value=None),
                 mock.patch.object(bootstrap, "verify_stage1_suite") as suite_mock,
@@ -139,6 +140,7 @@ class DecoupledAndRefreshExecutionTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with (
+                mock.patch.object(bootstrap, "detect_c23_std_flag", return_value="-std=c23"),
                 mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
                 mock.patch.object(bootstrap.shutil, "which", return_value=None),
                 mock.patch.object(bootstrap, "verify_stage1_suite") as suite_mock,
@@ -168,6 +170,7 @@ class DecoupledAndRefreshExecutionTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with (
+                mock.patch.object(bootstrap, "detect_c23_std_flag", return_value="-std=c23"),
                 mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
                 mock.patch.object(bootstrap.shutil, "which", return_value=None),
                 mock.patch.object(bootstrap, "verify_from_seed", return_value=0) as verify_seed_mock,
@@ -199,6 +202,7 @@ class DecoupledAndRefreshExecutionTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with (
+                mock.patch.object(bootstrap, "detect_c23_std_flag", return_value="-std=c23"),
                 mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
                 mock.patch.object(bootstrap.shutil, "which", return_value=None),
                 mock.patch.object(bootstrap, "verify_from_seed", return_value=0) as verify_seed_mock,
