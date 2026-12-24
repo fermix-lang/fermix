@@ -13,7 +13,7 @@ fn fib(n: i64) -> i64 {
     if n <= 2 { return 1; }
     return fib(n - 1) + fib(n - 2);
 }
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var arr: [i64; 6] = [5, 3, 9, 1, 7, 2];
     var i: i64 = 0;
     while i < 6 {

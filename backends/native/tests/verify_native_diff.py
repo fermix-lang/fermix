@@ -453,7 +453,7 @@ def main() -> int:
         va_fmx.write_text(
             'module va_probe;\n'
             'extern "C" fn va_probe(n: i64, a: i64, b: f64) -> i64;\n'
-            'fn main() -> i32 using (FFI) {\n'
+            'fn main() -> i32 using (FFI, IO) {\n'
             '    @print(va_probe(1, 2, 1.5));\n'
             '    return 0;\n'
             '}\n',

@@ -3,7 +3,7 @@ fn addf(a: f64, b: f64) -> f64 { return a + b; }
 fn mix4(a: i64, x: f64, b: i64, y: f64) -> i64 {
     return a + b + (x as i64) + (y as i64);
 }
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let x: f64 = addf(1.5, 2.25);
     let y: f64 = x * 2.0;
     @print(y);
