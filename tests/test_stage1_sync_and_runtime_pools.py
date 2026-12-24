@@ -85,10 +85,12 @@ class Stage1SyncAndRuntimePoolTests(Stage1TestCase):
             self.assertNotIn(forbidden, stripped)
         for required in (
             "pub fn mutex_with",
+            "pub enum OptionI64",
             "pub struct Arc[T]",
             "pub fn thread_scope",
             "pub fn thread_scope_spawn",
             "fmx_thread_spawn_owned",
+            "fmx_chan_recv_opt",
             "!= 0",
         ):
             self.assertIn(required, stripped)
@@ -296,6 +298,85 @@ int main(void) {
             self.assertEqual(run.returncode, 0, f"{mode} run failed:\n{run.stdout}\n{run.stderr}")
             self.assertEqual(run.stdout.strip(), "ok")
             self.assertNotIn("WARNING: ThreadSanitizer", run.stderr)
+
+    def test_channel_recv_option_zero_payload(self) -> None:
+        src = """module chan_recv_option_zero;
+import "__SYNC_PATH__";
+
+fn main() -> i32 using (Spawn, FFI, Mem, Alloc) {
+    // 1. Direct ChannelI64: payload 0 must arrive as OptionI64.Some(0), never None.
+    var direct: ChannelI64 = chan_new(4);
+    if !chan_send(inout direct, 0) { return 1; }
+    if !chan_send(inout direct, 42) { return 2; }
+    if !chan_send(inout direct, 0) { return 3; }
+    if !chan_send(inout direct, -7) { return 4; }
+    chan_close(inout direct);
+
+    let first_is_zero: bool = match chan_recv(inout direct) {
+        OptionI64.Some(v) => v == 0,
+        OptionI64.None => false,
+    };
+    if !first_is_zero { return 5; }
+
+    var direct_count: i64 = 0;
+    var direct_sum: i64 = 0;
+    while let OptionI64.Some(item) = chan_recv(inout direct) {
+        direct_count += 1;
+        direct_sum += item;
+    }
+    if direct_count != 3 || direct_sum != 35 { return 6; }
+
+    let direct_closed: bool = match chan_recv(inout direct) {
+        OptionI64.Some(_) => false,
+        OptionI64.None => true,
+    };
+    if !direct_closed { return 7; }
+
+    // 2. Threaded Arc[ChannelI64]: three 0 payloads interleaved across threads.
+    var ch: Arc[ChannelI64] = arc_new.[ChannelI64](chan_new(4));
+    var pch: Arc[ChannelI64] = arc_clone.[ChannelI64](inout ch);
+    let w_producer: sink fn(i64) -> unit = sink [pch] fn(_arg: i64) {
+        arc_chan_send(inout pch, 0);
+        arc_chan_send(inout pch, 10);
+        arc_chan_send(inout pch, 0);
+        arc_chan_send(inout pch, 32);
+        arc_chan_send(inout pch, 0);
+        arc_chan_close(inout pch);
+    };
+    var producer: JoinHandle = spawn(sink w_producer, 0);
+
+    var count: i64 = 0;
+    var sum: i64 = 0;
+    while let OptionI64.Some(item) = arc_chan_recv(inout ch) {
+        count += 1;
+        sum += item;
+    }
+    join_handle_join(inout producer);
+
+    if count != 5 || sum != 42 { return 8; }
+
+    let arc_closed: bool = match arc_chan_recv(inout ch) {
+        OptionI64.Some(_) => false,
+        OptionI64.None => true,
+    };
+    if !arc_closed { return 9; }
+    return 0;
+}
+"""
+        fmx = self.work / "chan_recv_option_zero.fmx"
+        fmx.write_text(
+            src.replace("__SYNC_PATH__", str(ROOT / "std" / "sync.fmx")),
+            encoding="utf-8",
+        )
+        chk = _run([str(self.fermix1), "check", str(fmx)])
+        self.assertEqual(chk.returncode, 0, f"check failed:\n{chk.stdout}\n{chk.stderr}")
+
+        asan_run, _ = self._compile_run("chan_recv_option_zero", fmx, "address,undefined")
+        self.assertEqual(
+            asan_run.returncode,
+            0,
+            f"ASan+UBSan channel Option test failed:\n{asan_run.stdout}\n{asan_run.stderr}",
+        )
 
     def test_negative_escape_and_capability_diagnostics(self) -> None:
         cases = (
