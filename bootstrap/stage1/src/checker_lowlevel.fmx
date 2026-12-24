@@ -1973,9 +1973,151 @@ fn check_simd_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (
     }
 
     fmx_ast_free(consts);
+    errs += check_bitset_types(toks, src, diag_out);
     return errs;
     break;
     }
     return 0;
+}
+
+fn bitset_scan_enum_props(
+    toks: i64,
+    src: i64,
+    enum_name_pos: i64,
+    max_bits: i64,
+    inout found: bool,
+    inout has_payload: bool,
+    inout variant_count: i64,
+    inout bad_disc: bool
+) using (FFI) {
+    found = false;
+    has_payload = false;
+    variant_count = 0;
+    bad_disc = false;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "enum") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LBRACE {
+            let nm: i64 = p + 1;
+            let lb: i64 = p + 2;
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
+            if tok_eq_tok(toks, src, nm, enum_name_pos) {
+                found = true;
+                var vp: i64 = lb + 1;
+                var cnt: i64 = 0;
+                while vp < rb && tok_kind(toks, vp) != TOK_EOF {
+                    if tok_kind(toks, vp) == TOK_IDENT {
+                        cnt += 1;
+                        vp += 1;
+                        if tok_kind(toks, vp) == TOK_LPAREN {
+                            has_payload = true;
+                            vp = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                        } else if tok_kind(toks, vp) == TOK_LBRACE {
+                            has_payload = true;
+                            vp = skip_balanced(toks, vp, TOK_LBRACE, TOK_RBRACE);
+                        }
+                        if tok_kind(toks, vp) == TOK_EQ {
+                            vp += 1;
+                            if tok_kind(toks, vp) == TOK_MINUS && tok_kind(toks, vp + 1) == TOK_INT {
+                                bad_disc = true;
+                                vp += 2;
+                            } else if tok_kind(toks, vp) == TOK_INT {
+                                let dv: i64 = fmx_ast_c(toks, vp);
+                                if max_bits > 0 && (dv < 0 || dv >= max_bits) {
+                                    bad_disc = true;
+                                }
+                                vp += 1;
+                            }
+                            while vp < rb && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_EOF {
+                                vp += 1;
+                            }
+                        }
+                        if tok_kind(toks, vp) == TOK_COMMA {
+                            vp += 1;
+                        }
+                    } else {
+                        vp += 1;
+                    }
+                }
+                variant_count = cnt;
+                return;
+            }
+            p = rb + 1;
+            continue;
+        }
+        p += 1;
+    }
+}
+
+fn check_bitset_types(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        let lb: i64 = bitset_lbracket_pos(toks, src, p);
+        if lb >= 0 {
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACKET, TOK_RBRACKET);
+            let e_pos: i64 = lb + 1;
+            let comma_pos: i64 = lb + 2;
+            let u_pos: i64 = lb + 3;
+            if e_pos + 3 != rb - 1 || tok_kind(toks, comma_pos) != TOK_COMMA {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E1006", -1,
+                    "malformed `BitSet[E, U]` type: expected two type arguments `E, U`",
+                    "write `BitSet[MyEnum, u32]` with backing type `u8`, `u16`, `u32`, or `u64`"
+                );
+                errs += 1;
+                p = rb;
+                continue;
+            }
+            let bits: i64 = bitset_backing_bits(toks, src, u_pos);
+            if bits < 0 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, u_pos, "E1006", -1,
+                    "invalid `BitSet[E, U]` backing type: `U` must be an unsigned integer type (`u8`, `u16`, `u32`, or `u64`)",
+                    "use `u8`, `u16`, `u32`, or `u64` as the backing integer width"
+                );
+                errs += 1;
+            }
+            if tok_kind(toks, e_pos) != TOK_IDENT {
+                emit_diag_with_hint(
+                    diag_out, src, toks, e_pos, "E1006", -1,
+                    "invalid `BitSet[E, U]` element type: `E` must be a unit-only (fieldless) enum",
+                    "declare a fieldless `enum` and pass its name as `E`"
+                );
+                errs += 1;
+            } else {
+                var found: bool = false;
+                var has_payload: bool = false;
+                var vcnt: i64 = 0;
+                var bad_disc: bool = false;
+                bitset_scan_enum_props(toks, src, e_pos, bits, inout found, inout has_payload, inout vcnt, inout bad_disc);
+                if !found {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, e_pos, "E1006", -1,
+                        "invalid `BitSet[E, U]` element type: `E` is not a declared enum",
+                        "define a unit-only (fieldless) `enum` before using it in `BitSet[E, U]`"
+                    );
+                    errs += 1;
+                } else if has_payload {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, e_pos, "E1006", -1,
+                        "invalid `BitSet[E, U]` element type: payload enums are not allowed (variants must be unit-only / fieldless)",
+                        "remove tuple/struct payloads from the enum variants used in `BitSet[E, U]`"
+                    );
+                    errs += 1;
+                } else if bits > 0 && (vcnt > bits || bad_disc) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, e_pos, "E3003", -1,
+                        "`BitSet[E, U]` enum variants exceed backing integer bit width (`u8`: 8, `u16`: 16, `u32`: 32, `u64`: 64)",
+                        "use a wider unsigned backing integer (`u16`, `u32`, or `u64`) or reduce the enum variant count/discriminants"
+                    );
+                    errs += 1;
+                }
+            }
+            p = rb;
+            continue;
+        }
+        p += 1;
+    }
+    return errs;
 }
 
