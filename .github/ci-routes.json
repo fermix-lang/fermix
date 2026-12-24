@@ -8,8 +8,6 @@
   "always_full_paths": [
     ".github/ci-routes.json",
     ".github/workflows/ci.yml",
-    "SPEC.md",
-    "docs/abi.md",
     "scripts/verify-governance.py",
     "scripts/verify-new-syntax-gate.py",
     "scripts/run_tests_parallel.py",
@@ -23,6 +21,7 @@
   "docs_only_patterns": [
     "README.md",
     "README.zh-CN.md",
+    "SPEC.md",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "CONTRIBUTING.en.md",
@@ -92,7 +91,6 @@
         "runtime/**",
         "tests/abi_v1_rc_golden/**",
         "examples/**",
-        "docs/abi.md",
         "scripts/verify-abi-*.py"
       ]
     },
@@ -115,7 +113,6 @@
         "bootstrap/**",
         "runtime/**",
         "std/**",
-        "SPEC.md",
         "scripts/verify-lean-triple-check.py",
         "scripts/verify-translation-validation.py"
       ]

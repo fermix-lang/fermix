@@ -913,5 +913,34 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
                 self.assertIn(needle, proc.stdout, f"{name} diagnostic missing `{needle}`")
 
 
+
+    def test_docs_abi_banner_only_exempt_from_breaking_deep(self) -> None:
+        banner_diff = """diff --git a/docs/abi.md b/docs/abi.md
+--- a/docs/abi.md
++++ b/docs/abi.md
+@@ -1,4 +1,4 @@
+ # Fermix ABI 1.0.0-beta.2 Specification
+-> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.
++> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.
+ > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
+"""
+        banner_report = abi_diff.analyze_pr_diff(banner_diff)
+        self.assertEqual(banner_report.review_label, "review:fast")
+        self.assertEqual(banner_report.impact_labels, ())
+        self.assertEqual(banner_report.abi.touched_files, ())
+
+        normative_diff = """diff --git a/docs/abi.md b/docs/abi.md
+--- a/docs/abi.md
++++ b/docs/abi.md
+@@ -10,1 +10,1 @@
+-`FmxPwtHeader` is 40 bytes.
++`FmxPwtHeader` is 48 bytes.
+"""
+        norm_report = abi_diff.analyze_pr_diff(normative_diff)
+        self.assertEqual(norm_report.review_label, "review:deep")
+        self.assertIn("impact:abi", norm_report.impact_labels)
+        self.assertIn("docs/abi.md", norm_report.abi.touched_files)
+
+
 if __name__ == "__main__":
     unittest.main()

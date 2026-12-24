@@ -657,6 +657,15 @@ def _is_comment_or_blank(line: str, path: str) -> bool:
         return True
     if path.endswith(".py"):
         return stripped.startswith("#")
+    if path.endswith(".md"):
+        if stripped.startswith("<!--") and stripped.endswith("-->"):
+            return True
+        if stripped.startswith(">") and (
+            "Note / 说明" in stripped
+            or "source code in this repository is the source of truth" in stripped
+            or "文件涉及的相关代码正在快速演化中" in stripped
+        ):
+            return True
     if path.endswith((".fmx", ".fmxi", ".c", ".h", ".rs")):
         return stripped.startswith("//") or (
             stripped.startswith("/*") and stripped.endswith("*/")

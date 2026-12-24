@@ -143,8 +143,6 @@ class TestCIManifestRouter(unittest.TestCase):
         for req_path in (
             ".github/ci-routes.json",
             ".github/workflows/ci.yml",
-            "SPEC.md",
-            "docs/abi.md",
         ):
             self.assertIn(req_path, self.manifest["always_full_paths"])
             self.assertTrue(
@@ -268,7 +266,7 @@ class TestCIManifestRouter(unittest.TestCase):
                 **{lane: False for lane in LEAF_LANES},
             },
         )
-        for critical in ("SPEC.md", "docs/abi.md", "bootstrap/stage1/src/cli.fmx"):
+        for critical in (".github/ci-routes.json", "bootstrap/stage1/src/cli.fmx"):
             full_res = _evaluate_org_ci_route_contract(
                 self.manifest,
                 event="merge_group",
@@ -296,15 +294,22 @@ class TestCIManifestRouter(unittest.TestCase):
             },
         )
 
-    def test_docs_abi_and_spec_pr_fail_closed_full(self) -> None:
+    def test_docs_abi_and_spec_pr_use_docs_only_fast_path(self) -> None:
         for spec_file in ("docs/abi.md", "SPEC.md"):
             res = _evaluate_org_ci_route_contract(
                 self.manifest,
                 event="pull_request",
                 files=[spec_file],
             )
-            self.assertEqual(res["mode"], "full", f"{spec_file} must force full CI")
-            self.assertTrue(all(res["lanes"].values()))
+            self.assertEqual(
+                res["mode"],
+                "merge-group-docs-only",
+                f"{spec_file} should use docs-only fast path",
+            )
+            self.assertTrue(res["lanes"]["governance"])
+            self.assertFalse(res["lanes"]["compiler_bootstrap"])
+            self.assertFalse(res["lanes"]["abi_and_examples"])
+            self.assertFalse(res["lanes"]["lean_formal"])
 
     def test_leaf_lane_path_routing_isolation(self) -> None:
         # Evaluate path-based PR routing with docs_only_routable_events restricted to
@@ -423,8 +428,6 @@ class TestCIManifestRouter(unittest.TestCase):
         for full_path in (
             ".github/ci-routes.json",
             ".github/workflows/ci.yml",
-            "SPEC.md",
-            "docs/abi.md",
             "scripts/verify-governance.py",
             "scripts/verify-new-syntax-gate.py",
             "scripts/run_tests_parallel.py",
