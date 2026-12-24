@@ -122,7 +122,7 @@ fn emit_export_c_audit_trap(
 }
 
 fn emit_export_c_audit_checks(
-    tv: C23TokView,
+    stream: i64, src: i64,
     out: i64,
     params_lparen: i64,
     ctx: i64,
@@ -130,90 +130,90 @@ fn emit_export_c_audit_checks(
     fn_name_pos: i64
 ) using (FFI) {
     var p: i64 = params_lparen;
-    if c23_kind(tv, p) == TOK_LPAREN {
+    if tok_kind(stream, p) == TOK_LPAREN {
         p += 1;
     }
-    while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
+    while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
         var is_inout: bool = false;
         var is_in: bool = false;
-        if c23_is_kw(tv, p, "inout") {
+        if tok_is_kw(stream, src, p, "inout") {
             is_inout = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "in") {
+        } else if tok_is_kw(stream, src, p, "in") {
             is_in = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "sink") || c23_is_kw(tv, p, "let") || c23_is_kw(tv, p, "var") {
+        } else if tok_is_kw(stream, src, p, "sink") || tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
             p += 1;
         }
         let pname_pos: i64 = p;
         p += 1;
-        if c23_kind(tv, p) == TOK_COLON {
+        if tok_kind(stream, p) == TOK_COLON {
             p += 1;
         }
         let raw_type_pos: i64 = p;
-        var eff_type_pos: i64 = resolve_type_pos(tv.stream, tv.src, fc, raw_type_pos);
-        if c23_kind(tv, raw_type_pos) == TOK_IDENT && c23_kind(tv, raw_type_pos + 1) == TOK_LBRACKET {
+        var eff_type_pos: i64 = resolve_type_pos(stream, src, fc, raw_type_pos);
+        if tok_kind(stream, raw_type_pos) == TOK_IDENT && tok_kind(stream, raw_type_pos + 1) == TOK_LBRACKET {
             eff_type_pos = raw_type_pos;
         }
-        if is_slice_type(tv.stream, tv.src, p) {
+        if is_slice_type(stream, src, p) {
             fmx_str_push_cstr(out, "    if (FMX_UNLIKELY((");
-            c23_emit_tok(tv, out, pname_pos);
+            emit_tok_text(stream, src, out, pname_pos);
             fmx_str_push_cstr(out, "_len) > 0 && !(");
-            c23_emit_tok(tv, out, pname_pos);
+            emit_tok_text(stream, src, out, pname_pos);
             fmx_str_push_cstr(out, ")))");
-            emit_export_c_audit_trap(tv.stream, tv.src, out, "null slice pointer", pname_pos, fn_name_pos);
-            p = skip_slice_type(tv.stream, tv.src, p);
-        } else if core_is_fixed_array_type(tv.stream, tv.src, p) {
+            emit_export_c_audit_trap(stream, src, out, "null slice pointer", pname_pos, fn_name_pos);
+            p = skip_slice_type(stream, src, p);
+        } else if core_is_fixed_array_type(stream, src, p) {
             fmx_str_push_cstr(out, "    if (FMX_UNLIKELY(!(");
-            c23_emit_tok(tv, out, pname_pos);
+            emit_tok_text(stream, src, out, pname_pos);
             fmx_str_push_cstr(out, ")))");
-            emit_export_c_audit_trap(tv.stream, tv.src, out, "null array pointer", pname_pos, fn_name_pos);
-            p = core_skip_fixed_array_type(tv.stream, tv.src, p);
+            emit_export_c_audit_trap(stream, src, out, "null array pointer", pname_pos, fn_name_pos);
+            p = core_skip_fixed_array_type(stream, src, p);
         } else {
-            let is_ptr: bool = c23_kind(tv, eff_type_pos) == TOK_STAR;
+            let is_ptr: bool = tok_kind(stream, eff_type_pos) == TOK_STAR;
             let dummy: i64 = fmx_str_new();
-            p = emit_c_type_subst(expr_tv(tv.stream, tv.src), dummy, p, fc);
+            p = emit_c_type_subst(expr_tv(stream, src), dummy, p, fc);
             fmx_str_free(dummy);
             if is_inout || is_in || is_ptr {
                 fmx_str_push_cstr(out, "    if (FMX_UNLIKELY(!(");
-                c23_emit_ident(tv, out, pname_pos);
+                emit_c_ident(stream, src, out, pname_pos);
                 fmx_str_push_cstr(out, ")))");
-                emit_export_c_audit_trap(tv.stream, tv.src, out, "null pointer", pname_pos, fn_name_pos);
+                emit_export_c_audit_trap(stream, src, out, "null pointer", pname_pos, fn_name_pos);
             }
-            if ctx >= 0 && c23_kind(tv, eff_type_pos) == TOK_IDENT && ctx_is_enum(ctx, tv.stream, tv.src, eff_type_pos) {
-                let vcnt: i64 = ctx_enum_variant_count(ctx, tv.stream, tv.src, eff_type_pos);
+            if ctx >= 0 && tok_kind(stream, eff_type_pos) == TOK_IDENT && ctx_is_enum(ctx, stream, src, eff_type_pos) {
+                let vcnt: i64 = ctx_enum_variant_count(ctx, stream, src, eff_type_pos);
                 if vcnt > 0 {
-                    let is_pe: bool = ctx_is_payload_enum(ctx, tv.stream, tv.src, eff_type_pos);
+                    let is_pe: bool = ctx_is_payload_enum(ctx, stream, src, eff_type_pos);
                     fmx_str_push_cstr(out, "    if (FMX_UNLIKELY((uint64_t)(");
                     if is_pe {
                         if is_inout {
-                            c23_emit_ident(tv, out, pname_pos);
+                            emit_c_ident(stream, src, out, pname_pos);
                             fmx_str_push_cstr(out, "->tag");
                         } else {
-                            c23_emit_ident(tv, out, pname_pos);
+                            emit_c_ident(stream, src, out, pname_pos);
                             fmx_str_push_cstr(out, ".tag");
                         }
                     } else if is_inout {
                         fmx_str_push_cstr(out, "*");
-                        c23_emit_ident(tv, out, pname_pos);
+                        emit_c_ident(stream, src, out, pname_pos);
                     } else {
-                        c23_emit_ident(tv, out, pname_pos);
+                        emit_c_ident(stream, src, out, pname_pos);
                     }
                     fmx_str_push_cstr(out, ") >= (uint64_t)");
                     fmx_str_push_i64(out, vcnt);
                     fmx_str_push_cstr(out, "U))");
-                    emit_export_c_audit_trap(tv.stream, tv.src, out, "invalid enum discriminant", pname_pos, fn_name_pos);
+                    emit_export_c_audit_trap(stream, src, out, "invalid enum discriminant", pname_pos, fn_name_pos);
                 }
             }
         }
-        if c23_kind(tv, p) == TOK_COMMA {
+        if tok_kind(stream, p) == TOK_COMMA {
             p += 1;
         }
     }
 }
 
 fn emit_fn_prologue(
-    tv: C23TokView,
+    stream: i64, src: i64,
     out: i64,
     params_lparen: i64,
     ctx: i64,
@@ -223,50 +223,50 @@ fn emit_fn_prologue(
     var p: i64 = params_lparen;
     var top: i64 = -1;
     let cleanups: i64 = fc_cleanups(fc);
-    if c23_kind(tv, p) == TOK_LPAREN {
+    if tok_kind(stream, p) == TOK_LPAREN {
         p += 1;
     }
-    while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
+    while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
         var is_sink: bool = false;
-        if c23_is_kw(tv, p, "sink") {
+        if tok_is_kw(stream, src, p, "sink") {
             is_sink = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "inout") || c23_is_kw(tv, p, "in") || c23_is_kw(tv, p, "let") || c23_is_kw(tv, p, "var") {
+        } else if tok_is_kw(stream, src, p, "inout") || tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
             p += 1;
         }
         let name_pos: i64 = p;
         p += 1;
-        if c23_kind(tv, p) == TOK_COLON {
+        if tok_kind(stream, p) == TOK_COLON {
             p += 1;
         }
         let raw_type_pos: i64 = p;
-        var eff_type_pos: i64 = resolve_type_pos(tv.stream, tv.src, fc, raw_type_pos);
-        if c23_kind(tv, raw_type_pos) == TOK_IDENT && c23_kind(tv, raw_type_pos + 1) == TOK_LBRACKET {
+        var eff_type_pos: i64 = resolve_type_pos(stream, src, fc, raw_type_pos);
+        if tok_kind(stream, raw_type_pos) == TOK_IDENT && tok_kind(stream, raw_type_pos + 1) == TOK_LBRACKET {
             eff_type_pos = raw_type_pos;
         }
-        if is_slice_type(tv.stream, tv.src, p) {
-            p = skip_slice_type(tv.stream, tv.src, p);
-        } else if core_is_fixed_array_type(tv.stream, tv.src, p) {
-            p = core_skip_fixed_array_type(tv.stream, tv.src, p);
+        if is_slice_type(stream, src, p) {
+            p = skip_slice_type(stream, src, p);
+        } else if core_is_fixed_array_type(stream, src, p) {
+            p = core_skip_fixed_array_type(stream, src, p);
         } else {
             let dummy: i64 = fmx_str_new();
-            p = emit_c_type_subst(expr_tv(tv.stream, tv.src), dummy, p, fc);
+            p = emit_c_type_subst(expr_tv(stream, src), dummy, p, fc);
             fmx_str_free(dummy);
         }
-        if is_sink && !is_drop_method && ctx >= 0 && ctx_is_drop_type(ctx, tv.stream, tv.src, eff_type_pos) {
+        if is_sink && !is_drop_method && ctx >= 0 && ctx_is_drop_type(ctx, stream, src, eff_type_pos) {
             fmx_str_push_cstr(out, "    bool _fmx_drop_");
-            c23_emit_tok(tv, out, name_pos);
+            emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, " = true;\n");
             top = cleanup_push_drop(cleanups, top, 1, name_pos, eff_type_pos);
         }
-        if c23_kind(tv, p) == TOK_COMMA {
+        if tok_kind(stream, p) == TOK_COMMA {
             p += 1;
         }
     }
     return top;
 }
 
-fn register_global_slices(tv: C23TokView, ctx: i64, locals: i64, init_head: i64) -> i64 using (FFI) {
+fn register_global_slices(stream: i64, ctx: i64, locals: i64, init_head: i64) -> i64 using (FFI) {
     var head: i64 = init_head;
     if ctx >= 0 {
         let es_arr: i64 = fmx_ast_tag(ctx, CTX_EMBED_SLICES);
@@ -274,121 +274,121 @@ fn register_global_slices(tv: C23TokView, ctx: i64, locals: i64, init_head: i64)
         var esi: i64 = 0;
         while esi < es_n {
             let gname: i64 = fmx_ast_a(es_arr, esi);
-            head = fmx_ast_push(locals, encode_local_tag(0, PARAM_SLICE), c23_a(tv, gname), c23_b(tv, gname), head);
+            head = fmx_ast_push(locals, encode_local_tag(0, PARAM_SLICE), fmx_ast_a(stream, gname), fmx_ast_b(stream, gname), head);
             esi += 1;
         }
     }
     return head;
 }
 
-fn register_param_locals(tv: C23TokView, params_lparen: i64, ctx: i64, fc: i64, allow_const_ptr: bool) -> i64 using (FFI) {
+fn register_param_locals(stream: i64, src: i64, params_lparen: i64, ctx: i64, fc: i64, allow_const_ptr: bool) -> i64 using (FFI) {
     var p: i64 = params_lparen;
     let locals: i64 = fc_locals(fc);
-    var head: i64 = register_global_slices(tv, ctx, locals, -1);
-    if c23_kind(tv, p) == TOK_LPAREN {
+    var head: i64 = register_global_slices(stream, ctx, locals, -1);
+    if tok_kind(stream, p) == TOK_LPAREN {
         p += 1;
     }
-    while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
+    while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
         var is_inout: bool = false;
         var is_in: bool = false;
         var is_mut_or_sink: bool = false;
-        if c23_is_kw(tv, p, "inout") {
+        if tok_is_kw(stream, src, p, "inout") {
             is_inout = true;
             is_mut_or_sink = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "in") {
+        } else if tok_is_kw(stream, src, p, "in") {
             is_in = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "sink") || c23_is_kw(tv, p, "var") {
+        } else if tok_is_kw(stream, src, p, "sink") || tok_is_kw(stream, src, p, "var") {
             is_mut_or_sink = true;
             p += 1;
-        } else if c23_is_kw(tv, p, "let") {
+        } else if tok_is_kw(stream, src, p, "let") {
             p += 1;
         }
         let name_pos: i64 = p;
         p += 1;
-        if c23_kind(tv, p) == TOK_COLON {
+        if tok_kind(stream, p) == TOK_COLON {
             p += 1;
         }
         var eff_tp: i64 = -1;
         var pkind: i64 = PARAM_VAL;
         var fa_len: i64 = -1;
         var fa_elem_tp: i64 = -1;
-        if is_slice_type(tv.stream, tv.src, p) {
-            let elem_tp: i64 = slice_elem_type_pos(tv.stream, tv.src, p);
-            eff_tp = resolve_type_pos(tv.stream, tv.src, fc, elem_tp);
+        if is_slice_type(stream, src, p) {
+            let elem_tp: i64 = slice_elem_type_pos(stream, src, p);
+            eff_tp = resolve_type_pos(stream, src, fc, elem_tp);
             pkind = PARAM_SLICE;
-            p = skip_slice_type(tv.stream, tv.src, p);
-        } else if core_is_fixed_array_type(tv.stream, tv.src, p) {
-            fa_len = resolve_fixed_array_len(expr_tv(tv.stream, tv.src), p);
+            p = skip_slice_type(stream, src, p);
+        } else if core_is_fixed_array_type(stream, src, p) {
+            fa_len = resolve_fixed_array_len(expr_tv(stream, src), p);
             if fa_len <= 0 {
-                fa_len = core_fixed_array_len_val(tv.stream, tv.src, p);
+                fa_len = core_fixed_array_len_val(stream, src, p);
             }
-            fa_elem_tp = extract_index_elem_type_pos(tv.stream, tv.src, p);
-            p = core_skip_fixed_array_type(tv.stream, tv.src, p);
+            fa_elem_tp = extract_index_elem_type_pos(stream, src, p);
+            p = core_skip_fixed_array_type(stream, src, p);
         } else {
             let raw_tp: i64 = p;
-            if c23_is_kw(tv, p, "fn") && c23_kind(tv, p + 1) == TOK_LPAREN {
+            if tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN {
                 eff_tp = p;
-                p = skip_c_type_tokens(expr_tv(tv.stream, tv.src), p);
-            } else if is_dyn_iface_type(tv.stream, tv.src, p) {
+                p = skip_c_type_tokens(expr_tv(stream, src), p);
+            } else if is_dyn_iface_type(stream, src, p) {
                 eff_tp = p;
-                p = skip_dyn_iface_type(tv.stream, tv.src, p);
-            } else if c23_kind(tv, p) == TOK_IDENT {
-                eff_tp = resolve_type_pos(tv.stream, tv.src, fc, p);
+                p = skip_dyn_iface_type(stream, src, p);
+            } else if tok_kind(stream, p) == TOK_IDENT {
+                eff_tp = resolve_type_pos(stream, src, fc, p);
                 p += 1;
             }
             if is_inout {
                 pkind = PARAM_INOUT;
-            } else if is_in || (allow_const_ptr && !is_mut_or_sink && ctx >= 0 && c23_kind(tv, raw_tp) == TOK_IDENT && !(c23_is_kw(tv, raw_tp, "fn") && c23_kind(tv, raw_tp + 1) == TOK_LPAREN) && ctx_is_large_struct(ctx, tv.stream, tv.src, raw_tp)) {
+            } else if is_in || (allow_const_ptr && !is_mut_or_sink && ctx >= 0 && tok_kind(stream, raw_tp) == TOK_IDENT && !(tok_is_kw(stream, src, raw_tp, "fn") && tok_kind(stream, raw_tp + 1) == TOK_LPAREN) && ctx_is_large_struct(ctx, stream, src, raw_tp)) {
                 pkind = PARAM_CONST_PTR;
             }
         }
         if fa_len > 0 {
-            head = fmx_ast_push(locals, -10 - fa_len, c23_a(tv, name_pos), c23_b(tv, name_pos), head);
+            head = fmx_ast_push(locals, -10 - fa_len, fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), head);
             if fa_elem_tp >= 0 {
-                head = push_bound_arr_elem(locals, head, c23_a(tv, name_pos), c23_b(tv, name_pos), fa_elem_tp);
+                head = push_bound_arr_elem(locals, head, fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), fa_elem_tp);
             }
         } else if eff_tp >= 0 || pkind == PARAM_INOUT || pkind == PARAM_CONST_PTR || pkind == PARAM_SLICE {
-            head = fmx_ast_push(locals, encode_local_tag(eff_tp, pkind), c23_a(tv, name_pos), c23_b(tv, name_pos), head);
+            head = fmx_ast_push(locals, encode_local_tag(eff_tp, pkind), fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), head);
         }
-        while c23_kind(tv, p) != TOK_COMMA && c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
-            if c23_kind(tv, p) == TOK_LPAREN {
-                p = c23_skip(tv, p, TOK_LPAREN, TOK_RPAREN);
-            } else if c23_kind(tv, p) == TOK_LBRACKET {
-                p = c23_skip(tv, p, TOK_LBRACKET, TOK_RBRACKET);
+        while tok_kind(stream, p) != TOK_COMMA && tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+            if tok_kind(stream, p) == TOK_LPAREN {
+                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(stream, p) == TOK_LBRACKET {
+                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
             } else {
                 p += 1;
             }
         }
-        if c23_kind(tv, p) == TOK_COMMA {
+        if tok_kind(stream, p) == TOK_COMMA {
             p += 1;
         }
     }
-    if c23_kind(tv, p) == TOK_RPAREN {
+    if tok_kind(stream, p) == TOK_RPAREN {
         p += 1;
     }
-    let using_p: i64 = skip_fn_ret(tv.stream, tv.src, p);
-    if c23_is_kw(tv, using_p, "using") && c23_kind(tv, using_p + 1) == TOK_LPAREN {
-        let urp: i64 = c23_skip(tv, using_p + 1, TOK_LPAREN, TOK_RPAREN);
+    let using_p: i64 = skip_fn_ret(stream, src, p);
+    if tok_is_kw(stream, src, using_p, "using") && tok_kind(stream, using_p + 1) == TOK_LPAREN {
+        let urp: i64 = skip_balanced(stream, using_p + 1, TOK_LPAREN, TOK_RPAREN);
         var up: i64 = using_p + 2;
-        while up < urp - 1 && c23_kind(tv, up) != TOK_EOF {
-            if c23_kind(tv, up) == TOK_IDENT && c23_kind(tv, up + 1) == TOK_COLON {
+        while up < urp - 1 && tok_kind(stream, up) != TOK_EOF {
+            if tok_kind(stream, up) == TOK_IDENT && tok_kind(stream, up + 1) == TOK_COLON {
                 let u_name: i64 = up;
                 up += 2;
                 var u_inout: bool = false;
                 var u_in: bool = false;
-                if c23_is_kw(tv, up, "inout") {
+                if tok_is_kw(stream, src, up, "inout") {
                     u_inout = true;
                     up += 1;
-                } else if c23_is_kw(tv, up, "in") {
+                } else if tok_is_kw(stream, src, up, "in") {
                     u_in = true;
                     up += 1;
                 }
                 var u_eff_tp: i64 = -1;
                 var u_kind: i64 = PARAM_VAL;
-                if c23_kind(tv, up) == TOK_IDENT {
-                    u_eff_tp = resolve_type_pos(tv.stream, tv.src, fc, up);
+                if tok_kind(stream, up) == TOK_IDENT {
+                    u_eff_tp = resolve_type_pos(stream, src, fc, up);
                 }
                 if u_inout {
                     u_kind = PARAM_INOUT;
@@ -396,26 +396,26 @@ fn register_param_locals(tv: C23TokView, params_lparen: i64, ctx: i64, fc: i64, 
                     u_kind = PARAM_CONST_PTR;
                 }
                 if u_eff_tp >= 0 || u_kind == PARAM_INOUT || u_kind == PARAM_CONST_PTR {
-                    head = fmx_ast_push(locals, encode_local_tag(u_eff_tp, u_kind), c23_a(tv, u_name), c23_b(tv, u_name), head);
+                    head = fmx_ast_push(locals, encode_local_tag(u_eff_tp, u_kind), fmx_ast_a(stream, u_name), fmx_ast_b(stream, u_name), head);
                 }
-                while up < urp - 1 && c23_kind(tv, up) != TOK_COMMA && c23_kind(tv, up) != TOK_EOF {
-                    if c23_kind(tv, up) == TOK_LPAREN {
-                        up = c23_skip(tv, up, TOK_LPAREN, TOK_RPAREN);
-                    } else if c23_kind(tv, up) == TOK_LBRACKET {
-                        up = c23_skip(tv, up, TOK_LBRACKET, TOK_RBRACKET);
+                while up < urp - 1 && tok_kind(stream, up) != TOK_COMMA && tok_kind(stream, up) != TOK_EOF {
+                    if tok_kind(stream, up) == TOK_LPAREN {
+                        up = skip_balanced(stream, up, TOK_LPAREN, TOK_RPAREN);
+                    } else if tok_kind(stream, up) == TOK_LBRACKET {
+                        up = skip_balanced(stream, up, TOK_LBRACKET, TOK_RBRACKET);
                     } else {
                         up += 1;
                     }
                 }
-                if c23_kind(tv, up) == TOK_COMMA {
+                if tok_kind(stream, up) == TOK_COMMA {
                     up += 1;
                 }
                 continue;
             }
-            while up < urp - 1 && c23_kind(tv, up) != TOK_COMMA && c23_kind(tv, up) != TOK_EOF {
+            while up < urp - 1 && tok_kind(stream, up) != TOK_COMMA && tok_kind(stream, up) != TOK_EOF {
                 up += 1;
             }
-            if c23_kind(tv, up) == TOK_COMMA {
+            if tok_kind(stream, up) == TOK_COMMA {
                 up += 1;
             }
         }
@@ -562,7 +562,7 @@ fn emit_fn_params_opt(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i
 }
 
 fn emit_fn_sig_full_2(
-    tv: C23TokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
@@ -574,24 +574,24 @@ fn emit_fn_sig_full_2(
 ) -> i64 using (FFI) {
     while true {
     var lparen_pos: i64 = name_pos + 1;
-    if c23_kind(tv, lparen_pos) == TOK_LBRACKET {
-        lparen_pos = c23_skip(tv, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
+    if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
+        lparen_pos = skip_balanced(stream, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
     }
-    let after_params: i64 = c23_skip(tv, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    let after_params: i64 = skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
 
-    if linkage == LINK_EXTERN && c23_is_kw(tv, name_pos, "strlen") {
+    if linkage == LINK_EXTERN && tok_is_kw(stream, src, name_pos, "strlen") {
         fmx_str_push_cstr(out, "extern size_t strlen(const char *s)");
-        var p: i64 = skip_fn_ret(tv.stream, tv.src, after_params);
-        p = skip_using_clause(tv.stream, tv.src, p);
+        var p: i64 = skip_fn_ret(stream, src, after_params);
+        p = skip_using_clause(stream, src, p);
         return p;
     }
-    if linkage == LINK_EXTERN && c23_is_kw(tv, name_pos, "fmx_thread_spawn_i64") {
+    if linkage == LINK_EXTERN && tok_is_kw(stream, src, name_pos, "fmx_thread_spawn_i64") {
         fmx_str_push_cstr(out, "extern int64_t fmx_thread_spawn_i64(void (*fn)(int64_t), int64_t arg)");
-        var p: i64 = skip_fn_ret(tv.stream, tv.src, after_params);
-        p = skip_using_clause(tv.stream, tv.src, p);
+        var p: i64 = skip_fn_ret(stream, src, after_params);
+        p = skip_using_clause(stream, src, p);
         return p;
     }
-    let is_weak_fn: bool = name_pos > 0 && decl_has_attr(expr_tv(tv.stream, tv.src), name_pos - 1, "weak");
+    let is_weak_fn: bool = name_pos > 0 && decl_has_attr(expr_tv(stream, src), name_pos - 1, "weak");
     if linkage == LINK_EXTERN {
         fmx_str_push_cstr(out, "extern ");
     } else if linkage == LINK_EXPORT {
@@ -599,25 +599,25 @@ fn emit_fn_sig_full_2(
     } else if linkage == LINK_STATIC {
         if is_weak_fn {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(expr_tv(tv.stream, tv.src), name_pos) {
+        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(expr_tv(stream, src), name_pos) {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
         } else {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
         }
     }
     if name_pos > 0 {
-        emit_decl_attrs(expr_tv(tv.stream, tv.src), out, name_pos - 1, false);
+        emit_decl_attrs(expr_tv(stream, src), out, name_pos - 1, false);
     }
 
-    if c23_kind(tv, after_params) == TOK_ARROW {
-        let after_ok: i64 = skip_type_simple(tv.stream, after_params + 1);
-        if c23_is_kw(tv, after_params + 1, "inout") {
-            emit_c_type_subst(expr_tv(tv.stream, tv.src), out, after_params + 2, fc);
+    if tok_kind(stream, after_params) == TOK_ARROW {
+        let after_ok: i64 = skip_type_simple(stream, after_params + 1);
+        if tok_is_kw(stream, src, after_params + 1, "inout") {
+            emit_c_type_subst(expr_tv(stream, src), out, after_params + 2, fc);
             fmx_str_push_cstr(out, " *");
-        } else if c23_kind(tv, after_ok) == TOK_BANG {
-            emit_res_type_name_subst(expr_tv(tv.stream, tv.src), out, after_params + 1, after_ok + 1, fc);
+        } else if tok_kind(stream, after_ok) == TOK_BANG {
+            emit_res_type_name_subst(expr_tv(stream, src), out, after_params + 1, after_ok + 1, fc);
         } else {
-            emit_c_type_subst(expr_tv(tv.stream, tv.src), out, after_params + 1, fc);
+            emit_c_type_subst(expr_tv(stream, src), out, after_params + 1, fc);
         }
     } else {
         fmx_str_push_cstr(out, "void");
@@ -625,30 +625,30 @@ fn emit_fn_sig_full_2(
 
     fmx_str_push_cstr(out, " ");
     if prefix_pos >= 0 {
-        c23_emit_tok(tv, out, prefix_pos);
+        emit_tok_text(stream, src, out, prefix_pos);
         fmx_str_push_cstr(out, "_");
-        if c23_kind(tv, name_pos) == TOK_IDENT {
-            c23_emit_tok(tv, out, name_pos);
+        if tok_kind(stream, name_pos) == TOK_IDENT {
+            emit_tok_text(stream, src, out, name_pos);
         } else {
-            emit_operator_canonical_name(out, operator_method_op(tv.stream, tv.src, name_pos));
+            emit_operator_canonical_name(out, operator_method_op(stream, src, name_pos));
         }
     } else if linkage == LINK_EXTERN || linkage == LINK_EXPORT {
-        c23_emit_tok(tv, out, name_pos);
+        emit_tok_text(stream, src, out, name_pos);
     } else {
-        c23_emit_ident(tv, out, name_pos);
+        emit_c_ident(stream, src, out, name_pos);
     }
     if suffix_pos >= 0 {
         fmx_str_push_cstr(out, "__");
-        emit_mangled_type_tok(expr_tv(tv.stream, tv.src), out, suffix_pos);
+        emit_mangled_type_tok(expr_tv(stream, src), out, suffix_pos);
     }
     if suffix_pos2 >= 0 {
         fmx_str_push_cstr(out, "__");
-        emit_mangled_type_tok(expr_tv(tv.stream, tv.src), out, suffix_pos2);
+        emit_mangled_type_tok(expr_tv(stream, src), out, suffix_pos2);
     }
-    let is_naked: bool = linkage != LINK_EXTERN && name_pos > 0 && decl_has_attr(expr_tv(tv.stream, tv.src), name_pos - 1, "naked");
+    let is_naked: bool = linkage != LINK_EXTERN && name_pos > 0 && decl_has_attr(expr_tv(stream, src), name_pos - 1, "naked");
     let allow_const_ptr: bool = linkage == LINK_STATIC && prefix_pos < 0 && suffix_pos < 0 && ctx >= 0;
-    let using_pos_sig: i64 = skip_fn_ret(tv.stream, tv.src, after_params);
-    let has_named_using: bool = linkage != LINK_EXTERN && using_clause_has_named_params(tv.stream, tv.src, using_pos_sig);
+    let using_pos_sig: i64 = skip_fn_ret(stream, src, after_params);
+    let has_named_using: bool = linkage != LINK_EXTERN && using_clause_has_named_params(stream, src, using_pos_sig);
     fmx_str_push_cstr(out, "(");
     var p: i64 = lparen_pos;
     let is_erased_gen: bool = fc >= 0 && fc_subst_from(fc) >= 0 && fc_subst_to(fc) == -2;
@@ -656,32 +656,32 @@ fn emit_fn_sig_full_2(
     if is_erased_gen {
         has_any_param = true;
         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const fermix_vwt_t *");
-        c23_emit_tok(tv, out, fc_subst_from(fc));
+        emit_tok_text(stream, src, out, fc_subst_from(fc));
         fmx_str_push_cstr(out, "_vwt");
         if fc_subst_from2(fc) >= 0 && fc_subst_to2(fc) == -2 {
             fmx_str_push_cstr(out, ", FMX_MAYBE_UNUSED const fermix_vwt_t *");
-            c23_emit_tok(tv, out, fc_subst_from2(fc));
+            emit_tok_text(stream, src, out, fc_subst_from2(fc));
             fmx_str_push_cstr(out, "_vwt");
         }
-        if c23_kind(tv, lparen_pos + 1) == TOK_RPAREN {
+        if tok_kind(stream, lparen_pos + 1) == TOK_RPAREN {
             p = lparen_pos + 2;
         } else {
             fmx_str_push_cstr(out, ", ");
-            p = emit_fn_params_opt_self(tv.stream, tv.src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
+            p = emit_fn_params_opt_self(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
         }
-    } else if has_named_using && c23_kind(tv, lparen_pos + 1) == TOK_RPAREN {
+    } else if has_named_using && tok_kind(stream, lparen_pos + 1) == TOK_RPAREN {
         p = lparen_pos + 2;
     } else {
-        has_any_param = c23_kind(tv, lparen_pos + 1) != TOK_RPAREN;
-        p = emit_fn_params_opt_self(tv.stream, tv.src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
+        has_any_param = tok_kind(stream, lparen_pos + 1) != TOK_RPAREN;
+        p = emit_fn_params_opt_self(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
     }
     if has_named_using {
-        emit_named_using_params(tv.stream, tv.src, out, using_pos_sig, ctx, fc, allow_const_ptr, has_any_param);
+        emit_named_using_params(stream, src, out, using_pos_sig, ctx, fc, allow_const_ptr, has_any_param);
     }
     fmx_str_push_cstr(out, ")");
 
-    p = skip_fn_ret(tv.stream, tv.src, p);
-    p = skip_using_clause(tv.stream, tv.src, p);
+    p = skip_fn_ret(stream, src, p);
+    p = skip_using_clause(stream, src, p);
     return p;
     }
     return name_pos;
@@ -697,59 +697,59 @@ fn emit_fn_sig_full(
     suffix_pos: i64,
     fc: i64
 ) -> i64 using (FFI) {
-    return emit_fn_sig_full_2(c23_tv(stream, src), out, ctx, name_pos, linkage, prefix_pos, suffix_pos, -1, fc);
+    return emit_fn_sig_full_2(stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, -1, fc);
 }
 
 fn emit_unchecked_fn_sig(
-    tv: C23TokView,
+    stream: i64, src: i64,
     out: i64,
     ctx: i64,
     name_pos: i64,
     fc: i64
 ) -> i64 using (FFI) {
     let lparen_pos: i64 = name_pos + 1;
-    let after_params: i64 = c23_skip(tv, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    let after_params: i64 = skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_ALWAYS_INLINE ");
-    if c23_kind(tv, after_params) == TOK_ARROW {
-        let after_ok: i64 = skip_type_simple(tv.stream, after_params + 1);
-        if c23_kind(tv, after_ok) == TOK_BANG {
-            emit_res_type_name_subst(expr_tv(tv.stream, tv.src), out, after_params + 1, after_ok + 1, fc);
+    if tok_kind(stream, after_params) == TOK_ARROW {
+        let after_ok: i64 = skip_type_simple(stream, after_params + 1);
+        if tok_kind(stream, after_ok) == TOK_BANG {
+            emit_res_type_name_subst(expr_tv(stream, src), out, after_params + 1, after_ok + 1, fc);
         } else {
-            emit_c_type_subst(expr_tv(tv.stream, tv.src), out, after_params + 1, fc);
+            emit_c_type_subst(expr_tv(stream, src), out, after_params + 1, fc);
         }
     } else {
         fmx_str_push_cstr(out, "void");
     }
     fmx_str_push_cstr(out, " __fmx_unchecked_");
-    c23_emit_ident(tv, out, name_pos);
+    emit_c_ident(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "(");
-    var p: i64 = emit_fn_params_opt(tv.stream, tv.src, out, lparen_pos, ctx, fc, true, false);
+    var p: i64 = emit_fn_params_opt(stream, src, out, lparen_pos, ctx, fc, true, false);
     fmx_str_push_cstr(out, ")");
-    p = skip_fn_ret(tv.stream, tv.src, p);
-    p = skip_using_clause(tv.stream, tv.src, p);
+    p = skip_fn_ret(stream, src, p);
+    p = skip_using_clause(stream, src, p);
     return p;
 }
 
-fn emit_unchecked_fn_silence_unused_params(tv: C23TokView, out: i64, lparen_pos: i64) using (FFI) {
+fn emit_unchecked_fn_silence_unused_params(stream: i64, src: i64, out: i64, lparen_pos: i64) using (FFI) {
     var p: i64 = lparen_pos + 1;
-    while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
-        if c23_kind(tv, p) == TOK_IDENT && c23_kind(tv, p + 1) == TOK_COLON {
+    while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
             let pname: i64 = p;
             let tp: i64 = p + 2;
-            if is_slice_type(tv.stream, tv.src, tp) {
+            if is_slice_type(stream, src, tp) {
                 fmx_str_push_cstr(out, "    (void)");
-                c23_emit_ident(tv, out, pname);
+                emit_c_ident(stream, src, out, pname);
                 fmx_str_push_cstr(out, "; (void)");
-                c23_emit_tok(tv, out, pname);
+                emit_tok_text(stream, src, out, pname);
                 fmx_str_push_cstr(out, "_len;\n");
-                p = skip_slice_type(tv.stream, tv.src, tp);
+                p = skip_slice_type(stream, src, tp);
             } else {
                 fmx_str_push_cstr(out, "    (void)");
-                c23_emit_ident(tv, out, pname);
+                emit_c_ident(stream, src, out, pname);
                 fmx_str_push_cstr(out, ";\n");
-                p = skip_type_simple(tv.stream, tp);
+                p = skip_type_simple(stream, tp);
             }
-            if c23_kind(tv, p) == TOK_COMMA {
+            if tok_kind(stream, p) == TOK_COMMA {
                 p += 1;
             }
         } else {
@@ -758,28 +758,28 @@ fn emit_unchecked_fn_silence_unused_params(tv: C23TokView, out: i64, lparen_pos:
     }
 }
 
-fn emit_unchecked_fn_forward_args(tv: C23TokView, out: i64, lparen_pos: i64) using (FFI) {
+fn emit_unchecked_fn_forward_args(stream: i64, src: i64, out: i64, lparen_pos: i64) using (FFI) {
     var p: i64 = lparen_pos + 1;
     var first: bool = true;
-    while c23_kind(tv, p) != TOK_RPAREN && c23_kind(tv, p) != TOK_EOF {
-        if c23_kind(tv, p) == TOK_IDENT && c23_kind(tv, p + 1) == TOK_COLON {
+    while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
             let pname: i64 = p;
             let tp: i64 = p + 2;
             if !first {
                 fmx_str_push_cstr(out, ", ");
             }
             first = false;
-            if is_slice_type(tv.stream, tv.src, tp) {
-                c23_emit_ident(tv, out, pname);
+            if is_slice_type(stream, src, tp) {
+                emit_c_ident(stream, src, out, pname);
                 fmx_str_push_cstr(out, ", ");
-                c23_emit_tok(tv, out, pname);
+                emit_tok_text(stream, src, out, pname);
                 fmx_str_push_cstr(out, "_len");
-                p = skip_slice_type(tv.stream, tv.src, tp);
+                p = skip_slice_type(stream, src, tp);
             } else {
-                c23_emit_ident(tv, out, pname);
-                p = skip_type_simple(tv.stream, tp);
+                emit_c_ident(stream, src, out, pname);
+                p = skip_type_simple(stream, tp);
             }
-            if c23_kind(tv, p) == TOK_COMMA {
+            if tok_kind(stream, p) == TOK_COMMA {
                 p += 1;
             }
         } else {
@@ -1191,10 +1191,10 @@ fn emit_impl_protos_and_trampolines(stream: i64, src: i64, out: i64, ctx: i64, i
                 var mend_ret_d: i64 = -1;
                 var has_def_d: bool = false;
                 mp_d = next_iface_method_decl(expr_tv(stream, src), mp_d, inout mname_d, inout mlp_d, inout mend_ret_d, inout has_def_d);
-                if mname_d >= 0 && has_def_d && !impl_block_has_method(c23_tv(stream, src), lb, rb, mname_d) {
+                if mname_d >= 0 && has_def_d && !impl_block_has_method(stream, src, lb, rb, mname_d) {
                     let self_tok: i64 = find_self_type_pos(expr_tv(stream, src), mlp_d + 1, mend_ret_d);
                     let def_fc: i64 = make_fn_ctx(self_tok, type_pos, -1, -1, -1, -1);
-                    emit_fn_sig_full_2(c23_tv(stream, src), out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
+                    emit_fn_sig_full_2(stream, src, out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
                     fmx_str_push_cstr(out, ";\n");
                     emit_iface_method_trampoline(stream, src, out, trait_pos, type_pos, mname_d, def_fc);
                     fmx_ast_free(def_fc);
@@ -1242,7 +1242,7 @@ fn emit_impl_protos_and_trampolines(stream: i64, src: i64, out: i64, ctx: i64, i
                 var mend_ret_init: i64 = -1;
                 var has_def_init: bool = false;
                 mp_init = next_iface_method_decl(expr_tv(stream, src), mp_init, inout mname_init, inout mlp_init, inout mend_ret_init, inout has_def_init);
-                if mname_init >= 0 && has_def_init && !impl_block_has_method(c23_tv(stream, src), lb, rb, mname_init) {
+                if mname_init >= 0 && has_def_init && !impl_block_has_method(stream, src, lb, rb, mname_init) {
                     fmx_str_push_cstr(out, ", .");
                     emit_tok_text(stream, src, out, mname_init);
                     fmx_str_push_cstr(out, " = ");
@@ -1288,7 +1288,7 @@ fn emit_impl_protos_and_trampolines(stream: i64, src: i64, out: i64, ctx: i64, i
                 mp = next_iface_method_decl(expr_tv(stream, src), mp, inout mname, inout mlp, inout mend_ret, inout has_def);
                 if mname >= 0 {
                     fmx_str_push_cstr(out, ",\n    ");
-                    if impl_block_has_method(c23_tv(stream, src), lb, rb, mname) || has_def {
+                    if impl_block_has_method(stream, src, lb, rb, mname) || has_def {
                         emit_tok_text(stream, src, out, trait_pos);
                         fmx_str_push_cstr(out, "_for_");
                         emit_tok_text(stream, src, out, type_pos);
@@ -1933,11 +1933,11 @@ fn emit_global_typed_var(
     return pos;
 }
 
-fn emit_mono_drop_sig(tv: C23TokView, out: i64, sname: i64, ta1: i64, ta2: i64) using (FFI) {
+fn emit_mono_drop_sig(stream: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2: i64) using (FFI) {
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
-    emit_mangled_name2(expr_tv(tv.stream, tv.src), out, sname, ta1, ta2);
+    emit_mangled_name2(expr_tv(stream, src), out, sname, ta1, ta2);
     fmx_str_push_cstr(out, "_drop(");
-    emit_mangled_name2(expr_tv(tv.stream, tv.src), out, sname, ta1, ta2);
+    emit_mangled_name2(expr_tv(stream, src), out, sname, ta1, ta2);
     fmx_str_push_cstr(out, " self)");
 }
 
@@ -1993,7 +1993,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
                 if !lib_mode && tp1 >= 0 {
                     let tp2s: i64 = if tp2 >= 0 { -2 } else { -1 };
                     let gfc: i64 = make_fn_ctx_core(tp1, -2, tp2, tp2s, -1, -1, -1, -1, -1, -1, 0);
-                    emit_fn_sig_full_2(tv, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
+                    emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, gfc);
                     fmx_str_push_cstr(out, ";\n");
                     fmx_ast_free(gfc);
                 }
@@ -2005,7 +2005,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
                     emit_decl_link_name(expr_tv(tv.stream, tv.src), out, p);
                     fmx_str_push_cstr(out, ";\n");
                     if link == LINK_STATIC && fn_eligible_for_unchecked_fastpath(expr_tv(tv.stream, tv.src), ctx, name_pos) {
-                        emit_unchecked_fn_sig(tv, out, ctx, name_pos, -1);
+                        emit_unchecked_fn_sig(tv.stream, tv.src, out, ctx, name_pos, -1);
                         fmx_str_push_cstr(out, ";\n");
                     }
                 }
@@ -2041,7 +2041,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
             let ta1: i64 = fmx_ast_a(ms_arr, msi);
             let ta2: i64 = fmx_ast_b(ms_arr, msi);
             let sname: i64 = fmx_ast_a(gs_arr, gs_idx);
-            emit_mono_drop_sig(tv, out, sname, ta1, ta2);
+            emit_mono_drop_sig(tv.stream, tv.src, out, sname, ta1, ta2);
             fmx_str_push_cstr(out, ";\n");
         }
         msi += 1;
@@ -2061,7 +2061,7 @@ fn emit_protos_pass(tv: C23TokView, out: i64, ctx: i64, v2: FcoreV2Module, lib_m
         let dummy_loc: i64 = fmx_ast_new();
         let dummy_cln: i64 = fmx_ast_new();
         let fc: i64 = make_fn_ctx_2(tparam_pos, targ_pos, tparam_pos2, targ_pos2, -1, -1, dummy_loc, dummy_cln);
-        emit_fn_sig_full_2(tv, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
+        emit_fn_sig_full_2(tv.stream, tv.src, out, ctx, gname_pos, LINK_STATIC, -1, targ_pos, targ_pos2, fc);
         fmx_str_push_cstr(out, ";\n");
         fmx_ast_free(fc);
         fmx_ast_free(dummy_cln);
@@ -2192,17 +2192,17 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
     }
 }
 
-fn impl_block_has_method(tv: C23TokView, lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
+fn impl_block_has_method(stream: i64, src: i64, lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
     var cur: i64 = lb + 1;
-    while cur < rb - 1 && c23_kind(tv, cur) != TOK_EOF {
-        if c23_is_kw(tv, cur, "fn") {
+    while cur < rb - 1 && tok_kind(stream, cur) != TOK_EOF {
+        if tok_is_kw(stream, src, cur, "fn") {
             let im: i64 = cur + 1;
-            if c23_eq(tv, im, mname) {
+            if tok_eq_tok(stream, src, im, mname) {
                 return true;
             }
-            cur = c23_skip(tv, im + 1, TOK_LPAREN, TOK_RPAREN);
-            cur = skip_where_clause(tv.stream, tv.src, skip_using_clause(tv.stream, tv.src, skip_fn_ret(tv.stream, tv.src, cur)));
-            cur = c23_skip(tv, cur, TOK_LBRACE, TOK_RBRACE);
+            cur = skip_balanced(stream, im + 1, TOK_LPAREN, TOK_RPAREN);
+            cur = skip_where_clause(stream, src, skip_using_clause(stream, src, skip_fn_ret(stream, src, cur)));
+            cur = skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
         cur += 1;
@@ -2255,7 +2255,7 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                             let mname: i64 = mp + 1;
                             let rp: i64 = skip_balanced(stream, mname + 1, TOK_LPAREN, TOK_RPAREN);
                             fmx_str_push_cstr(out, ",\n    ");
-                            if impl_block_has_method(c23_tv(stream, src), impl_lb, impl_rb, mname) {
+                            if impl_block_has_method(stream, src, impl_lb, impl_rb, mname) {
                                 emit_tok_text(stream, src, out, trait_pos);
                                 fmx_str_push_cstr(out, "_for_");
                                 emit_tok_text(stream, src, out, type_pos);
