@@ -81,7 +81,7 @@ class TestRunTestsParallelSharding(unittest.TestCase):
         # Sharding wiring in ci.yml (4 parallel shards + offloaded Linux suites)
         self.assertIn("shard: [1, 2, 3, 4]", ci_text)
         self.assertIn('--shard-index "$SHARD_INDEX" --shard-count 4', ci_text)
-        self.assertIn("needs: [route, governance-and-lint, test-shards-ubuntu]", ci_text)
+        self.assertIn("needs: [route, governance-and-lint]", ci_text)
         self.assertIn("Run Stage-1 ABI RC & showcase gates (shard 1/4)", ci_text)
         self.assertIn(
             "Run Stage-1 adversarial stress suite & @flatten asm gate (shard 2/4)",
