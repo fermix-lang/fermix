@@ -150,7 +150,7 @@ If the check succeeds, the provider's slot is invoked directly; otherwise, the c
 
 ```ebnf
 OwnedClosureType = "sink" "fn" "(" [ TypeList ] ")" [ "->" TypeExpr ] [ UsingClause ] ;
-OwnedClosureExpr = "sink" [ CaptureList ] "fn" "(" [ ParamList ] ")" [ "->" TypeExpr ] [ UsingClause ] Block ;
+OwnedClosureExpr = "sink" [ CaptureList ] "fn" "(" [ ParamList ] ")" [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 CaptureList      = "[" Ident { "," Ident } [ "," ] "]" ;
 ```
 

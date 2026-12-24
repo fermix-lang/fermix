@@ -1115,7 +1115,7 @@ def verify_in_readonly_borrow_and_flatten(
         ),
         (
             "in_neg_forward_to_inout",
-            "module t; struct S { pub x: i64 } fn mut_s(inout s: S) -> void { s.x = 1; } fn f(in s: S) -> void { mut_s(inout s); }\n",
+            "module t; struct S { pub x: i64 } fn mut_s(inout s: S) -> unit { s.x = 1; } fn f(in s: S) -> unit { mut_s(inout s); }\n",
             "E1008",
         ),
         (

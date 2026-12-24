@@ -117,7 +117,7 @@ fn emit_return_value_expr(stream: i64, src: i64,
         let probe_buf: i64 = fmx_str_new();
         let probe_end: i64 = emit_expr_ctx(stream, src, probe_buf, p, ctx, fc, locals_head, cur_top);
         if tok_kind(stream, probe_end) == TOK_QUESTION {
-            let is_unit_ok: bool = tok_kind(stream, fc_res_ok(fc)) == TOK_LPAREN || tok_is_kw(stream, src, fc_res_ok(fc), "void");
+            let is_unit_ok: bool = core_is_unit_type_tok(stream, src, fc_res_ok(fc));
             let try_id: i64 = fc_next_try_id(fc);
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "{\n");
@@ -174,7 +174,7 @@ fn emit_return_value_expr(stream: i64, src: i64,
     }
     if is_res {
         let ok_tp: i64 = fc_res_ok(fc);
-        let is_unit_ok: bool = !is_fail && (tok_kind(stream, ok_tp) == TOK_LPAREN || tok_is_kw(stream, src, ok_tp, "void") || tok_is_kw(stream, src, ok_tp, "unit"));
+        let is_unit_ok: bool = !is_fail && core_is_unit_type_tok(stream, src, ok_tp);
         fmx_str_push_cstr(out, "(");
         emit_res_type_name_subst(stream, src, out, ok_tp, fc_res_err(fc), fc);
         if is_fail {
@@ -185,6 +185,8 @@ fn emit_return_value_expr(stream: i64, src: i64,
             fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { ._unit = 0 } };\n");
             if tok_kind(stream, p) == TOK_LPAREN && tok_kind(stream, p + 1) == TOK_RPAREN {
                 p += 2;
+            } else if tok_is_kw(stream, src, p, "unit") {
+                p += 1;
             }
         } else {
             fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { .ok = (");
