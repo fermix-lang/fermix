@@ -2109,6 +2109,8 @@ fn emit_let_var_stmt(stream: i64, src: i64,
             if !emit_inferred_c_type(type_buf, inf_tp) {
                 fmx_str_push_cstr(type_buf, "auto");
             }
+        } else if inf_tp <= -100 && ctx >= 0 {
+            emit_drop_type_name(ctx, stream, src, type_buf, inf_tp, fc);
         } else if inf_tp >= 0 {
             emit_c_type_subst(stream, src, type_buf, inf_tp, fc);
         } else {
@@ -2295,12 +2297,16 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
             let expr_id: i64 = lhs_end_pos;
             let tgt: i64 = -2 - expr_id;
             emit_indent(out, depth);
-            if rhs_tp <= -100 {
-                emit_inferred_c_type(out, rhs_tp);
+            if rhs_tp >= INFER_TY_BASE {
+                if !emit_inferred_c_type(out, rhs_tp) {
+                    fmx_str_push_cstr(out, "auto");
+                }
+            } else if rhs_tp <= -100 && ctx >= 0 {
+                emit_drop_type_name(ctx, stream, src, out, rhs_tp, fc);
             } else if rhs_tp >= 0 {
                 emit_c_type_subst(stream, src, out, rhs_tp, fc);
             } else {
-                fmx_str_push_cstr(out, "int64_t");
+                fmx_str_push_cstr(out, "auto");
             }
             fmx_str_push_cstr(out, " __fmx_expr_");
             fmx_str_push_i64(out, expr_id);
@@ -3313,12 +3319,18 @@ fn emit_block_body_tv(stream: i64, src: i64,
                 } else if tok_is_kw(stream, src, rhs_p, "fn") && tok_kind(stream, rhs_p + 1) == TOK_LPAREN {
                     type_pos = rhs_p;
                 } else if tok_kind(stream, rhs_p) == TOK_IDENT && tok_kind(stream, rhs_p + 1) == TOK_LPAREN {
+                    let after_call: i64 = skip_balanced(stream, rhs_p + 1, TOK_LPAREN, TOK_RPAREN);
                     let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, rhs_p);
                     if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
-                        if tok_kind(stream, rtp + 1) == TOK_LBRACKET {
-                            type_pos = rtp;
+                        var ret_tp: i64 = rtp;
+                        if tok_kind(stream, rtp + 1) != TOK_LBRACKET {
+                            ret_tp = resolve_type_pos(stream, src, fc, rtp);
+                        }
+                        let rhs_end_dc: i64 = find_infer_expr_end(stream, src, rhs_p);
+                        if after_call < rhs_end_dc && (tok_kind(stream, after_call) == TOK_DOT || tok_kind(stream, after_call) == TOK_LBRACKET) {
+                            type_pos = infer_postfix_chain_type(stream, src, after_call, rhs_end_dc, ret_tp, false, ctx, fc);
                         } else {
-                            type_pos = resolve_type_pos(stream, src, fc, rtp);
+                            type_pos = ret_tp;
                         }
                     }
                 }
@@ -3396,7 +3408,7 @@ fn emit_block_body_tv(stream: i64, src: i64,
                 if type_pos >= 0 {
                     locals_head = fmx_ast_push(locals, encode_local_tag(type_pos, PARAM_VAL), fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), locals_head);
                 } else {
-                    locals_head = fmx_ast_push(locals, -2, fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), locals_head);
+                    locals_head = fmx_ast_push(locals, encode_local_tag(MONO_LOCAL_TY_BASE + (-(type_pos + 100)), PARAM_VAL), fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), locals_head);
                 }
                 if ctx >= 0 && (ctx_is_drop_type(ctx, stream, src, type_pos) || is_owned_closure_type(stream, src, type_pos)) {
                     if c89_hoist {

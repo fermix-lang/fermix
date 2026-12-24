@@ -1493,7 +1493,74 @@ fn is_assign_op_tok(k: i64) -> bool {
     return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
 }
 
-fn check_narrow_block(
+fn is_known_top_or_local_ident(
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    tenv: i64,
+    thead: i64,
+    id_pos: i64
+) -> bool using (FFI) {
+    if tok_is_kw(toks, src, id_pos, "true") || tok_is_kw(toks, src, id_pos, "false")
+        || tok_is_kw(toks, src, id_pos, "null") || tok_is_kw(toks, src, id_pos, "self")
+        || tok_is_kw(toks, src, id_pos, "_") {
+        return true;
+    }
+    var cur: i64 = thead;
+    while cur >= 0 {
+        if str_eq_range(src, fmx_ast_a(tenv, cur), fmx_ast_b(tenv, cur), fmx_ast_a(toks, id_pos), fmx_ast_b(toks, id_pos)) {
+            return true;
+        }
+        cur = fmx_ast_c(tenv, cur);
+    }
+    if ctx >= 0 {
+        if ctx_is_enum(ctx, toks, src, id_pos) || ctx_find_struct_lbrace(ctx, toks, src, id_pos) >= 0 {
+            return true;
+        }
+        if ctx_find_fn_ret(ctx, toks, src, id_pos) >= 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn check_uninferrable_let_rhs(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    tenv: i64,
+    thead: i64,
+    in_pat_scope: bool,
+    name_pos: i64,
+    rhs_start: i64,
+    rhs_end: i64
+) -> i64 using (FFI) {
+    if rhs_start >= rhs_end {
+        return 0;
+    }
+    // `let x = [];` — empty array literal has no inferrable element type.
+    if rhs_start + 2 == rhs_end && tok_kind(toks, rhs_start) == TOK_LBRACKET && tok_kind(toks, rhs_start + 1) == TOK_RBRACKET {
+        fmx_str_push_cstr(diag_out, "error[E3010]: cannot infer type of empty array literal '[]' for '");
+        emit_tok_text(toks, src, diag_out, name_pos);
+        fmx_str_push_cstr(diag_out, "'; add an explicit type annotation\n");
+        return 1;
+    }
+    // `let x = no_such_var;` — bare unknown identifier cannot be inferred.
+    if !in_pat_scope && rhs_start + 1 == rhs_end && tok_kind(toks, rhs_start) == TOK_IDENT {
+        if !is_known_top_or_local_ident(toks, src, ctx, tenv, thead, rhs_start) {
+            fmx_str_push_cstr(diag_out, "error[E3011]: cannot infer type of '");
+            emit_tok_text(toks, src, diag_out, name_pos);
+            fmx_str_push_cstr(diag_out, "': unknown identifier '");
+            emit_tok_text(toks, src, diag_out, rhs_start);
+            fmx_str_push_cstr(diag_out, "'\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn check_narrow_block_scoped(
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1503,7 +1570,8 @@ fn check_narrow_block(
     fn_pos: i64,
     ret_nty: i64,
     tenv: i64,
-    init_head: i64
+    init_head: i64,
+    in_pat_scope: bool
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
     var thead: i64 = init_head;
@@ -1511,7 +1579,7 @@ fn check_narrow_block(
     while p < block_end - 1 && tok_kind(toks, p) != TOK_EOF {
         if tok_kind(toks, p) == TOK_LBRACE {
             let sub_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            errs += check_narrow_block(toks, src, diag_out, ctx, p, sub_end, fn_pos, ret_nty, tenv, thead);
+            errs += check_narrow_block_scoped(toks, src, diag_out, ctx, p, sub_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
             p = sub_end;
             continue;
         }
@@ -1545,6 +1613,8 @@ fn check_narrow_block(
                     if is_narrow_int_ty(exp_nty) {
                         errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, rhs_start, rhs_end, exp_nty);
                     }
+                } else if tok_kind(toks, name_pos) == TOK_IDENT {
+                    errs += check_uninferrable_let_rhs(toks, src, diag_out, ctx, tenv, thead, in_pat_scope, name_pos, rhs_start, rhs_end);
                 }
             }
             if tok_kind(toks, name_pos) == TOK_IDENT {
@@ -1570,6 +1640,7 @@ fn check_narrow_block(
             continue;
         }
         if tok_is_kw(toks, src, p, "if") || tok_is_kw(toks, src, p, "while") || tok_is_kw(toks, src, p, "for") || tok_is_kw(toks, src, p, "match") {
+            let enters_pat_scope: bool = tok_is_kw(toks, src, p, "for") || tok_is_kw(toks, src, p, "match");
             var q: i64 = p + 1;
             while q < block_end - 1 && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
                 if tok_kind(toks, q) == TOK_LPAREN {
@@ -1581,6 +1652,12 @@ fn check_narrow_block(
                 }
             }
             errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p + 1, q);
+            if enters_pat_scope && q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
+                let sub_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                errs += check_narrow_block_scoped(toks, src, diag_out, ctx, q, sub_end, fn_pos, ret_nty, tenv, thead, true);
+                p = sub_end;
+                continue;
+            }
             p = q;
             continue;
         }
@@ -1610,6 +1687,21 @@ fn check_narrow_block(
         p += 1;
     }
     return errs;
+}
+
+fn check_narrow_block(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    block_start: i64,
+    block_end: i64,
+    fn_pos: i64,
+    ret_nty: i64,
+    tenv: i64,
+    init_head: i64
+) -> i64 using (FFI) {
+    return check_narrow_block_scoped(toks, src, diag_out, ctx, block_start, block_end, fn_pos, ret_nty, tenv, init_head, false);
 }
 
 fn check_narrow_int_types(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
