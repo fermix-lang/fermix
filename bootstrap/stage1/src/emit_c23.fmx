@@ -887,7 +887,7 @@ fn emit_single_fn_body_2(
     subst_to2: i64,
     is_drop_method: bool
 ) -> i64 using (FFI) {
-    var lparen_pos: i64 = name_pos + 1;
+    var lparen_pos: i64 = if tok_kind(stream, name_pos) == TOK_LPAREN { name_pos } else { name_pos + 1 };
     if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
         lparen_pos = skip_balanced(stream, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
     }

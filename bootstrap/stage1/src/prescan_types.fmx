@@ -1344,23 +1344,24 @@ fn find_subscript_decl_for_type(
         if (want_mut == 1 && pass == 1) || (want_mut == -1 && pass == 1) {
             break;
         }
-        // 1. Prefer inherent `impl <TypeName> { subscript ... }` accessors.
+        // 1. Prefer inherent `impl <TypeName> { subscript ... }` and `impl <Iface> for <TypeName> { subscript ... }` accessors.
         var p: i64 = 0;
         while tok_kind(toks, p) != TOK_EOF {
-            if tok_is_kw(toks, src, p, "impl")
-                && tok_kind(toks, p + 1) == TOK_IDENT
-                && tok_eq_tok(toks, src, p + 1, recv_tp)
-                && !tok_is_kw(toks, src, p + 2, "for") {
-                var lb: i64 = skip_where_clause(toks, src, p + 2);
-                if tok_kind(toks, lb) == TOK_LBRACE {
+            if tok_is_kw(toks, src, p, "impl") {
+                var trait_p: i64 = -1;
+                var type_p: i64 = -1;
+                var lb: i64 = -1;
+                if impl_parse_header(toks, src, p, inout trait_p, inout type_p, inout lb)
+                    && type_p >= 0
+                    && tok_eq_tok(toks, src, type_p, recv_tp) {
                     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
                     var cur: i64 = lb + 1;
                     while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
                         if tok_is_kw(toks, src, cur, "subscript")
-                            && tok_kind(toks, cur + 1) == TOK_IDENT
-                            && tok_kind(toks, cur + 2) == TOK_LPAREN {
+                            && (tok_kind(toks, cur + 1) == TOK_LPAREN
+                                || (tok_kind(toks, cur + 1) == TOK_IDENT && tok_kind(toks, cur + 2) == TOK_LPAREN)) {
                             let sname: i64 = cur + 1;
-                            let lp: i64 = cur + 2;
+                            let lp: i64 = if tok_kind(toks, cur + 1) == TOK_LPAREN { cur + 1 } else { cur + 2 };
                             let after_p: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                             if tok_kind(toks, after_p) == TOK_ARROW {
                                 let sub_is_mut: bool = tok_is_kw(toks, src, after_p + 1, "inout");

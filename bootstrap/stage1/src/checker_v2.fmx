@@ -683,14 +683,17 @@ fn check_v2_single_fn_or_sub_projection(
     sink_handled_by_hir_cfg: bool
 ) -> i64 using (FFI) {
     let is_fn: bool = tok_is_kw(toks, src, decl_kw_pos, "fn") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
-    let is_sub: bool = tok_is_kw(toks, src, decl_kw_pos, "subscript") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
+    let is_sub: bool = tok_is_kw(toks, src, decl_kw_pos, "subscript") && (tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT || tok_kind(toks, decl_kw_pos + 1) == TOK_LPAREN);
     if !is_fn && !is_sub {
         return 0;
     }
     let fn_name: i64 = decl_kw_pos + 1;
-    var lp: i64 = fn_name + 1;
-    if tok_kind(toks, lp) == TOK_LBRACKET {
-        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    var lp: i64 = fn_name;
+    if tok_kind(toks, lp) != TOK_LPAREN {
+        lp = fn_name + 1;
+        if tok_kind(toks, lp) == TOK_LBRACKET {
+            lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+        }
     }
     if tok_kind(toks, lp) != TOK_LPAREN {
         return 0;
@@ -991,9 +994,10 @@ fn check_v2_inout_and_projection_safety(
                 let impl_end: i64 = skip_balanced(toks, ip, TOK_LBRACE, TOK_RBRACE);
                 var mp: i64 = ip + 1;
                 while mp < impl_end - 1 && tok_kind(toks, mp) != TOK_EOF {
-                    if (tok_is_kw(toks, src, mp, "fn") || tok_is_kw(toks, src, mp, "subscript")) && tok_kind(toks, mp + 1) == TOK_IDENT {
+                    if (tok_is_kw(toks, src, mp, "fn") && tok_kind(toks, mp + 1) == TOK_IDENT)
+                        || (tok_is_kw(toks, src, mp, "subscript") && (tok_kind(toks, mp + 1) == TOK_IDENT || tok_kind(toks, mp + 1) == TOK_LPAREN)) {
                         errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, mp, mut_subs, ms_n, false);
-                        var lp: i64 = mp + 2;
+                        var lp: i64 = if tok_kind(toks, mp + 1) == TOK_LPAREN { mp + 1 } else { mp + 2 };
                         if tok_kind(toks, lp) == TOK_LBRACKET {
                             lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
                         }
