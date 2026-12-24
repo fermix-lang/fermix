@@ -28,6 +28,82 @@ def _run_adapter(
     )
 
 
+def _assert_valid_sarif_2_1_0(tc: unittest.TestCase, sarif: object) -> None:
+    """Validate structural conformance against SARIF 2.1.0 core schema rules."""
+    tc.assertIsInstance(sarif, dict)
+    assert isinstance(sarif, dict)
+    tc.assertEqual(sarif.get("$schema"), "https://json.schemastore.org/sarif-2.1.0.json")
+    tc.assertEqual(sarif.get("version"), "2.1.0")
+    runs = sarif.get("runs")
+    tc.assertIsInstance(runs, list)
+    assert isinstance(runs, list)
+    tc.assertGreaterEqual(len(runs), 1)
+    for run in runs:
+        tc.assertIsInstance(run, dict)
+        driver = run.get("tool", {}).get("driver")
+        tc.assertIsInstance(driver, dict)
+        tc.assertIsInstance(driver.get("name"), str)
+        tc.assertTrue(driver["name"])
+        rules = driver.get("rules")
+        tc.assertIsInstance(rules, list)
+        rule_ids: list[str] = []
+        for rule in rules:
+            tc.assertIsInstance(rule, dict)
+            rid = rule.get("id")
+            tc.assertIsInstance(rid, str)
+            tc.assertTrue(rid)
+            rule_ids.append(rid)
+        tc.assertEqual(len(rule_ids), len(set(rule_ids)), "SARIF rule IDs must be unique")
+        declared_rules = set(rule_ids)
+        results = run.get("results")
+        tc.assertIsInstance(results, list)
+        for result in results:
+            tc.assertIsInstance(result, dict)
+            tc.assertIn(result.get("ruleId"), declared_rules)
+            tc.assertIn(result.get("level"), {"error", "warning", "note", "none"})
+            msg = result.get("message")
+            tc.assertIsInstance(msg, dict)
+            tc.assertIsInstance(msg.get("text"), str)
+            if "locations" in result:
+                locs = result["locations"]
+                tc.assertIsInstance(locs, list)
+                for loc in locs:
+                    phys = loc.get("physicalLocation")
+                    tc.assertIsInstance(phys, dict)
+                    if "artifactLocation" in phys:
+                        tc.assertIsInstance(phys["artifactLocation"].get("uri"), str)
+                    if "region" in phys:
+                        region = phys["region"]
+                        tc.assertIsInstance(region, dict)
+                        sl = region.get("startLine")
+                        tc.assertIsInstance(sl, int)
+                        tc.assertNotIsInstance(sl, bool)
+                        tc.assertGreaterEqual(sl, 1)
+                        if "startColumn" in region:
+                            sc = region["startColumn"]
+                            tc.assertIsInstance(sc, int)
+                            tc.assertNotIsInstance(sc, bool)
+                            tc.assertGreaterEqual(sc, 1)
+                        if "endLine" in region:
+                            el = region["endLine"]
+                            tc.assertIsInstance(el, int)
+                            tc.assertNotIsInstance(el, bool)
+                            tc.assertGreaterEqual(el, sl)
+                        if "endColumn" in region:
+                            ec = region["endColumn"]
+                            tc.assertIsInstance(ec, int)
+                            tc.assertNotIsInstance(ec, bool)
+                            tc.assertGreaterEqual(ec, 1)
+                            if ("endLine" not in region or region["endLine"] == sl) and "startColumn" in region:
+                                tc.assertGreaterEqual(ec, region["startColumn"])
+            if "relatedLocations" in result:
+                related = result["relatedLocations"]
+                tc.assertIsInstance(related, list)
+                tc.assertEqual([r.get("id") for r in related], list(range(1, len(related) + 1)))
+            if "properties" in result:
+                tc.assertIsInstance(result["properties"], dict)
+
+
 class TestSarifAdapter(unittest.TestCase):
     def test_flat_stage1_array_conversion(self) -> None:
         payload = [
@@ -59,6 +135,7 @@ class TestSarifAdapter(unittest.TestCase):
         proc = _run_adapter(json.dumps(payload))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
         self.assertEqual(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json")
         self.assertEqual(sarif["version"], "2.1.0")
         run = sarif["runs"][0]
@@ -109,6 +186,7 @@ class TestSarifAdapter(unittest.TestCase):
         proc = _run_adapter(json.dumps(payload))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
         run = sarif["runs"][0]
         self.assertEqual(run["tool"]["driver"]["rules"], [{"id": "E0101"}])
         result = run["results"][0]
@@ -221,6 +299,159 @@ class TestSarifAdapter(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["ruleId"], "E3001")
         self.assertEqual(results[0]["properties"]["fix_id"], "add_cap")
+        _assert_valid_sarif_2_1_0(self, sarif)
+
+    def test_external_analyzer_consumes_fmx_env_v1_envelope_to_sarif(self) -> None:
+        """E2E acceptance test: external pure analyzer validates FMX-ENV-V1 wire envelope
+        (schema, ir_ver, abi_hash, hir_cfg_lowered, payload_len, FNV-1a-32 checksum),
+        rejects tampered/bypass envelopes fail-closed, emits canonical diagnostics JSON,
+        and pipes through diag_to_sarif.py to valid SARIF 2.1.0 (docs/ANALYZER_CONTRACT.md).
+        """
+        fnv_offset = 0x811C9DC5
+        fnv_prime = 0x01000193
+        u32_mask = 0xFFFFFFFF
+
+        def fnv1a_32(data: bytes) -> int:
+            h = fnv_offset
+            for b in data:
+                h = ((h ^ b) * fnv_prime) & u32_mask
+            return h
+
+        def make_envelope(
+            payload: str,
+            *,
+            schema: str = "fcore_v2_hir_cfg",
+            ir_ver: str = "2",
+            abi_hash: str = "1a2b3c4d",
+            hir_cfg_lowered: str = "1",
+            payload_len: int | None = None,
+            checksum: str | None = None,
+        ) -> str:
+            raw = payload.encode("utf-8")
+            plen = len(raw) if payload_len is None else payload_len
+            csum = f"{fnv1a_32(raw):08x}" if checksum is None else checksum
+            return (
+                f"; FMX-ENV-V1 schema={schema} ir_ver={ir_ver} "
+                f"abi_hash={abi_hash} hir_cfg_lowered={hir_cfg_lowered} "
+                f"payload_len={plen} checksum={csum}\n{payload}"
+            )
+
+        analyzer_script = r"""
+import json, re, sys
+
+ENV_RE = re.compile(
+    r"^; FMX-ENV-V1 schema=(?P<schema>\S+) ir_ver=(?P<ir_ver>\S+) "
+    r"abi_hash=(?P<abi_hash>[0-9a-f]{8}) hir_cfg_lowered=(?P<lowered>[01]) "
+    r"payload_len=(?P<plen>[0-9]+) checksum=(?P<csum>[0-9a-f]{8})\n"
+)
+
+raw = sys.stdin.read()
+m = ENV_RE.match(raw)
+if m is None:
+    sys.stderr.write("BAD_ENVELOPE\n")
+    sys.exit(7)
+if m.group("schema") != "fcore_v2_hir_cfg" or m.group("ir_ver") != "2":
+    sys.stderr.write("BAD_SCHEMA\n")
+    sys.exit(5)
+if m.group("lowered") != "1":
+    sys.stderr.write("BYPASS\n")
+    sys.exit(6)
+
+payload = raw[m.end():]
+payload_bytes = payload.encode("utf-8")
+if len(payload_bytes) != int(m.group("plen")):
+    sys.stderr.write("BAD_ENVELOPE_LEN\n")
+    sys.exit(7)
+
+h = 0x811C9DC5
+for b in payload_bytes:
+    h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+if f"{h:08x}" != m.group("csum"):
+    sys.stderr.write("BAD_CHECKSUM\n")
+    sys.exit(8)
+
+for line in payload.splitlines():
+    stripped = line.lstrip(" \t\r")
+    if stripped.startswith(";"):
+        if stripped.startswith("; hir_cfg_bypass=1") or stripped.startswith("; lowering_boundary=bypass"):
+            sys.stderr.write("BYPASS_MARKER\n")
+            sys.exit(6)
+    elif stripped:
+        break
+
+diags = []
+for lineno, line in enumerate(payload.splitlines(), start=1):
+    if "effect_call[FFI]" in line:
+        diags.append({
+            "code": "A9001",
+            "severity": "warning",
+            "message": "external audit: FFI effect boundary crossed",
+            "span": {"start_line": lineno, "start_col": 1, "end_line": lineno, "end_col": len(line) + 1},
+            "labels": [],
+            "help": "confirm capability contract",
+            "fix_id": "none",
+        })
+
+json.dump({"file": "audit_target.fcore2", "diagnostics": diags}, sys.stdout)
+"""
+
+        sample_payload = (
+            "type[0] = i64\n"
+            "fn_sig[0] main() -> i32\n"
+            "effect_call[FFI] host_log\n"
+        )
+        valid_env = make_envelope(sample_payload)
+        ok_proc = subprocess.run(
+            [sys.executable, "-c", analyzer_script],
+            input=valid_env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+        sarif_proc = _run_adapter(ok_proc.stdout)
+        self.assertEqual(sarif_proc.returncode, 0, sarif_proc.stderr)
+        sarif = json.loads(sarif_proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
+        results = sarif["runs"][0]["results"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["ruleId"], "A9001")
+        self.assertEqual(results[0]["level"], "warning")
+        self.assertEqual(
+            results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "audit_target.fcore2",
+        )
+        self.assertEqual(
+            results[0]["locations"][0]["physicalLocation"]["region"]["startLine"],
+            3,
+        )
+        self.assertEqual(
+            results[0]["properties"],
+            {"hint": "confirm capability contract"},
+        )
+
+        # Fail-closed checks for tampered, malformed, wrong-schema, and bypass envelopes.
+        bad_cases = [
+            ("leading_comment", "; unverified\n" + valid_env, 7),
+            ("uppercase_checksum", make_envelope(sample_payload, checksum=f"{fnv1a_32(sample_payload.encode()):08X}"), 7),
+            ("bad_schema", make_envelope(sample_payload, schema="fcore_v1"), 5),
+            ("bad_ir_ver", make_envelope(sample_payload, ir_ver="1"), 5),
+            ("bad_length", make_envelope(sample_payload, payload_len=len(sample_payload.encode()) + 1), 7),
+            ("bad_checksum", make_envelope(sample_payload, checksum="00000000"), 8),
+            ("hir_cfg_lowered_0", make_envelope(sample_payload, hir_cfg_lowered="0"), 6),
+            ("resigned_bypass_marker", make_envelope("; hir_cfg_bypass=1\n" + sample_payload), 6),
+        ]
+        for label, bad_env, expected_rc in bad_cases:
+            with self.subTest(case=label):
+                proc = subprocess.run(
+                    [sys.executable, "-c", analyzer_script],
+                    input=bad_env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, expected_rc, f"{label}: {proc.stderr}")
+                self.assertTrue(proc.stderr.strip(), f"{label} should report error")
 
 
     def test_spec_labels_emit_related_locations_and_uri_fallback(self) -> None:
@@ -273,6 +504,7 @@ class TestSarifAdapter(unittest.TestCase):
         proc = _run_adapter(json.dumps(payload))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
         result = sarif["runs"][0]["results"][0]
         self.assertEqual(result["properties"], {"hint": "shorten first borrow"})
         related = result["relatedLocations"]
