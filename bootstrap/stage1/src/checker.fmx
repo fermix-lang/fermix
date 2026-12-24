@@ -172,6 +172,7 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
         errs += check_missing_syntax_tokens(toks, src, diag_out);
         errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
+        errs += check_vendor_attributes(toks, src, diag_out, false);
         errs += check_syntax_ergonomics(toks, src, diag_out);
         errs += check_print_intrinsics(toks, src, diag_out);
         errs += check_method_call_modes(toks, src, diag_out, ctx);
@@ -993,9 +994,7 @@ fn chk_collect_contracts_and_ghosts(
     var gp: i64 = 0;
     while tok_kind(toks, gp) != TOK_EOF {
         if tok_kind(toks, gp) == TOK_AT {
-            gp += 1;
-            if tok_kind(toks, gp) == TOK_IDENT { gp += 1; }
-            if tok_kind(toks, gp) == TOK_LPAREN { gp = skip_balanced(toks, gp, TOK_LPAREN, TOK_RPAREN); }
+            gp = skip_decorator(toks, gp);
             continue;
         }
         if tok_is_kw(toks, src, gp, "raw") && tok_kind(toks, gp + 1) == TOK_LPAREN {

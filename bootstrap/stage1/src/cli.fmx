@@ -191,6 +191,39 @@ fn parse_backend_flag_val(val: str) -> i64 using (FFI) {
     return -1;
 }
 
+fn parse_edition_flag_val(val: str) -> bool using (FFI) {
+    return cstr_eq(val, "2026");
+}
+
+fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, diag_out: i64) -> i64 using (FFI) {
+    let vdiag: i64 = fmx_str_new();
+    var p: i64 = 0;
+    var errs: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_IDENT {
+            if !is_reserved_security_vendor_prefix(toks, src, p + 1) {
+                emit_diag_ident(vdiag, src, toks, p, "E1015", -1, "unknown namespaced vendor attribute `@", p + 1, ".*` rejected under `--deny-unknown-attr`");
+                errs += 1;
+            }
+            p = skip_decorator(toks, p);
+            continue;
+        }
+        p += 1;
+    }
+    if errs > 0 {
+        if json_mode {
+            // Keep existing JSON diagnostics output untouched on stdout; emit to stderr for fail-closed CLI exit.
+            eprint_str_handle(vdiag);
+        } else if diag_out >= 0 {
+            fmx_str_push_handle(diag_out, vdiag);
+        } else {
+            eprint_str_handle(vdiag);
+        }
+    }
+    fmx_str_free(vdiag);
+    return errs;
+}
+
 // ============================================================================
 // Help, Version, and Comptime-Fuel Option Helpers
 // ============================================================================
@@ -202,11 +235,11 @@ fn print_global_help() using (FFI) {
 fn print_subcmd_help(sub: str) -> bool using (FFI) {
     while true {
     if cstr_eq(sub, "check") {
-        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json>       Diagnostic output format (default: text)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json>       Diagnostic output format (default: text)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit") {
-        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit-lean") {
@@ -218,7 +251,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "build") {
-        puts("Usage: fermix build [options] <in.fmx> -o <out_bin>\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path\n  --emit-c                   Emit C source instead of compiling a binary\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix build [options] <in.fmx> -o <out_bin>\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path\n  --emit-c                   Emit C source instead of compiling a binary\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "run") {
@@ -353,7 +386,7 @@ fn run_capabilities_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("unexpected argument '", arg, "' for 'capabilities'", "capabilities");
         return 2;
     }
-    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\"]}");
+    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"vendor_attr_ext\",\"edition_gating\"]}");
     return 0;
     }
     return 0;
@@ -636,6 +669,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     var has_diag: bool = false;
     var json_mode: bool = false;
     var json_contracts_mode: bool = false;
+    var deny_unknown_attr: bool = false;
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
 
     var i: i64 = 2;
@@ -644,6 +678,32 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
             print_subcmd_help("check");
             return 0;
+        }
+        if cstr_eq(arg, "--deny-unknown-attr") {
+            deny_unknown_attr = true;
+            i += 1;
+            continue;
+        }
+        if cstr_starts_with(arg, "--edition=") {
+            if !cstr_eq(arg, "--edition=2026") {
+                eprint_cli_err("error[E1016]: unsupported edition '", arg, "' (supported: 2026)", "check");
+                return 2;
+            }
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--edition") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "check");
+                return 2;
+            }
+            let edv: str = fermix_os_argv(i + 1);
+            if !parse_edition_flag_val(edv) {
+                eprint_cli_err("error[E1016]: unsupported edition '", edv, "' (supported: 2026)", "check");
+                return 2;
+            }
+            i += 2;
+            continue;
         }
         if cstr_eq(arg, "--json-contracts") || cstr_eq(arg, "--json") {
             json_contracts_mode = true;
@@ -740,6 +800,9 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
             errs = check_module_json_with_fuel(toks, src, in_path, diag_out, fuel_limit);
         } else {
             errs = check_module_with_path_and_fuel(toks, src, in_path, diag_out, fuel_limit);
+        }
+        if deny_unknown_attr {
+            errs += enforce_unknown_vendor_attrs_or_stderr(toks, src, json_mode || json_contracts_mode, diag_out);
         }
     }
 
@@ -1030,6 +1093,7 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
     var c_std: i64 = C_STD_C23;
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
     var with_provenance: bool = false;
+    var deny_unknown_attr: bool = false;
     var in_path: str = "";
     var has_in: bool = false;
     var out_path: str = "";
@@ -1041,6 +1105,32 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
             print_subcmd_help("emit");
             return 0;
+        }
+        if cstr_eq(arg, "--deny-unknown-attr") {
+            deny_unknown_attr = true;
+            i += 1;
+            continue;
+        }
+        if cstr_starts_with(arg, "--edition=") {
+            if !cstr_eq(arg, "--edition=2026") {
+                eprint_cli_err("error[E1016]: unsupported edition '", arg, "' (supported: 2026)", "emit");
+                return 2;
+            }
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--edition") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "emit");
+                return 2;
+            }
+            let edv: str = fermix_os_argv(i + 1);
+            if !parse_edition_flag_val(edv) {
+                eprint_cli_err("error[E1016]: unsupported edition '", edv, "' (supported: 2026)", "emit");
+                return 2;
+            }
+            i += 2;
+            continue;
         }
         if cstr_eq(arg, "--lib") {
             lib_mode = true;
@@ -1200,6 +1290,9 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("missing required arguments <in.fmx> <out> for 'emit'", "", "", "emit");
         return 2;
     }
+    if deny_unknown_attr && !check_file_deny_unknown_attr(in_path) {
+        return 1;
+    }
     if profile == PROFILE_VERIFY {
         return compile_file_to_lean(in_path, out_path);
     }
@@ -1209,6 +1302,22 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
     return compile_file_to_c_with_provenance(in_path, out_path, profile, c_std, fuel_limit, with_provenance);
     }
     return 0;
+}
+
+fn check_file_deny_unknown_attr(in_path: str) -> bool using (FFI) {
+    let src: i64 = load_source_with_imports(in_path);
+    if src < 0 {
+        return true;
+    }
+    let toks: i64 = fmx_ast_new();
+    let tok_count: i64 = lex_source(src, toks);
+    var errs: i64 = 0;
+    if tok_count >= 0 {
+        errs = enforce_unknown_vendor_attrs_or_stderr(toks, src, true, -1);
+    }
+    fmx_ast_free(toks);
+    fmx_str_free(src);
+    return errs == 0;
 }
 
 fn run_build_cmd(argc: i64) -> i32 using (FFI) {
@@ -1233,6 +1342,7 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
     var backend: i64 = 0;
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
     var has_fuel: bool = false;
+    var deny_unknown_attr: bool = false;
 
     var i: i64 = 2;
     while i < argc {
@@ -1240,6 +1350,32 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
             print_subcmd_help("build");
             return 0;
+        }
+        if cstr_eq(arg, "--deny-unknown-attr") {
+            deny_unknown_attr = true;
+            i += 1;
+            continue;
+        }
+        if cstr_starts_with(arg, "--edition=") {
+            if !cstr_eq(arg, "--edition=2026") {
+                eprint_cli_err("error[E1016]: unsupported edition '", arg, "' (supported: 2026)", "build");
+                return 2;
+            }
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--edition") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "build");
+                return 2;
+            }
+            let edv: str = fermix_os_argv(i + 1);
+            if !parse_edition_flag_val(edv) {
+                eprint_cli_err("error[E1016]: unsupported edition '", edv, "' (supported: 2026)", "build");
+                return 2;
+            }
+            i += 2;
+            continue;
         }
         if cstr_eq(arg, "-o") {
             if i + 1 >= argc {
@@ -1461,6 +1597,9 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
     if !has_in {
         eprint_cli_err("missing required input file for 'build'", "", "", "build");
         return 2;
+    }
+    if deny_unknown_attr && !check_file_deny_unknown_attr(in_path) {
+        return 1;
     }
     if backend != 0 {
         if emit_c {

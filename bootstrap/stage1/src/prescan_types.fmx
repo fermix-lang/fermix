@@ -188,6 +188,9 @@ fn skip_decorator(toks: i64, pos: i64) -> i64 using (FFI) {
         p += 1;
         if tok_kind(toks, p) == TOK_IDENT {
             p += 1;
+            if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
+                p += 2;
+            }
         }
         if tok_kind(toks, p) == TOK_LPAREN {
             p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);

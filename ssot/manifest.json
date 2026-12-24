@@ -13,5 +13,7 @@
     "fermix_wheels_count": 59
   },
   "lean_obligation_schema": "fmx-lean-v1",
-  "lean_bridge_schema": "fmx-lean-v2"
+  "lean_bridge_schema": "fmx-lean-v2",
+  "supported_editions": ["2026"],
+  "default_edition": "2026"
 }

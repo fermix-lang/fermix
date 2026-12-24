@@ -30,6 +30,8 @@ from .fmxlib import DEFAULT_ABI_VERSION, MAGIC, FmxPkgError, verify_archive
 
 LOCK_VERSION = 1
 MANIFEST_FILENAMES: tuple[str, ...] = ("fermix.toml", "fmxpkg.toml", "wheel.toml")
+SUPPORTED_EDITIONS: frozenset[str] = frozenset({"2026"})
+DEFAULT_EDITION: str = "2026"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _CAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -61,6 +63,17 @@ class ManifestError(ValueError):
         self.code = code
 
 
+def validate_edition(edition: str, *, context: str = "package") -> str:
+    """Validate an edition identifier fail-closed against ``SUPPORTED_EDITIONS``."""
+    if edition not in SUPPORTED_EDITIONS:
+        supported = ", ".join(sorted(SUPPORTED_EDITIONS))
+        raise ManifestError(
+            f"{context}: unsupported edition {edition!r} (supported: {supported})",
+            code="UNSUPPORTED_EDITION",
+        )
+    return edition
+
+
 @dataclass(frozen=True)
 class PackageMeta:
     """Validated ``[package]`` section."""
@@ -68,7 +81,7 @@ class PackageMeta:
     name: str
     version: str
     abi_version: str = DEFAULT_ABI_VERSION
-    edition: str = "2026"
+    edition: str = DEFAULT_EDITION
     capabilities: tuple[str, ...] = ()
 
 
@@ -507,7 +520,12 @@ def parse_manifest_toml(
             raise ManifestError(f"{source} [wheel]: invalid package name {pkg_name!r}")
         pkg_version = _optional_str(wheel_raw, "version", f"{source} [wheel]") or "0.0.0"
         pkg_abi = _optional_str(wheel_raw, "abi_version", f"{source} [wheel]") or DEFAULT_ABI_VERSION
-        pkg_edition = _optional_str(wheel_raw, "edition", f"{source} [wheel]") or "2026"
+        pkg_edition_raw = _optional_str(wheel_raw, "edition", f"{source} [wheel]")
+        pkg_edition = (
+            DEFAULT_EDITION
+            if pkg_edition_raw is None
+            else validate_edition(pkg_edition_raw, context=f"{source} [wheel]")
+        )
         return FermixManifest(
             package=PackageMeta(
                 name=pkg_name,
@@ -535,7 +553,12 @@ def parse_manifest_toml(
         raise ManifestError(f"{source} [package]: invalid package name {pkg_name!r}")
     pkg_version = _require_str(pkg_raw, "version", f"{source} [package]")
     pkg_abi = _optional_str(pkg_raw, "abi_version", f"{source} [package]") or DEFAULT_ABI_VERSION
-    pkg_edition = _optional_str(pkg_raw, "edition", f"{source} [package]") or "2026"
+    pkg_edition_raw = _optional_str(pkg_raw, "edition", f"{source} [package]")
+    pkg_edition = (
+        DEFAULT_EDITION
+        if pkg_edition_raw is None
+        else validate_edition(pkg_edition_raw, context=f"{source} [package]")
+    )
 
     caps_list = list(_optional_str_list(pkg_raw, "capabilities", f"{source} [package]"))
     if is_fmxpkg and "capabilities" in raw:
