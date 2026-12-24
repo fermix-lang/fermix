@@ -23,7 +23,8 @@
 | `using(FFI)` when body does no FFI | Remove unused capability | Strict unused-capability enforcement (**`E2008`**, always a compile-time error) |
 | `raw { ... }` | `raw(Mem) { ... }` + `using(Mem)` | Bare `raw` is **`E2006`**; missing matching `using(...)` is **`E2007`** |
 | `addr as *T` / `ptr as usize` | `@int_to_ptr.[*T](addr)` / `@ptr_to_int(ptr)` | Integer↔pointer `as` cast forbidden (**`E1006`**); use `raw(Mem)` intrinsics |
-| `\|x\| x + 1` (pipe closure) | `fn(x: i64) -> i64 => x + 1` | Pipe closures rejected (**`E1007`**); stack closures are non-escaping (**`E1004`**) |
+| `fn f() -> void` | `fn f() -> unit` | Canonical unit type is `unit` (`()` kept for legacy ABI `-> () ! E`); bare `void` rejected outside `extern "C"` & `*void`/`*var void` (**`E1005`**) |
+| `\|x\| x + 1` (pipe closure) | `fn(x: i64) -> i64 => x + 1` | Pipe closures rejected (**`E1007`**); unified `fn(...)` / `sink [caps] fn(...)` support `=> expr` or `{ ... }` (stack closures non-escaping, **`E1004`**) |
 | `resilient struct` in `export "C"` | `frozen struct` at C ABI boundary | By-value non-`frozen` / `resilient struct` across C ABI is **`E4001`** |
 | `@sat_add_i32` (long alias) | `@sat_*` / `@wrap_*` canonical name | Removed arithmetic aliases trigger **`E1005`** |
 
@@ -110,7 +111,7 @@ Verified against `SPEC.md` §5 and `bootstrap/stage1/src/checker.fmx`.
 | `E1002` | MVS / Ownership | Use of value after `sink` move |
 | `E1003` | MVS / Ownership | Simultaneous mutable/shared aliasing violation |
 | `E1004` | MVS / Ownership | `inout`, `[T]`, closure, or `subscript` projection escapes local scope |
-| `E1005` | Name / Syntax | Undefined symbol, `let mut`, `::`, `*mut`/`*const`, `[]T`, dotless `Type { ... }`, or removed alias |
+| `E1005` | Name / Syntax | Undefined symbol, `let mut`, `::`, `*mut`/`*const`, `[]T`, dotless `Type { ... }`, bare non-FFI `void`, or removed alias |
 | `E1006` | Type System | Type mismatch or forbidden integer↔raw-pointer `as` cast |
 | `E1007` | Type System | Arity, passing mode (`.inout.`/`.sink.`), or malformed/pipe closure mismatch |
 | `E1008` | MVS / Ownership | Mutating/`inout`-borrowing immutable binding, or invalid `RO`/`WO` MMIO access |

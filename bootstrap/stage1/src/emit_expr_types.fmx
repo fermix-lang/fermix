@@ -258,7 +258,7 @@ fn emit_c_extern_fn_ptr_type(stream: i64, src: i64, out: i64, pos: i64, fc: i64)
         after_pos = skip_c_type_tokens(stream, src, ret_pos);
     }
     fmx_str_push_cstr(out, "typeof(");
-    if ret_pos >= 0 && !tok_is_kw(stream, src, ret_pos, "unit") && !tok_is_kw(stream, src, ret_pos, "void") {
+    if ret_pos >= 0 && !core_is_unit_type_tok(stream, src, ret_pos) {
         emit_c_type_subst(stream, src, out, ret_pos, fc);
     } else {
         fmx_str_push_cstr(out, "void");
@@ -410,7 +410,7 @@ fn emit_drop_type_name(ctx: i64, stream: i64, src: i64, out: i64, type_pos: i64,
 
 fn emit_res_type_name(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos: i64) using (FFI) {
     fmx_str_push_cstr(out, "__fmx_res_");
-    if tok_kind(stream, ok_pos) == TOK_LPAREN || tok_is_kw(stream, src, ok_pos, "void") {
+    if core_is_unit_type_tok(stream, src, ok_pos) {
         fmx_str_push_cstr(out, "unit");
     } else {
         emit_tok_text(stream, src, out, ok_pos);

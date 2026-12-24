@@ -677,6 +677,35 @@ fn check_must_use(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FF
 // `UninitBuf` CFG dataflow (`E3001` / `E3002`) moved to `hir_cfg.fmx` (Issue #34 G6).
 
 
+fn check_non_ffi_void_type(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "extern") {
+            if is_extern_c_fn_ptr_type(toks, src, p) {
+                p = core_skip_type(toks, src, p);
+                continue;
+            }
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if p > 0 && tok_is_kw(toks, src, p, "void") {
+            let prev_k: i64 = tok_kind(toks, p - 1);
+            let is_raw_void_ptr: bool = prev_k == TOK_STAR || (p >= 2 && tok_kind(toks, p - 2) == TOK_STAR && tok_is_kw(toks, src, p - 1, "var"));
+            if !is_raw_void_ptr && (prev_k == TOK_ARROW || prev_k == TOK_COLON) {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E1005", -1,
+                    "bare `void` is not a Fermix type; use canonical `unit`",
+                    "replace `void` with `unit`; C `void` is reserved for `extern \"C\"` declarations and `*void` / `*var void` pointers"
+                );
+                errs += 1;
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
@@ -747,6 +776,7 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
         }
         p += 1;
     }
+    errs += check_non_ffi_void_type(toks, src, diag_out);
     return errs;
 }
 
