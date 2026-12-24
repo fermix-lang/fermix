@@ -330,7 +330,7 @@ fn contract_prove_atom(
 }
 
 fn contract_prove_pred(
-    tv: ExprTokView,
+    stream: i64, src: i64,
     fc: i64,
     locals_head: i64,
     raw_s: i64,
@@ -338,11 +338,11 @@ fn contract_prove_pred(
 ) -> i64 using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && etv_kind(tv, s) == TOK_LPAREN && etv_skip(tv, s, TOK_LPAREN, TOK_RPAREN) == e {
+    while s < e && tok_kind(stream, s) == TOK_LPAREN && skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN) == e {
         s += 1;
         e -= 1;
     }
-    if s >= e || !contract_expr_is_pure(tv.stream, s, e) {
+    if s >= e || !contract_expr_is_pure(stream, s, e) {
         return CONTRACT_PROOF_UNKNOWN;
     }
     var overall: i64 = CONTRACT_PROOF_PROVEN;
@@ -350,25 +350,25 @@ fn contract_prove_pred(
     while seg_s < e {
         var seg_e: i64 = seg_s;
         while seg_e < e {
-            let tk: i64 = etv_kind(tv, seg_e);
+            let tk: i64 = tok_kind(stream, seg_e);
             if tk == TOK_LPAREN {
-                seg_e = etv_skip(tv, seg_e, TOK_LPAREN, TOK_RPAREN);
+                seg_e = skip_balanced(stream, seg_e, TOK_LPAREN, TOK_RPAREN);
             } else if tk == TOK_LBRACKET {
-                seg_e = etv_skip(tv, seg_e, TOK_LBRACKET, TOK_RBRACKET);
+                seg_e = skip_balanced(stream, seg_e, TOK_LBRACKET, TOK_RBRACKET);
             } else if tk == TOK_ANDAND {
                 break;
             } else {
                 seg_e += 1;
             }
         }
-        let st: i64 = contract_prove_atom(tv.stream, tv.src, fc, locals_head, seg_s, seg_e);
+        let st: i64 = contract_prove_atom(stream, src, fc, locals_head, seg_s, seg_e);
         if st == CONTRACT_PROOF_VIOLATED {
             return CONTRACT_PROOF_VIOLATED;
         }
         if st != CONTRACT_PROOF_PROVEN {
             overall = CONTRACT_PROOF_UNKNOWN;
         }
-        if seg_e < e && etv_kind(tv, seg_e) == TOK_ANDAND {
+        if seg_e < e && tok_kind(stream, seg_e) == TOK_ANDAND {
             seg_s = seg_e + 1;
         } else {
             break;
@@ -397,11 +397,11 @@ fn fn_decl_is_static_local(stream: i64, src: i64, name_pos: i64) -> bool using (
         }
         break;
     }
-    if decl_has_attr(expr_tv(stream, src), name_pos - 1, "weak")
-        || decl_has_attr(expr_tv(stream, src), name_pos - 1, "naked")
-        || decl_has_attr(expr_tv(stream, src), name_pos - 1, "interrupt")
-        || decl_has_attr(expr_tv(stream, src), name_pos - 1, "link_name")
-        || decl_has_attr(expr_tv(stream, src), name_pos - 1, "noinline") {
+    if decl_has_attr(stream, src, name_pos - 1, "weak")
+        || decl_has_attr(stream, src, name_pos - 1, "naked")
+        || decl_has_attr(stream, src, name_pos - 1, "interrupt")
+        || decl_has_attr(stream, src, name_pos - 1, "link_name")
+        || decl_has_attr(stream, src, name_pos - 1, "noinline") {
         return false;
     }
     if tok_is_kw(stream, src, name_pos, "main") {
@@ -410,32 +410,32 @@ fn fn_decl_is_static_local(stream: i64, src: i64, name_pos: i64) -> bool using (
     return true;
 }
 
-fn fn_is_inline_candidate(tv: ExprTokView, name_pos: i64) -> bool using (FFI) {
-    if !fn_decl_is_static_local(tv.stream, tv.src, name_pos) {
+fn fn_is_inline_candidate(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    if !fn_decl_is_static_local(stream, src, name_pos) {
         return false;
     }
     var lparen_pos: i64 = name_pos + 1;
-    if etv_kind(tv, lparen_pos) == TOK_LBRACKET {
-        lparen_pos = etv_skip(tv, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
+    if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
+        lparen_pos = skip_balanced(stream, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
     }
-    if etv_kind(tv, lparen_pos) != TOK_LPAREN {
+    if tok_kind(stream, lparen_pos) != TOK_LPAREN {
         return false;
     }
-    var p: i64 = etv_skip(tv, lparen_pos, TOK_LPAREN, TOK_RPAREN);
-    p = skip_fn_ret(tv.stream, tv.src, p);
-    p = skip_using_clause(tv.stream, tv.src, p);
-    p = skip_where_clause(tv.stream, tv.src, p);
-    if etv_kind(tv, p) != TOK_LBRACE {
+    var p: i64 = skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    p = skip_fn_ret(stream, src, p);
+    p = skip_using_clause(stream, src, p);
+    p = skip_where_clause(stream, src, p);
+    if tok_kind(stream, p) != TOK_LBRACE {
         return false;
     }
-    let body_end: i64 = etv_skip(tv, p, TOK_LBRACE, TOK_RBRACE);
+    let body_end: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
     if body_end - p > 180 {
         return false;
     }
     // Avoid inlining directly recursive functions
     var q: i64 = p + 1;
     while q < body_end - 1 {
-        if etv_kind(tv, q) == TOK_IDENT && etv_eq(tv, q, name_pos) && etv_kind(tv, q + 1) == TOK_LPAREN {
+        if tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, name_pos) && tok_kind(stream, q + 1) == TOK_LPAREN {
             return false;
         }
         q += 1;
@@ -504,20 +504,20 @@ fn fn_has_simple_forwardable_params(stream: i64, src: i64, name_pos: i64) -> boo
     return tok_kind(stream, p) == TOK_RPAREN;
 }
 
-fn fn_eligible_for_unchecked_fastpath(tv: ExprTokView, ctx: i64, name_pos: i64) -> bool using (FFI) {
+fn fn_eligible_for_unchecked_fastpath(stream: i64, src: i64, ctx: i64, name_pos: i64) -> bool using (FFI) {
     if ctx < 0 || ctx_is_audit(ctx) {
         return false;
     }
-    if !fn_decl_is_static_local(tv.stream, tv.src, name_pos) {
+    if !fn_decl_is_static_local(stream, src, name_pos) {
         return false;
     }
-    if !fn_has_where_requires_clause(tv.stream, tv.src, name_pos) {
+    if !fn_has_where_requires_clause(stream, src, name_pos) {
         return false;
     }
-    if !fn_has_simple_forwardable_params(tv.stream, tv.src, name_pos) {
+    if !fn_has_simple_forwardable_params(stream, src, name_pos) {
         return false;
     }
-    return fn_is_inline_candidate(tv, name_pos);
+    return fn_is_inline_candidate(stream, src, name_pos);
 }
 
 fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i64) -> i64 using (FFI) {
@@ -783,7 +783,7 @@ fn contract_prove_pred_subst(
 }
 
 fn can_call_unchecked_fastpath(
-    tv: ExprTokView,
+    stream: i64, src: i64,
     ctx: i64,
     fc: i64,
     locals_head: i64,
@@ -793,37 +793,37 @@ fn can_call_unchecked_fastpath(
     if ctx < 0 || fc < 0 || ctx_is_audit(ctx) {
         return false;
     }
-    let def_name_pos: i64 = ctx_find_fn_def_name_pos(ctx, tv.stream, tv.src, ident_pos);
+    let def_name_pos: i64 = ctx_find_fn_def_name_pos(ctx, stream, src, ident_pos);
     if def_name_pos < 0 {
         return false;
     }
-    if !fn_eligible_for_unchecked_fastpath(tv, ctx, def_name_pos) {
+    if !fn_eligible_for_unchecked_fastpath(stream, src, ctx, def_name_pos) {
         return false;
     }
-    var p: i64 = etv_skip(tv, def_name_pos + 1, TOK_LPAREN, TOK_RPAREN);
-    p = skip_fn_ret(tv.stream, tv.src, p);
-    p = skip_using_clause(tv.stream, tv.src, p);
+    var p: i64 = skip_balanced(stream, def_name_pos + 1, TOK_LPAREN, TOK_RPAREN);
+    p = skip_fn_ret(stream, src, p);
+    p = skip_using_clause(stream, src, p);
     var saw_requires: bool = false;
-    while etv_is_kw(tv, p, "where") {
+    while tok_is_kw(stream, src, p, "where") {
         p += 1;
-        while etv_kind(tv, p) != TOK_LBRACE && etv_kind(tv, p) != TOK_SEMI && etv_kind(tv, p) != TOK_EOF {
-            if etv_is_kw(tv, p, "static") {
+        while tok_kind(stream, p) != TOK_LBRACE && tok_kind(stream, p) != TOK_SEMI && tok_kind(stream, p) != TOK_EOF {
+            if tok_is_kw(stream, src, p, "static") {
                 p += 1;
             }
-            if etv_is_kw(tv, p, "requires") || etv_is_kw(tv, p, "ensures") {
-                let is_req: bool = etv_is_kw(tv, p, "requires");
+            if tok_is_kw(stream, src, p, "requires") || tok_is_kw(stream, src, p, "ensures") {
+                let is_req: bool = tok_is_kw(stream, src, p, "requires");
                 p += 1;
                 var cs: i64 = p;
                 var ce: i64 = p;
-                if etv_kind(tv, p) == TOK_LPAREN {
-                    let after_par: i64 = etv_skip(tv, p, TOK_LPAREN, TOK_RPAREN);
+                if tok_kind(stream, p) == TOK_LPAREN {
+                    let after_par: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
                     cs = p + 1;
                     ce = after_par - 1;
                     p = after_par;
                 } else {
-                    while etv_kind(tv, p) != TOK_COMMA && etv_kind(tv, p) != TOK_LBRACE && etv_kind(tv, p) != TOK_SEMI && etv_kind(tv, p) != TOK_EOF {
-                        if etv_kind(tv, p) == TOK_LPAREN {
-                            p = etv_skip(tv, p, TOK_LPAREN, TOK_RPAREN);
+                    while tok_kind(stream, p) != TOK_COMMA && tok_kind(stream, p) != TOK_LBRACE && tok_kind(stream, p) != TOK_SEMI && tok_kind(stream, p) != TOK_EOF {
+                        if tok_kind(stream, p) == TOK_LPAREN {
+                            p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
                         } else {
                             p += 1;
                         }
@@ -832,20 +832,20 @@ fn can_call_unchecked_fastpath(
                 }
                 if is_req {
                     saw_requires = true;
-                    if !contract_prove_pred_subst(tv.stream, tv.src, fc, locals_head, def_name_pos, call_lparen, cs, ce) {
+                    if !contract_prove_pred_subst(stream, src, fc, locals_head, def_name_pos, call_lparen, cs, ce) {
                         return false;
                     }
                 }
             } else {
-                while etv_kind(tv, p) != TOK_COMMA && etv_kind(tv, p) != TOK_LBRACE && etv_kind(tv, p) != TOK_SEMI && etv_kind(tv, p) != TOK_EOF {
-                    if etv_kind(tv, p) == TOK_LPAREN {
-                        p = etv_skip(tv, p, TOK_LPAREN, TOK_RPAREN);
+                while tok_kind(stream, p) != TOK_COMMA && tok_kind(stream, p) != TOK_LBRACE && tok_kind(stream, p) != TOK_SEMI && tok_kind(stream, p) != TOK_EOF {
+                    if tok_kind(stream, p) == TOK_LPAREN {
+                        p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
                     } else {
                         p += 1;
                     }
                 }
             }
-            if etv_kind(tv, p) == TOK_COMMA {
+            if tok_kind(stream, p) == TOK_COMMA {
                 p += 1;
             }
         }
@@ -937,7 +937,7 @@ fn emit_slice_bulk_helpers(out: i64, ctx: i64) using (FFI) {
 }
 
 fn is_slice_range_proven_safe(
-    tv: ExprTokView,
+    stream: i64, src: i64,
     fc: i64,
     locals_head: i64,
     sl_s: i64,
@@ -946,58 +946,58 @@ fn is_slice_range_proven_safe(
     raw_off_e: i64,
     width_n: i64
 ) -> bool using (FFI) {
-    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || etv_kind(tv, sl_s) != TOK_IDENT {
+    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || tok_kind(stream, sl_s) != TOK_IDENT {
         return false;
     }
     var off_s: i64 = raw_off_s;
     var off_e: i64 = raw_off_e;
-    while off_s < off_e && etv_kind(tv, off_s) == TOK_LPAREN && etv_skip(tv, off_s, TOK_LPAREN, TOK_RPAREN) == off_e {
+    while off_s < off_e && tok_kind(stream, off_s) == TOK_LPAREN && skip_balanced(stream, off_s, TOK_LPAREN, TOK_RPAREN) == off_e {
         off_s += 1;
         off_e -= 1;
     }
-    let sl_a: i64 = etv_a(tv, sl_s);
-    let sl_b: i64 = etv_b(tv, sl_s);
+    let sl_a: i64 = fmx_ast_a(stream, sl_s);
+    let sl_b: i64 = fmx_ast_b(stream, sl_s);
     let locals: i64 = fc_locals(fc);
-    let ltag: i64 = locals_lookup(locals, tv.src, locals_head, sl_a, sl_b);
+    let ltag: i64 = locals_lookup(locals, src, locals_head, sl_a, sl_b);
     var arr_len: i64 = -1;
     if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
         arr_len = -10 - ltag;
     }
     let n: i64 = off_e - off_s;
-    if n == 1 && etv_kind(tv, off_s) == TOK_INT {
-        let c: i64 = etv_c(tv, off_s);
+    if n == 1 && tok_kind(stream, off_s) == TOK_INT {
+        let c: i64 = fmx_ast_c(stream, off_s);
         if c >= 0 {
             if arr_len > 0 && c + width_n <= arr_len {
                 return true;
             }
-            let min_len: i64 = bounds_lookup_min_len(locals, tv.src, locals_head, sl_a, sl_b);
+            let min_len: i64 = bounds_lookup_min_len(locals, src, locals_head, sl_a, sl_b);
             if c + width_n <= min_len {
                 return true;
             }
         }
         return false;
     }
-    if n == 1 && etv_kind(tv, off_s) == TOK_IDENT {
-        let win_n: i64 = bounds_lookup_window(locals, tv.stream, tv.src, locals_head, off_s, sl_a, sl_b);
+    if n == 1 && tok_kind(stream, off_s) == TOK_IDENT {
+        let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s, sl_a, sl_b);
         if width_n <= win_n {
             return true;
         }
-        if width_n == 1 && bounds_is_idx_lt_slice(locals, tv.stream, tv.src, locals_head, off_s, sl_a, sl_b) {
+        if width_n == 1 && bounds_is_idx_lt_slice(locals, stream, src, locals_head, off_s, sl_a, sl_b) {
             return true;
         }
         return false;
     }
-    if n == 3 && etv_kind(tv, off_s) == TOK_IDENT && etv_kind(tv, off_s + 1) == TOK_PLUS && etv_kind(tv, off_s + 2) == TOK_INT {
-        let c: i64 = etv_c(tv, off_s + 2);
-        let win_n: i64 = bounds_lookup_window(locals, tv.stream, tv.src, locals_head, off_s, sl_a, sl_b);
+    if n == 3 && tok_kind(stream, off_s) == TOK_IDENT && tok_kind(stream, off_s + 1) == TOK_PLUS && tok_kind(stream, off_s + 2) == TOK_INT {
+        let c: i64 = fmx_ast_c(stream, off_s + 2);
+        let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s, sl_a, sl_b);
         if c >= 0 && c + width_n <= win_n {
             return true;
         }
         return false;
     }
-    if n == 3 && etv_kind(tv, off_s) == TOK_INT && etv_kind(tv, off_s + 1) == TOK_PLUS && etv_kind(tv, off_s + 2) == TOK_IDENT {
-        let c: i64 = etv_c(tv, off_s);
-        let win_n: i64 = bounds_lookup_window(locals, tv.stream, tv.src, locals_head, off_s + 2, sl_a, sl_b);
+    if n == 3 && tok_kind(stream, off_s) == TOK_INT && tok_kind(stream, off_s + 1) == TOK_PLUS && tok_kind(stream, off_s + 2) == TOK_IDENT {
+        let c: i64 = fmx_ast_c(stream, off_s);
+        let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s + 2, sl_a, sl_b);
         if c >= 0 && c + width_n <= win_n {
             return true;
         }

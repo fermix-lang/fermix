@@ -32,15 +32,15 @@ fn infer_async_print_val_kind(
             if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), start) {
                 let ftp: i64 = fmx_ast_b(fields, fi);
                 if ftp >= 0 {
-                    return classify_print_val_type(expr_tv(stream, src), ftp);
+                    return classify_print_val_type(stream, src, ftp);
                 }
                 break;
             }
             fi += 1;
         }
     }
-    let vtp: i64 = infer_expr_type_range(expr_tv(stream, src), start, end, ctx, -1, -1);
-    return classify_print_val_type(expr_tv(stream, src), vtp);
+    let vtp: i64 = infer_expr_type_range(stream, src, start, end, ctx, -1, -1);
+    return classify_print_val_type(stream, src, vtp);
 }
 
 fn emit_async_expr_range(
@@ -55,8 +55,8 @@ fn emit_async_expr_range(
     var i: i64 = start;
     while i < end && tok_kind(stream, i) != TOK_EOF {
         let k: i64 = tok_kind(stream, i);
-        if k == TOK_AT && i + 2 < end && tok_kind(stream, i + 2) == TOK_LPAREN && print_intrinsic_kind(expr_tv(stream, src), i + 1) > 0 {
-            let is_kv: bool = print_intrinsic_kind(expr_tv(stream, src), i + 1) == 2;
+        if k == TOK_AT && i + 2 < end && tok_kind(stream, i + 2) == TOK_LPAREN && print_intrinsic_kind(stream, src, i + 1) > 0 {
+            let is_kv: bool = print_intrinsic_kind(stream, src, i + 1) == 2;
             let rp_end: i64 = skip_balanced(stream, i + 2, TOK_LPAREN, TOK_RPAREN);
             let lim: i64 = rp_end - 1;
             let a0_s: i64 = i + 3;
@@ -272,7 +272,7 @@ fn async_collect_body_v2(
             var ttype: i64 = -1;
             if tok_kind(stream, cur) == TOK_COLON {
                 ttype = cur + 1;
-                cur = skip_c_type_tokens(expr_tv(stream, src), ttype);
+                cur = skip_c_type_tokens(stream, src, ttype);
             }
             n_fields = async_add_field_if_new(stream, src, fields, n_fields, 0, tident, ttype);
             if tok_kind(stream, cur) == TOK_EQ {
@@ -881,7 +881,7 @@ fn async_emit_stmts(
             let tident: i64 = sp + 1;
             var cur: i64 = sp + 2;
             if tok_kind(stream, cur) == TOK_COLON {
-                cur = skip_c_type_tokens(expr_tv(stream, src), cur + 1);
+                cur = skip_c_type_tokens(stream, src, cur + 1);
             }
             if tok_kind(stream, cur) == TOK_EQ {
                 let es: i64 = cur + 1;
@@ -942,7 +942,7 @@ fn emit_async_struct_and_init(
         let ftype: i64 = fmx_ast_b(fields, fi2);
         fmx_str_push_cstr(out, "    ");
         if ftype >= 0 {
-            emit_c_type(expr_tv(stream, src), out, ftype);
+            emit_c_type(stream, src, out, ftype);
         } else {
             fmx_str_push_cstr(out, "int64_t");
         }
@@ -994,7 +994,7 @@ fn emit_async_struct_and_init(
             if pi > 0 { fmx_str_push_cstr(out, ", "); }
             let pident: i64 = fmx_ast_a(fields, pi);
             let ptype: i64 = fmx_ast_b(fields, pi);
-            emit_c_type(expr_tv(stream, src), out, ptype);
+            emit_c_type(stream, src, out, ptype);
             fmx_str_push_byte(out, 32);
             emit_tok_text(stream, src, out, pident);
             pi += 1;
@@ -1127,7 +1127,7 @@ fn emit_async_future_c23(
             fmx_ast_push(fields, 1, pp, pp + 2, 0);
             n_fields += 1;
             n_params += 1;
-            pp = skip_c_type_tokens(expr_tv(stream, src), pp + 2);
+            pp = skip_c_type_tokens(stream, src, pp + 2);
         } else {
             pp += 1;
         }
