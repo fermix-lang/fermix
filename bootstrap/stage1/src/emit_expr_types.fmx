@@ -18,56 +18,15 @@ import ir_const;
 //     -> emit_expr_calls -> emit_expr
 // ============================================================================
 
-// ---- Encapsulated token-stream view for expression passes (#447) ----
-// Centralizes legacy token-buffer reads behind a single boundary struct so
-// emit_expr_types / emit_expr_contracts / emit_expr_infer avoid threading raw
-// token buffers through helpers.
-pub struct ExprTokView {
-    pub stream: i64,
-    pub src: i64,
-}
-
-fn expr_tv(stream: i64, src: i64) -> ExprTokView {
-    return ExprTokView.{ stream: stream, src: src };
-}
-
-fn etv_kind(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return tok_kind(tv.stream, pos);
-}
-
-fn etv_is_kw(tv: ExprTokView, pos: i64, kw: str) -> bool using (FFI) {
-    return tok_is_kw(tv.stream, tv.src, pos, kw);
-}
-
-fn etv_eq(tv: ExprTokView, a: i64, b: i64) -> bool using (FFI) {
-    return tok_eq_tok(tv.stream, tv.src, a, b);
-}
-
-fn etv_skip(tv: ExprTokView, pos: i64, open_k: i64, close_k: i64) -> i64 using (FFI) {
-    return skip_balanced(tv.stream, pos, open_k, close_k);
-}
-
-fn etv_a(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_a(tv.stream, pos);
-}
-
-fn etv_b(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_b(tv.stream, pos);
-}
-
-fn etv_c(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return fmx_ast_c(tv.stream, pos);
-}
-
 // ---- Type & top-level struct/enum/interface/result emitters ----
-fn skip_c_type_tokens_raw(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
+fn skip_c_type_tokens(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_kind(stream, p) == TOK_STAR {
         p += 1;
         if tok_is_kw(stream, src, p, "var") {
             p += 1;
         }
-        return skip_c_type_tokens_raw(stream, src, p);
+        return skip_c_type_tokens(stream, src, p);
     }
     if tok_kind(stream, p) == TOK_LBRACKET {
         return skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
@@ -76,15 +35,15 @@ fn skip_c_type_tokens_raw(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
         return skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
     }
     if tok_is_kw(stream, src, p, "sink") && tok_is_kw(stream, src, p + 1, "fn") && tok_kind(stream, p + 2) == TOK_LPAREN {
-        return skip_c_type_tokens_raw(stream, src, p + 1);
+        return skip_c_type_tokens(stream, src, p + 1);
     }
     if tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN {
         p = skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
         if tok_kind(stream, p) == TOK_ARROW {
-            p = skip_c_type_tokens_raw(stream, src, p + 1);
+            p = skip_c_type_tokens(stream, src, p + 1);
         }
         if tok_kind(stream, p) == TOK_BANG {
-            p = skip_c_type_tokens_raw(stream, src, p + 1);
+            p = skip_c_type_tokens(stream, src, p + 1);
         }
         if tok_is_kw(stream, src, p, "using") && tok_kind(stream, p + 1) == TOK_LPAREN {
             p = skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
@@ -101,11 +60,7 @@ fn skip_c_type_tokens_raw(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     return p + 1;
 }
 
-fn skip_c_type_tokens(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return skip_c_type_tokens_raw(tv.stream, tv.src, pos);
-}
-
-fn emit_tuple_type_name_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
+fn emit_tuple_type_name_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
     let arity: i64 = tuple_type_arity(stream, pos);
     let t0: i64 = resolve_type_pos(stream, src, fc, pos + 1);
     let t1: i64 = resolve_type_pos(stream, src, fc, pos + 3);
@@ -122,11 +77,7 @@ fn emit_tuple_type_name_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc:
     return pos + 5;
 }
 
-fn emit_tuple_type_name_subst(tv: ExprTokView, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
-    return emit_tuple_type_name_subst_raw(tv.stream, tv.src, out, pos, fc);
-}
-
-fn emit_inferred_type_suffix_raw(stream: i64, src: i64, out: i64, tp: i64, fc: i64) using (FFI) {
+fn emit_inferred_type_suffix(stream: i64, src: i64, out: i64, tp: i64, fc: i64) using (FFI) {
     if tp == INFER_TY_I8 { fmx_str_push_cstr(out, "i8"); return; }
     if tp == INFER_TY_I16 { fmx_str_push_cstr(out, "i16"); return; }
     if tp == INFER_TY_I32 { fmx_str_push_cstr(out, "i32"); return; }
@@ -147,11 +98,7 @@ fn emit_inferred_type_suffix_raw(stream: i64, src: i64, out: i64, tp: i64, fc: i
     fmx_str_push_cstr(out, "i64");
 }
 
-fn emit_inferred_type_suffix(tv: ExprTokView, out: i64, tp: i64, fc: i64) using (FFI) {
-    emit_inferred_type_suffix_raw(tv.stream, tv.src, out, tp, fc);
-}
-
-fn is_tuple_literal_expr_raw(stream: i64, lparen_pos: i64) -> bool using (FFI) {
+fn is_tuple_literal_expr(stream: i64, lparen_pos: i64) -> bool using (FFI) {
     if tok_kind(stream, lparen_pos) != TOK_LPAREN {
         return false;
     }
@@ -174,11 +121,7 @@ fn is_tuple_literal_expr_raw(stream: i64, lparen_pos: i64) -> bool using (FFI) {
     return false;
 }
 
-fn is_tuple_literal_expr(tv: ExprTokView, lparen_pos: i64) -> bool using (FFI) {
-    return is_tuple_literal_expr_raw(tv.stream, lparen_pos);
-}
-
-fn simd_resolve_const_lanes_raw(stream: i64, src: i64, lane_pos: i64) -> i64 using (FFI) {
+fn simd_resolve_const_lanes(stream: i64, src: i64, lane_pos: i64) -> i64 using (FFI) {
     if tok_kind(stream, lane_pos) == TOK_INT {
         return fmx_ast_c(stream, lane_pos);
     }
@@ -205,17 +148,13 @@ fn simd_resolve_const_lanes_raw(stream: i64, src: i64, lane_pos: i64) -> i64 usi
     return -1;
 }
 
-fn simd_resolve_const_lanes(tv: ExprTokView, lane_pos: i64) -> i64 using (FFI) {
-    return simd_resolve_const_lanes_raw(tv.stream, tv.src, lane_pos);
-}
-
 fn emit_c_simd_type(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
     let rb: i64 = skip_balanced(stream, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
     fmx_str_push_cstr(out, "FmxSimd_");
     emit_tok_text(stream, src, out, pos + 2);
     fmx_str_push_cstr(out, "_");
     let lane_pos: i64 = pos + 4;
-    let lanes: i64 = simd_resolve_const_lanes_raw(stream, src, lane_pos);
+    let lanes: i64 = simd_resolve_const_lanes(stream, src, lane_pos);
     if lanes > 0 {
         fmx_str_push_i64(out, lanes);
     } else {
@@ -294,7 +233,7 @@ fn emit_c_prim_or_ident(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
             var raw_a2: i64 = -1;
             let after_rb: i64 = parse_generic_type_args(stream, pos + 1, -1, inout raw_a1, inout raw_a2);
             if after_rb >= 0 {
-                emit_mangled_name2_raw(stream, src, out, pos, raw_a1, raw_a2);
+                emit_mangled_name2(stream, src, out, pos, raw_a1, raw_a2);
                 return after_rb;
             }
         }
@@ -305,9 +244,9 @@ fn emit_c_prim_or_ident(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     return pos + 1;
 }
 
-fn emit_c_type_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
+fn emit_c_type_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
     if is_tuple_type_pos(stream, pos) {
-        return emit_tuple_type_name_subst_raw(stream, src, out, pos, fc);
+        return emit_tuple_type_name_subst(stream, src, out, pos, fc);
     }
     if tok_kind(stream, pos) == TOK_LPAREN && tok_kind(stream, pos + 1) == TOK_RPAREN {
         fmx_str_push_cstr(out, "void");
@@ -315,11 +254,11 @@ fn emit_c_type_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> 
     }
     if is_owned_closure_type(stream, src, pos) {
         fmx_str_push_cstr(out, "FmxOwnedClosure");
-        return skip_c_type_tokens_raw(stream, src, pos);
+        return skip_c_type_tokens(stream, src, pos);
     }
     if tok_is_kw(stream, src, pos, "fn") && tok_kind(stream, pos + 1) == TOK_LPAREN {
         fmx_str_push_cstr(out, "FmxClosure");
-        return skip_c_type_tokens_raw(stream, src, pos);
+        return skip_c_type_tokens(stream, src, pos);
     }
     if is_dyn_iface_type(stream, src, pos) {
         fmx_str_push_cstr(out, "FmxDyn_");
@@ -328,12 +267,12 @@ fn emit_c_type_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> 
     }
     if tok_kind(stream, pos) == TOK_STAR {
         if tok_is_kw(stream, src, pos + 1, "var") {
-            let next: i64 = emit_c_type_subst_raw(stream, src, out, pos + 2, fc);
+            let next: i64 = emit_c_type_subst(stream, src, out, pos + 2, fc);
             fmx_str_push_cstr(out, "*");
             return next;
         }
         fmx_str_push_cstr(out, "const ");
-        let next: i64 = emit_c_type_subst_raw(stream, src, out, pos + 1, fc);
+        let next: i64 = emit_c_type_subst(stream, src, out, pos + 1, fc);
         fmx_str_push_cstr(out, "*");
         return next;
     }
@@ -350,7 +289,7 @@ fn emit_c_type_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> 
             if raw_a2 >= 0 {
                 a2 = resolve_type_pos(stream, src, fc, raw_a2);
             }
-            emit_mangled_name2_raw(stream, src, out, pos, a1, a2);
+            emit_mangled_name2(stream, src, out, pos, a1, a2);
             return after_rb;
         }
     }
@@ -363,19 +302,11 @@ fn emit_c_type_subst_raw(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> 
     return pos + 1;
 }
 
-fn emit_c_type_subst(tv: ExprTokView, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
-    return emit_c_type_subst_raw(tv.stream, tv.src, out, pos, fc);
+fn emit_c_type(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
+    return emit_c_type_subst(stream, src, out, pos, -1);
 }
 
-fn emit_c_type_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
-    return emit_c_type_subst_raw(stream, src, out, pos, -1);
-}
-
-fn emit_c_type(tv: ExprTokView, out: i64, pos: i64) -> i64 using (FFI) {
-    return emit_c_type_raw(tv.stream, tv.src, out, pos);
-}
-
-fn emit_mangled_type_tok_raw(stream: i64, src: i64, out: i64, pos: i64) using (FFI) {
+fn emit_mangled_type_tok(stream: i64, src: i64, out: i64, pos: i64) using (FFI) {
     emit_tok_text(stream, src, out, pos);
     if tok_kind(stream, pos + 1) == TOK_LBRACKET {
         let end_b: i64 = skip_balanced(stream, pos + 1, TOK_LBRACKET, TOK_RBRACKET) - 1;
@@ -391,25 +322,17 @@ fn emit_mangled_type_tok_raw(stream: i64, src: i64, out: i64, pos: i64) using (F
     }
 }
 
-fn emit_mangled_type_tok(tv: ExprTokView, out: i64, pos: i64) using (FFI) {
-    emit_mangled_type_tok_raw(tv.stream, tv.src, out, pos);
-}
-
-fn emit_mangled_name2_raw(stream: i64, src: i64, out: i64, name_pos: i64, a1: i64, a2: i64) using (FFI) {
+fn emit_mangled_name2(stream: i64, src: i64, out: i64, name_pos: i64, a1: i64, a2: i64) using (FFI) {
     emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "__");
-    emit_mangled_type_tok_raw(stream, src, out, a1);
+    emit_mangled_type_tok(stream, src, out, a1);
     if a2 >= 0 {
         fmx_str_push_cstr(out, "__");
-        emit_mangled_type_tok_raw(stream, src, out, a2);
+        emit_mangled_type_tok(stream, src, out, a2);
     }
 }
 
-fn emit_mangled_name2(tv: ExprTokView, out: i64, name_pos: i64, a1: i64, a2: i64) using (FFI) {
-    emit_mangled_name2_raw(tv.stream, tv.src, out, name_pos, a1, a2);
-}
-
-fn emit_drop_type_name_raw(ctx: i64, stream: i64, src: i64, out: i64, type_pos: i64, fc: i64) using (FFI) {
+fn emit_drop_type_name(ctx: i64, stream: i64, src: i64, out: i64, type_pos: i64, fc: i64) using (FFI) {
     if type_pos <= -100 && ctx >= 0 {
         let ms_idx: i64 = -(type_pos + 100);
         let ms_arr: i64 = fmx_ast_tag(ctx, CTX_MONO_STRUCTS);
@@ -417,7 +340,7 @@ fn emit_drop_type_name_raw(ctx: i64, stream: i64, src: i64, out: i64, type_pos: 
         let gs_idx: i64 = fmx_ast_tag(ms_arr, ms_idx);
         let ta1: i64 = fmx_ast_a(ms_arr, ms_idx);
         let ta2: i64 = fmx_ast_b(ms_arr, ms_idx);
-        emit_mangled_name2_raw(stream, src, out, fmx_ast_a(gs_arr, gs_idx), ta1, ta2);
+        emit_mangled_name2(stream, src, out, fmx_ast_a(gs_arr, gs_idx), ta1, ta2);
         return;
     }
     if tok_kind(stream, type_pos) == TOK_IDENT && tok_kind(stream, type_pos + 1) == TOK_LBRACKET {
@@ -429,18 +352,14 @@ fn emit_drop_type_name_raw(ctx: i64, stream: i64, src: i64, out: i64, type_pos: 
             if raw_a2 >= 0 {
                 a2 = resolve_type_pos(stream, src, fc, raw_a2);
             }
-            emit_mangled_name2_raw(stream, src, out, type_pos, a1, a2);
+            emit_mangled_name2(stream, src, out, type_pos, a1, a2);
             return;
         }
     }
     emit_tok_text(stream, src, out, resolve_type_pos(stream, src, fc, type_pos));
 }
 
-fn emit_drop_type_name(ctx: i64, tv: ExprTokView, out: i64, type_pos: i64, fc: i64) using (FFI) {
-    emit_drop_type_name_raw(ctx, tv.stream, tv.src, out, type_pos, fc);
-}
-
-fn emit_res_type_name_raw(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos: i64) using (FFI) {
+fn emit_res_type_name(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos: i64) using (FFI) {
     fmx_str_push_cstr(out, "__fmx_res_");
     if tok_kind(stream, ok_pos) == TOK_LPAREN || tok_is_kw(stream, src, ok_pos, "void") {
         fmx_str_push_cstr(out, "unit");
@@ -451,18 +370,10 @@ fn emit_res_type_name_raw(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos:
     emit_tok_text(stream, src, out, err_pos);
 }
 
-fn emit_res_type_name(tv: ExprTokView, out: i64, ok_pos: i64, err_pos: i64) using (FFI) {
-    emit_res_type_name_raw(tv.stream, tv.src, out, ok_pos, err_pos);
-}
-
-fn emit_res_type_name_subst_raw(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos: i64, fc: i64) using (FFI) {
+fn emit_res_type_name_subst(stream: i64, src: i64, out: i64, ok_pos: i64, err_pos: i64, fc: i64) using (FFI) {
     let eff_ok: i64 = resolve_type_pos(stream, src, fc, ok_pos);
     let eff_err: i64 = resolve_type_pos(stream, src, fc, err_pos);
-    emit_res_type_name_raw(stream, src, out, eff_ok, eff_err);
-}
-
-fn emit_res_type_name_subst(tv: ExprTokView, out: i64, ok_pos: i64, err_pos: i64, fc: i64) using (FFI) {
-    emit_res_type_name_subst_raw(tv.stream, tv.src, out, ok_pos, err_pos, fc);
+    emit_res_type_name(stream, src, out, eff_ok, eff_err);
 }
 
 fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i64) -> i64 using (FFI) {
@@ -484,7 +395,7 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
         if tok_kind(stream, p) == TOK_LBRACKET {
             let lbrack: i64 = p;
             p += 1;
-            p = emit_c_type_subst_raw(stream, src, out, p, fc);
+            p = emit_c_type_subst(stream, src, out, p, fc);
             fmx_str_push_cstr(out, " ");
             emit_c_ident(stream, src, out, field_pos);
             fmx_str_push_cstr(out, "[");
@@ -498,7 +409,7 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
                 fmx_str_push_i64(out, fmx_ast_a(scratch, ev));
                 p = rb;
             } else {
-                p = emit_expr(expr_tv(stream, src), out, p);
+                p = emit_expr(stream, src, out, p);
             }
             fmx_ast_free(scratch);
             fmx_str_push_cstr(out, "];\n");
@@ -506,7 +417,7 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
                 p += 1;
             }
         } else {
-            p = emit_c_type_subst_raw(stream, src, out, p, fc);
+            p = emit_c_type_subst(stream, src, out, p, fc);
             fmx_str_push_cstr(out, " ");
             emit_c_ident(stream, src, out, field_pos);
             fmx_str_push_cstr(out, ";\n");
@@ -525,7 +436,7 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
     return p;
 }
 
-fn emit_struct_decl_mono_raw(
+fn emit_struct_decl_mono(
     stream: i64,
     src: i64,
     out: i64,
@@ -536,27 +447,15 @@ fn emit_struct_decl_mono_raw(
     fc: i64
 ) using (FFI) {
     fmx_str_push_cstr(out, "typedef struct ");
-    emit_mangled_name2_raw(stream, src, out, name_pos, ta1, ta2);
+    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
     fmx_str_push_cstr(out, " {\n");
     emit_struct_fields_body(stream, src, out, slb + 1, fc);
     fmx_str_push_cstr(out, "} ");
-    emit_mangled_name2_raw(stream, src, out, name_pos, ta1, ta2);
+    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
     fmx_str_push_cstr(out, ";\n");
 }
 
-fn emit_struct_decl_mono(
-    tv: ExprTokView,
-    out: i64,
-    slb: i64,
-    name_pos: i64,
-    ta1: i64,
-    ta2: i64,
-    fc: i64
-) using (FFI) {
-    emit_struct_decl_mono_raw(tv.stream, tv.src, out, slb, name_pos, ta1, ta2, fc);
-}
-
-fn decl_attr_end_raw(stream: i64, src: i64, decl_pos: i64) -> i64 using (FFI) {
+fn decl_attr_end(stream: i64, src: i64, decl_pos: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = decl_pos;
         while p > 0 {
@@ -573,11 +472,7 @@ fn decl_attr_end_raw(stream: i64, src: i64, decl_pos: i64) -> i64 using (FFI) {
     return decl_pos;
 }
 
-fn decl_attr_end(tv: ExprTokView, decl_pos: i64) -> i64 using (FFI) {
-    return decl_attr_end_raw(tv.stream, tv.src, decl_pos);
-}
-
-fn decl_attr_start_raw(stream: i64, end_attr: i64) -> i64 using (FFI) {
+fn decl_attr_start(stream: i64, end_attr: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = end_attr;
         var start_attr: i64 = p;
@@ -623,13 +518,9 @@ fn decl_attr_start_raw(stream: i64, end_attr: i64) -> i64 using (FFI) {
     return end_attr;
 }
 
-fn decl_attr_start(tv: ExprTokView, end_attr: i64) -> i64 using (FFI) {
-    return decl_attr_start_raw(tv.stream, end_attr);
-}
-
-fn emit_decl_attrs_raw(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bool) using (FFI) {
+fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bool) using (FFI) {
     while true {
-        let end_attr: i64 = decl_attr_end_raw(stream, src, decl_pos);
+        let end_attr: i64 = decl_attr_end(stream, src, decl_pos);
         var emitted_ms_abi: bool = false;
         if !is_struct {
             var sp: i64 = end_attr;
@@ -642,7 +533,7 @@ fn emit_decl_attrs_raw(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct
                 sp += 1;
             }
         }
-        var ap: i64 = decl_attr_start_raw(stream, end_attr);
+        var ap: i64 = decl_attr_start(stream, end_attr);
         while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
             if tok_kind(stream, ap + 2) == TOK_DOT {
                 ap = skip_decorator(stream, ap);
@@ -680,14 +571,10 @@ fn emit_decl_attrs_raw(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct
     }
 }
 
-fn emit_decl_attrs(tv: ExprTokView, out: i64, decl_pos: i64, is_struct: bool) using (FFI) {
-    emit_decl_attrs_raw(tv.stream, tv.src, out, decl_pos, is_struct);
-}
-
 fn decl_find_attr_pos(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> i64 using (FFI) {
     while true {
-        let end_attr: i64 = decl_attr_end_raw(stream, src, decl_pos);
-        var ap: i64 = decl_attr_start_raw(stream, end_attr);
+        let end_attr: i64 = decl_attr_end(stream, src, decl_pos);
+        var ap: i64 = decl_attr_start(stream, end_attr);
         while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
             if tok_kind(stream, ap + 2) != TOK_DOT && tok_is_kw(stream, src, ap + 1, attr_name) {
                 return ap;
@@ -699,7 +586,7 @@ fn decl_find_attr_pos(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> i
     return -1;
 }
 
-fn emit_decl_link_name_raw(stream: i64, src: i64, out: i64, decl_pos: i64) using (FFI) {
+fn emit_decl_link_name(stream: i64, src: i64, out: i64, decl_pos: i64) using (FFI) {
     let ap: i64 = decl_find_attr_pos(stream, src, decl_pos, "link_name");
     if ap >= 0 && tok_kind(stream, ap + 2) == TOK_LPAREN && tok_kind(stream, ap + 3) == TOK_STR {
         fmx_str_push_cstr(out, " FMX_LINK_NAME(");
@@ -708,11 +595,7 @@ fn emit_decl_link_name_raw(stream: i64, src: i64, out: i64, decl_pos: i64) using
     }
 }
 
-fn emit_decl_link_name(tv: ExprTokView, out: i64, decl_pos: i64) using (FFI) {
-    emit_decl_link_name_raw(tv.stream, tv.src, out, decl_pos);
-}
-
-fn emit_embed_bytes_literal_raw(stream: i64, src: i64, out: i64, ctx: i64, str_pos: i64) -> i64 using (FFI) {
+fn emit_embed_bytes_literal(stream: i64, src: i64, out: i64, ctx: i64, str_pos: i64) -> i64 using (FFI) {
     while true {
         let rel_h: i64 = unquote_str_tok(stream, src, str_pos);
         let full_h: i64 = resolve_embed_bytes_path_h(ctx_base_path(ctx), rel_h);
@@ -749,19 +632,11 @@ fn emit_embed_bytes_literal_raw(stream: i64, src: i64, out: i64, ctx: i64, str_p
     return 0;
 }
 
-fn emit_embed_bytes_literal(tv: ExprTokView, out: i64, ctx: i64, str_pos: i64) -> i64 using (FFI) {
-    return emit_embed_bytes_literal_raw(tv.stream, tv.src, out, ctx, str_pos);
-}
-
-fn decl_has_attr_raw(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> bool using (FFI) {
+fn decl_has_attr(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> bool using (FFI) {
     return decl_find_attr_pos(stream, src, decl_pos, attr_name) >= 0;
 }
 
-fn decl_has_attr(tv: ExprTokView, decl_pos: i64, attr_name: str) -> bool using (FFI) {
-    return decl_has_attr_raw(tv.stream, tv.src, decl_pos, attr_name);
-}
-
-fn emit_struct_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
+fn emit_struct_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_is_kw(stream, src, p, "pub") {
         p += 1;
@@ -780,7 +655,7 @@ fn emit_struct_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     }
 
     fmx_str_push_cstr(out, "typedef struct ");
-    emit_decl_attrs_raw(stream, src, out, pos, true);
+    emit_decl_attrs(stream, src, out, pos, true);
     emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " {\n");
     p = emit_struct_fields_body(stream, src, out, p, -1);
@@ -790,11 +665,7 @@ fn emit_struct_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     return p;
 }
 
-fn emit_struct_decl(tv: ExprTokView, out: i64, pos: i64) -> i64 using (FFI) {
-    return emit_struct_decl_raw(tv.stream, tv.src, out, pos);
-}
-
-fn emit_payload_enum_ctors_raw(stream: i64, src: i64, out: i64, name_pos: i64, lbrace_pos: i64) using (FFI) {
+fn emit_payload_enum_ctors(stream: i64, src: i64, out: i64, name_pos: i64, lbrace_pos: i64) using (FFI) {
     var p: i64 = lbrace_pos + 1;
     while tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
         let var_pos: i64 = p;
@@ -814,7 +685,7 @@ fn emit_payload_enum_ctors_raw(stream: i64, src: i64, out: i64, name_pos: i64, l
                 if fidx > 0 {
                     fmx_str_push_cstr(out, ", ");
                 }
-                tp = emit_c_type_raw(stream, src, out, tp);
+                tp = emit_c_type(stream, src, out, tp);
                 fmx_str_push_cstr(out, " f");
                 fmx_str_push_i64(out, fidx);
                 fidx += 1;
@@ -868,11 +739,7 @@ fn emit_payload_enum_ctors_raw(stream: i64, src: i64, out: i64, name_pos: i64, l
     }
 }
 
-fn emit_payload_enum_ctors(tv: ExprTokView, out: i64, name_pos: i64, lbrace_pos: i64) using (FFI) {
-    emit_payload_enum_ctors_raw(tv.stream, tv.src, out, name_pos, lbrace_pos);
-}
-
-fn emit_enum_decl_raw(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -> i64 using (FFI) {
+fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_is_kw(stream, src, p, "pub") {
         p += 1;
@@ -970,7 +837,7 @@ fn emit_enum_decl_raw(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: boo
                 var tp: i64 = vp + 1;
                 var fidx: i64 = 0;
                 while tp < rp - 1 && tok_kind(stream, tp) != TOK_EOF {
-                    tp = emit_c_type_raw(stream, src, out, tp);
+                    tp = emit_c_type(stream, src, out, tp);
                     fmx_str_push_cstr(out, " f");
                     fmx_str_push_i64(out, fidx);
                     fmx_str_push_cstr(out, "; ");
@@ -993,7 +860,7 @@ fn emit_enum_decl_raw(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: boo
                     if tok_kind(stream, fp) == TOK_COLON {
                         fp += 1;
                     }
-                    fp = emit_c_type_raw(stream, src, out, fp);
+                    fp = emit_c_type(stream, src, out, fp);
                     fmx_str_push_cstr(out, " ");
                     emit_tok_text(stream, src, out, fname_pos);
                     fmx_str_push_cstr(out, "; ");
@@ -1015,7 +882,7 @@ fn emit_enum_decl_raw(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: boo
         emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, ";\n");
         if emit_ctors {
-            emit_payload_enum_ctors_raw(stream, src, out, name_pos, lbrace_pos);
+            emit_payload_enum_ctors(stream, src, out, name_pos, lbrace_pos);
         }
     } else {
         fmx_str_push_cstr(out, "\n};\n");
@@ -1023,11 +890,7 @@ fn emit_enum_decl_raw(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: boo
     return p;
 }
 
-fn emit_enum_decl(tv: ExprTokView, out: i64, pos: i64, emit_ctors: bool) -> i64 using (FFI) {
-    return emit_enum_decl_raw(tv.stream, tv.src, out, pos, emit_ctors);
-}
-
-fn emit_interface_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
+fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_is_kw(stream, src, p, "pub") {
         p += 1;
@@ -1052,7 +915,7 @@ fn emit_interface_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 usi
             let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
             fmx_str_push_cstr(out, "    ");
             if tok_kind(stream, rp) == TOK_ARROW {
-                emit_c_type_raw(stream, src, out, rp + 1);
+                emit_c_type(stream, src, out, rp + 1);
             } else {
                 fmx_str_push_cstr(out, "void");
             }
@@ -1072,7 +935,7 @@ fn emit_interface_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 usi
                 }
                 if pidx > 0 {
                     fmx_str_push_cstr(out, ", ");
-                    pp = emit_c_type_raw(stream, src, out, pp);
+                    pp = emit_c_type(stream, src, out, pp);
                 } else {
                     pp += 1;
                 }
@@ -1104,11 +967,7 @@ fn emit_interface_decl_raw(stream: i64, src: i64, out: i64, pos: i64) -> i64 usi
     return p;
 }
 
-fn emit_interface_decl(tv: ExprTokView, out: i64, pos: i64) -> i64 using (FFI) {
-    return emit_interface_decl_raw(tv.stream, tv.src, out, pos);
-}
-
-fn is_self_param_tok_raw(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
+fn is_self_param_tok(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
     var np: i64 = pos;
     if tok_is_kw(stream, src, np, "inout") || tok_is_kw(stream, src, np, "in") || tok_is_kw(stream, src, np, "sink") || tok_is_kw(stream, src, np, "let") || tok_is_kw(stream, src, np, "var") {
         np += 1;
@@ -1116,11 +975,7 @@ fn is_self_param_tok_raw(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
     return tok_is_kw(stream, src, np, "self");
 }
 
-fn is_self_param_tok(tv: ExprTokView, pos: i64) -> bool using (FFI) {
-    return is_self_param_tok_raw(tv.stream, tv.src, pos);
-}
-
-fn find_self_type_pos_raw(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+fn find_self_type_pos(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
     var q: i64 = start_pos;
     while q < end_pos && tok_kind(stream, q) != TOK_EOF {
         if tok_is_kw(stream, src, q, "Self") {
@@ -1131,11 +986,7 @@ fn find_self_type_pos_raw(stream: i64, src: i64, start_pos: i64, end_pos: i64) -
     return -1;
 }
 
-fn find_self_type_pos(tv: ExprTokView, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
-    return find_self_type_pos_raw(tv.stream, tv.src, start_pos, end_pos);
-}
-
-fn find_interface_body_lb_raw(ctx: i64, stream: i64, src: i64, trait_pos: i64, inout out_iname: i64) -> i64 using (FFI) {
+fn find_interface_body_lb(ctx: i64, stream: i64, src: i64, trait_pos: i64, inout out_iname: i64) -> i64 using (FFI) {
     let arr_i: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
     let n_i: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
     var fi: i64 = 0;
@@ -1151,11 +1002,7 @@ fn find_interface_body_lb_raw(ctx: i64, stream: i64, src: i64, trait_pos: i64, i
     return -1;
 }
 
-fn find_interface_body_lb(ctx: i64, tv: ExprTokView, trait_pos: i64, inout out_iname: i64) -> i64 using (FFI) {
-    return find_interface_body_lb_raw(ctx, tv.stream, tv.src, trait_pos, inout out_iname);
-}
-
-fn next_iface_method_decl_raw(
+fn next_iface_method_decl(
     stream: i64,
     src: i64,
     cur: i64,
@@ -1194,37 +1041,17 @@ fn next_iface_method_decl_raw(
     return -1;
 }
 
-fn next_iface_method_decl(
-    tv: ExprTokView,
-    cur: i64,
-    inout out_mname: i64,
-    inout out_mlp: i64,
-    inout out_mend_ret: i64,
-    inout out_has_default: bool
-) -> i64 using (FFI) {
-    return next_iface_method_decl_raw(tv.stream, tv.src, cur, inout out_mname, inout out_mlp, inout out_mend_ret, inout out_has_default);
-}
-
-fn skip_trampoline_param_mods_raw(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
+fn skip_trampoline_param_mods(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if tok_is_kw(stream, src, pos, "inout") || tok_is_kw(stream, src, pos, "sink") {
         return pos + 1;
     }
     return pos;
 }
 
-fn skip_trampoline_param_mods(tv: ExprTokView, pos: i64) -> i64 using (FFI) {
-    return skip_trampoline_param_mods_raw(tv.stream, tv.src, pos);
-}
-
-fn iface_method_lp_rp_raw(stream: i64, mname: i64, inout out_lp: i64, inout out_rp: i64) using (FFI) {
+fn iface_method_lp_rp(stream: i64, mname: i64, inout out_lp: i64, inout out_rp: i64) using (FFI) {
     out_lp = mname + 1;
     out_rp = skip_balanced(stream, out_lp, TOK_LPAREN, TOK_RPAREN);
 }
-
-fn iface_method_lp_rp(tv: ExprTokView, mname: i64, inout out_lp: i64, inout out_rp: i64) using (FFI) {
-    iface_method_lp_rp_raw(tv.stream, mname, inout out_lp, inout out_rp);
-}
-
 
 const PRINT_VAL_UNKNOWN: i64 = 0;
 const PRINT_VAL_I64: i64 = 1;
@@ -1233,7 +1060,7 @@ const PRINT_VAL_F64: i64 = 3;
 const PRINT_VAL_BOOL: i64 = 4;
 const PRINT_VAL_STR: i64 = 5;
 
-fn classify_print_val_type_raw(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
+fn classify_print_val_type(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
     if tp < 0 {
         return PRINT_VAL_UNKNOWN;
     }
@@ -1265,10 +1092,6 @@ fn classify_print_val_type_raw(stream: i64, src: i64, tp: i64) -> i64 using (FFI
     return PRINT_VAL_UNKNOWN;
 }
 
-fn classify_print_val_type(tv: ExprTokView, tp: i64) -> i64 using (FFI) {
-    return classify_print_val_type_raw(tv.stream, tv.src, tp);
-}
-
 fn emit_print_helpers(out: i64, ctx: i64) using (FFI) {
     if ctx >= 0 && ctx_is_c89(ctx) {
         fmx_str_push_cstr(out, "#if defined(__LP64__) || defined(_LP64)\n");
@@ -1281,14 +1104,10 @@ fn emit_print_helpers(out: i64, ctx: i64) using (FFI) {
     }
 }
 
-fn print_intrinsic_kind_raw(stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+fn print_intrinsic_kind(stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
     if tok_is_kw(stream, src, name_pos, "print") { return 1; }
     if tok_is_kw(stream, src, name_pos, "print_kv") { return 2; }
     return 0;
-}
-
-fn print_intrinsic_kind(tv: ExprTokView, name_pos: i64) -> i64 using (FFI) {
-    return print_intrinsic_kind_raw(tv.stream, tv.src, name_pos);
 }
 
 fn emit_print_dispatch(out: i64, ctx: i64, arg1_buf: i64, arg2_buf: i64, is_kv: bool, val_kind: i64) using (FFI) {
@@ -1343,7 +1162,7 @@ fn emit_print_dispatch(out: i64, ctx: i64, arg1_buf: i64, arg2_buf: i64, is_kv: 
     }
 }
 
-fn emit_print_expr_raw(
+fn emit_print_expr(
     stream: i64,
     src: i64,
     out: i64,
@@ -1360,21 +1179,21 @@ fn emit_print_expr_raw(
     }
     let arg1_s: i64 = p;
     let arg1_buf: i64 = fmx_str_new();
-    p = emit_expr_ctx(expr_tv(stream, src), arg1_buf, p, ctx, fc, locals_head, cur_top);
+    p = emit_expr_ctx(stream, src, arg1_buf, p, ctx, fc, locals_head, cur_top);
     let arg1_e: i64 = p;
     if is_kv && tok_kind(stream, p) == TOK_COMMA {
         p += 1;
         let arg2_s: i64 = p;
         let arg2_buf: i64 = fmx_str_new();
-        p = emit_expr_ctx(expr_tv(stream, src), arg2_buf, p, ctx, fc, locals_head, cur_top);
+        p = emit_expr_ctx(stream, src, arg2_buf, p, ctx, fc, locals_head, cur_top);
         let arg2_e: i64 = p;
-        let vtp: i64 = infer_expr_type_range(expr_tv(stream, src), arg2_s, arg2_e, ctx, fc, locals_head);
-        let vkind: i64 = classify_print_val_type_raw(stream, src, vtp);
+        let vtp: i64 = infer_expr_type_range(stream, src, arg2_s, arg2_e, ctx, fc, locals_head);
+        let vkind: i64 = classify_print_val_type(stream, src, vtp);
         emit_print_dispatch(out, ctx, arg1_buf, arg2_buf, true, vkind);
         fmx_str_free(arg2_buf);
     } else {
-        let vtp: i64 = infer_expr_type_range(expr_tv(stream, src), arg1_s, arg1_e, ctx, fc, locals_head);
-        let vkind: i64 = classify_print_val_type_raw(stream, src, vtp);
+        let vtp: i64 = infer_expr_type_range(stream, src, arg1_s, arg1_e, ctx, fc, locals_head);
+        let vkind: i64 = classify_print_val_type(stream, src, vtp);
         emit_print_dispatch(out, ctx, arg1_buf, -1, false, vkind);
     }
     fmx_str_free(arg1_buf);
@@ -1394,19 +1213,6 @@ fn emit_print_expr_raw(
         p += 1;
     }
     return p;
-}
-
-fn emit_print_expr(
-    tv: ExprTokView,
-    out: i64,
-    pos: i64,
-    ctx: i64,
-    fc: i64,
-    locals_head: i64,
-    cur_top: i64,
-    is_kv: bool
-) -> i64 using (FFI) {
-    return emit_print_expr_raw(tv.stream, tv.src, out, pos, ctx, fc, locals_head, cur_top, is_kv);
 }
 
 fn emit_portable_macros(out: i64, ctx: i64) using (FFI) {
@@ -1435,7 +1241,7 @@ fn emit_portable_macros(out: i64, ctx: i64) using (FFI) {
     }
 }
 
-fn emit_volatile_type_tag_raw(stream: i64, src: i64, out: i64, tp: i64) -> bool using (FFI) {
+fn emit_volatile_type_tag(stream: i64, src: i64, out: i64, tp: i64) -> bool using (FFI) {
     if tp < 0 {
         fmx_str_push_cstr(out, "u32");
         return true;
@@ -1456,12 +1262,8 @@ fn emit_volatile_type_tag_raw(stream: i64, src: i64, out: i64, tp: i64) -> bool 
     return false;
 }
 
-fn emit_volatile_type_tag(tv: ExprTokView, out: i64, tp: i64) -> bool using (FFI) {
-    return emit_volatile_type_tag_raw(tv.stream, tv.src, out, tp);
-}
-
 // --- Left-to-right ANF call argument sequencing (fermix#432) ---
-fn anf_arg_has_side_effect_raw(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
+fn anf_arg_has_side_effect(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
     var i: i64 = s;
     while i < e {
         let k: i64 = tok_kind(stream, i);
@@ -1474,10 +1276,6 @@ fn anf_arg_has_side_effect_raw(stream: i64, src: i64, s: i64, e: i64) -> bool us
         i += 1;
     }
     return false;
-}
-
-fn anf_arg_has_side_effect(tv: ExprTokView, s: i64, e: i64) -> bool using (FFI) {
-    return anf_arg_has_side_effect_raw(tv.stream, tv.src, s, e);
 }
 
 fn anf_arg_is_literal(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
@@ -1531,7 +1329,7 @@ fn anf_call_is_direct_multi_arg_seq(stream: i64, src: i64, ctx: i64, call_start:
         if tok_kind(stream, p) == TOK_AT && tok_is_kw(stream, src, p + 1, "embed_bytes") {
             return false;
         }
-        if anf_arg_has_side_effect_raw(stream, src, p, ae) {
+        if anf_arg_has_side_effect(stream, src, p, ae) {
             any_fx = true;
         }
         n_args += 1;
@@ -1546,7 +1344,7 @@ fn anf_call_is_direct_multi_arg_seq(stream: i64, src: i64, ctx: i64, call_start:
     return true;
 }
 
-fn emit_anf_call_seq_raw(
+fn emit_anf_call_seq(
     stream: i64,
     src: i64,
     out: i64,
@@ -1568,7 +1366,7 @@ fn emit_anf_call_seq_raw(
     var last_fx: i64 = -1;
     while p < lim {
         let ae: i64 = find_expr_arg_end(stream, p, lim);
-        if anf_arg_has_side_effect_raw(stream, src, p, ae) {
+        if anf_arg_has_side_effect(stream, src, p, ae) {
             last_fx = n_args;
         }
         n_args += 1;
@@ -1594,14 +1392,14 @@ fn emit_anf_call_seq_raw(
             fmx_str_push_cstr(out, "_");
             fmx_str_push_i64(out, idx);
             fmx_str_push_cstr(out, " = ");
-            emit_expr_ctx(expr_tv(stream, src), out, p, ctx, fc, locals_head, cur_top);
+            emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ";\n");
             fmx_str_push_cstr(args_buf, "__fmx_a_");
             fmx_str_push_i64(args_buf, call_start);
             fmx_str_push_cstr(args_buf, "_");
             fmx_str_push_i64(args_buf, idx);
         } else {
-            emit_expr_ctx(expr_tv(stream, src), args_buf, p, ctx, fc, locals_head, cur_top);
+            emit_expr_ctx(stream, src, args_buf, p, ctx, fc, locals_head, cur_top);
         }
         idx += 1;
         p = ae;
@@ -1613,7 +1411,7 @@ fn emit_anf_call_seq_raw(
     if prefix_buf >= 0 {
         fmx_str_push_handle(out, prefix_buf);
     }
-    if fc >= 0 && !ctx_is_audit(ctx) && can_call_unchecked_fastpath(expr_tv(stream, src), ctx, fc, locals_head, call_start, lp) {
+    if fc >= 0 && !ctx_is_audit(ctx) && can_call_unchecked_fastpath(stream, src, ctx, fc, locals_head, call_start, lp) {
         fmx_str_push_cstr(out, "__fmx_unchecked_");
     }
     emit_c_ident(stream, src, out, call_start);
@@ -1628,32 +1426,13 @@ fn emit_anf_call_seq_raw(
     return rp_end;
 }
 
-fn emit_anf_call_seq(
-    tv: ExprTokView,
-    out: i64,
-    call_start: i64,
-    ctx: i64,
-    fc: i64,
-    locals_head: i64,
-    cur_top: i64,
-    depth: i64,
-    prefix_buf: i64,
-    suffix_cstr: i64
-) -> i64 using (FFI) {
-    return emit_anf_call_seq_raw(tv.stream, tv.src, out, call_start, ctx, fc, locals_head, cur_top, depth, prefix_buf, suffix_cstr);
-}
-
 // Return true if `call_start` is a direct call spanning exactly up to the next `;` / `}`.
-fn anf_call_ends_stmt_raw(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool using (FFI) {
+fn anf_call_ends_stmt(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool using (FFI) {
     if !anf_call_is_direct_multi_arg_seq(stream, src, ctx, call_start) {
         return false;
     }
     let rp_end: i64 = skip_balanced(stream, call_start + 1, TOK_LPAREN, TOK_RPAREN);
     let nk: i64 = tok_kind(stream, rp_end);
     return nk == TOK_SEMI || nk == TOK_RBRACE || nk == TOK_EOF;
-}
-
-fn anf_call_ends_stmt(tv: ExprTokView, ctx: i64, call_start: i64) -> bool using (FFI) {
-    return anf_call_ends_stmt_raw(tv.stream, tv.src, ctx, call_start);
 }
 

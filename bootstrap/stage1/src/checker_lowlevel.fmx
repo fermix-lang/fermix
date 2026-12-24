@@ -614,7 +614,7 @@ fn collect_param_ptr_env(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 
             let tp: i64 = p + 2;
             let isp: bool = raw_ptr_type_starts_at(toks, src, tp);
             head = ptr_env_push_tok(toks, env, head, name_pos, isp);
-            p = skip_c_type_tokens(expr_tv(toks, src), tp);
+            p = skip_c_type_tokens(toks, src, tp);
         } else {
             p += 1;
         }
