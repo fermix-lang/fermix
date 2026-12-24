@@ -2055,7 +2055,7 @@ int64_t fmx_chan_send(int64_t h, int64_t val) {
 #endif
 }
 
-int64_t fmx_chan_recv(int64_t h) {
+int64_t fmx_chan_recv_opt(int64_t h, int64_t *out_val) {
     FmxChannelI64 *ch = fmx_chan_from_handle(h);
 #if defined(_WIN32)
     EnterCriticalSection(&ch->lock);
@@ -2064,6 +2064,9 @@ int64_t fmx_chan_recv(int64_t h) {
     }
     if (ch->count == 0 && ch->closed) {
         LeaveCriticalSection(&ch->lock);
+        if (out_val != FERMIX_NULLPTR) {
+            *out_val = 0;
+        }
         return 0;
     }
     int64_t val = ch->buf[ch->head];
@@ -2071,7 +2074,10 @@ int64_t fmx_chan_recv(int64_t h) {
     ch->count--;
     WakeConditionVariable(&ch->not_full);
     LeaveCriticalSection(&ch->lock);
-    return val;
+    if (out_val != FERMIX_NULLPTR) {
+        *out_val = val;
+    }
+    return 1;
 #else
     if (pthread_mutex_lock(&ch->lock) != 0) {
         fermix_trap("ChannelI64 pthread_mutex_lock failed");
@@ -2084,6 +2090,9 @@ int64_t fmx_chan_recv(int64_t h) {
     }
     if (ch->count == 0 && ch->closed) {
         (void)pthread_mutex_unlock(&ch->lock);
+        if (out_val != FERMIX_NULLPTR) {
+            *out_val = 0;
+        }
         return 0;
     }
     int64_t val = ch->buf[ch->head];
@@ -2091,8 +2100,19 @@ int64_t fmx_chan_recv(int64_t h) {
     ch->count--;
     (void)pthread_cond_signal(&ch->not_full);
     (void)pthread_mutex_unlock(&ch->lock);
-    return val;
+    if (out_val != FERMIX_NULLPTR) {
+        *out_val = val;
+    }
+    return 1;
 #endif
+}
+
+int64_t fmx_chan_recv(int64_t h) {
+    int64_t val = 0;
+    if (fmx_chan_recv_opt(h, &val) == 0) {
+        return 0;
+    }
+    return val;
 }
 
 void fmx_chan_close(int64_t h) {
