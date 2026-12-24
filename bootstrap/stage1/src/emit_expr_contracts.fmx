@@ -481,6 +481,9 @@ fn fn_has_simple_forwardable_params(stream: i64, src: i64, name_pos: i64) -> boo
         if tok_is_kw(stream, src, p, "inout") || tok_is_kw(stream, src, p, "own") || tok_is_kw(stream, src, p, "move") || tok_is_kw(stream, src, p, "self") || tok_is_kw(stream, src, p, "var") {
             return false;
         }
+        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
+            p += 1;
+        }
         if tok_kind(stream, p) != TOK_IDENT || tok_kind(stream, p + 1) != TOK_COLON {
             return false;
         }
@@ -528,6 +531,9 @@ fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i
     var p: i64 = lparen_pos + 1;
     var idx: i64 = 0;
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
+            p += 1;
+        }
         if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
             if tok_eq_tok(stream, src, p, ident_pos) {
                 return idx;
@@ -638,6 +644,141 @@ fn contract_resolve_subst_span(
     return false;
 }
 
+fn contract_parse_var_plus_const(
+    stream: i64, src: i64,
+    raw_s: i64, raw_e: i64,
+    inout out_var: i64,
+    inout out_k: i64
+) -> bool using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(stream, s) == TOK_LPAREN && skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    if s < e && tok_is_kw(stream, src, s, "in") {
+        s += 1;
+    }
+    if s >= e {
+        return false;
+    }
+    if e - s == 1 && tok_kind(stream, s) == TOK_IDENT {
+        out_var = s;
+        out_k = 0;
+        return true;
+    }
+    var p: i64 = s;
+    var dp: i64 = 0;
+    while p < e {
+        let tk: i64 = tok_kind(stream, p);
+        if tk == TOK_LPAREN { dp += 1; }
+        else if tk == TOK_RPAREN { dp -= 1; }
+        else if dp == 0 && tk == TOK_PLUS && p > s && p + 1 < e {
+            var lv: i64 = -1;
+            var lk: i64 = 0;
+            var rk: i64 = 0;
+            if contract_eval_const_int(stream, src, p + 1, e, inout rk) && rk >= 0 {
+                if contract_parse_var_plus_const(stream, src, s, p, inout lv, inout lk) && lk >= 0 && lk <= 1073741824 && rk <= 1073741824 {
+                    out_var = lv;
+                    out_k = lk + rk;
+                    return true;
+                }
+            }
+            if contract_eval_const_int(stream, src, s, p, inout lk) && lk >= 0 {
+                var rv: i64 = -1;
+                var rk2: i64 = 0;
+                if contract_parse_var_plus_const(stream, src, p + 1, e, inout rv, inout rk2) && rk2 >= 0 && lk <= 1073741824 && rk2 <= 1073741824 {
+                    out_var = rv;
+                    out_k = lk + rk2;
+                    return true;
+                }
+            }
+        }
+        p += 1;
+    }
+    return false;
+}
+
+fn contract_prove_window_subst(
+    stream: i64, src: i64,
+    fc: i64,
+    locals_head: i64,
+    callee_name_pos: i64,
+    call_lparen: i64,
+    off_s: i64, off_e: i64,
+    sl_s_raw: i64, sl_e_raw: i64,
+    is_strict_lt: bool
+) -> bool using (FFI) {
+    let callee_sl_tok: i64 = contract_is_slice_len_span(stream, src, sl_s_raw, sl_e_raw);
+    if callee_sl_tok < 0 {
+        return false;
+    }
+    let sl_pidx: i64 = contract_find_param_idx(stream, src, callee_name_pos, callee_sl_tok);
+    if sl_pidx < 0 {
+        return false;
+    }
+    var sl_arg_s: i64 = -1;
+    var sl_arg_e: i64 = -1;
+    if !contract_get_call_arg_span(stream, call_lparen, sl_pidx, inout sl_arg_s, inout sl_arg_e) {
+        return false;
+    }
+    while sl_arg_s < sl_arg_e && tok_is_kw(stream, src, sl_arg_s, "in") {
+        sl_arg_s += 1;
+    }
+    if sl_arg_e - sl_arg_s != 1 || tok_kind(stream, sl_arg_s) != TOK_IDENT {
+        return false;
+    }
+    let sl_a: i64 = fmx_ast_a(stream, sl_arg_s);
+    let sl_b: i64 = fmx_ast_b(stream, sl_arg_s);
+
+    var callee_off_tok: i64 = -1;
+    var c_off: i64 = 0;
+    if !contract_parse_var_plus_const(stream, src, off_s, off_e, inout callee_off_tok, inout c_off) {
+        return false;
+    }
+    let c_need: i64 = if is_strict_lt { c_off + 1 } else { c_off };
+    if c_need < 0 || c_need > 1073741824 {
+        return false;
+    }
+    let off_pidx: i64 = contract_find_param_idx(stream, src, callee_name_pos, callee_off_tok);
+    if off_pidx < 0 {
+        return false;
+    }
+    var off_arg_s: i64 = -1;
+    var off_arg_e: i64 = -1;
+    if !contract_get_call_arg_span(stream, call_lparen, off_pidx, inout off_arg_s, inout off_arg_e) {
+        return false;
+    }
+    let locals: i64 = fc_locals(fc);
+    var c_arg_val: i64 = 0;
+    if contract_eval_const_int(stream, src, off_arg_s, off_arg_e, inout c_arg_val) {
+        if c_arg_val >= 0 && c_arg_val <= 1073741824 {
+            let min_l: i64 = bounds_lookup_min_len(locals, src, locals_head, sl_a, sl_b);
+            if min_l >= c_arg_val + c_need {
+                return true;
+            }
+        }
+        return false;
+    }
+    var caller_var_tok: i64 = -1;
+    var c_arg: i64 = 0;
+    if contract_parse_var_plus_const(stream, src, off_arg_s, off_arg_e, inout caller_var_tok, inout c_arg) {
+        if c_arg >= 0 && c_arg <= 1073741824 {
+            let total_need: i64 = c_arg + c_need;
+            if total_need > 0 {
+                let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, caller_var_tok, sl_a, sl_b);
+                if win_n >= total_need {
+                    return true;
+                }
+            }
+            if c_arg == 0 && c_need == 1 && bounds_is_idx_lt_slice(locals, stream, src, locals_head, caller_var_tok, sl_a, sl_b) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn contract_prove_subst_atom(
     stream: i64, src: i64,
     fc: i64,
@@ -683,6 +824,13 @@ fn contract_prove_subst_atom(
     }
     if op_pos <= s || op_pos + 1 >= e {
         return false;
+    }
+    // Try linear window precondition matching (`off + K <= buf.len`, `off + K < buf.len`, and flipped forms).
+    if (op_tk == TOK_LE || op_tk == TOK_LT) && contract_prove_window_subst(stream, src, fc, locals_head, callee_name_pos, call_lparen, s, op_pos, op_pos + 1, e, op_tk == TOK_LT) {
+        return true;
+    }
+    if (op_tk == TOK_GE || op_tk == TOK_GT) && contract_prove_window_subst(stream, src, fc, locals_head, callee_name_pos, call_lparen, op_pos + 1, e, s, op_pos, op_tk == TOK_GT) {
+        return true;
     }
     var ls: i64 = -1;
     var le: i64 = -1;
