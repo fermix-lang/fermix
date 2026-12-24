@@ -772,10 +772,10 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             let is_enum_variant_decl: bool = p > 0 && (tok_kind(toks, p - 1) == TOK_COMMA || tok_kind(toks, p - 1) == TOK_LBRACE) && (tok_kind(toks, after_rb) == TOK_COMMA || tok_kind(toks, after_rb) == TOK_RBRACE);
             if !prev_is_decl_kw && !is_match_pat && !is_enum_variant_decl {
                 if p >= 2 && tok_kind(toks, p - 1) == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT && ctx_is_enum(ctx, toks, src, p - 2) {
-                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct enum variant `Enum.Variant { ... }` is forbidden under strict LL(2)", "help: replace `Enum.Variant { field: val }` with `Enum.Variant.{ field: val }`");
+                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct enum variant `Enum.Variant { ... }` is forbidden under strict LL(2); use `Enum.Variant.{ ... }`", "help: replace `Enum.Variant { field: val }` with `Enum.Variant.{ field: val }`");
                     errs += 1;
                 } else if ctx_find_struct_lbrace(ctx, toks, src, p) >= 0 {
-                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct literal `Type { ... }` is forbidden under strict LL(2)", "help: replace `Type { field: val }` with `Type.{ field: val }`");
+                    emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct literal `Type { ... }` is forbidden under strict LL(2); use `Type.{ ... }`", "help: replace `Type { field: val }` with `Type.{ field: val }`");
                     errs += 1;
                 }
             }
