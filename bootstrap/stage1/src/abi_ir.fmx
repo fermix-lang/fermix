@@ -249,6 +249,13 @@ fn abi_parse_type(
             out_tid = abi_push_type(inout amod, AbiTypeKind.Vector, elem_tid, lanes, lane_pos);
             return rb;
         }
+        if tok_is_kw(toks, src, pos, "Slice") && tok_kind(toks, pos + 1) == TOK_LBRACKET {
+            let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+            var elem_tid: i64 = -1;
+            let _after_elem: i64 = abi_parse_type(inout amod, toks, src, ctx, pos + 2, inout elem_tid);
+            out_tid = abi_push_type(inout amod, AbiTypeKind.Slice, elem_tid, 0, 0);
+            return rb;
+        }
         if ctx >= 0 && ctx_is_enum(ctx, toks, src, pos) {
             var is_payload: i64 = 0;
             if ctx_is_payload_enum(ctx, toks, src, pos) {
@@ -867,8 +874,12 @@ fn abi_project_c_param(amod: AbiModule, toks: i64, src: i64, out: i64, pname_pos
 
 fn abi_is_declared_user_type(amod: AbiModule, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     var tp: i64 = pos;
-    while tok_kind(toks, tp) == TOK_STAR || tok_is_kw(toks, src, tp, "var") || tok_kind(toks, tp) == TOK_LBRACKET {
-        tp += 1;
+    while tok_kind(toks, tp) == TOK_STAR || tok_is_kw(toks, src, tp, "var") || tok_kind(toks, tp) == TOK_LBRACKET || (tok_is_kw(toks, src, tp, "Slice") && tok_kind(toks, tp + 1) == TOK_LBRACKET) {
+        if tok_is_kw(toks, src, tp, "Slice") && tok_kind(toks, tp + 1) == TOK_LBRACKET {
+            tp += 2;
+        } else {
+            tp += 1;
+        }
     }
     if tok_kind(toks, tp) != TOK_IDENT {
         return false;
@@ -2856,6 +2867,13 @@ fn abi_emit_rust_tok_type(toks: i64, src: i64, out: i64, pos: i64) -> i64 using 
         }
         fmx_str_push_cstr(out, "*const ");
         return abi_emit_rust_tok_type(toks, src, out, pos + 1);
+    }
+    if tok_is_kw(toks, src, pos, "Slice") && tok_kind(toks, pos + 1) == TOK_LBRACKET {
+        let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+        fmx_str_push_cstr(out, "[");
+        let _after_elem: i64 = abi_emit_rust_tok_type(toks, src, out, pos + 2);
+        fmx_str_push_cstr(out, "]");
+        return rb;
     }
     if tok_kind(toks, pos) == TOK_LBRACKET {
         let rb: i64 = skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
