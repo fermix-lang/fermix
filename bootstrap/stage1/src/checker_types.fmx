@@ -249,23 +249,23 @@ fn check_call_inout_args(
                 let expected_mode: i64 = ctx_find_fn_param_mode(ctx, toks, src, callee_pos, arg_idx);
                 if expected_mode == PARAM_INOUT && !has_inout {
                     if has_in {
-                        emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `in` at call site for `inout` parameter of `", callee_pos, "`");
+                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `in` at call site for `inout` parameter of `", callee_pos, "`", "help: replace 'in <arg>' with 'inout <arg>' at the call site");
                     } else {
-                        emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `inout` at call site for `inout` parameter of `", callee_pos, "`");
+                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `inout` at call site for `inout` parameter of `", callee_pos, "`", "help: pass 'inout <arg>' explicitly at the call site");
                     }
                     errs += 1;
                 } else if expected_mode == PARAM_IN && !has_in {
                     if has_inout {
-                        emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for `in` parameter of `", callee_pos, "`");
+                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for `in` parameter of `", callee_pos, "`", "help: replace 'inout <arg>' with 'in <arg>' at the call site");
                     } else {
-                        emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `in` at call site for `in` parameter of `", callee_pos, "`");
+                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `in` at call site for `in` parameter of `", callee_pos, "`", "help: pass 'in <arg>' explicitly at the call site");
                     }
                     errs += 1;
                 } else if expected_mode == PARAM_VAL && has_inout {
-                    emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for non-`inout` parameter of `", callee_pos, "`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for non-`inout` parameter of `", callee_pos, "`", "help: remove 'inout' at the call site for this by-value parameter");
                     errs += 1;
                 } else if expected_mode == PARAM_VAL && has_in {
-                    emit_diag_ident(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `in` at call site for non-`in` parameter of `", callee_pos, "`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `in` at call site for non-`in` parameter of `", callee_pos, "`", "help: remove 'in' at the call site for this by-value parameter");
                     errs += 1;
                 }
             }

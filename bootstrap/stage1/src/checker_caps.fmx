@@ -226,7 +226,11 @@ fn emit_diag_core(
             fmx_str_push_handle(diag_out, hint_buf);
             fmx_str_push_byte(diag_out, 10);
         } else if !cstr_eq(hint, "") {
-            fmx_str_push_cstr(diag_out, "  hint: ");
+            if cstr_starts_with(hint, "help: ") {
+                fmx_str_push_cstr(diag_out, "  ");
+            } else {
+                fmx_str_push_cstr(diag_out, "  hint: ");
+            }
             fmx_str_push_cstr(diag_out, hint);
             fmx_str_push_byte(diag_out, 10);
         }
