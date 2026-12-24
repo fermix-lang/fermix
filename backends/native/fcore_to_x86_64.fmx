@@ -619,7 +619,7 @@ fn count_top_level_fns_overflow(inout c: Compiler) {
     c.cur = saved_cur;
 }
 
-fn main() -> i32 using (FFI) {
+fn main() -> i32 using (FFI, IO) {
     let n_args: i64 = fermix_os_argc();
     var opt_level: i64 = 2;
     var i: i64 = 1;

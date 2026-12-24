@@ -1155,7 +1155,7 @@ fn print_err_fd2(msg: str) using (FFI) {
     let _w: i64 = write(2, msg as *u8, n as u64);
 }
 
-fn main() -> i32 using (FFI) {
+fn main() -> i32 using (FFI, IO) {
     let arg_count: i64 = fermix_os_argc();
     var opt_level: i64 = 2;
     var has_in: bool = false;
