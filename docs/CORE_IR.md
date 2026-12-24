@@ -1,6 +1,6 @@
 # Fermix Core IR (`F-Core`) Design
 
-> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 **Single Source of Truth**: Canonical single-track Core IR lives in `bootstrap/stage1/src/fcore_v2.fmx` (`FcoreV2Module`) and `bootstrap/stage1/src/hir_cfg.fmx` (`HirCfg`), backed by v1-free shared IR helper modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`). Legacy F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been **completely retired and deleted** under `#447`.
@@ -9,12 +9,14 @@
 
 `F-Core` is a minimal, orthogonal intermediate representation for the Stage-1 self-hosting Fermix compiler designed to serve as the **shared Semantic Single Source of Truth (SSOT)** for both the ISO C23 backend (`emit_c23`) and the Lean 4 formal verification backend (`emit_lean`):
 
-- **Zero Breaking Change**: Coexists cleanly alongside existing Stage-1 passes and ABI v1.0.0-beta.1 (`"FMX1"`) snapshots without modifying the frozen Rust Stage-0 (`crates/`, `Cargo.toml`, `Cargo.lock`).
+- **Zero Breaking Change**: Coexists cleanly alongside existing Stage-1 passes and ABI v1.0.0-beta.2 (`"FMX1"`) snapshots without modifying the archived Rust Stage-0 (`fermix-lang/fermix-stage0-archive`).
 - **ADR-10 Flat Integer-Handle Arenas**: Stored entirely in append-only `fmx_ast_*` 4-word integer arenas (`nodes`, `extras`, `links`, `fns`), eliminating heap pointer graphs and lifetime annotations.
-- **<= 10 Orthogonal Primitives**: Normalizes Fermix's rich surface syntax into **10** orthogonal node kinds, where **9 are 100% pure** and **1 explicitly bounds the Trusted Computing Base (TCB)**.
+- **Compact Typed HIR (`FcoreV2Module`)**: Normalizes Fermix's surface syntax into a flat typed HIR in `bootstrap/stage1/src/fcore_v2.fmx` with **25** `FC2_EXPR_*` expression kinds (plus dedicated `types`/`layouts`, `fn_sigs`/`params`, `loads`/`stores`, and `globals`/`data_blob` tables). The legacy v1 10-primitive design (`9` pure + `1` TCB effect node) is preserved below as retired history.
 - **Optimization IS Proof**: Constant folding and tautological `CORE_ASSERT` elimination run once on `F-Core`, so a statically discharged assertion simultaneously eliminates the runtime trap in C23 and the redundant proof obligation in Lean 4.
 
-## 2. The 10 Orthogonal Primitives
+## 2. Historical F-Core v1: The 10 Orthogonal Primitives (Retired under `#447`)
+
+> **Retired history**: F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been deleted under `#447`. The canonical single-track IR is `FcoreV2Module` (`bootstrap/stage1/src/fcore_v2.fmx`), which currently defines **25** `FC2_EXPR_*` expression node kinds.
 
 | # | Node Kind | Category | Semantics & Surface Sources | Pure? |
 | --- | --- | --- | --- | --- |
@@ -50,13 +52,13 @@
    - `let x = fallible() catch e => H;` -> `CORE_LET x = fallible()` followed by `CORE_BRANCH(is_err(x), [CORE_BIND[err] e = x; H], -1)`.
 6. **Effect & TCB Boundary Isolation**:
    - `raw(Mem|Asm|FFI) { B }`, `@asm(...)`, `@print(...)`, and `parallel { B }` lower strictly into `CORE_EFFECT_CALL[mask]`.
-   - All remaining 8 primitives are guaranteed side-effect free (`core_node_is_pure(tag) == true`).
+   - All remaining 9 primitives are guaranteed side-effect free (`core_node_is_pure(tag) == true`).
 7. **Top-Level `const` Calling `comptime fn` (Constant Evaluation Boundary, `#446` / `#447`)**:
    - Surface `const NAME: T = comptime_fn(args...);` lowers in `FcoreV2Module` to a `globals` entry initialized by a **folded literal/constant record** in `data_blob` (`const_i64` / `const_bool` / constant aggregate), **never** an unevaluated call node.
    - Compile-time evaluation runs in the middle-end via `core_eval_module_const_int` / `core_eval_const_*` (`bootstrap/stage1/src/ir_const.fmx`) with pure evaluation rules (zero `CORE_EFFECT_CALL` / TCB effects) and bounded fuel enforced by `check_comptime_fuel` (`bootstrap/stage1/src/checker_effects.fmx`, configurable via `--comptime-fuel=<N>`, default `1000000` in `cli.fmx`).
    - **Fail-closed rule**: If a top-level `const` initializer is non-constant or exceeds the comptime evaluation fuel limit during lowering, the middle-end MUST emit a compile-time diagnostic (`emit_comptime_fuel_diag` for fuel exhaustion) and reject compilation rather than forwarding a function call expression to ISO C23 or Lean 4.
 8. **`subscript` Accessors & `yield inout` Projections (`#446` / `#447`)**:
-   - Surface `subscript[params] -> T { get { ... } set { ... } }` or `subscript[params] { yield inout place; }` lowers in `FcoreV2Module` to ordinary functions in `fn_sigs` returning a projected value (for reads) or an exclusive mutable projection/handle (`ParamMode::Inout` / `CORE_INOUT` target) for `yield inout`, with bounds assertions attached as `CORE_ASSERT[bounds]` before the projection.
+   - Surface `subscript name(params...) -> [inout] T { yield ...; }` (e.g., `subscript elem(q: Quad, idx: i64) -> i64 where requires(idx >= 0) { yield q.a; }`) lowers in `FcoreV2Module` to ordinary functions in `fn_sigs` returning a projected value (for reads) or an exclusive mutable projection/handle (`ParamMode::Inout` / `CORE_INOUT` target) for `yield inout`, with bounds assertions attached as `CORE_ASSERT[bounds]` before the projection.
    - At call sites, `let v = container[i];` lowers to a read-accessor call (`load` / value return), while `container[i] = rhs;` or `modify(inout container[i]);` lowers to the mutable projection (`CORE_INOUT` / setter call) with strict MVS borrow, alias, and exclusivity checks performed in `HirCfg` (`bootstrap/stage1/src/hir_cfg.fmx`).
    - **Fail-closed rule**: The surface keywords `subscript`, `yield`, and `inout` MUST NOT leak as raw types, identifiers, or return tokens into `emit_c23` or `emit_lean` outputs.
 9. **`with (name = expr)` & Named `using (name: Cap)` Bindings (`#446` / `#447`)**:
@@ -92,9 +94,9 @@ fermix emit-core --no-opt path/to/input.fmx path/to/output.fcore
 
 ## 7. Progressive Migration Roadmap (C23 & Lean 4 Semantic SSOT)
 
-1. **Phase 1 (Current PR — 0 Breaking Change)**: Land `core_ir.fmx`, `lower_core.fmx`, constant-folding + tautological `CORE_ASSERT` elimination, deterministic `core_ir_dump`, `emit-core` CLI, and unit/integration test suite without altering existing `emit_c23` / `emit_lean` output.
+1. **Phase 1 (Completed — Historical, later retired under `#447`)**: Originally landed `core_ir.fmx`, `lower_core.fmx`, constant-folding + tautological `CORE_ASSERT` elimination, deterministic `core_ir_dump`, `emit-core` CLI, and unit/integration test suite without altering existing `emit_c23` / `emit_lean` output.
 2. **Phase 2 (Shared Proof & Optimization Passes)**: Extend `lower_core.fmx` with interval/windowed BCE and MVS exclusivity checks operating directly on `CoreModule`, recording discharged `CORE_ASSERT` proofs once for both backends.
-3. **Phase 3 (Dual Backend Cutover)**: Progressively route `emit_lean` proof-obligation generation and `emit_c23` statement lowering through `CoreModule`, achieving a single verified semantic lowering pipeline while keeping ABI v1.0.0-beta.1 (`"FMX1"`) snapshots byte-identical.
+3. **Phase 3 (Dual Backend Cutover)**: Progressively route `emit_lean` proof-obligation generation and `emit_c23` statement lowering through `CoreModule`, achieving a single verified semantic lowering pipeline while keeping ABI v1.0.0-beta.2 (`"FMX1"`) snapshots byte-identical.
 
 ## 8. F-Core v1 -> F-Core v2 Single-Track Transition (`#167`, `#171`–`#173`, `#447`)
 
@@ -148,14 +150,14 @@ New static analysis or backend passes **MUST NOT** bypass `FcoreV2Module` to ind
 3. **Step 3 (`backends/native/` convergence) — Converged (`ADR-15` implemented)**: Formalized and enforced the single canonical `FcoreV2Module -> HirCfg -> backends/native/` lowering boundary via `lower_fcore_v2_via_hir_cfg` and `native_ir_validate_header_contract` in `backends/native/native_core.fmx`, consumed by both `backends/native/fermix_native.fmx` and `backends/native/fcore_to_x86_64.fmx` with fail-closed schema version and non-bypass guards (`#121`).
 4. **Step 4 (`emit_c23*.fmx` & `emit_lean.fmx` `toks` elimination) — Converged (`#447`, `0` Raw `toks`)**: All five primary emitters (`emit_c23.fmx`, `emit_c23_stmt.fmx`, `emit_c23_types.fmx`, `emit_c23_bounds.fmx`, `emit_lean.fmx`) have reached **`0`** raw `\btoks\b` references via `C23TokView` / `LeanTokView` encapsulation (`#457`, `#468`, `#470`, `#471`, `#474`, `#476`, `#479`). `tests/test_ir_non_bypass_ratchet.py` permanently locks all five ceilings at `0`:
 
-| Emitter File | Current `\btoks\b` Ceiling | `FcoreV2` Refs | `CoreModule` (v1) Refs | Status |
+| Emitter File | Current `\btoks\b` Ceiling | `FcoreV2` Refs (`d4c7ae8`) | `CoreModule` (v1) Refs | Status |
 | --- | ---: | ---: | ---: | --- |
-| `bootstrap/stage1/src/emit_c23.fmx` | `0` | `12` | `0` | Converged (`0` raw `toks`) |
+| `bootstrap/stage1/src/emit_c23.fmx` | `0` | `11` | `0` | Converged (`0` raw `toks`) |
 | `bootstrap/stage1/src/emit_c23_stmt.fmx` | `0` | `0` | `0` | Converged (`0` raw `toks`) |
 | `bootstrap/stage1/src/emit_c23_types.fmx` | `0` | `5` | `0` | Converged (`0` raw `toks`) |
 | `bootstrap/stage1/src/emit_c23_bounds.fmx` | `0` | `0` | `0` | Converged (`0` raw `toks`, `#479`) |
-| `bootstrap/stage1/src/emit_lean.fmx` | `0` | `2` | `0` | Converged (`0` raw `toks`, v2-migrated) |
-| **Total** | **`0`** | **`19`** | **`0`** | **Converged from `2,511` (`d774441`) to `0`** |
+| `bootstrap/stage1/src/emit_lean.fmx` | `0` | `1` | `0` | Converged (`0` raw `toks`, v2-migrated) |
+| **Total** | **`0`** | **`17`** | **`0`** | **Converged from `2,511` (`d774441`) to `0`** |
 
 5. **Step 5 (F-Core v1 retirement) — Complete (`#447`)**:
    - All 6 F-Core v1 source files (`core_ir.fmx`, `lower_core.fmx`, `lower_core_closures.fmx`, `lower_core_const.fmx`, `lower_core_facts.fmx`, `lower_core_intervals.fmx`) have been **deleted** after extracting all shared pure helpers into the five v1-free modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`) and decoupling `fcore_v2.fmx` (`#481`) and `emit_c23_bounds.fmx`.

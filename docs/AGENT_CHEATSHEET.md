@@ -1,6 +1,6 @@
 # Fermix Coding-Agent Cheat Sheet / 编码代理速查卡
 
-> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 > Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2026-12-17`).

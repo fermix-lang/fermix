@@ -1,6 +1,6 @@
 # Fermix Language Specification (`1.0.0-beta.2`)
 
-> **Note / 说明**: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 **Status:** Active Specification (`1.0.0-beta.2` — Supersedes v0.1/v0.2 Drafts; see [docs/DECISIONS.md](docs/DECISIONS.md))  
@@ -222,7 +222,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
   - *Saturating*: `@sat_add.[T](a, b) -> T`, `@sat_sub.[T](a, b) -> T`, `@sat_mul.[T](a, b) -> T`, `@sat_clamp.[T](x, lo, hi) -> T`.
   - *Wrapping*: `@wrap_add.[T](a, b) -> T`, `@wrap_sub.[T](a, b) -> T`, `@wrap_mul.[T](a, b) -> T`.
   - *Checked*: `@checked_add.[T](a, b, inout out) -> bool`, `@checked_sub.[T](a, b, inout out) -> bool`, `@checked_mul.[T](a, b, inout out) -> bool`, `@checked_div.[T](a, b, inout out) -> bool` (returns `true` on exact result; returns `false` on overflow, division by zero, or signed `T::MIN / -1` without UB; enforces `inout` mode `E1007`, mutability `E1008`, and non-aliasing `E1003`).
-- **Built-in Output Intrinsics (`@print` / `@print_kv`):** Output built-ins have strict fixed arities — `@print(val)` accepts exactly one argument and prints `val`; `@print_kv(label, val)` accepts exactly two arguments (`label` and `val`) and prints `label = val` using the value's canonical type. Passing any other argument count to either built-in is a compile-time `E1007` error; there is no variadic `@print` or arity-based overloading.
+- **Built-in Output Intrinsics (`@print` / `@print_kv`):** Output built-ins have strict fixed arities — `@print(val)` accepts exactly one argument and prints `val`; `@print_kv(label, val)` accepts exactly two arguments (`label` and `val`) and prints `label = val` using the value's canonical type. Passing any other argument count to either built-in is a compile-time `E1007` error; there is no variadic `@print` or arity-based overloading. *(Stage-1 note: full `using(IO)` enforcement on `@print_kv` and unification of `unit` vs `()` / `void` remain tracked under `#549`.)*
 - **Compact Packed Bitfields (`@bitfield` / `@bits` / `@bf_get` / `@bf_set`):**
   - `@bitfield(T)` structs (`T ∈ { u8, u16, u32, u64 }`) with `@bits(offset, width)` field annotations statically reject out-of-range offsets/widths, overlapping field ranges, and out-of-width constant initializers (`E3003`).
   - `@bf_get.[T](raw, offset, width) -> T` and `@bf_set.[T](raw, offset, width, val) -> T` perform deterministic shift/mask bitfield access with static offset/width and constant-value bounds checks (`E3003`), projecting bit-width range propositions to Lean 4 under `--profile=verify`.
@@ -284,7 +284,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
 ### 3.12 ABI v1.0.0-beta.2 (`1.0.0-beta.2`) Contract Specification
 > **Status: Beta (`ABI v1.0.0-beta.2` / `1.0.0-beta.2`)** — All C/Rust ABI contracts below (including opaque `"FMX1"` resilient VWT headers, fallible `! E` result lowering, and versioned symbol mangling) are stabilized for external review and cross-toolchain (`LP64` & `ILP32`) verification prior to the final ABI v1.0 GA freeze.
 
-All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`) derive from the single `AbiModule` SSOT across both Stage-0 and Stage-1 and adhere to the following `ABI v1.0.0-beta.2` rules:
+All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`) derive from the single `AbiModule` SSOT in Stage-1 (with archived Stage-0 reference) and adhere to the following `ABI v1.0.0-beta.2` rules:
 
 1. **`export "C"` Scalar Type Mappings (`ILP32` & `LP64`):**
 
