@@ -38,6 +38,7 @@ import src.hir_cfg;
 import src.flatten_audit;
 import src.emit_tv;
 import src.fcore_v2;
+import src.fcore_v2_stmt;
 import src.import_h;
 
 fn main() -> i32 using (FFI) {
