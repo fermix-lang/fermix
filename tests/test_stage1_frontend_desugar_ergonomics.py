@@ -149,6 +149,8 @@ comptime fn ct_compute(seed: i64) -> i64 {
     return x;
 }
 
+const CT_RES: i64 = ct_compute(5);
+
 fn main() -> i32 {
     // 1. Basic scalar compound ops & RHS precedence (`x *= 2 + 3` == `x * (2 + 3)`)
     var x: i64 = 4;
@@ -226,8 +228,7 @@ fn main() -> i32 {
     if w != (-9223372036854775807 - 1) || m != 0 { return 14; }
 
     // 8. `comptime fn` evaluation
-    const ct_res: i64 = ct_compute(5);
-    if ct_res != 3 { return 15; }
+    if CT_RES != 3 { return 15; }
 
     // 9. Comments and strings containing compound operators stay intact
     // x *= 999; y /= 0;
