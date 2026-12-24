@@ -550,8 +550,15 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
 }
 
 fn emit_c_preamble_helpers(out: i64, ctx: i64, v2: FcoreV2Module, emit_os_args: bool) using (FFI) {
-    emit_idx_check_helper(out, ctx);
-    emit_arith_helpers(out, ctx);
+    if (v2.scan_flags & FC2_SCAN_VOLATILE) != 0 {
+        emit_volatile_rw_helpers(out);
+    }
+    if (v2.scan_flags & FC2_SCAN_IDX_CHECK) != 0 {
+        emit_idx_check_helper(out, ctx);
+    }
+    if (v2.scan_flags & FC2_SCAN_ARITH) != 0 {
+        emit_arith_helpers(out, ctx);
+    }
     if (v2.scan_flags & FC2_SCAN_BITFIELD) != 0 {
         emit_bitfield_helpers(out);
     }
@@ -585,7 +592,9 @@ fn emit_declarations_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2
     }
     fmx_str_push_cstr(out, "\n");
     emit_portable_macros(out, ctx);
-    fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\ntypedef void (*FmxClosureFn)(void);\ntypedef struct { FmxClosureFn fn; void *env; } FmxClosure;\n#endif\n\n");
+    if (v2.scan_flags & FC2_SCAN_CLOSURE) != 0 || fmx_str_len(fmx_ast_a(ctx, CTX_CLOSURES)) > 0 {
+        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\ntypedef void (*FmxClosureFn)(void);\ntypedef struct { FmxClosureFn fn; void *env; } FmxClosure;\n#endif\n\n");
+    }
     if toks_has_owned_closure(stream, src) {
         fmx_str_push_cstr(out, "#ifndef FMX_OWNED_CLOSURE_DEFINED\n#define FMX_OWNED_CLOSURE_DEFINED\ntypedef struct FmxClosureVTable { void (*call)(void); void (*drop)(void *env); size_t env_size; size_t env_align; } FmxClosureVTable;\ntypedef struct FmxOwnedClosure { void *env; const FmxClosureVTable *vtable; } FmxOwnedClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxOwnedClosure) == 2 * sizeof(void *), \"owned closure must be 2 words\");\n_Static_assert(offsetof(FmxOwnedClosure, env) == 0, \"FmxOwnedClosure env offset\");\n_Static_assert(offsetof(FmxOwnedClosure, vtable) == sizeof(void *), \"FmxOwnedClosure vtable offset\");\n_Static_assert(_Alignof(FmxOwnedClosure) == _Alignof(void *), \"FmxOwnedClosure align\");\n#endif\nFMX_MAYBE_UNUSED static FMX_INLINE void __fmx_ocl_drop(FmxOwnedClosure *c) { if (c != NULL && c->env != NULL && c->vtable != NULL && c->vtable->drop != NULL) { c->vtable->drop(c->env); } if (c != NULL) { c->env = NULL; } }\n#endif\n\n");
     }

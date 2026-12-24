@@ -598,7 +598,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
         let lib_amod: AbiModule = extract_abi_module(toks, src, ctx);
         abi_emit_resilient_struct_defs(lib_amod, toks, src, c_out);
         free_abi_module(lib_amod);
-        if fmx_ast_a(ctx, CTX_CLOSURES) > 0 {
+        if (v2.scan_flags & FC2_SCAN_CLOSURE) != 0 || fmx_str_len(fmx_ast_a(ctx, CTX_CLOSURES)) > 0 {
             fmx_str_push_cstr(c_out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\ntypedef void (*FmxClosureFn)(void);\ntypedef struct { FmxClosureFn fn; void *env; } FmxClosure;\n#endif\n\n");
         }
         if toks_has_owned_closure(toks, src) {

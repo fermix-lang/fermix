@@ -100,6 +100,9 @@ const FC2_SCAN_SLICE_BULK: i64 = 8;
 const FC2_SCAN_PRINT: i64 = 16;
 const FC2_SCAN_CPU_HAS: i64 = 32;
 const FC2_SCAN_OS_ARGS: i64 = 64;
+const FC2_SCAN_VOLATILE: i64 = 128;
+const FC2_SCAN_IDX_CHECK: i64 = 256;
+const FC2_SCAN_CLOSURE: i64 = 512;
 
 // ---- Module Top-Level Declarations (unified pass for emit_c23) ----
 const FC2_DECL_STRUCT: i64 = 1;
@@ -874,10 +877,25 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
                 m.scan_flags = m.scan_flags | FC2_SCAN_PRINT;
             } else if tok_is_kw(toks, src, p + 1, "cpu_has") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CPU_HAS;
+            } else if tok_is_kw(toks, src, p + 1, "mmio_read")
+                || tok_is_kw(toks, src, p + 1, "mmio_write")
+                || tok_is_kw(toks, src, p + 1, "volatile_read")
+                || tok_is_kw(toks, src, p + 1, "volatile_write") {
+                m.scan_flags = m.scan_flags | FC2_SCAN_VOLATILE;
             }
+        } else if k == TOK_LBRACKET {
+            m.scan_flags = m.scan_flags | FC2_SCAN_IDX_CHECK;
+        } else if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_SLASH
+            || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR
+            || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
+            m.scan_flags = m.scan_flags | FC2_SCAN_ARITH;
+        } else if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
         } else if k == TOK_IDENT {
             if tok_is_kw(toks, src, p, "fermix_os_argc") || tok_is_kw(toks, src, p, "fermix_os_argv") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_OS_ARGS;
+            } else if tok_is_kw(toks, src, p, "FmxClosure") || tok_is_kw(toks, src, p, "FmxClosureFn") {
+                m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
             } else if tok_is_kw(toks, src, p, "Simd") && tok_kind(toks, p + 1) == TOK_LBRACKET && tok_kind(toks, p + 2) == TOK_IDENT && tok_kind(toks, p + 3) == TOK_COMMA {
                 var abi_vtid: i64 = -1;
                 let np: i64 = abi_parse_type(inout amod, toks, src, ctx, p, inout abi_vtid);
