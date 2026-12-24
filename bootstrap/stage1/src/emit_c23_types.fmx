@@ -996,19 +996,36 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
     while ri < res_n {
         let ok_p: i64 = fmx_ast_a(res_arr, ri);
         let err_p: i64 = fmx_ast_b(res_arr, ri);
-        fmx_str_push_cstr(out, "typedef struct ");
-        emit_res_type_name(stream, src, out, ok_p, err_p);
-        fmx_str_push_cstr(out, " {\n    uint8_t is_ok;\n    union {\n        ");
-        if core_is_unit_type_tok(stream, src, ok_p) {
-            fmx_str_push_cstr(out, "uint8_t _unit;\n        ");
-        } else {
-            emit_c_type(stream, src, out, ok_p);
-            fmx_str_push_cstr(out, " ok;\n        ");
+        let is_unit_ok: bool = core_is_unit_type_tok(stream, src, ok_p);
+        var dup_res: bool = false;
+        var rj: i64 = 0;
+        while rj < ri {
+            let prev_ok: i64 = fmx_ast_a(res_arr, rj);
+            let prev_err: i64 = fmx_ast_b(res_arr, rj);
+            let prev_unit_ok: bool = core_is_unit_type_tok(stream, src, prev_ok);
+            let same_ok: bool = (is_unit_ok && prev_unit_ok)
+                || (!is_unit_ok && !prev_unit_ok && tok_eq_tok(stream, src, prev_ok, ok_p));
+            if same_ok && tok_eq_tok(stream, src, prev_err, err_p) {
+                dup_res = true;
+                break;
+            }
+            rj += 1;
         }
-        emit_c_type(stream, src, out, err_p);
-        fmx_str_push_cstr(out, " err;\n    } u;\n} ");
-        emit_res_type_name(stream, src, out, ok_p, err_p);
-        fmx_str_push_cstr(out, ";\n");
+        if !dup_res {
+            fmx_str_push_cstr(out, "typedef struct ");
+            emit_res_type_name(stream, src, out, ok_p, err_p);
+            fmx_str_push_cstr(out, " {\n    uint8_t is_ok;\n    union {\n        ");
+            if is_unit_ok {
+                fmx_str_push_cstr(out, "uint8_t _unit;\n        ");
+            } else {
+                emit_c_type(stream, src, out, ok_p);
+                fmx_str_push_cstr(out, " ok;\n        ");
+            }
+            emit_c_type(stream, src, out, err_p);
+            fmx_str_push_cstr(out, " err;\n    } u;\n} ");
+            emit_res_type_name(stream, src, out, ok_p, err_p);
+            fmx_str_push_cstr(out, ";\n");
+        }
         ri += 1;
     }
 
