@@ -100,7 +100,13 @@ def build_stage1(cc: str | None = None, out: Path | None = None) -> Path:
 
 
 def resolve_stage1(explicit: str | None = None, cc: str | None = None, work: Path | None = None) -> Path:
-    cand = explicit or os.environ.get("FERMIX1") or shutil.which("fermix1")
+    cand = (
+        explicit
+        or os.environ.get("FERMIX1_BIN")
+        or os.environ.get("FERMIX_STAGE1_BIN")
+        or os.environ.get("FERMIX1")
+        or shutil.which("fermix1")
+    )
     if cand and Path(cand).is_file():
         return Path(cand)
     if work is not None:
@@ -115,6 +121,7 @@ def emit_and_build(
     *,
     cc: str | None = None,
     work: Path | None = None,
+    opt_flag: str = "-O2",
 ) -> Path:
     cc_bin = cc or find_cc()
     autodir = None
@@ -136,7 +143,7 @@ def emit_and_build(
         _run_cc(
             cc_bin,
             [
-                "-O2",
+                opt_flag,
                 "-Wall",
                 "-Wextra",
                 "-Werror",
@@ -151,6 +158,23 @@ def emit_and_build(
     finally:
         if autodir is not None:
             autodir.cleanup()
+
+
+def resolve_native_bin(
+    env_var: str,
+    stage1: Path,
+    fmx_src: Path,
+    out_bin: Path,
+    *,
+    cc: str | None = None,
+    work: Path | None = None,
+    opt_flag: str = "-O2",
+) -> Path:
+    """Reuse a pre-built native backend binary from `env_var` when present, else build it."""
+    cand = os.environ.get(env_var)
+    if cand and Path(cand).is_file():
+        return Path(cand)
+    return emit_and_build(stage1, fmx_src, out_bin, cc=cc, work=work, opt_flag=opt_flag)
 
 
 def build_native_tools(

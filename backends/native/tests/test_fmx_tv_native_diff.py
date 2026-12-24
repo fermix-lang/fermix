@@ -87,7 +87,8 @@ class TestFmxTvNativeDiff(unittest.TestCase):
         cls.work = Path(cls._tmp.name)
         cls.cc = os.environ.get("CC") or build.find_cc()
         cls.stage1 = build.resolve_stage1(cc=cls.cc, work=cls.work)
-        cls.n1_bin = build.emit_and_build(
+        cls.n1_bin = build.resolve_native_bin(
+            "FERMIX_N1_BIN",
             cls.stage1,
             NATIVE_DIR / "fcore_to_x86_64.fmx",
             cls.work / "fcore_to_x86_64",

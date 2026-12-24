@@ -1,7 +1,7 @@
 # Trusted Computing Base (TCB) Audit & Seed Hygiene
 
 > **Tracking**: Refs #393 (Item 3: TCB auditability & `bootstrap/seed/fermix1.c` commit-noise hygiene).
-> **Related**: [Stage-0 Freeze & Zero-Rust Self-Hosting Guide](STAGE0_FREEZE.md), [Binary Size Budget](BINARY_SIZE_BUDGET.md), [Security Policy](../SECURITY.md).
+> **Related**: [Threat Model & Security Boundaries](THREAT_MODEL.md), [Stage-0 Freeze & Zero-Rust Self-Hosting Guide](STAGE0_FREEZE.md), [Binary Size Budget](BINARY_SIZE_BUDGET.md), [Security Policy](../SECURITY.md).
 
 ## 1. TCB Surface Inventory
 
