@@ -343,6 +343,128 @@ fn infer_method_call_type_end(
     return infer_generic_ret_tp(stream, src, ctx, free_fn, ta1, ta2);
 }
 
+fn infer_match_arm_bind_type(ctx: i64, stream: i64, src: i64, enum_p: i64, var_p: i64, pay_p: i64, pay_end: i64, bind_ident_p: i64) -> i64 using (FFI) {
+    let is_tuple: bool = tok_kind(stream, pay_p) == TOK_LPAREN;
+    var fidx: i64 = -1;
+    var fname_p: i64 = -1;
+    if is_tuple {
+        var bp: i64 = pay_p + 1;
+        var idx: i64 = 0;
+        while bp < pay_end - 1 && tok_kind(stream, bp) != TOK_EOF {
+            if tok_kind(stream, bp) == TOK_IDENT && tok_eq_tok(stream, src, bp, bind_ident_p) {
+                fidx = idx;
+                break;
+            }
+            bp += 1;
+            idx += 1;
+            if bp < pay_end - 1 && tok_kind(stream, bp) == TOK_COMMA {
+                bp += 1;
+            }
+        }
+        if fidx < 0 { return -1; }
+    } else {
+        var bp: i64 = pay_p + 1;
+        while bp < pay_end - 1 && tok_kind(stream, bp) != TOK_EOF {
+            let fp: i64 = bp;
+            var bnp: i64 = bp;
+            bp += 1;
+            if bp < pay_end - 1 && tok_kind(stream, bp) == TOK_COLON {
+                bp += 1;
+                bnp = bp;
+                bp += 1;
+            }
+            if tok_kind(stream, bnp) == TOK_IDENT && tok_eq_tok(stream, src, bnp, bind_ident_p) {
+                fname_p = fp;
+                break;
+            }
+            if bp < pay_end - 1 && tok_kind(stream, bp) == TOK_COMMA {
+                bp += 1;
+            }
+        }
+        if fname_p < 0 { return -1; }
+    }
+
+    let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
+    let n: i64 = fmx_ast_a(ctx, CTX_ENUM_DEFS);
+    var ei: i64 = 0;
+    while ei < n {
+        if tok_eq_tok(stream, src, fmx_ast_a(arr, ei), enum_p) {
+            let lb: i64 = fmx_ast_b(arr, ei);
+            let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE) - 1;
+            var vp: i64 = lb + 1;
+            while vp < rb && tok_kind(stream, vp) != TOK_EOF {
+                if tok_kind(stream, vp) == TOK_IDENT {
+                    let matched: bool = tok_eq_tok(stream, src, vp, var_p);
+                    vp += 1;
+                    if tok_kind(stream, vp) == TOK_LPAREN {
+                        let vrp: i64 = skip_balanced(stream, vp, TOK_LPAREN, TOK_RPAREN);
+                        if matched && is_tuple {
+                            var tp: i64 = vp + 1;
+                            var tidx: i64 = 0;
+                            while tp < vrp - 1 && tok_kind(stream, tp) != TOK_EOF {
+                                if tidx == fidx {
+                                    return tp;
+                                }
+                                var depth_p: i64 = 0;
+                                while tp < vrp - 1 && tok_kind(stream, tp) != TOK_EOF {
+                                    let tk: i64 = tok_kind(stream, tp);
+                                    if tk == TOK_LPAREN || tk == TOK_LBRACKET { depth_p += 1; }
+                                    else if tk == TOK_RPAREN || tk == TOK_RBRACKET { depth_p -= 1; }
+                                    else if tk == TOK_COMMA && depth_p == 0 {
+                                        tp += 1;
+                                        break;
+                                    }
+                                    tp += 1;
+                                }
+                                tidx += 1;
+                            }
+                            return -1;
+                        }
+                        vp = vrp;
+                    } else if tok_kind(stream, vp) == TOK_LBRACE {
+                        let vrb: i64 = skip_balanced(stream, vp, TOK_LBRACE, TOK_RBRACE);
+                        if matched && !is_tuple {
+                            var tp: i64 = vp + 1;
+                            while tp < vrb - 1 && tok_kind(stream, tp) != TOK_EOF {
+                                let dfp: i64 = tp;
+                                tp += 1;
+                                if tok_kind(stream, tp) == TOK_COLON {
+                                    tp += 1;
+                                    let type_start: i64 = tp;
+                                    if tok_eq_tok(stream, src, dfp, fname_p) {
+                                        return type_start;
+                                    }
+                                    var depth_p: i64 = 0;
+                                    while tp < vrb - 1 && tok_kind(stream, tp) != TOK_EOF {
+                                        let tk: i64 = tok_kind(stream, tp);
+                                        if tk == TOK_LPAREN || tk == TOK_LBRACKET { depth_p += 1; }
+                                        else if tk == TOK_RPAREN || tk == TOK_RBRACKET { depth_p -= 1; }
+                                        else if tk == TOK_COMMA && depth_p == 0 {
+                                            tp += 1;
+                                            break;
+                                        }
+                                        tp += 1;
+                                    }
+                                }
+                            }
+                            return -1;
+                        }
+                        vp = vrb;
+                    }
+                    if tok_kind(stream, vp) == TOK_COMMA {
+                        vp += 1;
+                    }
+                } else {
+                    vp += 1;
+                }
+            }
+            return -1;
+        }
+        ei += 1;
+    }
+    return -1;
+}
+
 fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
     while true {
     var p: i64 = start;
@@ -471,6 +593,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
             let m_end: i64 = skip_balanced(stream, scan, TOK_LBRACE, TOK_RBRACE);
             var ap: i64 = scan + 1;
             while ap < m_end - 1 && tok_kind(stream, ap) != TOK_EOF {
+                let pat_s: i64 = ap;
                 if tok_kind(stream, ap) == TOK_EQ && tok_kind(stream, ap + 1) == TOK_GT {
                     let body_s: i64 = ap + 2;
                     if body_s < m_end - 1 && tok_kind(stream, body_s) == TOK_LBRACE {
@@ -497,6 +620,40 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
                         if t != -1 { return t; }
                         ap = ae;
                         continue;
+                    }
+                }
+                // Check if arm pattern starts with Enum.Var(...) or Enum::Var(...) and body returns a bound ident.
+                if ctx >= 0 && tok_kind(stream, pat_s) == TOK_IDENT
+                    && ((tok_kind(stream, pat_s + 1) == TOK_DOT && tok_kind(stream, pat_s + 2) == TOK_IDENT)
+                        || (tok_kind(stream, pat_s + 1) == TOK_COLON && tok_kind(stream, pat_s + 2) == TOK_COLON && tok_kind(stream, pat_s + 3) == TOK_IDENT)) {
+                    let enum_p: i64 = pat_s;
+                    var var_p: i64 = pat_s + 2;
+                    if tok_kind(stream, pat_s + 1) == TOK_COLON {
+                        var_p = pat_s + 3;
+                    }
+                    let pay_p: i64 = var_p + 1;
+                    if tok_kind(stream, pay_p) == TOK_LPAREN || tok_kind(stream, pay_p) == TOK_LBRACE {
+                        let pay_open: i64 = tok_kind(stream, pay_p);
+                        var pay_close: i64 = TOK_RBRACE;
+                        if pay_open == TOK_LPAREN {
+                            pay_close = TOK_RPAREN;
+                        }
+                        let pay_end: i64 = skip_balanced(stream, pay_p, pay_open, pay_close);
+                        if tok_kind(stream, pay_end) == TOK_EQ && tok_kind(stream, pay_end + 1) == TOK_GT {
+                            let body_s: i64 = pay_end + 2;
+                            var ae: i64 = body_s;
+                            while ae < m_end - 1 && tok_kind(stream, ae) != TOK_COMMA && tok_kind(stream, ae) != TOK_RBRACE && tok_kind(stream, ae) != TOK_EOF {
+                                let ak: i64 = tok_kind(stream, ae);
+                                if ak == TOK_LPAREN { ae = skip_balanced(stream, ae, TOK_LPAREN, TOK_RPAREN); }
+                                else if ak == TOK_LBRACKET { ae = skip_balanced(stream, ae, TOK_LBRACKET, TOK_RBRACKET); }
+                                else if ak == TOK_LBRACE { ae = skip_balanced(stream, ae, TOK_LBRACE, TOK_RBRACE); }
+                                else { ae += 1; }
+                            }
+                            if ae == body_s + 1 && tok_kind(stream, body_s) == TOK_IDENT {
+                                let bind_t: i64 = infer_match_arm_bind_type(ctx, stream, src, enum_p, var_p, pay_p, pay_end, body_s);
+                                if bind_t >= 0 { return bind_t; }
+                            }
+                        }
                     }
                 }
                 ap += 1;
