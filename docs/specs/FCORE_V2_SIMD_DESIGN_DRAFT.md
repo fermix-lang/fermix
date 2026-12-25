@@ -252,7 +252,7 @@ Budget conclusion:
   `emit-core` and all `emit-tv --mode=*` schemas plus malformed-payload
   rejection; `tests/test_cli_contract_matrix.py` covers CLI/ABI contracts.
 - Existing gates that must stay green: `scripts/verify-bootstrap.py`,
-  `scripts/verify-abi-v1-rc.py`, `scripts/verify-governance.py`,
+  `scripts/verify-abi-v1.py`, `scripts/verify-governance.py`,
   `scripts/verify-stress.py`, and the full `tests/` unittest suite.
 
 ### Boundary vs. Promise

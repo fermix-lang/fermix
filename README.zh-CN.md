@@ -189,7 +189,7 @@ fermix-full native /tmp/out.fcore2 -o /tmp/out.elf
 > *说明*：按 [docs/abi.md](docs/abi.md)，**Fermix ABI `1.0.0-beta.2`（`"FMX1"`）** 规范与密码算法注册表已冻结并锚定至 `fermix-formal` `v1.0.0-beta.2`，而 Stage-1 编译器 `1.0.0-beta.2` 正式版本仍在 `main` 推进中（upcoming on `main`）。
 
 - **紧凑的自举三阶段编译器（`<= 8 MiB` 预算）**：`bootstrap/stage1/`（`fermix1.fmx`、`stdlib_core.fmx`、`stdlib_generic.fmx`、`src/`、`tests/`）自我编译并在 `bootstrap/seed/fermix1.c` 达成 SHA-256 逐字节固定点（strip 后体积在 `8 MiB` 预算内；本地可用 `python3 scripts/verify-bootstrap.py` 复现）。
-- **ABI v1.0.0-beta.2（`1.0.0-beta.2`）黄金快照门禁**：C89/C99/C23 裸机头文件、Rust 绑定、`.fmxi` 接口文件与 `"FMX1"` VWT 产物在 `LP64` 与 `ILP32` 下逐字节锁定（`python3 scripts/verify-abi-v1-rc.py`），并在 `export "C"` 边界以 `E4001` 拦截非 `frozen` 结构体。
+- **ABI v1.0.0-beta.2（`1.0.0-beta.2`）黄金快照门禁**：C89/C99/C23 裸机头文件、Rust 绑定、`.fmxi` 接口文件与 `"FMX1"` VWT 产物在 `LP64` 与 `ILP32` 下逐字节锁定（`python3 scripts/verify-abi-v1.py`），并在 `export "C"` 边界以 `E4001` 拦截非 `frozen` 结构体。
 - **内存安全、越界检查消除（BCE）与形式化验证**：数组与切片默认越界检查，支持位掩码、定长数组、多切片 `min(len)` 与固定窗口偏移 BCE、`@flatten` 汇编审计，以及 Lean 4.36 形式化导出（`fmx-lean-v2`）与翻译验证（`fmx-tv-v3`）。
 - **Fermix ABI 1.0.0-beta.2（`docs/abi.md`，线级兼容 `"FMX1"` 文件头）**：整合单调前缀 PWT、`@export` 弹性泛型、`dyn Interface`（`#197`）、`sink fn` 逃逸闭包（`#203`）、非绑定 `async fn`/`.await`（`#206`）、`--profile=library`/`--trap=hook`（`#208`）、`--with-provenance`/`scripts/abi_diff.py`（`#205`），以及 C/C++/Rust 对抗 ABI 门禁（`scripts/verify-abi-adversarial.py`）。
 - **原生 x86_64/ELF64 后端（实验性子集）**：`fermix-native` 直出 4096 字节页对齐三段 W^X ELF64 可执行文件与 RIP 相对寻址，并纳入 C23/N1/N4 三层差分测试。N4 纯 Fermix 直出实现 `backends/native/elf64_direct.fmx` 目前仍是固定 `BUF_CAP = 4096` 字节代码缓冲的最小实验子集，更完整的原生后端 ABI 覆盖面仍归 `#121` 跟踪。

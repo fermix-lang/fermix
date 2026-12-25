@@ -1,4 +1,4 @@
-"""Unit tests for scripts/verify-abi-v1-rc.py golden snapshot verification."""
+"""Unit tests for scripts/verify-abi-v1.py golden snapshot verification."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _load_verify_abi() -> ModuleType:
-    script = ROOT / "scripts" / "verify-abi-v1-rc.py"
+    script = ROOT / "scripts" / "verify-abi-v1.py"
     spec = importlib.util.spec_from_file_location("verify_abi_v1_rc_script", script)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

@@ -20,7 +20,7 @@ Thanks for helping build Fermix. This repository follows an independent single-m
 3. Run the default zero-Rust Stage-1 verification gates before opening a PR:
    ```sh
    python3 scripts/verify-bootstrap.py
-   python3 scripts/verify-abi-v1-rc.py
+   python3 scripts/verify-abi-v1.py
    python3 scripts/verify-governance.py
    python3 -m unittest discover -s tests -v
    ```
