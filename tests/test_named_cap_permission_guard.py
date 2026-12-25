@@ -19,6 +19,7 @@ except ModuleNotFoundError:
 
 class NamedCapPermissionGuardTests(Stage1TestCase):
     work_prefix = "fmx_named_cap_perm_guard_"
+    detect_c_std = True
 
     def test_named_io_cap_does_not_grant_io_permission(self) -> None:
         src = """struct FakeIo {
@@ -228,12 +229,9 @@ fn main() -> i32 {
         fmx = self.write_file("emit_named_alloc_denied.fmx", src)
         c_path = self.work / "emit_named_alloc_denied.c"
         emit_res = self.run_fmx("emit", str(fmx), str(c_path))
-        self.assertEqual(emit_res.returncode, 0, emit_res.stderr + emit_res.stdout)
-        emitted_c = c_path.read_text(encoding="utf-8")
-        self.assertIn(
-            '#error "fermix: escaping sink fn closure with captures requires using(Alloc)"',
-            emitted_c,
-        )
+        self.assertNotEqual(emit_res.returncode, 0)
+        self.assertIn("E2001", emit_res.stderr + emit_res.stdout)
+        self.assertFalse(c_path.exists())
 
 
 if __name__ == "__main__":
