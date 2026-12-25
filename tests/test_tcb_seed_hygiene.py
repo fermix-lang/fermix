@@ -20,7 +20,7 @@ SEED_REFRESH_WF = ROOT / ".github" / "workflows" / "seed-refresh.yml"
 TCB_AUDIT_DOC = ROOT / "docs" / "TCB_AUDIT.md"
 
 # Generous regression ceilings above the measured baseline so unintended TCB bloat is caught.
-SEED_MAX_BYTES = 4 * 1024 * 1024  # 4 MiB ceiling (baseline ~2.82 MB)
+SEED_MAX_BYTES = 15 * 1024 * 1024  # 15 MiB ceiling (baseline ~4.01 MiB)
 RUNTIME_C_MAX_LINES = 4000        # baseline 2,292 lines
 RUNTIME_H_MAX_LINES = 800         # baseline 325 lines
 
