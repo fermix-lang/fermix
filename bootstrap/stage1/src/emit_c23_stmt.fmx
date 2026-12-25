@@ -3183,6 +3183,419 @@ fn register_struct_destructure_locals_tv(
     return head;
 }
 
+fn emit_subslice_const_assign(
+    stream: i64, src: i64,
+    out: i64,
+    rhs_pos: i64,
+    rb: i64,
+    dd: i64,
+    arr_len: i64,
+    name_pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    let lo_s: i64 = rhs_pos + 2;
+    let lo_e: i64 = dd;
+    let hi_s: i64 = dd + 2;
+    let hi_e: i64 = rb - 1;
+    let proven: bool = is_subslice_proven_safe(stream, src, fc, locals_head, rhs_pos, arr_len, lo_s, lo_e, hi_s, hi_e);
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "const int64_t __fmx_slo_");
+    fmx_str_push_i64(out, rhs_pos);
+    fmx_str_push_cstr(out, " = (int64_t)(");
+    emit_subslice_bound_expr(stream, src, out, ctx, fc, locals_head, cur_top, lo_s, lo_e, false, rhs_pos, arr_len);
+    fmx_str_push_cstr(out, ");\n");
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "const int64_t __fmx_shi_");
+    fmx_str_push_i64(out, rhs_pos);
+    fmx_str_push_cstr(out, " = (int64_t)(");
+    emit_subslice_bound_expr(stream, src, out, ctx, fc, locals_head, cur_top, hi_s, hi_e, true, rhs_pos, arr_len);
+    fmx_str_push_cstr(out, ");\n");
+    if !proven {
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "const size_t __fmx_soff_");
+        fmx_str_push_i64(out, rhs_pos);
+        fmx_str_push_cstr(out, " = fmx_subslice_off(");
+        if arr_len >= 0 {
+            fmx_str_push_cstr(out, "(size_t)");
+            fmx_str_push_i64(out, arr_len);
+        } else {
+            emit_tok_text(stream, src, out, rhs_pos);
+            fmx_str_push_cstr(out, "_len");
+        }
+        fmx_str_push_cstr(out, ", __fmx_slo_");
+        fmx_str_push_i64(out, rhs_pos);
+        fmx_str_push_cstr(out, ", __fmx_shi_");
+        fmx_str_push_i64(out, rhs_pos);
+        fmx_str_push_cstr(out, ");\n");
+    }
+    emit_indent(out, depth);
+    emit_tok_text(stream, src, out, name_pos);
+    fmx_str_push_cstr(out, " = (");
+    emit_tok_text(stream, src, out, rhs_pos);
+    if proven {
+        fmx_str_push_cstr(out, ") + (size_t)__fmx_slo_");
+    } else {
+        fmx_str_push_cstr(out, ") + __fmx_soff_");
+    }
+    fmx_str_push_i64(out, rhs_pos);
+    fmx_str_push_cstr(out, ";\n");
+    emit_indent(out, depth);
+    emit_tok_text(stream, src, out, name_pos);
+    fmx_str_push_cstr(out, "_len = (size_t)(__fmx_shi_");
+    fmx_str_push_i64(out, rhs_pos);
+    fmx_str_push_cstr(out, " - __fmx_slo_");
+    fmx_str_push_i64(out, rhs_pos);
+    fmx_str_push_cstr(out, ");\n");
+    return rb;
+}
+
+fn emit_slice_rhs_assign(
+    stream: i64, src: i64,
+    out: i64,
+    rhs_pos: i64,
+    name_pos: i64,
+    is_let_binding: bool,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    let rk: i64 = tok_kind(stream, rhs_pos);
+    if rk == TOK_STR || rk == TOK_BYTE_STR {
+        let sa: i64 = fmx_ast_a(stream, rhs_pos);
+        let sb: i64 = fmx_ast_b(stream, rhs_pos);
+        let blen: i64 = str_lit_byte_len(src, sa, sb);
+        if rk == TOK_BYTE_STR && blen > 0 {
+            emit_indent(out, depth);
+            if is_let_binding {
+                fmx_str_push_cstr(out, "static const uint8_t __fmx_bstr_");
+            } else {
+                fmx_str_push_cstr(out, "uint8_t __fmx_bstr_");
+            }
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, "[] = ");
+            emit_byte_str_lit_c23(src, out, sa, sb);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = __fmx_bstr_");
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, ";\n");
+        } else {
+            emit_indent(out, depth);
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = ");
+            emit_slice_lit_ptr_c23(src, out, rk, sa, sb, blen);
+            fmx_str_push_cstr(out, ";\n");
+        }
+        emit_indent(out, depth);
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, "_len = (size_t)");
+        fmx_str_push_i64(out, blen);
+        fmx_str_push_cstr(out, ";\n");
+        return rhs_pos + 1;
+    }
+    if rk == TOK_IDENT && tok_kind(stream, rhs_pos + 1) == TOK_LBRACKET {
+        let rb: i64 = skip_balanced(stream, rhs_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+        let dd: i64 = find_subslice_dotdot(stream, rhs_pos + 1, rb);
+        let at_tail: bool = tok_kind(stream, rb) == TOK_RBRACE
+            || (tok_kind(stream, rb) == TOK_SEMI && tok_kind(stream, rb + 1) == TOK_RBRACE);
+        if dd >= 0 && at_tail {
+            var arr_len: i64 = -1;
+            if fc >= 0 {
+                let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, rhs_pos), fmx_ast_b(stream, rhs_pos));
+                if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
+                    arr_len = -(ltag + 10);
+                } else if ltag == -1 {
+                    arr_len = lookup_module_const_array_len(stream, src, rhs_pos);
+                }
+            }
+            return emit_subslice_const_assign(stream, src, out, rhs_pos, rb, dd, arr_len, name_pos, ctx, fc, locals_head, cur_top, depth);
+        }
+    }
+    if rk == TOK_IDENT && (tok_kind(stream, rhs_pos + 1) == TOK_RBRACE || (tok_kind(stream, rhs_pos + 1) == TOK_SEMI && tok_kind(stream, rhs_pos + 2) == TOK_RBRACE)) {
+        var arr_len: i64 = -1;
+        if fc >= 0 {
+            let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, rhs_pos), fmx_ast_b(stream, rhs_pos));
+            if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
+                arr_len = -(ltag + 10);
+            } else if ltag == -1 {
+                arr_len = lookup_module_const_array_len(stream, src, rhs_pos);
+            }
+        }
+        emit_indent(out, depth);
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = ");
+        emit_tok_text(stream, src, out, rhs_pos);
+        fmx_str_push_cstr(out, ";\n");
+        emit_indent(out, depth);
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, "_len = ");
+        if arr_len >= 0 {
+            fmx_str_push_cstr(out, "(size_t)");
+            fmx_str_push_i64(out, arr_len);
+        } else {
+            emit_tok_text(stream, src, out, rhs_pos);
+            fmx_str_push_cstr(out, "_len");
+        }
+        fmx_str_push_cstr(out, ";\n");
+        return rhs_pos + 1;
+    }
+    return -1;
+}
+
+fn emit_slice_block_assign(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    name_pos: i64,
+    is_let_binding: bool,
+    ctx: i64,
+    fc: i64,
+    init_locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    var p: i64 = pos;
+    var locals_head: i64 = init_locals_head;
+    if tok_kind(stream, p) == TOK_LBRACE {
+        p += 1;
+    }
+    while tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "if") {
+            let ip: i64 = skip_if_chain_end(stream, src, p);
+            if tok_kind(stream, ip) == TOK_RBRACE {
+                p = emit_slice_if_expr_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth, depth);
+                continue;
+            }
+            p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+            continue;
+        }
+        if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
+            let bname_pos: i64 = p + 1;
+            var btype_pos: i64 = -1;
+            var b_is_slice: bool = false;
+            var b_slice_etp: i64 = 0;
+            if tok_kind(stream, bname_pos) == TOK_IDENT && tok_kind(stream, bname_pos + 1) == TOK_COLON {
+                if is_slice_type(stream, src, bname_pos + 2) {
+                    b_is_slice = true;
+                    b_slice_etp = resolve_type_pos(stream, src, fc, slice_elem_type_pos(stream, src, bname_pos + 2));
+                } else {
+                    btype_pos = resolve_type_pos(stream, src, fc, bname_pos + 2);
+                }
+            } else if tok_kind(stream, bname_pos) == TOK_IDENT && tok_kind(stream, bname_pos + 1) == TOK_EQ {
+                let re: i64 = find_infer_expr_end(stream, src, bname_pos + 2);
+                btype_pos = infer_expr_type_range(stream, src, bname_pos + 2, re, ctx, fc, locals_head);
+            }
+            p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+            if fc >= 0 && tok_kind(stream, bname_pos) == TOK_IDENT {
+                if b_is_slice {
+                    locals_head = fmx_ast_push(fc_locals(fc), encode_local_tag(b_slice_etp, PARAM_SLICE), fmx_ast_a(stream, bname_pos), fmx_ast_b(stream, bname_pos), locals_head);
+                } else if btype_pos >= 0 {
+                    locals_head = fmx_ast_push(fc_locals(fc), encode_local_tag(btype_pos, PARAM_VAL), fmx_ast_a(stream, bname_pos), fmx_ast_b(stream, bname_pos), locals_head);
+                }
+            }
+            continue;
+        }
+        let next_after: i64 = emit_slice_rhs_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, depth);
+        if next_after >= 0 {
+            p = consume_opt_semi_tv(stream, next_after);
+            if tok_kind(stream, p) == TOK_RBRACE {
+                break;
+            }
+            continue;
+        }
+        p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+    }
+    if tok_kind(stream, p) == TOK_RBRACE {
+        p += 1;
+    }
+    return p;
+}
+
+fn emit_slice_if_expr_assign(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    name_pos: i64,
+    is_let_binding: bool,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    var p: i64 = pos;
+    var first_branch: bool = true;
+    while tok_is_kw(stream, src, p, "if") {
+        let cond_pos: i64 = p + 1;
+        let cond_buf: i64 = fmx_str_new();
+        p = emit_expr_ctx(stream, src, cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
+        let cond_end: i64 = p;
+        if first_branch {
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "if (");
+            first_branch = false;
+        } else {
+            fmx_str_push_cstr(out, " else if (");
+        }
+        fmx_str_push_handle(out, cond_buf);
+        fmx_str_free(cond_buf);
+        fmx_str_push_cstr(out, ") {\n");
+        let then_locals: i64 = collect_slice_bounds(stream, src, cond_pos, cond_end, fc, locals_head, false);
+        p = emit_slice_block_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, then_locals, cur_top, scope_depth + 1, depth + 1);
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "}");
+        if tok_is_kw(stream, src, p, "else") {
+            p += 1;
+            if tok_is_kw(stream, src, p, "if") {
+                continue;
+            }
+            fmx_str_push_cstr(out, " else {\n");
+            p = emit_slice_block_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+            return p;
+        }
+        fmx_str_push_cstr(out, "\n");
+        return p;
+    }
+    return p;
+}
+
+fn try_emit_extended_slice_binding(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    name_pos: i64,
+    is_let_binding: bool,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    let elem_pos: i64 = slice_elem_type_pos(stream, src, pos);
+    let eq_pos: i64 = skip_slice_type(stream, src, pos);
+    if tok_kind(stream, eq_pos) != TOK_EQ {
+        return -1;
+    }
+    let rhs_pos: i64 = eq_pos + 1;
+    let rk: i64 = tok_kind(stream, rhs_pos);
+    // Bug 1: fat-pointer `if` expression binding
+    if tok_is_kw(stream, src, rhs_pos, "if") {
+        emit_indent(out, depth);
+        if is_let_binding { fmx_str_push_cstr(out, "const "); }
+        emit_c_type_subst(stream, src, out, elem_pos, fc);
+        fmx_str_push_cstr(out, " * ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = NULL;\n");
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED size_t ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, "_len = 0;\n");
+        let after_if: i64 = emit_slice_if_expr_assign(stream, src, out, rhs_pos, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth, depth);
+        return consume_opt_semi_tv(stream, after_if);
+    }
+    // Bug 3: string / byte-string literal bound to slice variable
+    if rk == TOK_STR || rk == TOK_BYTE_STR {
+        let sa: i64 = fmx_ast_a(stream, rhs_pos);
+        let sb: i64 = fmx_ast_b(stream, rhs_pos);
+        let blen: i64 = str_lit_byte_len(src, sa, sb);
+        if rk == TOK_BYTE_STR && blen > 0 {
+            emit_indent(out, depth);
+            if is_let_binding {
+                fmx_str_push_cstr(out, "static const uint8_t __fmx_bstr_");
+            } else {
+                fmx_str_push_cstr(out, "uint8_t __fmx_bstr_");
+            }
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, "[] = ");
+            emit_byte_str_lit_c23(src, out, sa, sb);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            if is_let_binding { fmx_str_push_cstr(out, "const "); }
+            emit_c_type_subst(stream, src, out, elem_pos, fc);
+            fmx_str_push_cstr(out, " * ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = __fmx_bstr_");
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, ";\n");
+        } else {
+            emit_indent(out, depth);
+            if is_let_binding || rk == TOK_STR || blen == 0 {
+                fmx_str_push_cstr(out, "const ");
+            }
+            emit_c_type_subst(stream, src, out, elem_pos, fc);
+            fmx_str_push_cstr(out, " * ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = ");
+            emit_slice_lit_ptr_c23(src, out, rk, sa, sb, blen);
+            fmx_str_push_cstr(out, ";\n");
+        }
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, "_len = (size_t)");
+        fmx_str_push_i64(out, blen);
+        fmx_str_push_cstr(out, ";\n");
+        return consume_opt_semi_tv(stream, rhs_pos + 1);
+    }
+    // Module-level `const LIT: [T; N]` or subslice `LIT[lo..hi]` bound to slice variable
+    if rk == TOK_IDENT && fc >= 0 {
+        let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, rhs_pos), fmx_ast_b(stream, rhs_pos));
+        if ltag == -1 {
+            let const_len: i64 = lookup_module_const_array_len(stream, src, rhs_pos);
+            if const_len >= 0 {
+                if tok_kind(stream, rhs_pos + 1) == TOK_LBRACKET {
+                    let rb: i64 = skip_balanced(stream, rhs_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+                    let dd: i64 = find_subslice_dotdot(stream, rhs_pos + 1, rb);
+                    if dd >= 0 {
+                        emit_indent(out, depth);
+                        if is_let_binding { fmx_str_push_cstr(out, "const "); }
+                        emit_c_type_subst(stream, src, out, elem_pos, fc);
+                        fmx_str_push_cstr(out, " * ");
+                        emit_tok_text(stream, src, out, name_pos);
+                        fmx_str_push_cstr(out, " = NULL;\n");
+                        emit_indent(out, depth);
+                        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED size_t ");
+                        emit_tok_text(stream, src, out, name_pos);
+                        fmx_str_push_cstr(out, "_len = 0;\n");
+                        let rb_sub: i64 = skip_balanced(stream, rhs_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+                        let after_sub: i64 = emit_subslice_const_assign(stream, src, out, rhs_pos, rb_sub, dd, const_len, name_pos, ctx, fc, locals_head, cur_top, depth);
+                        return consume_opt_semi_tv(stream, after_sub);
+                    }
+                } else {
+                    emit_indent(out, depth);
+                    if is_let_binding { fmx_str_push_cstr(out, "const "); }
+                    emit_c_type_subst(stream, src, out, elem_pos, fc);
+                    fmx_str_push_cstr(out, " * ");
+                    emit_tok_text(stream, src, out, name_pos);
+                    fmx_str_push_cstr(out, " = ");
+                    emit_tok_text(stream, src, out, rhs_pos);
+                    fmx_str_push_cstr(out, ";\n");
+                    emit_indent(out, depth);
+                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+                    emit_tok_text(stream, src, out, name_pos);
+                    fmx_str_push_cstr(out, "_len = (size_t)");
+                    fmx_str_push_i64(out, const_len);
+                    fmx_str_push_cstr(out, ";\n");
+                    return consume_opt_semi_tv(stream, rhs_pos + 1);
+                }
+            }
+        }
+    }
+    return -1;
+}
+
 fn emit_let_var_stmt(stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -3226,6 +3639,10 @@ fn emit_let_var_stmt(stream: i64, src: i64,
         return consume_opt_semi_tv(stream, p);
     }
     if has_colon && is_slice_type(stream, src, p) {
+        let ext_next: i64 = try_emit_extended_slice_binding(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth, depth);
+        if ext_next >= 0 {
+            return ext_next;
+        }
         return emit_slice_binding_stmt(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, depth);
     }
     if has_colon && tok_kind(stream, p) == TOK_LBRACKET {

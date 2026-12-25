@@ -458,6 +458,118 @@ fn emit_subslice_call_pair(
     }
 }
 
+fn str_lit_byte_len(src: i64, a: i64, b: i64) -> i64 using (FFI) {
+    if b <= a {
+        return 0;
+    }
+    let b0: i64 = fmx_str_byte_at(src, a);
+    // Raw string literal `r"..."` / `r#"..."#`
+    if b0 == 114 {
+        var hashes: i64 = 0;
+        var pos: i64 = a + 1;
+        while pos < b && fmx_str_byte_at(src, pos) == 35 {
+            hashes += 1;
+            pos += 1;
+        }
+        if pos < b && fmx_str_byte_at(src, pos) == 34 {
+            let body_start: i64 = pos + 1;
+            let body_end: i64 = b - 1 - hashes;
+            if body_end > body_start {
+                return body_end - body_start;
+            }
+            return 0;
+        }
+    }
+    // Byte string literal `b"..."`
+    if b0 == 98 && b - a >= 3 && fmx_str_byte_at(src, a + 1) == 34 {
+        var k: i64 = a + 2;
+        let end: i64 = b - 1;
+        var n: i64 = 0;
+        while k < end {
+            let ch: i64 = fmx_str_byte_at(src, k);
+            if ch == 92 && k + 1 < end {
+                let esc: i64 = fmx_str_byte_at(src, k + 1);
+                if esc == 120 && k + 3 < end && hex_digit_val(fmx_str_byte_at(src, k + 2)) >= 0 && hex_digit_val(fmx_str_byte_at(src, k + 3)) >= 0 {
+                    k += 4;
+                } else {
+                    k += 2;
+                }
+            } else {
+                k += 1;
+            }
+            n += 1;
+        }
+        return n;
+    }
+    // Normal string literal `"..."`
+    if b0 == 34 && b - a >= 2 {
+        var k: i64 = a + 1;
+        let end: i64 = b - 1;
+        var n: i64 = 0;
+        while k < end {
+            let ch: i64 = fmx_str_byte_at(src, k);
+            if ch == 92 && k + 1 < end {
+                let esc: i64 = fmx_str_byte_at(src, k + 1);
+                if esc == 117 && k + 2 < end && fmx_str_byte_at(src, k + 2) == 123 {
+                    var cp: i64 = 0;
+                    var uend: i64 = 0;
+                    if parse_unicode_escape_at(src, end, k + 2, inout cp, inout uend) {
+                        if cp < 128 { n += 1; }
+                        else if cp < 2048 { n += 2; }
+                        else if cp < 65536 { n += 3; }
+                        else { n += 4; }
+                        k = uend;
+                        continue;
+                    }
+                } else if esc == 120 && k + 3 < end && hex_digit_val(fmx_str_byte_at(src, k + 2)) >= 0 && hex_digit_val(fmx_str_byte_at(src, k + 3)) >= 0 {
+                    k += 4;
+                    n += 1;
+                    continue;
+                }
+                k += 2;
+                n += 1;
+                continue;
+            }
+            k += 1;
+            n += 1;
+        }
+        return n;
+    }
+    return b - a;
+}
+
+fn lookup_module_const_array_len(stream: i64, src: i64, ident_pos: i64) -> i64 using (FFI) {
+    let tp: i64 = lookup_module_const_type_pos(stream, src, ident_pos);
+    if tp >= 0 && tok_kind(stream, tp) == TOK_LBRACKET && !is_slice_type(stream, src, tp) {
+        return resolve_fixed_array_len(stream, src, tp);
+    }
+    return -1;
+}
+
+fn is_cstr_type_pos(stream: i64, src: i64, tp: i64) -> bool using (FFI) {
+    if tp == INFER_TY_STR {
+        return true;
+    }
+    if tp >= 0 && tp < INFER_TY_BASE {
+        return tok_is_kw(stream, src, tp, "str");
+    }
+    return false;
+}
+
+fn emit_slice_lit_ptr_c23(src: i64, out: i64, kind: i64, sa: i64, sb: i64, blen: i64) using (FFI) {
+    if kind == TOK_BYTE_STR {
+        if blen == 0 {
+            fmx_str_push_cstr(out, "(const uint8_t *)\"\"");
+        } else {
+            fmx_str_push_cstr(out, "(const uint8_t[])");
+            emit_byte_str_lit_c23(src, out, sa, sb);
+        }
+    } else {
+        fmx_str_push_cstr(out, "(const uint8_t *)");
+        emit_str_lit_c23(src, out, sa, sb);
+    }
+}
+
 fn try_emit_slice_call_arg(
     stream: i64, src: i64,
     out: i64,
@@ -467,7 +579,18 @@ fn try_emit_slice_call_arg(
     cur_top: i64,
     arg_p: i64
 ) -> i64 using (FFI) {
-    if fc >= 0 && tok_kind(stream, arg_p) == TOK_IDENT && (tok_kind(stream, arg_p + 1) == TOK_COMMA || tok_kind(stream, arg_p + 1) == TOK_RPAREN) {
+    let arg_k: i64 = tok_kind(stream, arg_p);
+    if (arg_k == TOK_STR || arg_k == TOK_BYTE_STR)
+        && (tok_kind(stream, arg_p + 1) == TOK_COMMA || tok_kind(stream, arg_p + 1) == TOK_RPAREN) {
+        let sa: i64 = fmx_ast_a(stream, arg_p);
+        let sb: i64 = fmx_ast_b(stream, arg_p);
+        let blen: i64 = str_lit_byte_len(src, sa, sb);
+        emit_slice_lit_ptr_c23(src, out, arg_k, sa, sb, blen);
+        fmx_str_push_cstr(out, ", (size_t)");
+        fmx_str_push_i64(out, blen);
+        return arg_p + 1;
+    }
+    if fc >= 0 && arg_k == TOK_IDENT && (tok_kind(stream, arg_p + 1) == TOK_COMMA || tok_kind(stream, arg_p + 1) == TOK_RPAREN) {
         let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, arg_p), fmx_ast_b(stream, arg_p));
         if local_tag_kind(ltag) == PARAM_SLICE {
             emit_tok_text(stream, src, out, arg_p);
@@ -480,9 +603,17 @@ fn try_emit_slice_call_arg(
             fmx_str_push_cstr(out, ", (size_t)");
             fmx_str_push_i64(out, -(ltag + 10));
             return arg_p + 1;
+        } else if ltag == -1 {
+            let const_len: i64 = lookup_module_const_array_len(stream, src, arg_p);
+            if const_len >= 0 {
+                emit_tok_text(stream, src, out, arg_p);
+                fmx_str_push_cstr(out, ", (size_t)");
+                fmx_str_push_i64(out, const_len);
+                return arg_p + 1;
+            }
         }
     }
-    if fc >= 0 && tok_kind(stream, arg_p) == TOK_IDENT && tok_kind(stream, arg_p + 1) == TOK_LBRACKET {
+    if fc >= 0 && arg_k == TOK_IDENT && tok_kind(stream, arg_p + 1) == TOK_LBRACKET {
         let rb: i64 = skip_balanced(stream, arg_p + 1, TOK_LBRACKET, TOK_RBRACKET);
         if tok_kind(stream, rb) == TOK_COMMA || tok_kind(stream, rb) == TOK_RPAREN {
             let dd: i64 = find_subslice_dotdot(stream, arg_p + 1, rb);
@@ -494,6 +625,12 @@ fn try_emit_slice_call_arg(
                 } else if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
                     emit_subslice_call_pair(stream, src, out, ctx, fc, locals_head, cur_top, arg_p, rb, dd, -(ltag + 10));
                     return rb;
+                } else if ltag == -1 {
+                    let const_len: i64 = lookup_module_const_array_len(stream, src, arg_p);
+                    if const_len >= 0 {
+                        emit_subslice_call_pair(stream, src, out, ctx, fc, locals_head, cur_top, arg_p, rb, dd, const_len);
+                        return rb;
+                    }
                 }
             }
         }

@@ -1257,11 +1257,11 @@ def verify_os_primitives_p1_and_lib_headers(
     lib_h = p1_dir / "p1_lib.h"
     lib_c = p1_dir / "p1_lib.c"
     h_text = lib_h.read_text(encoding="utf-8")
+    c_text = lib_c.read_text(encoding="utf-8")
     for expected in (
         "typedef void (*FmxClosureFn)(void);",
         "typedef struct { FmxClosureFn fn; void *env; } FmxClosure;",
         "typedef uint64_t PhysAddr;",
-        "typedef uint8_t ScratchBytes[8];",
         "typedef FmxClosure TransformFn;",
         "typedef PackedDesc* PackedDescPtr;",
         "FMX_PACKED",
@@ -1269,6 +1269,10 @@ def verify_os_primitives_p1_and_lib_headers(
     ):
         if expected not in h_text:
             raise RuntimeError(f"p1_lib.h missing expected declaration: {expected!r}")
+    if "ScratchBytes" in h_text:
+        raise RuntimeError("p1_lib.h leaked unexported type alias 'ScratchBytes'")
+    if "typedef uint8_t ScratchBytes[8];" not in c_text:
+        raise RuntimeError("p1_lib.c missing internal type alias 'ScratchBytes'")
 
     host_c = p1_dir / "p1_host.c"
     host_c.write_text(
