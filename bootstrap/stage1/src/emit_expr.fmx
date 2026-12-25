@@ -699,13 +699,17 @@ fn emit_primary_ctx(
             }
             fi += 1;
         }
-        if tok_num_suffix_pos(stream, src, p) >= 0 {
+        let fsfx: i64 = tok_num_suffix_pos(stream, src, p);
+        if fsfx >= 0 {
+            if tok_is_kw(stream, src, fsfx, "f32") {
+                fmx_str_push_byte(out, 102);
+            }
             return p + 2;
         }
         return p + 1;
     }
     if k == TOK_STR {
-        emit_tok_text(stream, src, out, p);
+        emit_str_lit_c23(src, out, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
         return p + 1;
     }
     if k == TOK_LPAREN {

@@ -628,6 +628,7 @@ fn emit_call_args_from(
             } else {
             var is_fn_ptr_param: bool = false;
             var is_extern_cfn_param: bool = false;
+            var arr_lit_elem_tp: i64 = -1;
             var const_ptr_tp: i64 = -1;
             if ctx >= 0 && fn_name_pos >= 0 {
                 let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, fn_name_pos, arg_idx);
@@ -635,11 +636,21 @@ fn emit_call_args_from(
                     is_extern_cfn_param = true;
                 } else if exp_tp >= 0 && tok_is_kw(stream, src, exp_tp, "fn") && tok_kind(stream, exp_tp + 1) == TOK_LPAREN {
                     is_fn_ptr_param = true;
+                } else if tok_kind(stream, p) == TOK_LBRACKET {
+                    arr_lit_elem_tp = ctx_find_fn_param_array_elem_type(ctx, stream, src, fn_name_pos, arg_idx);
+                    if arr_lit_elem_tp < 0 {
+                        const_ptr_tp = ctx_find_fn_param_const_ptr(ctx, stream, src, fn_name_pos, arg_idx);
+                    }
                 } else {
                     const_ptr_tp = ctx_find_fn_param_const_ptr(ctx, stream, src, fn_name_pos, arg_idx);
                 }
             }
-            if is_extern_cfn_param {
+            if arr_lit_elem_tp >= 0 {
+                fmx_str_push_cstr(out, "(const ");
+                emit_c_type_subst(stream, src, out, arr_lit_elem_tp, fc);
+                fmx_str_push_cstr(out, "[])");
+                p = emit_array_literal_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+            } else if is_extern_cfn_param {
                 if tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN {
                     fmx_str_push_cstr(out, "__fmx_cfn_cl_");
                     fmx_str_push_i64(out, p);

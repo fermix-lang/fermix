@@ -712,7 +712,20 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
     while tok_kind(toks, p) != TOK_EOF {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_BAD_LIT {
-            emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "malformed character or numeric literal", "use valid `'a'`, `'\\n'`, `'\\xNN'`, `'\\u{...}'`, `0b...`, or `0o...` literal syntax");
+            let ba: i64 = fmx_ast_a(toks, p);
+            let bb: i64 = fmx_ast_b(toks, p);
+            let b0: i64 = fmx_str_byte_at(src, ba);
+            if b0 == 47 && ba + 1 < bb && fmx_str_byte_at(src, ba + 1) == 42 {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "unterminated block comment", "close every nested `/*` with a matching `*/`");
+            } else if b0 == 114 && ba + 1 < bb && (fmx_str_byte_at(src, ba + 1) == 34 || fmx_str_byte_at(src, ba + 1) == 35) {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "unterminated raw string literal", "close `r\"...\"` or `r#\"...\"#` with a matching delimiter");
+            } else if b0 == 98 && ba + 1 < bb && fmx_str_byte_at(src, ba + 1) == 34 {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "malformed or unterminated byte-string literal", "use ASCII bytes and valid `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\\"`, or `\\xNN` escapes inside `b\"...\"`");
+            } else if b0 == 34 {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "malformed or unterminated string literal", "use valid `\\xNN` or `\\u{...}` (0x0..=0x10FFFF, non-surrogate) escapes and close `\"...\"`");
+            } else {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "malformed character or numeric literal", "use valid `'a'`, `'\\n'`, `'\\xNN'`, `'\\u{...}'`, `0b...`, `0o...`, or scientific-notation float syntax");
+            }
             errs += 1;
             p += 1;
             continue;
