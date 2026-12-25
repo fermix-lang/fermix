@@ -1029,6 +1029,13 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             let kw_pos: i64 = p;
             var np: i64 = p;
             if tok_is_kw(toks, src, np, "frozen") || tok_is_kw(toks, src, np, "resilient") { np += 1; }
+            if tok_is_kw(toks, src, np, "enum") {
+                fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, 0, 0);
+                m.n_decls += 1;
+                while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
             if tok_is_kw(toks, src, np, "struct") { np += 1; }
             let is_gen: bool = tok_kind(toks, np) == TOK_IDENT && tok_kind(toks, np + 1) == TOK_LBRACKET;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
