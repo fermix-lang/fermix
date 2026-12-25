@@ -654,7 +654,26 @@ fn find_matching_bracket(open_idx: i64) -> i64 using (FFI, Mem) {
     return -1;
 }
 
-fn mark_strip_param_let(open_paren: i64) using (FFI, Mem) {
+fn is_non_call_paren_kw(idx: i64) -> bool using (FFI, Mem) {
+    if tok_eq(idx, "if") || tok_eq(idx, "while") || tok_eq(idx, "for") || tok_eq(idx, "match") {
+        return true;
+    }
+    if tok_eq(idx, "return") || tok_eq(idx, "fail") || tok_eq(idx, "yield") || tok_eq(idx, "catch") {
+        return true;
+    }
+    if tok_eq(idx, "where") || tok_eq(idx, "requires") || tok_eq(idx, "ensures") || tok_eq(idx, "invariant") {
+        return true;
+    }
+    if tok_eq(idx, "raw") || tok_eq(idx, "using") || tok_eq(idx, "with") || tok_eq(idx, "let") || tok_eq(idx, "var") {
+        return true;
+    }
+    if tok_eq(idx, "as") || tok_eq(idx, "in") || tok_eq(idx, "else") || tok_eq(idx, "comptime") {
+        return true;
+    }
+    return false;
+}
+
+fn mark_strip_param_mods(open_paren: i64, strip_let: bool) using (FFI, Mem) {
     raw(Mem) {
         var j: i64 = open_paren + 1;
         var p_depth: i64 = 1;
@@ -668,10 +687,20 @@ fn mark_strip_param_let(open_paren: i64) using (FFI, Mem) {
             }
             if at_param_start && p_depth == 1 && b_depth == 0 && c_depth == 0 {
                 at_param_start = false;
-                if g_tok_kind[j] == TK_IDENT && tok_eq(j, "let") {
-                    g_tok_skip[j] = 1;
-                    j += 1;
-                    continue;
+                if g_tok_kind[j] == TK_IDENT {
+                    let is_let_mod: bool = strip_let && tok_eq(j, "let");
+                    var is_in_mod: bool = false;
+                    if tok_eq(j, "in") {
+                        let nxt: i64 = next_sig(j);
+                        if nxt >= 0 && !tok_eq(nxt, ",") && !tok_eq(nxt, ")") && !tok_eq(nxt, ":") && !tok_eq(nxt, "=") {
+                            is_in_mod = true;
+                        }
+                    }
+                    if is_let_mod || is_in_mod {
+                        g_tok_skip[j] = 1;
+                        j += 1;
+                        continue;
+                    }
                 }
             }
             if tok_eq(j, "(") {
@@ -791,15 +820,20 @@ fn canonicalize_tokens() using (FFI, Mem) {
                         }
                     }
                     if j >= 0 && tok_eq(j, "(") {
-                        mark_strip_param_let(j);
+                        mark_strip_param_mods(j, true);
                     }
                 } else if tok_eq(i, "using") {
                     let j: i64 = next_sig(i);
                     if j >= 0 && tok_eq(j, "(") {
-                        mark_strip_param_let(j);
+                        mark_strip_param_mods(j, true);
                     }
                 } else if tok_eq(i, "requires") || tok_eq(i, "ensures") || tok_eq(i, "invariant") {
                     mark_parenthesize_contract(i);
+                }
+            } else if tok_eq(i, "(") {
+                let ps: i64 = prev_sig_before(i);
+                if ps >= 0 && (tok_eq(ps, ")") || tok_eq(ps, "]") || (g_tok_kind[ps] == TK_IDENT && !is_non_call_paren_kw(ps))) {
+                    mark_strip_param_mods(i, false);
                 }
             }
             i += 1;
@@ -881,6 +915,8 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
     var stmt_break: bool = false;
     var block_open_break: bool = false;
     var line_first: i64 = -1;
+    var in_where: bool = false;
+    var where_indent: i64 = 0;
 
     while i < n {
         let kind: i64 = g_tok_kind[i];
@@ -916,6 +952,9 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
                 if nl >= 2 {
                     fmx_str_push_byte(out, 10);
                 }
+                if line_start && in_where {
+                    line_indent = where_indent + 1;
+                }
                 write_token(out, inout line_start, line_indent, i, inout line_first);
                 if kind == TK_LINE_COMMENT {
                     newline_to(out, inout line_start, inout line_indent, indent);
@@ -947,6 +986,14 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
                 if line_first >= 0 && tok_eq(line_first, "@") {
                     cont = indent;
                 }
+                if in_where {
+                    if tok_eq(i, "{") && !(prev_sig >= 0 && tok_eq(prev_sig, ".")) {
+                        cont = indent;
+                        in_where = false;
+                    } else {
+                        cont = where_indent + 1;
+                    }
+                }
                 newline_to(out, inout line_start, inout line_indent, cont);
                 force_space = false;
                 line_first = -1;
@@ -954,6 +1001,9 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
             if nl >= 2 {
                 fmx_str_push_byte(out, 10);
             }
+        }
+        if line_start && in_where && !(tok_eq(i, "{") && !(prev_sig >= 0 && tok_eq(prev_sig, "."))) {
+            line_indent = where_indent + 1;
         }
 
         if tok_eq(i, "{") {
@@ -985,6 +1035,7 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
                 g_brace_inline[brace_sp] = 0;
                 brace_sp += 1;
             }
+            in_where = false;
             indent += 1;
             block_open_break = true;
             prev_sig = i;
@@ -1043,6 +1094,7 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
         if tok_eq(i, ";") {
             write_token(out, inout line_start, line_indent, i, inout line_first);
             stmt_break = true;
+            in_where = false;
             force_space = false;
             prev_sig = i;
             last_prefix = false;
@@ -1071,6 +1123,7 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
         }
 
         let cur_prefix: bool = token_is_prefix(i, prev_sig);
+        let was_line_start: bool = line_start;
         if !line_start {
             if force_space {
                 fmx_str_push_byte(out, 32);
@@ -1080,6 +1133,14 @@ fn format_source(src: i64) -> i64 using (FFI, Mem) {
             }
         }
         write_token(out, inout line_start, line_indent, i, inout line_first);
+        if paren == 0 && bracket == 0 && tok_eq(i, "where") {
+            in_where = true;
+            if was_line_start {
+                where_indent = line_indent;
+            } else {
+                where_indent = indent + 1;
+            }
+        }
 
         if tok_eq(i, "(") {
             paren += 1;

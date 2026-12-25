@@ -227,7 +227,7 @@ class FermixFmtContractTests(unittest.TestCase):
         self.assertIn("fn atomic_worker(counter: AtomicI64) {\n", out)
         self.assertIn("    let local_val: i64 = 1;\n", out)
         self.assertIn("    a: T,\n", out)
-        self.assertIn("    in ref_v: BigStruct,\n", out)
+        self.assertIn("    ref_v: BigStruct,\n", out)
         self.assertIn("    inout b: i64,\n", out)
         self.assertIn("    sink c: Buf,\n", out)
         self.assertIn("/* keep comment */ d: fn(k: i64) -> i64,\n", out)
@@ -316,6 +316,146 @@ class FermixFmtContractTests(unittest.TestCase):
 
             check_ok = self.run_fmt(["--check", str(path)])
             self.assertEqual(check_ok.returncode, 0, check_ok.stderr)
+
+    def test_canonicalizes_strips_deprecated_in_param_and_call_mode(self) -> None:
+        source = (
+            "module route_a;\n"
+            "type Cb = fn(in a: i64, in b: i64) -> i64;\n"
+            "struct S { v: i64 }\n"
+            "impl S {\n"
+            "    fn get(in self: S, in idx: usize, inout acc: i64, sink tag: i64) -> i64 {\n"
+            "        return self.v + acc + tag;\n"
+            "    }\n"
+            "}\n"
+            "subscript at(in self: S, in idx: usize) -> i64 where requires(idx < 10) {\n"
+            "    yield self.v;\n"
+            "}\n"
+            "fn helper(in x: i64, in_val: i64) -> i64 using (in alloc: Allocator, inout ring: IoRing) {\n"
+            "    let f = fn(in y: i64) -> i64 => y + 1;\n"
+            "    for i in 0..10 {\n"
+            "        if (i == 0) {\n"
+            "            continue;\n"
+            "        }\n"
+            "    }\n"
+            "    let r1 = foo(in x, in_val);\n"
+            "    let r2 = foo.[i64](in x);\n"
+            "    let r3 = s.bar(in x, inout acc, sink tag);\n"
+            "    let r4 = get_fn()(in x);\n"
+            "    let r5 = outer(in x, in inner(in x));\n"
+            "    let r6 = foo(/* c1 */ in /* c2 */ x);\n"
+            "    return f(in x) + r1 + r2 + r3 + r4 + r5 + r6;\n"
+            "}\n"
+        )
+        first = self.run_fmt([], source)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        out = first.stdout
+        self.assertIn("type Cb = fn(a: i64, b: i64) -> i64;\n", out)
+        self.assertIn("    fn get(self: S, idx: usize, inout acc: i64, sink tag: i64) -> i64 {\n", out)
+        self.assertIn("subscript at(self: S, idx: usize) -> i64 where requires(idx < 10) {\n", out)
+        self.assertIn("fn helper(x: i64, in_val: i64) -> i64 using (alloc: Allocator, inout ring: IoRing) {\n", out)
+        self.assertIn("    let f = fn(y: i64) -> i64 => y + 1;\n", out)
+        self.assertIn("    for i in 0..10 {\n", out)
+        self.assertIn("    let r1 = foo(x, in_val);\n", out)
+        self.assertIn("    let r2 = foo.[i64](x);\n", out)
+        self.assertIn("    let r3 = s.bar(x, inout acc, sink tag);\n", out)
+        self.assertIn("    let r4 = get_fn()(x);\n", out)
+        self.assertIn("    let r5 = outer(x, inner(x));\n", out)
+        self.assertIn("    let r6 = foo( /* c1 */ /* c2 */ x);\n", out)
+        self.assertIn("    return f(x) + r1 + r2 + r3 + r4 + r5 + r6;\n", out)
+        # Idempotency check
+        second = self.run_fmt([], out)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(second.stdout, out)
+
+    def test_check_rejects_deprecated_in_and_write_normalizes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fermix_fmt_route_a_") as tmp:
+            path = Path(tmp) / "legacy_in.fmx"
+            raw = (
+                "module legacy_in;\n"
+                "fn f(in x: i64) -> i64 {\n"
+                "    return g(in x);\n"
+                "}\n"
+            )
+            path.write_text(raw, encoding="utf-8")
+
+            check_bad = self.run_fmt(["--check", str(path)])
+            self.assertEqual(check_bad.returncode, 1)
+
+            write_proc = self.run_fmt(["--write", str(path)])
+            self.assertEqual(write_proc.returncode, 0, write_proc.stderr)
+            formatted = path.read_text(encoding="utf-8")
+            self.assertEqual(
+                formatted,
+                "module legacy_in;\nfn f(x: i64) -> i64 {\n    return g(x);\n}\n",
+            )
+
+            check_ok = self.run_fmt(["--check", str(path)])
+            self.assertEqual(check_ok.returncode, 0, check_ok.stderr)
+
+    def test_formats_multiline_where_clause_per_spec(self) -> None:
+        source = (
+            "module ml_where;\n"
+            "fn copy_window[T](\n"
+            "    src: [T],\n"
+            "    inout dst: [T],\n"
+            "    n: usize,\n"
+            ") -> unit\n"
+            "where\n"
+            "T: Copy,\n"
+            "requires n <= src.len, // bound 1\n"
+            "requires(n <= dst.len),\n"
+            "ensures(dst.len >= n),\n"
+            "{\n"
+            "    return;\n"
+            "}\n"
+            "impl Box {\n"
+            "    fn ok[T](x: T) -> T\n"
+            "        where\n"
+            "        T: Copy,\n"
+            "        requires(true),\n"
+            "    {\n"
+            "        return x;\n"
+            "    }\n"
+            "}\n"
+            "fn single(x: i64) -> i64 where requires(x > 0), ensures(result > 0) {\n"
+            "    return x;\n"
+            "}\n"
+        )
+        first = self.run_fmt([], source)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        expected = (
+            "module ml_where;\n"
+            "fn copy_window[T](\n"
+            "    src: [T],\n"
+            "    inout dst: [T],\n"
+            "    n: usize,\n"
+            "    ) -> unit\n"
+            "    where\n"
+            "        T: Copy,\n"
+            "        requires(n <= src.len), // bound 1\n"
+            "        requires(n <= dst.len),\n"
+            "        ensures(dst.len >= n),\n"
+            "{\n"
+            "    return;\n"
+            "}\n"
+            "impl Box {\n"
+            "    fn ok[T](x: T) -> T\n"
+            "        where\n"
+            "            T: Copy,\n"
+            "            requires(true),\n"
+            "    {\n"
+            "        return x;\n"
+            "    }\n"
+            "}\n"
+            "fn single(x: i64) -> i64 where requires(x > 0), ensures(result > 0) {\n"
+            "    return x;\n"
+            "}\n"
+        )
+        self.assertEqual(first.stdout, expected)
+        # Idempotency check
+        second = self.run_fmt([], first.stdout)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(second.stdout, first.stdout)
 
 
 if __name__ == "__main__":
