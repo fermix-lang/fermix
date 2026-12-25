@@ -352,6 +352,40 @@ fn resolve_cap_ident_flags(toks: i64, src: i64, ident_pos: i64, depth: i64) -> i
     return 0;
 }
 
+// Local mirror of `emit_c23_types.classify_named_using_item` / `skip_using_item_to_comma`
+// (checker_caps runs strictly upstream of emit_c23_types and cannot import it).
+fn cap_is_named_using_item(toks: i64, src: i64, pos: i64, end_pos: i64) -> bool using (FFI) {
+    if (tok_is_kw(toks, src, pos, "inout") || tok_is_kw(toks, src, pos, "in"))
+        && pos + 3 < end_pos
+        && tok_kind(toks, pos + 1) == TOK_IDENT
+        && tok_kind(toks, pos + 2) == TOK_COLON {
+        return true;
+    }
+    if pos + 2 < end_pos && tok_kind(toks, pos) == TOK_IDENT && tok_kind(toks, pos + 1) == TOK_COLON {
+        return true;
+    }
+    return false;
+}
+
+fn cap_skip_using_item(toks: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    while p < end_pos && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tok_kind(toks, p) == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        } else {
+            p += 1;
+        }
+    }
+    if p < end_pos && tok_kind(toks, p) == TOK_COMMA {
+        p += 1;
+    }
+    return p;
+}
+
 fn parse_using_flags_depth(toks: i64, src: i64, pos: i64, depth: i64) -> i64 using (FFI) {
     var _w: i64 = 0;
     while _w == 0 {
@@ -364,13 +398,13 @@ fn parse_using_flags_depth(toks: i64, src: i64, pos: i64, depth: i64) -> i64 usi
     p += 1;
     var flags: i64 = 0;
     if tok_kind(toks, p) == TOK_LPAREN {
-        let end_p: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        let items_end: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN) - 1;
         p += 1;
-        while p < end_p {
-            if tok_kind(toks, p) == TOK_IDENT {
+        while p < items_end && tok_kind(toks, p) != TOK_EOF {
+            if !cap_is_named_using_item(toks, src, p, items_end) && tok_kind(toks, p) == TOK_IDENT {
                 flags = flags | resolve_cap_ident_flags(toks, src, p, depth);
             }
-            p += 1;
+            p = cap_skip_using_item(toks, p, items_end);
         }
     } else if tok_kind(toks, p) == TOK_IDENT {
         flags = flags | resolve_cap_ident_flags(toks, src, p, depth);
