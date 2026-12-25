@@ -232,7 +232,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
     var p: i64 = pos;
     while tok_is_kw(toks, src, p, "where") {
         p += 1;
-        while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+        while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && !is_expr_fn_arrow(toks, p) && tok_kind(toks, p) != TOK_EOF {
             if tok_is_kw(toks, src, p, "static") {
                 p += 1;
             }

@@ -1212,14 +1212,14 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
 
                 let eff_mask: i64 = fc2_parse_using_mask(toks, src, after);
                 var bp: i64 = after;
-                while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF {
+                while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && !is_expr_fn_arrow(toks, bp) && tok_kind(toks, bp) != TOK_EOF {
                     bp += 1;
                 }
                 var body_lb: i64 = -1;
                 var body_end: i64 = -1;
-                if tok_kind(toks, bp) == TOK_LBRACE {
+                if tok_kind(toks, bp) == TOK_LBRACE || is_expr_fn_arrow(toks, bp) {
                     body_lb = bp;
-                    body_end = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                    body_end = skip_fn_body(toks, bp);
                 }
                 fmx_ast_push(m.fn_sigs, fn_name, ret_tid.idx, pstart, pcount);
                 fmx_ast_push(m.fn_sig_aux, err_tid.idx, eff_mask, abi_flags, 0);
@@ -1230,11 +1230,11 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                     continue;
                 }
             }
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && !is_expr_fn_arrow(toks, p) && tok_kind(toks, p) != TOK_EOF {
                 p += 1;
             }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            if tok_kind(toks, p) == TOK_LBRACE || is_expr_fn_arrow(toks, p) {
+                p = skip_fn_body(toks, p);
             } else {
                 p += 1;
             }
