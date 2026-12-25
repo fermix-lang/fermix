@@ -41,7 +41,7 @@ import tempfile
 import unittest
 import uuid
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from unittest import mock
 
@@ -213,8 +213,14 @@ class TestWin64StaticContracts(unittest.TestCase):
             self.assertIn("-D_CRT_SECURE_NO_WARNINGS", prefix)
             self.assertIn(f"-Wl,/stack:{build.WIN_STACK_BYTES}", prefix)
             self.assertIn("-Wno-parentheses-equality", suffix)
-            self.assertEqual(build._exe_path(Path("fcore_to_x86_64")), Path("fcore_to_x86_64.exe"))
-            self.assertEqual(build._exe_path(Path("already.exe")), Path("already.exe"))
+            self.assertEqual(
+                build._exe_path(PureWindowsPath("fcore_to_x86_64")),
+                PureWindowsPath("fcore_to_x86_64.exe"),
+            )
+            self.assertEqual(
+                build._exe_path(PureWindowsPath("already.exe")),
+                PureWindowsPath("already.exe"),
+            )
 
 
 @unittest.skipUnless(
