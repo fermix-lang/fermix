@@ -636,6 +636,30 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                     cs += 1;
                     ce -= 1;
                 }
+                if !is_neg {
+                    var op1_p: i64 = -1;
+                    var op2_p: i64 = -1;
+                    var q_cc: i64 = cs;
+                    var dp_cc: i64 = 0;
+                    var n_rel: i64 = 0;
+                    while q_cc < ce {
+                        let qk_cc: i64 = tok_kind(toks, q_cc);
+                        if qk_cc == TOK_LPAREN { q_cc = core_skip_balanced(toks, q_cc, TOK_LPAREN, TOK_RPAREN); continue; }
+                        if qk_cc == TOK_LBRACKET { q_cc = core_skip_balanced(toks, q_cc, TOK_LBRACKET, TOK_RBRACKET); continue; }
+                        if dp_cc == 0 && (qk_cc == TOK_LT || qk_cc == TOK_LE || qk_cc == TOK_GT || qk_cc == TOK_GE) {
+                            if n_rel == 0 { op1_p = q_cc; }
+                            else if n_rel == 1 { op2_p = q_cc; }
+                            n_rel += 1;
+                        }
+                        q_cc += 1;
+                    }
+                    if n_rel >= 2 && op1_p > cs && op2_p > op1_p + 1 && op2_p + 1 < ce {
+                        head = core_collect_guard_facts_ext(toks, src, cs, op2_p, env, head, false);
+                        head = core_collect_guard_facts_ext(toks, src, op1_p + 1, ce, env, head, false);
+                        seg_s = if seg_e < e && tok_kind(toks, seg_e) == ok_sep { seg_e + 1 } else { seg_e };
+                        continue;
+                    }
+                }
                 if pass == 0 {
                     if ce - cs == 3 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 2) == TOK_INT {
                         let op: i64 = core_eff_cmp_op(tok_kind(toks, cs + 1), is_neg);

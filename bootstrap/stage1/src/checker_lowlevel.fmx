@@ -1584,6 +1584,250 @@ fn check_extern_variadic_calls(toks: i64, src: i64, diag_out: i64) -> i64 using 
     return errs;
 }
 
+fn cc_chk_rel_dir(toks: i64, p: i64) -> i64 using (FFI) {
+    let k: i64 = tok_kind(toks, p);
+    if k == TOK_LT || k == TOK_LE { return 1; }
+    if k == TOK_GE { return -1; }
+    if k == TOK_GT && !(p > 0 && tok_kind(toks, p - 1) == TOK_EQ) { return -1; }
+    return 0;
+}
+
+fn cc_chk_is_assign_or_logic(k: i64) -> bool {
+    return k == TOK_ANDAND || k == TOK_OROR || k == TOK_EQEQ || k == TOK_NE || k == TOK_EQ
+        || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_STAR_EQ || k == TOK_SLASH_EQ
+        || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
+        || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
+}
+
+fn cc_chk_is_right_boundary(toks: i64, src: i64, q: i64) -> bool using (FFI) {
+    let k: i64 = tok_kind(toks, q);
+    if k == TOK_EOF || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_COLON {
+        return true;
+    }
+    if k == TOK_LBRACE && !(q > 0 && tok_kind(toks, q - 1) == TOK_DOT) {
+        return true;
+    }
+    if cc_chk_is_assign_or_logic(k) { return true; }
+    if k == TOK_IDENT {
+        if tok_is_kw(toks, src, q, "if") || tok_is_kw(toks, src, q, "else")
+            || tok_is_kw(toks, src, q, "while") || tok_is_kw(toks, src, q, "for")
+            || tok_is_kw(toks, src, q, "return") || tok_is_kw(toks, src, q, "match")
+            || tok_is_kw(toks, src, q, "in") || tok_is_kw(toks, src, q, "let")
+            || tok_is_kw(toks, src, q, "var") || tok_is_kw(toks, src, q, "using")
+            || tok_is_kw(toks, src, q, "with") || tok_is_kw(toks, src, q, "where") {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn cc_chk_is_left_boundary(toks: i64, src: i64, q: i64) -> bool using (FFI) {
+    let k: i64 = tok_kind(toks, q);
+    if k == TOK_EOF || k == TOK_SEMI || k == TOK_COMMA || k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE || k == TOK_COLON {
+        return true;
+    }
+    if k == TOK_GT && q > 0 && tok_kind(toks, q - 1) == TOK_EQ { return true; }
+    if cc_chk_is_assign_or_logic(k) { return true; }
+    if k == TOK_IDENT {
+        if tok_is_kw(toks, src, q, "if") || tok_is_kw(toks, src, q, "else")
+            || tok_is_kw(toks, src, q, "while") || tok_is_kw(toks, src, q, "for")
+            || tok_is_kw(toks, src, q, "return") || tok_is_kw(toks, src, q, "match")
+            || tok_is_kw(toks, src, q, "in") || tok_is_kw(toks, src, q, "let")
+            || tok_is_kw(toks, src, q, "var") || tok_is_kw(toks, src, q, "const")
+            || tok_is_kw(toks, src, q, "static") || tok_is_kw(toks, src, q, "fn")
+            || tok_is_kw(toks, src, q, "using") || tok_is_kw(toks, src, q, "with")
+            || tok_is_kw(toks, src, q, "defer") || tok_is_kw(toks, src, q, "errdefer")
+            || tok_is_kw(toks, src, q, "comptime") || tok_is_kw(toks, src, q, "break")
+            || tok_is_kw(toks, src, q, "continue") || tok_is_kw(toks, src, q, "assert") {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn cc_chk_scan_operand_fwd(toks: i64, src: i64, start: i64) -> i64 using (FFI) {
+    var q: i64 = start;
+    while tok_kind(toks, q) != TOK_EOF {
+        if cc_chk_rel_dir(toks, q) != 0 { return q; }
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); continue; }
+        if k == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        if k == TOK_LBRACE && q > 0 && tok_kind(toks, q - 1) == TOK_DOT {
+            q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if cc_chk_is_right_boundary(toks, src, q) { return q; }
+        q += 1;
+    }
+    return q;
+}
+
+fn cc_chk_skip_balanced_bwd(toks: i64, close_p: i64, open_k: i64, close_k: i64) -> i64 using (FFI) {
+    var depth: i64 = 1;
+    var q: i64 = close_p - 1;
+    while q >= 0 {
+        let k: i64 = tok_kind(toks, q);
+        if k == close_k { depth += 1; }
+        else if k == open_k {
+            depth -= 1;
+            if depth == 0 { return q; }
+        }
+        q -= 1;
+    }
+    return -1;
+}
+
+fn cc_chk_scan_operand_bwd(toks: i64, src: i64, op_pos: i64) -> i64 using (FFI) {
+    var q: i64 = op_pos - 1;
+    while q >= 0 {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_RPAREN {
+            let m: i64 = cc_chk_skip_balanced_bwd(toks, q, TOK_LPAREN, TOK_RPAREN);
+            if m < 0 { return q + 1; }
+            q = m - 1;
+            continue;
+        }
+        if k == TOK_RBRACKET {
+            let m: i64 = cc_chk_skip_balanced_bwd(toks, q, TOK_LBRACKET, TOK_RBRACKET);
+            if m < 0 { return q + 1; }
+            q = m - 1;
+            continue;
+        }
+        if k == TOK_RBRACE {
+            let m: i64 = cc_chk_skip_balanced_bwd(toks, q, TOK_LBRACE, TOK_RBRACE);
+            if m > 0 && tok_kind(toks, m - 1) == TOK_DOT { q = m - 2; continue; }
+            return q + 1;
+        }
+        if cc_chk_is_left_boundary(toks, src, q) || cc_chk_rel_dir(toks, q) != 0 {
+            return q + 1;
+        }
+        q -= 1;
+    }
+    return 0;
+}
+
+fn cc_chk_is_simple_operand(toks: i64, s: i64, e: i64) -> bool using (FFI) {
+    if e <= s { return false; }
+    let n: i64 = e - s;
+    let k0: i64 = tok_kind(toks, s);
+    if n == 1 { return k0 == TOK_INT || k0 == TOK_FLOAT || k0 == TOK_IDENT; }
+    if n == 2 && (k0 == TOK_MINUS || k0 == TOK_PLUS) {
+        let k1: i64 = tok_kind(toks, s + 1);
+        return k1 == TOK_INT || k1 == TOK_FLOAT || k1 == TOK_IDENT;
+    }
+    if k0 == TOK_IDENT && (n % 2) == 1 {
+        var i: i64 = s + 1;
+        while i + 1 < e {
+            if tok_kind(toks, i) != TOK_DOT || tok_kind(toks, i + 1) != TOK_IDENT {
+                return false;
+            }
+            i += 2;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn cc_chk_can_hoist_at(toks: i64, src: i64, brace_depth: i64, stmt_start: i64, chain_start: i64, chain_end: i64) -> bool using (FFI) {
+    if brace_depth <= 0 || stmt_start > chain_start { return false; }
+    if tok_kind(toks, chain_end) == TOK_EQ && tok_kind(toks, chain_end + 1) == TOK_GT { return false; }
+    if stmt_start > 0 && tok_is_kw(toks, src, stmt_start - 1, "else") { return false; }
+    if stmt_start >= 2 && tok_kind(toks, stmt_start - 2) == TOK_EQ && tok_kind(toks, stmt_start - 1) == TOK_GT { return false; }
+    if tok_is_kw(toks, src, stmt_start, "while") || tok_is_kw(toks, src, stmt_start, "for")
+        || tok_is_kw(toks, src, stmt_start, "else") || tok_is_kw(toks, src, stmt_start, "fn")
+        || tok_is_kw(toks, src, stmt_start, "const") || tok_is_kw(toks, src, stmt_start, "static") {
+        return false;
+    }
+    var q: i64 = stmt_start;
+    while q < chain_start {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_ANDAND || k == TOK_OROR || k == TOK_LBRACE { return false; }
+        q += 1;
+    }
+    return true;
+}
+
+fn check_chained_cmp_syntax(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    var stmt_start: i64 = 0;
+    var brace_depth: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LBRACE {
+            brace_depth += 1;
+            if !(p > 0 && tok_kind(toks, p - 1) == TOK_DOT) { stmt_start = p + 1; }
+            p += 1;
+            continue;
+        }
+        if tk == TOK_RBRACE {
+            if brace_depth > 0 { brace_depth -= 1; }
+            stmt_start = p + 1;
+            p += 1;
+            continue;
+        }
+        if tk == TOK_SEMI {
+            stmt_start = p + 1;
+            p += 1;
+            continue;
+        }
+        if tk == TOK_EQ && tok_kind(toks, p + 1) == TOK_GT {
+            p += 2;
+            stmt_start = p;
+            continue;
+        }
+        let dir0: i64 = cc_chk_rel_dir(toks, p);
+        if dir0 != 0 {
+            let next_pos: i64 = cc_chk_scan_operand_fwd(toks, src, p + 1);
+            let dir1: i64 = cc_chk_rel_dir(toks, next_pos);
+            if dir1 != 0 && next_pos > p + 1 {
+                let chain_start: i64 = cc_chk_scan_operand_bwd(toks, src, p);
+                if chain_start >= p {
+                    p += 1;
+                    continue;
+                }
+                var cur_op: i64 = p;
+                var mixed: bool = false;
+                var needs_hoist: bool = false;
+                var chain_end: i64 = next_pos;
+                while true {
+                    let e_end: i64 = cc_chk_scan_operand_fwd(toks, src, cur_op + 1);
+                    if e_end <= cur_op + 1 { break; }
+                    chain_end = e_end;
+                    let ndir: i64 = cc_chk_rel_dir(toks, e_end);
+                    if ndir == 0 { break; }
+                    if !cc_chk_is_simple_operand(toks, cur_op + 1, e_end) {
+                        needs_hoist = true;
+                    }
+                    if ndir != dir0 { mixed = true; }
+                    cur_op = e_end;
+                }
+                if mixed {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p,
+                        "E3001", -1,
+                        "mixed-direction chained comparison is not allowed; use explicit `&&` or parenthesize",
+                        "parenthesize sub-comparisons or join them with `&&`"
+                    );
+                    errs += 1;
+                } else if needs_hoist && !cc_chk_can_hoist_at(toks, src, brace_depth, stmt_start, chain_start, chain_end) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p,
+                        "E3001", -1,
+                        "chained comparison with complex middle operand in while/else-if/short-circuit context requires a local binding",
+                        "bind the middle operand to a `let` variable before the condition"
+                    );
+                    errs += 1;
+                }
+                p = chain_end;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 // Check 11: Targeted cross-language syntax ergonomics & hints (#52 O5)
 fn check_syntax_ergonomics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
