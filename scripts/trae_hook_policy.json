@@ -31,10 +31,10 @@
       "timeout": 60
     },
     {
-      "label": "verify-abi-v1-rc",
+      "label": "verify-abi-v1",
       "command": [
         "{python}",
-        "scripts/verify-abi-v1-rc.py"
+        "scripts/verify-abi-v1.py"
       ],
       "timeout": 60
     },

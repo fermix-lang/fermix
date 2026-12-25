@@ -7,7 +7,7 @@ Covers:
    - `bootstrap/stage1/src/cli.fmx` (`resolve_c23_std_flag`)
 2. GCC 14+/15+ and Clang 18+ selecting `-std=c23`, and GCC 13 (or pre-C23
    system `/usr/bin/gcc`) falling back to `-std=c2x`.
-3. `scripts/verify-abi-v1-rc.py` C89 `-pedantic` probe handling system
+3. `scripts/verify-abi-v1.py` C89 `-pedantic` probe handling system
    `stdint.h` `-Wlong-long` diagnostics cleanly without weakening checks
    for non-`stdint.h` errors.
 """
@@ -24,7 +24,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI_FMX = ROOT / "bootstrap" / "stage1" / "src" / "cli.fmx"
-VERIFY_ABI_SCRIPT = ROOT / "scripts" / "verify-abi-v1-rc.py"
+VERIFY_ABI_SCRIPT = ROOT / "scripts" / "verify-abi-v1.py"
 
 
 def _load_module(name: str, path: Path) -> ModuleType:

@@ -40,7 +40,7 @@ The sibling repository [`fermix-formal`](https://github.com/fermix-lang/fermix-f
    - **`E4001`**: Passing non-`frozen` (`resilient`) structs by value across `extern "C"` / `export "C"` is rejected.
 4. **`"FMX1"` resilient ABI layout checks (`docs/abi.md`, `SPEC.md`)**
    - Resilient structs and interfaces emit canonical 40-byte zero-implicit-padding `"FMX1"` (`0x464D5831`, `abi_major = 1`) headers for `fermix_vwt_t` (VWT) and `FmxPwtHeader` / `fermix_pwt_t` (PWT).
-   - Verified byte-for-byte across `LP64` and `ILP32` by golden snapshots (`scripts/verify-abi-v1-rc.py`) and C/C++/Rust adversarial tests (`scripts/verify-abi-adversarial.py`).
+   - Verified byte-for-byte across `LP64` and `ILP32` by golden snapshots (`scripts/verify-abi-v1.py`) and C/C++/Rust adversarial tests (`scripts/verify-abi-adversarial.py`).
    - *Not yet shipped*: Compiler-native `.fmxlib` linking, cryptographic signature verification, and binding `using(...)` capabilities or `"FMX1"` ABI hashes into compiler-emitted signing transcripts remain planned contracts (`docs/abi.md`, `README.md`).
 
 ---
@@ -72,7 +72,7 @@ python3 scripts/verify-bootstrap.py --from-seed
 python3 scripts/verify-bootstrap.py --decoupled
 
 # 2. ABI "FMX1" golden snapshot gate (LP64 / ILP32) & adversarial C/C++/Rust gate
-python3 scripts/verify-abi-v1-rc.py
+python3 scripts/verify-abi-v1.py
 python3 scripts/verify-abi-adversarial.py
 
 # 3. Translation validation (fmx-tv-v3) & Lean triple-check harnesses

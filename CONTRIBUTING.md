@@ -20,7 +20,7 @@
 3. 提交前在本地运行默认零 Rust Stage-1 门禁：
    ```sh
    python3 scripts/verify-bootstrap.py
-   python3 scripts/verify-abi-v1-rc.py
+   python3 scripts/verify-abi-v1.py
    python3 scripts/verify-governance.py
    python3 -m unittest discover -s tests -v
    ```

@@ -62,7 +62,7 @@ TCB_GOVERNANCE_EXACT_PATHS: frozenset[str] = frozenset(
         "SECURITY.md",
         "scripts/verify-governance.py",
         "scripts/verify-abi-adversarial.py",
-        "scripts/verify-abi-v1-rc.py",
+        "scripts/verify-abi-v1.py",
         "scripts/verify-lean-triple-check.py",
         "scripts/verify-translation-validation.py",
         "scripts/trae_hook_guard.py",
