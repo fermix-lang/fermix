@@ -400,6 +400,8 @@ fn main() {{
             c_flags = [self.c_std, "-O2", f"-I{RUNTIME_DIR}"]
             if os.name == "nt":
                 c_flags += ["-D_CRT_SECURE_NO_WARNINGS", "-Wno-parentheses-equality", "-Wl,/stack:16777216"]
+            else:
+                c_flags.append("-pthread")
             cc_res = run_cmd([self.cc, *c_flags, str(c_out), str(helper_c), str(RUNTIME_C), "-o", str(c_exe)])
             self.assertEqual(cc_res.returncode, 0, cc_res.stdout + cc_res.stderr)
             c_run = run_cmd([str(c_exe)])

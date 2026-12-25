@@ -210,7 +210,7 @@ fn main() -> i32 using (FFI) {
         cc = os.environ.get("CC", "gcc")
         std_c = REPO_ROOT / "runtime" / "fermix_std.c"
         p_cc = subprocess.run(
-            [cc, "-std=c23", "-O2", "-o", str(out_bin), str(out_c), str(std_c)],
+            [cc, "-std=c23", "-O2", *([] if os.name == "nt" else ["-pthread"]), "-o", str(out_bin), str(out_c), str(std_c)],
             capture_output=True,
             text=True,
             check=False,

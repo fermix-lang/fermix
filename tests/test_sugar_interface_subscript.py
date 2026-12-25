@@ -49,7 +49,7 @@ def _resolve_stage1_bin(work: Path, cc: str, c_std: str) -> Path:
 
     seed_bin = work / f"fermix1_seed{EXE_SUFFIX}"
     proc = run_cmd(
-        [cc, c_std, "-O2", "-fwrapv", f"-I{RUNTIME_DIR}", str(SEED_C), str(RUNTIME_C), "-o", str(seed_bin)]
+        [cc, c_std, "-O2", "-fwrapv", f"-I{RUNTIME_DIR}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(seed_bin)]
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Failed to compile seed compiler:\n{proc.stderr}")
@@ -61,7 +61,7 @@ def _resolve_stage1_bin(work: Path, cc: str, c_std: str) -> Path:
 
     stage1_bin = work / f"fermix1_stage1{EXE_SUFFIX}"
     proc = run_cmd(
-        [cc, c_std, "-O0", "-fwrapv", f"-I{RUNTIME_DIR}", str(stage1_c), str(RUNTIME_C), "-o", str(stage1_bin)]
+        [cc, c_std, "-O0", "-fwrapv", f"-I{RUNTIME_DIR}", str(stage1_c), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(stage1_bin)]
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Failed to compile stage1_bin:\n{proc.stderr}")
