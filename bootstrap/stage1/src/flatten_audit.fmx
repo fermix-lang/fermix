@@ -2272,7 +2272,74 @@ fn flatten_push_escape_json(out: i64, lvl: i64) using (FFI) {
     }
 }
 
-fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, lparen_pos: i64) -> i64 using (FFI) {
+fn flatten_fn_is_static_linkage(toks: i64, src: i64, ctx: i64, fn_kw_pos: i64) -> bool using (FFI) {
+    if ctx < 0 {
+        return false;
+    }
+    var p: i64 = fn_kw_pos;
+    while p > 0 {
+        if p >= 2 && tok_kind(toks, p - 2) == TOK_AT { break; }
+        // `pub` is conservatively excluded because `check` has no `--lib` flag and
+        // `emit --lib` invokes `check_module_with_profile_and_fuel` with `lib_mode=false`,
+        // while `emit_definitions_pass(..., lib_mode=true)` exports `pub fn` by value.
+        if tok_is_kw(toks, src, p - 1, "extern") || tok_is_kw(toks, src, p - 1, "export") || tok_is_kw(toks, src, p - 1, "pub") {
+            return false;
+        } else if p >= 2 && tok_kind(toks, p - 1) == TOK_STR
+            && (tok_is_kw(toks, src, p - 2, "export") || tok_is_kw(toks, src, p - 2, "extern")) {
+            return false;
+        } else if p >= 4 && tok_kind(toks, p - 1) == TOK_RPAREN && tok_kind(toks, p - 2) == TOK_STR
+            && tok_kind(toks, p - 3) == TOK_LPAREN && tok_is_kw(toks, src, p - 4, "abi") {
+            return false;
+        } else {
+            break;
+        }
+    }
+    var cur: i64 = p;
+    while cur > 0 {
+        if cur >= 1 && (tok_is_kw(toks, src, cur - 1, "pub") || tok_is_kw(toks, src, cur - 1, "export") || tok_is_kw(toks, src, cur - 1, "extern")) {
+            return false;
+        }
+        if cur >= 2 && tok_kind(toks, cur - 1) == TOK_STR
+            && (tok_is_kw(toks, src, cur - 2, "export") || tok_is_kw(toks, src, cur - 2, "extern")) {
+            return false;
+        }
+        if tok_kind(toks, cur - 1) == TOK_RPAREN {
+            var q: i64 = cur - 1;
+            var d: i64 = 0;
+            while q >= 0 {
+                let tk: i64 = tok_kind(toks, q);
+                if tk == TOK_RPAREN {
+                    d += 1;
+                } else if tk == TOK_LPAREN {
+                    d -= 1;
+                    if d == 0 {
+                        break;
+                    }
+                }
+                q -= 1;
+            }
+            if q >= 2 && tok_kind(toks, q - 2) == TOK_AT && tok_kind(toks, q - 1) == TOK_IDENT {
+                if tok_is_kw(toks, src, q - 1, "export") {
+                    return false;
+                }
+                cur = q - 2;
+                continue;
+            }
+            break;
+        }
+        if cur >= 2 && tok_kind(toks, cur - 2) == TOK_AT && tok_kind(toks, cur - 1) == TOK_IDENT {
+            if tok_is_kw(toks, src, cur - 1, "export") {
+                return false;
+            }
+            cur -= 2;
+            continue;
+        }
+        break;
+    }
+    return true;
+}
+
+fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, lparen_pos: i64, allow_const_ptr: bool) -> i64 using (FFI) {
     var errs: i64 = 0;
     if tok_kind(toks, lparen_pos) != TOK_LPAREN {
         return 0;
@@ -2281,10 +2348,14 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 && tok_kind(toks, p) != TOK_EOF {
         var is_borrowed: bool = false;
+        var is_mut_or_sink: bool = false;
         if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "in") {
             is_borrowed = true;
             p += 1;
-        } else if tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "let") {
+        } else if tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "var") {
+            is_mut_or_sink = true;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "let") {
             p += 1;
         }
         let pname_pos: i64 = p;
@@ -2303,10 +2374,17 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
                 let is_arr: bool = core_is_fixed_array_type(toks, src, tp_pos);
                 let is_struct: bool = ctx >= 0 && tok_kind(toks, tp_pos) == TOK_IDENT && ctx_find_struct_lbrace(ctx, toks, src, tp_pos) >= 0;
                 if is_arr || is_struct {
-                    let sz: i64 = estimate_type_size(ctx, toks, src, tp_pos, 0);
-                    if sz > 64 {
-                        emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large struct/array parameter (>64B) by value; use `in` or `inout`");
-                        errs += 1;
+                    let auto_const_ptr: bool = is_struct && allow_const_ptr && !is_mut_or_sink && ctx_is_large_struct(ctx, toks, src, tp_pos);
+                    if !auto_const_ptr {
+                        let sz: i64 = estimate_type_size(ctx, toks, src, tp_pos, 0);
+                        if sz > 64 {
+                            if is_arr {
+                                emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large fixed-array parameter (>64B); use slice `[T]` or `inout`");
+                            } else {
+                                emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large struct parameter (>64B) by value; internal non-generic free functions borrow read-only `x: T` via `const T *` (Route A), otherwise use `inout` or a raw pointer");
+                            }
+                            errs += 1;
+                        }
                     }
                 }
             }
@@ -2347,11 +2425,26 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
     }
     let ns_arr: i64 = fmx_ast_new();
     var total_errs: i64 = 0;
+    var impl_end: i64 = -1;
     var p: i64 = 0;
 
     while tok_kind(toks, p) != TOK_EOF {
+        if impl_end >= 0 && p >= impl_end {
+            impl_end = -1;
+        }
         if tok_is_kw(toks, src, p, "extern") {
             p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if impl_end < 0 && (tok_is_kw(toks, src, p, "impl") || tok_is_kw(toks, src, p, "interface")) {
+            var qi: i64 = p + 1;
+            while tok_kind(toks, qi) != TOK_EOF && tok_kind(toks, qi) != TOK_LBRACE && tok_kind(toks, qi) != TOK_SEMI {
+                qi += 1;
+            }
+            if tok_kind(toks, qi) == TOK_LBRACE {
+                impl_end = skip_balanced(toks, qi, TOK_LBRACE, TOK_RBRACE);
+            }
+            p += 1;
             continue;
         }
         if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
@@ -2359,9 +2452,12 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
             let name_pos: i64 = p + 1;
             let is_flat: bool = flatten_fn_has_attr(toks, src, fn_kw_pos);
             var lparen_pos: i64 = name_pos + 1;
-            if tok_kind(toks, lparen_pos) == TOK_LBRACKET {
+            let is_generic: bool = tok_kind(toks, lparen_pos) == TOK_LBRACKET;
+            if is_generic {
                 lparen_pos = skip_balanced(toks, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
             }
+            let in_impl: bool = impl_end >= 0 && p < impl_end;
+            let allow_const_ptr: bool = ctx >= 0 && !in_impl && !is_generic && flatten_fn_is_static_linkage(toks, src, ctx, fn_kw_pos);
             if tok_kind(toks, lparen_pos) != TOK_LPAREN {
                 p += 1;
                 continue;
@@ -2432,7 +2528,7 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                             bq += 1;
                         }
                     }
-                    total_errs += check_flatten_large_byval_params(toks, src, diag_out, ctx, name_pos, lparen_pos);
+                    total_errs += check_flatten_large_byval_params(toks, src, diag_out, ctx, name_pos, lparen_pos, allow_const_ptr);
                     var fa: FlattenAudit = flatten_audit_init(true);
                     flatten_analyze_fn(g, fn_kw_pos, using_pos, where_pos, q, body_end, ext_arr, ext_count, inout fa);
 
