@@ -63,7 +63,7 @@ fn expr_val_kind_span(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using 
         let k: i64 = tok_kind(toks, s);
         if k == TOK_INT { return 1; }
         if k == TOK_FLOAT { return 2; }
-        if k == TOK_STR { return 4; }
+        if k == TOK_STR || k == TOK_ML_STR { return 4; }
         if tok_is_kw(toks, src, s, "true") || tok_is_kw(toks, src, s, "false") { return 3; }
         return 0;
     }
@@ -728,6 +728,27 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             }
             errs += 1;
             p += 1;
+            continue;
+        }
+        if k == TOK_AT && tok_kind(toks, p + 1) == TOK_IDENT
+            && fmx_str_slice_eq_cstr(src, fmx_ast_a(toks, p + 1), fmx_ast_b(toks, p + 1) - fmx_ast_a(toks, p + 1), "enum_count") != 0 {
+            if tok_kind(toks, p + 2) != TOK_LPAREN {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "`@enum_count` requires a parenthesized enum type argument", "use `@enum_count(MyEnum)`");
+                errs += 1;
+                p += 2;
+                continue;
+            }
+            if tok_kind(toks, p + 3) != TOK_IDENT || tok_kind(toks, p + 4) != TOK_RPAREN {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "`@enum_count` expects a single enum type identifier", "use `@enum_count(MyEnum)`");
+                errs += 1;
+                p += 3;
+                continue;
+            }
+            if !ctx_is_enum(ctx, toks, src, p + 3) {
+                emit_diag_with_hint(diag_out, src, toks, p + 3, "E1006", -1, "`@enum_count` argument is not a declared enum type", "pass a declared `enum` type name to `@enum_count(...)`");
+                errs += 1;
+            }
+            p += 5;
             continue;
         }
         if k == TOK_COLON && tok_kind(toks, p + 1) == TOK_COLON {

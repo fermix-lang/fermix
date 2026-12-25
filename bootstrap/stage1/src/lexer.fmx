@@ -169,6 +169,46 @@ fn emit_utf8_codepoint_c23(out: i64, cp: i64) using (FFI) {
     }
 }
 
+fn emit_raw_bytes_c23(src: i64, out: i64, body_start: i64, body_end: i64) using (FFI) {
+    var k: i64 = body_start;
+    while k < body_end {
+        let ch: i64 = fmx_str_byte_at(src, k);
+        if ch == 92 {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 92);
+        } else if ch == 34 {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 34);
+        } else if ch == 10 {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 110);
+        } else if ch == 13 {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 114);
+        } else if ch == 9 {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 116);
+        } else {
+            fmx_str_push_byte(out, ch);
+        }
+        k += 1;
+    }
+}
+
+fn emit_ml_str_c23(stream: i64, src: i64, out: i64, start_p: i64, end_p: i64) using (FFI) {
+    fmx_str_push_byte(out, 34);
+    var p: i64 = start_p;
+    while p < end_p {
+        if p > start_p {
+            fmx_str_push_byte(out, 92);
+            fmx_str_push_byte(out, 110);
+        }
+        emit_raw_bytes_c23(src, out, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
+        p += 1;
+    }
+    fmx_str_push_byte(out, 34);
+}
+
 fn emit_str_lit_c23(src: i64, out: i64, a: i64, b: i64) using (FFI) {
     if b <= a {
         return;
@@ -186,29 +226,7 @@ fn emit_str_lit_c23(src: i64, out: i64, a: i64, b: i64) using (FFI) {
             let body_start: i64 = pos + 1;
             let body_end: i64 = b - 1 - hashes;
             fmx_str_push_byte(out, 34);
-            var k: i64 = body_start;
-            while k < body_end {
-                let ch: i64 = fmx_str_byte_at(src, k);
-                if ch == 92 {
-                    fmx_str_push_byte(out, 92);
-                    fmx_str_push_byte(out, 92);
-                } else if ch == 34 {
-                    fmx_str_push_byte(out, 92);
-                    fmx_str_push_byte(out, 34);
-                } else if ch == 10 {
-                    fmx_str_push_byte(out, 92);
-                    fmx_str_push_byte(out, 110);
-                } else if ch == 13 {
-                    fmx_str_push_byte(out, 92);
-                    fmx_str_push_byte(out, 114);
-                } else if ch == 9 {
-                    fmx_str_push_byte(out, 92);
-                    fmx_str_push_byte(out, 116);
-                } else {
-                    fmx_str_push_byte(out, ch);
-                }
-                k += 1;
-            }
+            emit_raw_bytes_c23(src, out, body_start, body_end);
             fmx_str_push_byte(out, 34);
             return;
         }
@@ -769,7 +787,7 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
             count += 1;
             continue;
         }
-        // Multiline assembly/raw string literal line `\\...` (stores slice after `\\` up to newline)
+        // Multiline assembly/raw string literal line `\\...` (stores slice after `\\` up to newline; c=1 if next line continues with `\\`)
         if c == 92 && i + 1 < n && fmx_str_byte_at(src, i + 1) == 92 {
             i += 2;
             let start: i64 = i;
@@ -781,13 +799,31 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 i += 1;
             }
             let end: i64 = i;
+            var has_nl: bool = false;
             if i < n && fmx_str_byte_at(src, i) == 13 {
                 i += 1;
+                has_nl = true;
             }
             if i < n && fmx_str_byte_at(src, i) == 10 {
                 i += 1;
+                has_nl = true;
             }
-            fmx_ast_push(toks, TOK_ML_STR, start, end, 0);
+            var cont: i64 = 0;
+            if has_nl {
+                var peek: i64 = i;
+                while peek < n {
+                    let pc: i64 = fmx_str_byte_at(src, peek);
+                    if pc == 32 || pc == 9 {
+                        peek += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if peek + 1 < n && fmx_str_byte_at(src, peek) == 92 && fmx_str_byte_at(src, peek + 1) == 92 {
+                    cont = 1;
+                }
+            }
+            fmx_ast_push(toks, TOK_ML_STR, start, end, cont);
             count += 1;
             continue;
         }

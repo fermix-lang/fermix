@@ -770,6 +770,18 @@ fn emit_primary_ctx(
         emit_str_lit_c23(src, out, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
         return p + 1;
     }
+    if k == TOK_ML_STR {
+        let start_p: i64 = p;
+        while tok_kind(stream, p) == TOK_ML_STR {
+            let cont: i64 = fmx_ast_c(stream, p);
+            p += 1;
+            if cont == 0 {
+                break;
+            }
+        }
+        emit_ml_str_c23(stream, src, out, start_p, p);
+        return p;
+    }
     if k == TOK_LPAREN {
         if is_tuple_literal_expr(stream, p) {
             return emit_tuple_literal_with_type(stream, src, out, p, -1, ctx, fc, locals_head, cur_top);
