@@ -26,13 +26,16 @@ const FC2_TY_PTR: i64 = 3;
 const FC2_TY_ENUM: i64 = 4;
 const FC2_TY_STRUCT: i64 = 5;
 const FC2_TY_VECTOR: i64 = 6;
+const FC2_TY_VLA: i64 = 7;
 
 const FC2_TY_FLAG_FROZEN: i64 = 1;
 const FC2_TY_FLAG_RESILIENT: i64 = 2;
 const FC2_TY_FLAG_PACKED: i64 = 4;
 const FC2_TY_FLAG_FALLIBLE_ERR: i64 = 8;
+const FC2_TY_FLAG_SIZELESS: i64 = 16;
 
 const LAYOUT_OPAQUE_VWT: i64 = -1;
+const LAYOUT_SIZELESS_VLA: i64 = -2;
 
 // ---- Table 2: Function Signature ABI Flags & Param Modes ----
 const FC2_FN_FLAG_EXPORT_C: i64 = 1;
@@ -86,6 +89,7 @@ const FC2_EXPR_CATCH: i64 = 22;
 const FC2_EXPR_METHOD_CALL: i64 = 23;
 const FC2_EXPR_CLOSURE: i64 = 24;
 const FC2_EXPR_AWAIT: i64 = 25;
+const FC2_EXPR_VSETVL: i64 = 26;
 
 const FC2_MEM_CHECKED: i64 = 1;
 const FC2_MEM_ELIDED_EXACT: i64 = 2;
@@ -104,6 +108,7 @@ const FC2_SCAN_OS_ARGS: i64 = 64;
 const FC2_SCAN_VOLATILE: i64 = 128;
 const FC2_SCAN_IDX_CHECK: i64 = 256;
 const FC2_SCAN_CLOSURE: i64 = 512;
+const FC2_SCAN_VLA: i64 = 1024;
 
 // ---- Module Top-Level Declarations (unified pass for emit_c23) ----
 const FC2_DECL_STRUCT: i64 = 1;
@@ -827,7 +832,8 @@ fn fc2_parse_using_mask(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
                 else if tok_is_kw(toks, src, q, "IO") { mask = mask | CORE_EFF_IO; }
                 else if tok_is_kw(toks, src, q, "Alloc") { mask = mask | CORE_EFF_ALLOC; }
                 else if tok_is_kw(toks, src, q, "Spawn") { mask = mask | CORE_EFF_SPAWN; }
-                else if tok_is_kw(toks, src, q, "Avx2") { mask = mask | CORE_EFF_AVX2; }
+                else if tok_is_kw(toks, src, q, "Simd") { mask = mask | CORE_EFF_SIMD; }
+                else if tok_is_kw(toks, src, q, "Avx2") { mask = mask | CORE_EFF_SIMD; }
             }
             while q < items_end && tok_kind(toks, q) != TOK_COMMA && tok_kind(toks, q) != TOK_EOF {
                 if tok_kind(toks, q) == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
@@ -872,6 +878,23 @@ fn fc2_emit_vector_elem_c_type(m: FcoreV2Module, out: i64, tid: TypeId) using (F
     let elem_tid: TypeId = fc2_type_elem(m, tid);
     let elem_prim: i64 = fmx_ast_a(m.types, elem_tid.idx);
     fc2_emit_prim_c_type(out, elem_prim);
+}
+
+fn fc2_lower_vla_type(inout m: FcoreV2Module, toks: i64, src: i64, elem_pos: i64) -> TypeId using (FFI) {
+    let prim: i64 = abi_classify_prim(toks, src, elem_pos);
+    let elem_prim: i64 = if prim >= 0 { prim } else { ABI_PRIM_I64 };
+    var elem_tid: TypeId = fc2_find_existing_type(m, toks, src, FC2_TY_PRIM, elem_prim, 0);
+    if !type_id_is_valid(elem_tid) {
+        let esz: i64 = fc2_prim_size(elem_prim);
+        let elid: LayoutId = fc2_push_layout(inout m, esz, esz, esz, 0);
+        elem_tid = fc2_push_type(inout m, FC2_TY_PRIM, elem_prim, 0, elid, 0, 0, 0);
+    }
+    let ex: TypeId = fc2_find_existing_type(m, toks, src, FC2_TY_VLA, elem_tid.idx, 0);
+    if type_id_is_valid(ex) {
+        return ex;
+    }
+    let lid: LayoutId = fc2_push_layout(inout m, LAYOUT_SIZELESS_VLA, LAYOUT_SIZELESS_VLA, LAYOUT_SIZELESS_VLA, LAYOUT_SIZELESS_VLA);
+    return fc2_push_type(inout m, FC2_TY_VLA, elem_tid.idx, 0, lid, FC2_TY_FLAG_SIZELESS, 0, 0);
 }
 
 fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src: i64, ctx: i64) using (FFI) {
@@ -919,6 +942,13 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
                 m.scan_flags = m.scan_flags | FC2_SCAN_OS_ARGS;
             } else if tok_is_kw(toks, src, p, "FmxClosure") || tok_is_kw(toks, src, p, "FmxClosureFn") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
+            } else if tok_is_kw(toks, src, p, "vsetvl") && tok_kind(toks, p + 1) == TOK_LPAREN {
+                m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
+            } else if tok_is_kw(toks, src, p, "Vla") && tok_kind(toks, p + 1) == TOK_LBRACKET {
+                m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
+                if tok_kind(toks, p + 2) == TOK_IDENT && tok_kind(toks, p + 3) == TOK_RBRACKET {
+                    let _vlatid: TypeId = fc2_lower_vla_type(inout m, toks, src, p + 2);
+                }
             } else if tok_is_kw(toks, src, p, "Simd") && tok_kind(toks, p + 1) == TOK_LBRACKET && tok_kind(toks, p + 2) == TOK_IDENT && tok_kind(toks, p + 3) == TOK_COMMA {
                 var abi_vtid: i64 = -1;
                 let np: i64 = abi_parse_type(inout amod, toks, src, ctx, p, inout abi_vtid);
@@ -1578,18 +1608,31 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         } else if p < lim && tok_kind(toks, p) == TOK_LPAREN {
             let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
             var cur: i64 = p + 1;
-            var argc: i64 = 0;
-            var first_arg: i64 = -1;
-            while cur < rp - 1 {
-                var aid: i64 = -1;
-                cur = fc2_parse_expr_bin(inout m, toks, src, cur, rp - 1, fn_idx, inout aid, 0, depth + 1);
-                if first_arg < 0 { first_arg = aid; }
-                argc += 1;
-                if cur < rp - 1 && tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+            if tok_is_kw(toks, src, id_pos, "vsetvl") {
+                var rem_id: i64 = -1;
+                if cur < rp - 1 {
+                    cur = fc2_parse_expr_bin(inout m, toks, src, cur, rp - 1, fn_idx, inout rem_id, 0, depth + 1);
+                } else {
+                    let z: ExprId = fc2_push_expr(inout m, FC2_EXPR_CONST_INT, t_i64, expr_id_none(), -1, 0, 0, fn_idx);
+                    rem_id = z.idx;
+                }
+                let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_VSETVL, t_i64, expr_id_new(rem_id), -1, id_pos, 0, fn_idx);
+                out_id = e.idx;
+                p = rp;
+            } else {
+                var argc: i64 = 0;
+                var first_arg: i64 = -1;
+                while cur < rp - 1 {
+                    var aid: i64 = -1;
+                    cur = fc2_parse_expr_bin(inout m, toks, src, cur, rp - 1, fn_idx, inout aid, 0, depth + 1);
+                    if first_arg < 0 { first_arg = aid; }
+                    argc += 1;
+                    if cur < rp - 1 && tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                }
+                let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CALL, t_i64, expr_id_new(first_arg), argc, id_pos, 0, fn_idx);
+                out_id = e.idx;
+                p = rp;
             }
-            let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CALL, t_i64, expr_id_new(first_arg), argc, id_pos, 0, fn_idx);
-            out_id = e.idx;
-            p = rp;
         } else {
             let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_IDENT, t_i64, expr_id_none(), -1, id_pos, 0, fn_idx);
             out_id = e.idx;
@@ -2502,6 +2545,7 @@ fn fc2_expr_has_side_effect(m: FcoreV2Module, eid: ExprId, depth: i64) -> bool u
         || op == FC2_EXPR_INDEX
         || op == FC2_EXPR_SLICE
         || op == FC2_EXPR_AWAIT
+        || op == FC2_EXPR_VSETVL
         || op == FC2_EXPR_TRY
         || op == FC2_EXPR_CATCH {
         return true;
@@ -2529,6 +2573,7 @@ fn fc2_anf_op_name(op: i64) -> str {
     if op == FC2_EXPR_TRY { return "try"; }
     if op == FC2_EXPR_CATCH { return "catch"; }
     if op == FC2_EXPR_AWAIT { return "await"; }
+    if op == FC2_EXPR_VSETVL { return "vsetvl"; }
     if op == FC2_ANF_OP_STORE { return "store"; }
     return "expr";
 }
@@ -3337,12 +3382,17 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
         let st: i64 = fmx_ast_b(m.layouts, lid);
         let op: i64 = fmx_ast_c(m.layouts, lid);
         let is_res: bool = (flags & FC2_TY_FLAG_RESILIENT) != 0;
-        if op == LAYOUT_OPAQUE_VWT {
+        let is_sizeless: bool = (flags & FC2_TY_FLAG_SIZELESS) != 0;
+        if op == LAYOUT_SIZELESS_VLA {
+            if !is_sizeless || sz != LAYOUT_SIZELESS_VLA || al != LAYOUT_SIZELESS_VLA || st != LAYOUT_SIZELESS_VLA {
+                return false;
+            }
+        } else if op == LAYOUT_OPAQUE_VWT {
             if !is_res || sz != LAYOUT_OPAQUE_VWT || al != LAYOUT_OPAQUE_VWT || st != LAYOUT_OPAQUE_VWT {
                 return false;
             }
         } else {
-            if is_res {
+            if is_res || is_sizeless {
                 return false;
             }
             if sz == 0 && al == 0 && st == 0 {
@@ -3393,7 +3443,7 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
         let rhs: i64 = fmx_ast_c(m.exprs, i);
         let aux: i64 = fmx_ast_tag(m.expr_aux, i);
         if etid < 0 || etid >= m.n_types { return false; }
-        if op < FC2_EXPR_CONST_INT || op > FC2_EXPR_AWAIT { return false; }
+        if op < FC2_EXPR_CONST_INT || op > FC2_EXPR_VSETVL { return false; }
         if op == FC2_EXPR_UNOP && (lhs < 0 || lhs >= i) { return false; }
         if op == FC2_EXPR_BINOP && (lhs < 0 || lhs >= i || rhs < 0 || rhs >= i) { return false; }
         if op == FC2_EXPR_LOAD_REF && (aux < 0 || aux >= m.n_loads) { return false; }
@@ -3430,6 +3480,7 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
             if lhs != -1 && (lhs < 0 || lhs >= i) { return false; }
         }
         if op == FC2_EXPR_AWAIT && (lhs < 0 || lhs >= i) { return false; }
+        if op == FC2_EXPR_VSETVL && (lhs < 0 || lhs >= i) { return false; }
         i += 1;
     }
     i = 0;
@@ -3578,6 +3629,10 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             fmx_str_push_cstr(out, "], ");
             fmx_str_push_i64(out, b);
             fmx_str_push_cstr(out, ")");
+        } else if kind == FC2_TY_VLA {
+            fmx_str_push_cstr(out, "Vla(type[");
+            fmx_str_push_i64(out, a);
+            fmx_str_push_cstr(out, "])");
         }
         fmx_str_push_cstr(out, " layout=");
         fmx_str_push_i64(out, lid);
@@ -3588,7 +3643,8 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             var sep: bool = false;
             if (flags & FC2_TY_FLAG_FROZEN) != 0 { fmx_str_push_cstr(out, "FROZEN"); sep = true; }
             if (flags & FC2_TY_FLAG_RESILIENT) != 0 { if sep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "RESILIENT"); sep = true; }
-            if (flags & FC2_TY_FLAG_PACKED) != 0 { if sep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "PACKED"); }
+            if (flags & FC2_TY_FLAG_PACKED) != 0 { if sep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "PACKED"); sep = true; }
+            if (flags & FC2_TY_FLAG_SIZELESS) != 0 { if sep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "SIZELESS"); }
         }
         fmx_str_push_cstr(out, "\n");
         i += 1;
@@ -3603,7 +3659,9 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
         fmx_str_push_cstr(out, "layout[");
         fmx_str_push_i64(out, i);
         fmx_str_push_cstr(out, "] = ");
-        if op == LAYOUT_OPAQUE_VWT {
+        if op == LAYOUT_SIZELESS_VLA {
+            fmx_str_push_cstr(out, "LAYOUT_SIZELESS_VLA\n");
+        } else if op == LAYOUT_OPAQUE_VWT {
             fmx_str_push_cstr(out, "LAYOUT_OPAQUE_VWT\n");
         } else {
             fmx_str_push_cstr(out, "concrete(size=");
@@ -3852,6 +3910,10 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             fmx_str_push_cstr(out, ")");
         } else if op == FC2_EXPR_AWAIT {
             fmx_str_push_cstr(out, "Await(expr[");
+            fmx_str_push_i64(out, lhs);
+            fmx_str_push_cstr(out, "])");
+        } else if op == FC2_EXPR_VSETVL {
+            fmx_str_push_cstr(out, "Vsetvl(expr[");
             fmx_str_push_i64(out, lhs);
             fmx_str_push_cstr(out, "])");
         } else {

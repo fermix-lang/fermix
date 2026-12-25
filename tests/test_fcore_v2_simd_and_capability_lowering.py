@@ -16,9 +16,13 @@ import unittest
 from pathlib import Path
 
 try:
-    from tests._stage1_harness import REPO_ROOT as ROOT, Stage1TestCase, run_cmd as _run
+    from tests._stage1_harness import REPO_ROOT as ROOT
+    from tests._stage1_harness import Stage1TestCase
+    from tests._stage1_harness import run_cmd as _run
 except ModuleNotFoundError:
-    from _stage1_harness import REPO_ROOT as ROOT, Stage1TestCase, run_cmd as _run
+    from _stage1_harness import REPO_ROOT as ROOT
+    from _stage1_harness import Stage1TestCase
+    from _stage1_harness import run_cmd as _run
 
 
 class FcoreV2SimdAndCapabilityLoweringTests(Stage1TestCase):
@@ -78,7 +82,7 @@ fn main() -> i32 {
         self.assertEqual(text, out_b.read_text(encoding="utf-8"))
         self.assertIn("; verifier: ok", text)
         self.assertIn("; === Table 3: Explicit Expr / Load / Store ===", text)
-        self.assertIn("effects=Avx2", text)
+        self.assertIn("effects=Simd", text)
         self.assertIn("BinOp(", text)
         self.assertIn("LoadRef(load[", text)
         self.assertIn("CpuHas(Avx2)", text)

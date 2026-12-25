@@ -83,7 +83,8 @@ fn core_parse_cap_bit(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if tok_is_kw(toks, src, pos, "IO") { return CORE_EFF_IO; }
         if tok_is_kw(toks, src, pos, "Alloc") { return CORE_EFF_ALLOC; }
         if tok_is_kw(toks, src, pos, "Spawn") { return CORE_EFF_SPAWN; }
-        if tok_is_kw(toks, src, pos, "Avx2") { return CORE_EFF_AVX2; }
+        if tok_is_kw(toks, src, pos, "Simd") { return CORE_EFF_SIMD; }
+        if tok_is_kw(toks, src, pos, "Avx2") { return CORE_EFF_SIMD; }
         return CORE_EFF_NONE;
     }
     return 0;

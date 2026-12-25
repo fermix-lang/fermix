@@ -2462,11 +2462,349 @@ fn check_simd_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (
     }
 
     fmx_ast_free(consts);
+    errs += check_vla_surface_and_abi(toks, src, diag_out);
     errs += check_bitset_types(toks, src, diag_out);
     return errs;
     break;
     }
     return 0;
+}
+
+// ============================================================================
+// Check 15b: Sizeless Register-Only `Vla[T]` Surface & Extended `E6002` (#639, ADR-16)
+// ============================================================================
+fn vla_span_contains_type(toks: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    var q: i64 = s;
+    while q < e && tok_kind(toks, q) != TOK_EOF {
+        if tok_kind(toks, q) == TOK_IDENT && tok_is_kw(toks, src, q, "Vla") && tok_kind(toks, q + 1) == TOK_LBRACKET {
+            return q;
+        }
+        q += 1;
+    }
+    return -1;
+}
+
+fn vla_vars_contains(vla_vars: i64, n_vars: i64, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < n_vars {
+        if tok_eq_tok(toks, src, fmx_ast_a(vla_vars, i), name_pos) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn is_layout_query_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    return tok_is_kw(toks, src, pos, "sizeof")
+        || tok_is_kw(toks, src, pos, "size_of")
+        || tok_is_kw(toks, src, pos, "alignof")
+        || tok_is_kw(toks, src, pos, "align_of")
+        || tok_is_kw(toks, src, pos, "offset_of")
+        || tok_is_kw(toks, src, pos, "offsetof");
+}
+
+fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+
+    // Pass 1: Validate every `Vla[T]` occurrence (scalar numeric element, no fixed lane count).
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_IDENT && tok_is_kw(toks, src, p, "Vla") && tok_kind(toks, p + 1) == TOK_LBRACKET {
+            let rb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
+            let elem_pos: i64 = p + 2;
+            if !simd_is_valid_elem_type(toks, src, elem_pos) {
+                emit_diag_with_hint(
+                    diag_out, src, toks, elem_pos, "E1006", -1,
+                    "invalid `Vla[T]` element type: `T` must be a scalar numeric primitive (`i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `f32`, `f64`)",
+                    "use a scalar numeric element type such as `f32`, `f64`, `i32`, or `u8`"
+                );
+                errs += 1;
+            } else if elem_pos + 1 != rb - 1 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, elem_pos + 1, "E1006", -1,
+                    "sizeless `Vla[T]` does not accept a lane count or extra type arguments",
+                    "write `Vla[T]` and bind active lanes dynamically with `vsetvl(rem)`"
+                );
+                errs += 1;
+            }
+            p = rb;
+            continue;
+        }
+        p += 1;
+    }
+
+    // Pass 2: Extended `E6002` — forbid `Vla[T]` in `sizeof`/`alignof`/`offset_of` (direct type arg)
+    //         and in `struct` fields (including `frozen` and `resilient` structs) and across C/FMX1 ABI.
+    p = 0;
+    var pending_at_export: bool = false;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT {
+            if tok_is_kw(toks, src, p + 1, "export") {
+                pending_at_export = true;
+            }
+            p = skip_decorator(toks, p);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
+            pending_at_export = false;
+            p = skip_extern_decl(toks, p + 2);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "ghost") {
+            pending_at_export = false;
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+
+        var is_c_abi_fn: bool = pending_at_export;
+        pending_at_export = false;
+
+        if tok_is_kw(toks, src, p, "pub") {
+            p += 1;
+        }
+        if tok_is_kw(toks, src, p, "export") {
+            if tok_kind(toks, p + 1) == TOK_STR {
+                is_c_abi_fn = true;
+                p += 2;
+            } else {
+                p += 1;
+            }
+        } else if tok_is_kw(toks, src, p, "extern") {
+            if tok_kind(toks, p + 1) == TOK_STR {
+                is_c_abi_fn = true;
+                p += 2;
+            } else {
+                is_c_abi_fn = true;
+                p += 1;
+            }
+        }
+        if tok_is_kw(toks, src, p, "frozen") || tok_is_kw(toks, src, p, "resilient") {
+            p += 1;
+        }
+
+        // Forbid `Vla[T]` in ANY struct field (regular, `frozen`, or `resilient`).
+        if tok_is_kw(toks, src, p, "struct") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let sname_pos: i64 = p + 1;
+            var lb: i64 = sname_pos + 1;
+            while tok_kind(toks, lb) != TOK_LBRACE && tok_kind(toks, lb) != TOK_EOF {
+                lb += 1;
+            }
+            if tok_kind(toks, lb) == TOK_LBRACE {
+                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                var fp: i64 = lb + 1;
+                while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
+                    while tok_kind(toks, fp) == TOK_AT {
+                        fp = skip_decorator(toks, fp);
+                    }
+                    if tok_is_kw(toks, src, fp, "pub") {
+                        fp += 1;
+                    }
+                    if fp < rb - 1 && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
+                        let fty: i64 = fp + 2;
+                        var fe: i64 = fty;
+                        while fe < rb - 1 && tok_kind(toks, fe) != TOK_COMMA && tok_kind(toks, fe) != TOK_SEMI && tok_kind(toks, fe) != TOK_EOF {
+                            if tok_kind(toks, fe) == TOK_LBRACKET {
+                                fe = skip_balanced(toks, fe, TOK_LBRACKET, TOK_RBRACKET);
+                            } else if tok_kind(toks, fe) == TOK_LPAREN {
+                                fe = skip_balanced(toks, fe, TOK_LPAREN, TOK_RPAREN);
+                            } else {
+                                fe += 1;
+                            }
+                        }
+                        let vpos: i64 = vla_span_contains_type(toks, src, fty, fe);
+                        if vpos >= 0 {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, vpos, "E6002", sname_pos,
+                                "cannot store sizeless register-only `Vla[T]` field in `struct` `", sname_pos, "` (register-only VLA vector has no static layout)",
+                                "store a scalar slice `[T]` or buffer pointer instead and load active lanes with `vsetvl(rem)`"
+                            );
+                            errs += 1;
+                        }
+                        fp = fe;
+                        if tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI {
+                            fp += 1;
+                        }
+                        continue;
+                    }
+                    fp += 1;
+                }
+                p = rb;
+                continue;
+            }
+        }
+
+        // Check function signatures (C/FMX1 ABI prohibition) and bodies (`sizeof`/`alignof`/`offset_of`).
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let fn_pos: i64 = p + 1;
+            let vla_vars: i64 = fmx_ast_new();
+            var n_vla_vars: i64 = 0;
+            var lp: i64 = fn_pos + 1;
+            if tok_kind(toks, lp) == TOK_LBRACKET {
+                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, lp) == TOK_LPAREN {
+                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                var pp: i64 = lp + 1;
+                while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+                    if is_ellipsis_tok(toks, pp) {
+                        pp += 3;
+                        if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+                        continue;
+                    }
+                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                        pp += 1;
+                    }
+                    if pp < rp_end - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                        let pname: i64 = pp;
+                        let ty_pos: i64 = pp + 2;
+                        var pe: i64 = ty_pos;
+                        while pe < rp_end - 1 && tok_kind(toks, pe) != TOK_COMMA && tok_kind(toks, pe) != TOK_EOF {
+                            if tok_kind(toks, pe) == TOK_LPAREN {
+                                pe = skip_balanced(toks, pe, TOK_LPAREN, TOK_RPAREN);
+                            } else if tok_kind(toks, pe) == TOK_LBRACKET {
+                                pe = skip_balanced(toks, pe, TOK_LBRACKET, TOK_RBRACKET);
+                            } else {
+                                pe += 1;
+                            }
+                        }
+                        let vpos: i64 = vla_span_contains_type(toks, src, ty_pos, pe);
+                        if vpos >= 0 {
+                            fmx_ast_push(vla_vars, 1, pname, 0, 0);
+                            n_vla_vars += 1;
+                            if is_c_abi_fn {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, vpos, "E6002", fn_pos,
+                                    "cannot pass sizeless register-only `Vla[T]` across C/FMX1 ABI boundary in `", fn_pos, "`",
+                                    "pass a scalar slice (`[T]` / `inout [T]`) and bind active lanes with `vsetvl(rem)` instead"
+                                );
+                                errs += 1;
+                            }
+                        }
+                        pp = pe;
+                        if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+                        continue;
+                    }
+                    pp += 1;
+                }
+                if is_c_abi_fn && tok_kind(toks, rp_end) == TOK_ARROW {
+                    let ret_ty: i64 = rp_end + 1;
+                    let after_ret: i64 = skip_fn_ret(toks, src, rp_end);
+                    let rvpos: i64 = vla_span_contains_type(toks, src, ret_ty, after_ret);
+                    if rvpos >= 0 {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, rvpos, "E6002", fn_pos,
+                            "cannot return sizeless register-only `Vla[T]` across C/FMX1 ABI boundary in `", fn_pos, "`",
+                            "write results into an `inout [T]` scalar slice parameter instead"
+                        );
+                        errs += 1;
+                    }
+                }
+                var cur: i64 = skip_fn_ret(toks, src, rp_end);
+                cur = skip_using_clause(toks, src, cur);
+                cur = skip_where_clause(toks, src, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                    var bq: i64 = cur + 1;
+                    while bq < body_end - 1 && tok_kind(toks, bq) != TOK_EOF {
+                        if (tok_is_kw(toks, src, bq, "let") || tok_is_kw(toks, src, bq, "var"))
+                            && tok_kind(toks, bq + 1) == TOK_IDENT && tok_kind(toks, bq + 2) == TOK_COLON {
+                            let lname: i64 = bq + 1;
+                            let lty: i64 = bq + 3;
+                            var le: i64 = lty;
+                            while le < body_end - 1 && tok_kind(toks, le) != TOK_EQ && tok_kind(toks, le) != TOK_SEMI && tok_kind(toks, le) != TOK_EOF {
+                                if tok_kind(toks, le) == TOK_LBRACKET {
+                                    le = skip_balanced(toks, le, TOK_LBRACKET, TOK_RBRACKET);
+                                } else {
+                                    le += 1;
+                                }
+                            }
+                            if vla_span_contains_type(toks, src, lty, le) >= 0 {
+                                fmx_ast_push(vla_vars, 1, lname, 0, 0);
+                                n_vla_vars += 1;
+                            }
+                        }
+                        if is_layout_query_kw(toks, src, bq) {
+                            var qp: i64 = bq + 1;
+                            if tok_kind(toks, qp) == TOK_DOT && tok_kind(toks, qp + 1) == TOK_LBRACKET {
+                                let qrb: i64 = skip_balanced(toks, qp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                                if vla_span_contains_type(toks, src, qp + 2, qrb - 1) >= 0 {
+                                    emit_diag_with_hint(
+                                        diag_out, src, toks, bq, "E6002", fn_pos,
+                                        "cannot apply `sizeof`/`alignof`/`offset_of` layout query to sizeless register-only `Vla[T]`",
+                                        "query the scalar element type or bind runtime active lanes with `vsetvl(rem)`"
+                                    );
+                                    errs += 1;
+                                }
+                                qp = qrb;
+                            }
+                            if tok_kind(toks, qp) == TOK_LPAREN {
+                                let qrp: i64 = skip_balanced(toks, qp, TOK_LPAREN, TOK_RPAREN);
+                                let direct_vla: i64 = vla_span_contains_type(toks, src, qp + 1, qrp - 1);
+                                let var_vla: bool = n_vla_vars > 0 && tok_kind(toks, qp + 1) == TOK_IDENT && vla_vars_contains(vla_vars, n_vla_vars, toks, src, qp + 1);
+                                if direct_vla >= 0 || var_vla {
+                                    emit_diag_with_hint(
+                                        diag_out, src, toks, bq, "E6002", fn_pos,
+                                        "cannot apply `sizeof`/`alignof`/`offset_of` layout query to sizeless register-only `Vla[T]`",
+                                        "query the scalar element type or bind runtime active lanes with `vsetvl(rem)`"
+                                    );
+                                    errs += 1;
+                                }
+                                bq = qrp;
+                                continue;
+                            }
+                        }
+                        bq += 1;
+                    }
+                    fmx_ast_free(vla_vars);
+                    p = body_end;
+                    continue;
+                }
+            }
+            fmx_ast_free(vla_vars);
+        }
+
+        // Catch direct layout queries on `Vla[T]` outside function bodies (e.g., top-level `const`).
+        if is_layout_query_kw(toks, src, p) {
+            var qp: i64 = p + 1;
+            if tok_kind(toks, qp) == TOK_DOT && tok_kind(toks, qp + 1) == TOK_LBRACKET {
+                let qrb: i64 = skip_balanced(toks, qp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                if vla_span_contains_type(toks, src, qp + 2, qrb - 1) >= 0 {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p, "E6002", -1,
+                        "cannot apply `sizeof`/`alignof`/`offset_of` layout query to sizeless register-only `Vla[T]`",
+                        "query the scalar element type or bind runtime active lanes with `vsetvl(rem)`"
+                    );
+                    errs += 1;
+                }
+                qp = qrb;
+            }
+            if tok_kind(toks, qp) == TOK_LPAREN {
+                let qrp: i64 = skip_balanced(toks, qp, TOK_LPAREN, TOK_RPAREN);
+                if vla_span_contains_type(toks, src, qp + 1, qrp - 1) >= 0 {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p, "E6002", -1,
+                        "cannot apply `sizeof`/`alignof`/`offset_of` layout query to sizeless register-only `Vla[T]`",
+                        "query the scalar element type or bind runtime active lanes with `vsetvl(rem)`"
+                    );
+                    errs += 1;
+                }
+                p = qrp;
+                continue;
+            }
+        }
+
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        p += 1;
+    }
+
+    return errs;
 }
 
 fn bitset_scan_enum_props(
