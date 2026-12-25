@@ -760,10 +760,32 @@ fn emit_call_args_from(
                     let urp: i64 = skip_balanced(stream, using_p + 1, TOK_LPAREN, TOK_RPAREN);
                     var up: i64 = using_p + 2;
                     while up < urp - 1 && tok_kind(stream, up) != TOK_EOF {
-                        if tok_kind(stream, up) == TOK_IDENT && tok_kind(stream, up + 1) == TOK_COLON {
-                            let uname: i64 = up;
-                            let u_is_inout: bool = tok_is_kw(stream, src, up + 2, "inout");
-                            let u_is_in: bool = tok_is_kw(stream, src, up + 2, "in");
+                        var u_mode: i64 = 0;
+                        if (tok_is_kw(stream, src, up, "inout") || tok_is_kw(stream, src, up, "in"))
+                            && up + 3 < urp - 1
+                            && tok_kind(stream, up + 1) == TOK_IDENT
+                            && tok_kind(stream, up + 2) == TOK_COLON {
+                            if tok_is_kw(stream, src, up, "inout") {
+                                u_mode = 1;
+                            } else {
+                                u_mode = 2;
+                            }
+                        } else if up + 2 < urp - 1 && tok_kind(stream, up) == TOK_IDENT && tok_kind(stream, up + 1) == TOK_COLON {
+                            if up + 3 < urp - 1 && tok_is_kw(stream, src, up + 2, "inout") {
+                                u_mode = 4;
+                            } else if up + 3 < urp - 1 && tok_is_kw(stream, src, up + 2, "in") {
+                                u_mode = 5;
+                            } else {
+                                u_mode = 3;
+                            }
+                        }
+                        if u_mode != 0 {
+                            var uname: i64 = up;
+                            if u_mode == 1 || u_mode == 2 {
+                                uname = up + 1;
+                            }
+                            let u_is_inout: bool = u_mode == 1 || u_mode == 4;
+                            let u_is_in: bool = u_mode == 2 || u_mode == 5;
                             if !first {
                                 fmx_str_push_cstr(out, ", ");
                             }
@@ -787,17 +809,33 @@ fn emit_call_args_from(
                                 }
                             }
                             while up < urp - 1 && tok_kind(stream, up) != TOK_COMMA && tok_kind(stream, up) != TOK_EOF {
-                                up += 1;
+                                if tok_kind(stream, up) == TOK_LPAREN {
+                                    up = skip_balanced(stream, up, TOK_LPAREN, TOK_RPAREN);
+                                } else if tok_kind(stream, up) == TOK_LBRACKET {
+                                    up = skip_balanced(stream, up, TOK_LBRACKET, TOK_RBRACKET);
+                                } else if tok_kind(stream, up) == TOK_LBRACE {
+                                    up = skip_balanced(stream, up, TOK_LBRACE, TOK_RBRACE);
+                                } else {
+                                    up += 1;
+                                }
                             }
-                            if tok_kind(stream, up) == TOK_COMMA {
+                            if up < urp - 1 && tok_kind(stream, up) == TOK_COMMA {
                                 up += 1;
                             }
                             continue;
                         }
                         while up < urp - 1 && tok_kind(stream, up) != TOK_COMMA && tok_kind(stream, up) != TOK_EOF {
-                            up += 1;
+                            if tok_kind(stream, up) == TOK_LPAREN {
+                                up = skip_balanced(stream, up, TOK_LPAREN, TOK_RPAREN);
+                            } else if tok_kind(stream, up) == TOK_LBRACKET {
+                                up = skip_balanced(stream, up, TOK_LBRACKET, TOK_RBRACKET);
+                            } else if tok_kind(stream, up) == TOK_LBRACE {
+                                up = skip_balanced(stream, up, TOK_LBRACE, TOK_RBRACE);
+                            } else {
+                                up += 1;
+                            }
                         }
-                        if tok_kind(stream, up) == TOK_COMMA {
+                        if up < urp - 1 && tok_kind(stream, up) == TOK_COMMA {
                             up += 1;
                         }
                     }
