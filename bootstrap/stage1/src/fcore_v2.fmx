@@ -1494,6 +1494,14 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CPU_HAS, t_bool, expr_id_none(), -1, p + 3, 0, fn_idx);
         out_id = e.idx;
         p = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+    } else if k == TOK_AT && p + 2 < lim && tok_is_kw(toks, src, p + 1, "matches") && tok_kind(toks, p + 2) == TOK_LPAREN {
+        let mpos: i64 = p;
+        let mrp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+        var scrut_id: i64 = -1;
+        let _mp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 3, mrp - 1, fn_idx, inout scrut_id, 0, depth + 1);
+        let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_MATCH_EXPR, t_bool, expr_id_new(scrut_id), 2, mpos, 0, fn_idx);
+        out_id = e.idx;
+        p = mrp;
     } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "Simd") && p + 1 < lim && tok_kind(toks, p + 1) == TOK_LBRACKET {
         let rb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
         var lanes: i64 = -1;
