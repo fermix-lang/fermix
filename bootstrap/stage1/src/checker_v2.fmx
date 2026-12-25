@@ -1000,7 +1000,10 @@ fn si_bind_fn_params_mut(toks: i64, src: i64, lparen_pos: i64, mut_pool: i64) ->
     var p: i64 = lparen_pos + 1;
     while p < rp_end - 1 && tok_kind(toks, p) != TOK_EOF {
         var is_mut: i64 = 0;
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "sink") {
+        if is_byref_param_attr(toks, src, p) {
+            is_mut = 0;
+            p += 2;
+        } else if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "sink") {
             is_mut = 1;
             p += 1;
         } else if tok_is_kw(toks, src, p, "in") || tok_is_kw(toks, src, p, "let") {

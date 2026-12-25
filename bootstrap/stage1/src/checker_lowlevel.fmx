@@ -2027,6 +2027,20 @@ fn check_syntax_ergonomics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
             }
             var cur: i64 = skip_fn_ret(toks, src, rp_end);
             cur = skip_using_clause(toks, src, cur);
+            let bad_using_pos: i64 = pt_find_using_after_where(toks, src, cur);
+            if bad_using_pos >= 0 {
+                emit_diag_with_hint(
+                    diag_out,
+                    src,
+                    toks,
+                    bad_using_pos,
+                    "E1006",
+                    name_pos,
+                    "`using(...)` clause must appear before `where`",
+                    "move `using(...)` before `where`, e.g. `fn f(...) -> Ret using(...) where requires(...)`"
+                );
+                errs += 1;
+            }
             cur = skip_where_clause(toks, src, cur);
             if tok_kind(toks, cur) == TOK_LBRACE {
                 let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
@@ -2391,7 +2405,10 @@ fn check_simd_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (
                         continue;
                     }
                     var is_indirect: bool = false;
-                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
+                    if is_byref_param_attr(toks, src, pp) {
+                        is_indirect = true;
+                        pp += 2;
+                    } else if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
                         is_indirect = true;
                         pp += 1;
                     } else if tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
@@ -2655,6 +2672,7 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                         if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
                         continue;
                     }
+                    pp = skip_byref_param_attr(toks, src, pp);
                     if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
                         pp += 1;
                     }

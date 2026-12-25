@@ -6,8 +6,8 @@
   "lean_schema": "fmx-lean-v2",
   "tv_schema": "fmx-tv-v3",
   "pins": {
-    "fermix_formal_sha": "9a63179071a83fc222fa2a61ace46711234f721e",
-    "org_github_workflow_sha": "b41794bdbac10d37a4fc28d200c69f903de43499"
+    "fermix_formal_sha": "1f317e36dffbacb291126db657e65dd8ca16cb53",
+    "org_github_workflow_sha": "2e6135cbdca88f7c9e9d08bbc714cbe1aae43657"
   },
   "ecosystem": {
     "fermix_wheels_count": 59

@@ -749,7 +749,9 @@ fn bind_fn_params(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 using (
     var p: i64 = lparen_pos + 1;
     while p < end_p - 1 && tok_kind(toks, p) != TOK_EOF {
         var is_mut: i64 = 0;
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") {
+        if is_byref_param_attr(toks, src, p) {
+            p += 2;
+        } else if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") {
             is_mut = 1;
             p += 1;
         } else if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "in") {
@@ -837,7 +839,9 @@ fn sub_bind_fn_params(
     var p: i64 = lparen_pos + 1;
     while p < end_p - 1 && tok_kind(toks, p) != TOK_EOF {
         var is_mut: i64 = 0;
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") {
+        if is_byref_param_attr(toks, src, p) {
+            p += 2;
+        } else if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") {
             is_mut = 1;
             p += 1;
         } else if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "in") {
@@ -1725,6 +1729,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
     var head: i64 = base_head;
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 && tok_kind(toks, p) != TOK_EOF {
+        p = skip_byref_param_attr(toks, src, p);
         if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "in") || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
             p += 1;
         }
@@ -2657,15 +2662,7 @@ fn check_one_match(
                         emit_tok_text(toks, src, missing_buf, vname);
                         missing_n += 1;
                     }
-                    vp += 1;
-                    if tok_kind(toks, vp) == TOK_LPAREN {
-                        vp = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
-                    } else if tok_kind(toks, vp) == TOK_LBRACE {
-                        vp = skip_balanced(toks, vp, TOK_LBRACE, TOK_RBRACE);
-                    }
-                    if tok_kind(toks, vp) == TOK_COMMA {
-                        vp += 1;
-                    }
+                    vp = pt_skip_enum_variant_tail(toks, vp + 1);
                 }
                 if missing_n > 0 {
                     fmx_str_push_cstr(missing_buf, " (or wildcard _)");

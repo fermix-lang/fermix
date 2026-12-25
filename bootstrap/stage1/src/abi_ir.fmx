@@ -605,6 +605,9 @@ fn abi_extract_fn_sig(
         return;
     }
     let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    if (fn_flags & ABI_FN_EXPORT_C) != 0 && (fn_flags & ABI_FN_EXTERN_C) == 0 {
+        warn_export_c_oversized_byval_params(toks, src, ctx, name_pos, lp);
+    }
     let first_p: i64 = amod.n_params;
     var pcount: i64 = 0;
 
@@ -616,7 +619,11 @@ fn abi_extract_fn_sig(
         var is_inout: i64 = 0;
         var is_in: i64 = 0;
         var param_mode: i64 = 0;
-        if tok_is_kw(toks, src, cur, "inout") {
+        if is_byref_param_attr(toks, src, cur) {
+            is_in = 1;
+            param_mode = 4;
+            cur += 2;
+        } else if tok_is_kw(toks, src, cur, "inout") {
             is_inout = 1;
             param_mode = 1;
             cur += 1;
@@ -4409,6 +4416,8 @@ fn abi_emit_fmxi(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: i64) using
                     fmx_str_push_cstr(out, "in ");
                 } else if pmode == 3 {
                     fmx_str_push_cstr(out, "sink ");
+                } else if pmode == 4 {
+                    fmx_str_push_cstr(out, "@byref ");
                 }
                 emit_tok_text(toks, src, out, pname_pos);
                 fmx_str_push_cstr(out, ": ");
@@ -4563,7 +4572,8 @@ fn abi_emit_generic_decls(toks: i64, src: i64, out: i64, mode: i64) using (FFI) 
                 var pp: i64 = lp + 1;
                 while pp < rp - 1 && tok_kind(toks, pp) != TOK_EOF {
                     var pm: i64 = 0;
-                    if tok_is_kw(toks, src, pp, "inout") { pm = 1; pp += 1; }
+                    if is_byref_param_attr(toks, src, pp) { pm = 2; pp += 2; }
+                    else if tok_is_kw(toks, src, pp, "inout") { pm = 1; pp += 1; }
                     else if tok_is_kw(toks, src, pp, "in") { pm = 2; pp += 1; }
                     else if tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") { pp += 1; }
                     let pn: i64 = pp;
@@ -4980,6 +4990,8 @@ fn abi_emit_explain_report(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: 
                     fmx_str_push_cstr(out, " [mode: in (immutable borrow)] -> C: ");
                 } else if pmode == 3 {
                     fmx_str_push_cstr(out, " [mode: sink (move/consume)] -> C: ");
+                } else if pmode == 4 {
+                    fmx_str_push_cstr(out, " [mode: @byref (read-only borrow)] -> C: ");
                 } else {
                     fmx_str_push_cstr(out, " [mode: value] -> C: ");
                 }

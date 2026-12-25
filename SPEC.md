@@ -98,8 +98,10 @@ Every parameter in a function, method, or `subscript` signature has an explicit 
 **Lowering rules (Internal vs. FFI Boundaries):**
 - **Internal Fermix functions:** The compiler transparently chooses pass-by-value vs. `const T * FMX_RESTRICT` for large read-only aggregates without requiring user-written `in` annotations.
 - **`export "C"` / `extern "C"` FFI boundaries:** Explicit C ABI passing rules apply with **no hidden compiler-invented pointer indirection**:
-  - Scalar and small C-compatible types pass by value.
-  - When C expects a pointer, the Fermix signature must declare an explicit raw pointer (`*T` for `const T *`, `*var T` for `T *`), slice (`[T]`), or `inout` parameter.
+  - Scalar and C-compatible value types pass by value by default (unchanged even for large structs).
+  - When C expects a pointer, the Fermix signature must declare an explicit raw pointer (`*T` for `const T *`, `*var T` for `T *`), slice (`[T]`), `inout` (`T * FMX_RESTRICT`), or `@byref` (`const T * FMX_RESTRICT`) parameter.
+  - **`@byref` read-only borrow:** `@byref x: T` on an `export "C"` struct parameter explicitly lowers to `const T * FMX_RESTRICT x` in both generated C headers (`export-h` / `--lib`) and C definitions, keeping `x.field` read syntax inside the function body (lowered to `x->field`) while rejecting mutations (`E1008`) and trapping on `NULL` under `--profile=audit`.
+  - **Oversized by-value warning (> 4096 bytes):** When an `export "C"` function takes a non-`inout`, non-`@byref` struct parameter whose estimated ABI size exceeds `4096` bytes (`4 KiB`), the compiler emits a non-fatal warning on `stderr` recommending `@byref` or an opaque handle without failing compilation or altering the by-value ABI.
 
 Local bindings:
 - `let x: T = expr;` — immutable local value binding. The `: T` annotation may be omitted when the RHS type is uniquely determined (E1): struct literals (`let p = Point.{ x: 1, y: 2 };`), calls with an explicit concrete return type (`let n = count();`), suffixed literals (`let n = 42u64;`), explicit or inferred generic container calls (`let v = vec_new.[i64]();`), method-call results. Function parameters, return types, and ABI boundaries remain fully explicit.
