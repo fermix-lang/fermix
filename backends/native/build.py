@@ -20,8 +20,8 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,8 +54,48 @@ def find_cc() -> str:
     return cands[0]
 
 
+WIN_STACK_BYTES = 16 * 1024 * 1024
+
+
+def _exe_path(path: Path) -> Path:
+    if os.name == "nt" and path.suffix.lower() != ".exe":
+        return path.with_name(path.name + ".exe")
+    return path
+
+
+def _windows_cc_flags(cc: str, args: list[str]) -> tuple[list[str], list[str]]:
+    """Return (prefix_flags, suffix_flags) for Windows MSVC-target toolchains.
+
+    Returns empty lists on non-Windows hosts so Linux/POSIX commands stay untouched.
+    """
+    if os.name != "nt":
+        return [], []
+    stem = Path(cc).stem.lower()
+    is_clang_cl = stem == "clang-cl"
+    is_clang_or_zig = (stem.startswith("clang") and not is_clang_cl) or stem == "zig"
+    if not (is_clang_cl or is_clang_or_zig):
+        return [], []
+    has_c_input = any(a.lower().endswith(".c") for a in args)
+    is_linking = not any(a in ("-c", "-E", "-S", "/c", "/E", "/P") for a in args)
+    prefix: list[str] = []
+    suffix: list[str] = []
+    if has_c_input:
+        if "-D_CRT_SECURE_NO_WARNINGS" not in args and "/D_CRT_SECURE_NO_WARNINGS" not in args:
+            prefix.append("/D_CRT_SECURE_NO_WARNINGS" if is_clang_cl else "-D_CRT_SECURE_NO_WARNINGS")
+        # Place after args so it overrides -Wall (which re-enables -Wparentheses-equality).
+        if "-Wno-parentheses-equality" not in args:
+            suffix.append("-Wno-parentheses-equality")
+    if is_linking:
+        if is_clang_cl:
+            suffix.extend(["/link", f"/STACK:{WIN_STACK_BYTES}"])
+        else:
+            prefix.append(f"-Wl,/stack:{WIN_STACK_BYTES}")
+    return prefix, suffix
+
+
 def _run_cc(cc: str, args: list[str], *, cwd: Path = ROOT) -> None:
-    cmd = [cc, "-std=c23", *args]
+    win_prefix, win_suffix = _windows_cc_flags(cc, args)
+    cmd = [cc, "-std=c23", *win_prefix, *args, *win_suffix]
     proc = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, check=False)
     if proc.returncode == 0:
         return
@@ -63,7 +103,7 @@ def _run_cc(cc: str, args: list[str], *, cwd: Path = ROOT) -> None:
     # GCC 13 only accepts -std=c2x; gracefully fall back for host toolchains
     # without breaking C23-capable clang/gcc installations.
     if "c23" in stderr and ("unrecognized command-line option" in stderr or "invalid argument" in stderr):
-        cmd2 = [cc, "-std=c2x", *args]
+        cmd2 = [cc, "-std=c2x", *win_prefix, *args, *win_suffix]
         proc2 = subprocess.run(cmd2, cwd=cwd, text=True, capture_output=True, check=False)
         if proc2.returncode == 0:
             return
@@ -78,6 +118,7 @@ def build_stage1(cc: str | None = None, out: Path | None = None) -> Path:
     if out is None:
         tmp = Path(tempfile.mkdtemp(prefix="fermix_native_stage1_"))
         out = tmp / ("stage1.exe" if os.name == "nt" else "stage1")
+    out = _exe_path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     _run_cc(
         cc_bin,
@@ -110,8 +151,19 @@ def resolve_stage1(explicit: str | None = None, cc: str | None = None, work: Pat
     if cand and Path(cand).is_file():
         return Path(cand)
     if work is not None:
-        return build_stage1(cc=cc, out=work / "fermix1_stage1")
+        name = "fermix1_stage1.exe" if os.name == "nt" else "fermix1_stage1"
+        return build_stage1(cc=cc, out=work / name)
     return build_stage1(cc=cc)
+
+
+def _stage_emit_arg(path: Path) -> str:
+    """Use a repo-relative ASCII path on Windows when possible (narrow ACP fopen)."""
+    if os.name == "nt":
+        try:
+            return path.resolve().relative_to(ROOT.resolve()).as_posix()
+        except ValueError:
+            pass
+    return str(path)
 
 
 def emit_and_build(
@@ -124,14 +176,25 @@ def emit_and_build(
     opt_flag: str = "-O2",
 ) -> Path:
     cc_bin = cc or find_cc()
+    out_bin = _exe_path(out_bin)
     autodir = None
     if work is None:
         autodir = tempfile.TemporaryDirectory(prefix="fermix_native_build_")
         work = Path(autodir.name)
+    win_rel_c: Path | None = None
     try:
         out_c = work / (out_bin.name + ".c")
+        if os.name == "nt":
+            # Stage a relative ASCII output file under ROOT so fermix1's narrow
+            # fopen succeeds even when %TEMP% or the repo root has non-ASCII chars.
+            win_rel_c = ROOT / f"_tmp_fmx_emit_{os.getpid()}_{uuid.uuid4().hex[:8]}.c"
+            emit_src = _stage_emit_arg(fmx_src)
+            emit_dst = win_rel_c.name
+        else:
+            emit_src = str(fmx_src)
+            emit_dst = str(out_c)
         proc = subprocess.run(
-            [str(stage1), "emit", str(fmx_src), str(out_c)],
+            [str(stage1), "emit", emit_src, emit_dst],
             cwd=ROOT,
             text=True,
             capture_output=True,
@@ -139,6 +202,8 @@ def emit_and_build(
         )
         if proc.returncode != 0:
             raise RuntimeError(f"stage1 emit failed for {fmx_src}:\n{proc.stdout}\n{proc.stderr}")
+        if win_rel_c is not None:
+            out_c.write_bytes(win_rel_c.read_bytes())
         out_bin.parent.mkdir(parents=True, exist_ok=True)
         _run_cc(
             cc_bin,
@@ -156,6 +221,8 @@ def emit_and_build(
         )
         return out_bin
     finally:
+        if win_rel_c is not None and win_rel_c.exists():
+            win_rel_c.unlink()
         if autodir is not None:
             autodir.cleanup()
 
