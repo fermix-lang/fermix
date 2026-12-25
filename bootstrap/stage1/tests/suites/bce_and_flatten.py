@@ -1149,8 +1149,8 @@ def verify_in_readonly_borrow_and_flatten(
             "E6001",
         ),
         (
-            "flatten_neg_large_struct_impl_byval",
-            "module t; struct S { pub v: i64 } struct Big { pub data: [u8; 128] } impl S { @flatten fn bad(self, b: Big) -> u8 { return b.data[0]; } }\n",
+            "flatten_neg_large_struct_generic_impl_byval",
+            "module t; struct Box[T] { pub v: T } struct Big { pub data: [u8; 128] } impl[T] Box[T] { @flatten fn bad(self, b: Big) -> u8 { return b.data[0]; } }\n",
             "E6001",
         ),
         (
