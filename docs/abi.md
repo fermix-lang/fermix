@@ -54,7 +54,7 @@ This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, bin
       } u;
   } __fmx_res_T_E;
   ```
-- **Read-Only Borrows `in T` (B2)**: Lowered to `const C_T * FMX_RESTRICT` in C headers and `*const T` / `&T` in Rust bindings. Mutable borrows `inout T` lower to `C_T * FMX_RESTRICT`. Fixed-array parameters `[T; N]` decay under the C ABI to `const T *` (and `T *` for `inout`) in `unsafe extern "C"` Rust declarations, with safe wrappers accepting `[T; N]` / `&mut [T; N]` and passing `.as_ptr()` / `.as_mut_ptr()`.
+- **Read-Only Parameters `x: T` — Route A (B2)**: Plain `x: T` is a semantic read-only borrow (legacy `in T` parameter syntax is deprecated and retiring pre-1.0). For internal Fermix functions, the compiler transparently chooses pass-by-value vs. `const C_T * FMX_RESTRICT` for large aggregates. At `export "C"` / `extern "C"` FFI boundaries, explicit C ABI rules apply with **no hidden compiler-invented pointer indirection**: scalar and small C-compatible types pass by value, and pointer semantics require explicit `*T` (`const T *` / `*const T` in Rust) or `*var T` (`T *` / `*mut T` in Rust). Mutable borrows `inout T` lower to `C_T * FMX_RESTRICT`. Fixed-array parameters `[T; N]` decay under the C ABI to `const T *` (and `T *` for `inout`) in `unsafe extern "C"` Rust declarations, with safe wrappers accepting `[T; N]` / `&mut [T; N]` and passing `.as_ptr()` / `.as_mut_ptr()`.
 - **Tagged `frozen enum` (B8)**: Deterministic C layout with explicit 32-bit tag and `payload` union (no implicit Extra Inhabitants):
   ```c
   typedef struct MyEnum {
@@ -64,7 +64,7 @@ This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, bin
   ```
   `bindgen-rust` emits the matching `#[repr(C)]` outer tag struct, `#[repr(C)]` `_payload` union, per-variant payload structs, and `Enum_Tag_<Variant>: u32` constants.
 - **ZST & Capability Erasure (B19)**: Zero-sized types (`()`, `void`, empty unit structs) and stateless capability tokens (`FsCap`, `NetCap`, `Alloc`) are erased completely from exported C ABI parameter lists. Empty `frozen struct` definitions still occupy 1 byte in both C (`uint8_t _empty;`) and Rust (`pub _empty: u8`) so embedded layouts never diverge. *(Note: unifying surface `unit` with `()` / `void` and full `@print_kv` `using(IO)` enforcement in Stage-1 are tracked under `#549`.)*
-- **Entry Point Capability (B5)**: `fn main()` implicitly holds `using (FFI)` while still requiring explicit `using (Mem)` / `using (Asm)` / `using (Spawn)` for unsafe memory, inline assembly, or concurrency.
+- **Root Capability Injection at Entry Point (B5)**: Capabilities declared on `fn main(...) using(...)` are supplied via **Root Capability Injection** by the host/runtime and attenuated/delegated down the call graph (`main` still never receives `Mem`, `Asm`, or `Spawn` implicitly; see `SPEC.md` §3.5).
 - **Symbol Visibility & Generics (B22)**: Exported C ABI symbols carry `FMX_EXPORT` (`__attribute__((visibility("default")))` / `__declspec(dllexport)`), while non-exported internal functions and generic monomorphs remain `static` / `FMX_HIDDEN` and are never exported as stable ABI symbols.
 
 ## Header Hygiene & Profiles (B6–B7, B16, B20)
@@ -154,7 +154,7 @@ This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, bin
 - **"Born Frozen" Compatibility Rule (B24)**: Switching an existing public type between `frozen` (transparent layout) and `resilient` (opaque handle + VWT) is a breaking ABI change and is rejected by `verify_born_frozen_compat()` in `scripts/verify-abi-v1-rc.py`.
 - **Stable Plain-Text Module Interface `.fmxi` (B26)**:
   - Emitted deterministically from the canonical `AbiModule` SSOT via `fermix emit-fmxi <input.fmx> [out.fmxi | -o <out.fmxi>]`.
-  - Contains the header `// fermix-module-interface v1.0`, `abi_version = "FMX1";`, `endian = "little";`, public `enum`, `@frozen`, and opaque `@resilient` type declarations, `@export("C") pub fn` signatures preserving `in`/`inout`/`sink` parameter modes and `T ! E` fallible returns (with ZST/capability erasure), and a `vwt fmx_vwt_<module>_<Type>` contract summary for resilient types.
+  - Contains the header `// fermix-module-interface v1.0`, `abi_version = "FMX1";`, `endian = "little";`, public `enum`, `@frozen`, and opaque `@resilient` type declarations, `@export("C") pub fn` signatures preserving canonical read-only (`x: T`), `inout`, and `sink` parameter modes and `T ! E` fallible returns (with ZST/capability erasure), and a `vwt fmx_vwt_<module>_<Type>` contract summary for resilient types.
   - Strictly excludes private implementation bodies, private resilient fields, and generic monomorphizations, and is golden-snapshot verified by `scripts/verify-abi-v1-rc.py`.
 
 ## Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `"FMX1"`, `v1.0.0-beta.2` / `#138`)
