@@ -64,6 +64,8 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 **Reserved keywords:**
 `abi`, `as`, `async`, `await`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `dyn`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
 
+> Note: `in` remains a reserved keyword for `for x in iter` loops; its legacy use as a parameter passing-mode modifier is deprecated and being retired pre-1.0 in favor of unified `x: T` (Route A, §3.1).
+
 **Primitive type keywords / predeclared identifiers:**
 `bool`, `char`, `str`, `unit`, `Never`, `Type`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`
 
@@ -81,20 +83,28 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 
 ## 3. Core Semantics
 
-### 3.1 Value Semantics & Parameter Passing Modes
-Every parameter in a function, method, or `subscript` signature has an explicit or default passing mode:
+### 3.1 Value Semantics & Parameter Passing Modes (Route A)
+Every parameter in a function, method, or `subscript` signature has an explicit or default passing mode. Under **Route A** (locked pre-1.0, `#613`), the legacy `in` parameter passing-mode keyword is deprecated and being retired in favor of unified `x: T`:
 
 | Mode | Syntax | Semantics | Call-Site Annotation |
 | :--- | :--- | :--- | :--- |
-| **Read-only borrow (default)** | `x: T` | Immutable view of caller's value. No copy required; callee cannot mutate or store a reference. Canonical parameter syntax omits any `let` modifier. | `f(x)` |
+| **Read-only borrow (default)** | `x: T` | Semantic read-only borrow (immutable view of caller's value). No copy required; callee cannot mutate or store a reference. Canonical parameter syntax omits any `in` or `let` modifier. | `f(x)` |
 | **Exclusive mutable borrow** | `inout x: T` | Exclusive in-place mutable projection. Strictly **non-escaping**: cannot be returned, stored in a struct, or captured by an escaping closure. Law of Exclusivity forbids overlapping aliases at the call site. | `f(inout x)` |
 | **Ownership transfer** | `sink x: T` | Moves ownership of `x` into callee. Caller's binding becomes uninitialized after the call and is excluded from scope-exit `Drop`. | `f(sink x)` |
 | **Compile-time parameter** | `comptime N: usize` / `comptime T: Type` | Must be known at compile time; specialized/evaluated prior to codegen. | `f(64)` |
 
+> **Deprecation of `in` parameter mode:** `in` remains a reserved keyword for `for x in iter` loops, but `in x: T` parameter syntax and `f(in x)` call-site annotations are deprecated and being removed pre-1.0 in favor of plain `x: T`.
+
+**Lowering rules (Internal vs. FFI Boundaries):**
+- **Internal Fermix functions:** The compiler transparently chooses pass-by-value vs. `const T * FMX_RESTRICT` for large read-only aggregates without requiring user-written `in` annotations.
+- **`export "C"` / `extern "C"` FFI boundaries:** Explicit C ABI passing rules apply with **no hidden compiler-invented pointer indirection**:
+  - Scalar and small C-compatible types pass by value.
+  - When C expects a pointer, the Fermix signature must declare an explicit raw pointer (`*T` for `const T *`, `*var T` for `T *`), slice (`[T]`), or `inout` parameter.
+
 Local bindings:
 - `let x: T = expr;` — immutable local value binding. The `: T` annotation may be omitted when the RHS type is uniquely determined (E1): struct literals (`let p = Point.{ x: 1, y: 2 };`), calls with an explicit concrete return type (`let n = count();`), suffixed literals (`let n = 42u64;`), explicit or inferred generic container calls (`let v = vec_new.[i64]();`), method-call results. Function parameters, return types, and ABI boundaries remain fully explicit.
 - `var x: T = expr;` — mutable local value binding (eligible for `inout x` projections and assignments); the same E1 inference boundary applies. Note: Fermix uses `var` (and `*var T` for mutable raw pointers), never `let mut` or `*mut T`.
-- Parameter modes are never inferred: default read-only parameters are written `x: T` (not `let x: T`), exclusive mutation as `inout x: T`, ownership transfer as `sink x: T`.
+- Parameter modes are never inferred: default read-only parameters are written `x: T` (not `in x: T` or `let x: T`), exclusive mutation as `inout x: T`, ownership transfer as `sink x: T`.
 
 ### 3.2 Deterministic `Drop`, `defer`, and `@must_use` (ADR-01)
 - **Built-in `Drop` interface:**
@@ -148,11 +158,12 @@ fn submit_read(
 }
 ```
 
-- Capability parameters support default read-only (canonical form omits any `let` modifier) and `inout` modes, and may be named (`ring: IoRing`) or anonymous (`Allocator`, `FFI`).
+- Capability parameters support default read-only (canonical form omits any `in` or `let` modifier) and `inout` modes, and may be named (`ring: IoRing`) or anonymous (`Allocator`, `FFI`).
+- **Named Value Capabilities (in scope for 1.0, `#615`):** Named value capabilities such as `using(inout c: Counter)` paired with explicit caller bindings `with(c = ctr)` (or anonymous `with(inout x)`) are explicitly in scope for 1.0 alongside type-indexed ambient capabilities (`Allocator`, `FFI`).
 - Callers provide capabilities either implicitly from an enclosing `using(...)` scope or explicitly via a `with(...)` block.
-- Calling an `extern "C"` function requires `using(FFI)` (except in `main`, which implicitly holds top-level runtime capabilities).
-- Low-level escape hatches are capability-scoped rather than monolithic (ADR-09, ADR-11): bare `raw { ... }` is forbidden (`E2006`); callers must name explicit raw capabilities (`raw(Mem)`, `raw(Asm)`, `raw(FFI)`, or comma-separated combinations such as `raw(Mem, Asm)`) and declare all matching `using(Mem)` / `using(Asm)` / `using(FFI)` capabilities on the enclosing function (`E2007`). `Mem` and `Asm` are never granted implicitly, even to `main`.
-- Thread spawning requires the explicit `Spawn` capability (`using(Spawn)`, ADR-12): spawning threads without `using(Spawn)` emits `E5002`. Alongside `Mem` and `Asm`, `Spawn` is never granted implicitly, even to `main`.
+- **Root Capability Injection (`main`):** Capabilities declared on `fn main(...) using(...)` (including ambient runtime capabilities such as `FFI` for calling `extern "C"` functions) are supplied via **Root Capability Injection** by the host/runtime—not as an ad-hoc special-case bypass. Callees receive only attenuated or delegated subsets via `using(...)` / `with(...)`.
+- Low-level escape hatches are capability-scoped rather than monolithic (ADR-09, ADR-11): bare `raw { ... }` is forbidden (`E2006`); callers must name explicit raw capabilities (`raw(Mem)`, `raw(Asm)`, `raw(FFI)`, or comma-separated combinations such as `raw(Mem, Asm)`) and declare all matching `using(Mem)` / `using(Asm)` / `using(FFI)` capabilities on the enclosing function (`E2007`). `Mem` and `Asm` are never injected implicitly by the runtime, even into `main`.
+- Thread spawning requires the explicit `Spawn` capability (`using(Spawn)`, ADR-12): spawning threads without `using(Spawn)` emits `E5002`. Alongside `Mem` and `Asm`, `Spawn` is never injected implicitly, even into `main`.
 - **Capability Set Aliases (E4):** Reusable capability bundles are declared without new keywords via `type KernelCaps = using(Mem, Asm, FFI);` (and may compose other capability aliases such as `type BareMetal = using(Mem, Asm); type Kernel = using(BareMetal, FFI);`). Expanding aliases inside `using(...)` preserves full `E2007`/`E5002` capability checking and call-graph propagation.
 - **Unused Capability Strict Enforcement (`E2008`):** Every function/subscript that declares `using(...)` must consume each declared capability in its body or transitive call subtree (including expanded capability aliases). Any declared capability that is never used is always rejected at compile time with `E2008` plus a `hint:` naming the redundant capability/capabilities to remove; Fermix provides no global relaxed-mode opt-out.
 - **Escaping `sink fn` Capture Boxing & Contravariant Capabilities (`E2001`):** Escaping `sink fn` closures with captures are heap-boxed only when the enclosing function declares `using(Alloc)` (including `IO`, `FsCap`, and `NetCap` capability tracking); missing `Alloc` is rejected in hosted and freestanding profiles rather than silently dropping captures. Capabilities required by `sink` parameters/local `Drop` values, closure-level `using(...)` clauses, and generic `impl` methods dispatched through `dyn Interface` must be declared by the enclosing function or covered contravariantly by the interface method or `dyn Interface using(...)` clause.
@@ -188,6 +199,25 @@ Functions that can fail declare `! ErrorType` immediately after the return type 
 - `ensures(<bool_expr>)` / `static ensures(<bool_expr>)` — postconditions checked on normal return (same dual-track semantics).
 - `invariant(<bool_expr>)` — data-type or loop invariant maintained across public operations or loop iterations.
 - **Bitwise mask interval narrowing (ADR-13):** For any pure integer expression `x` and compile-time constant `c >= 0`, F-Core narrows `x & c` to `[0, c]` both inline and across immutable `let` bindings (e.g., `let idx = (base + i + 13) & 255; arr[idx]`), statically discharging bounds checks on fixed-size arrays `[T; N]` and slices `[T]` constrained by `where requires(arr.len == N)` / `where requires(arr.len >= N)` whenever `c < N`.
+
+**Multi-line `where` Clause Formatting (`fermix-fmt` / `fermix fmt`):**
+- Single short bounds or contracts may stay inline on the `where` line indented by 4 spaces beneath the function/subscript/type header (as in §3.3).
+- When a `where` clause has multiple bounds or contract predicates, break after `where` and place **one predicate per line** indented by 4 spaces relative to `where` (8 spaces total for top-level declarations), using trailing commas on each item; keep the opening `{` on its own line at column 0:
+  ```fermix
+  fn copy_window[T](
+      src: [T],
+      inout dst: [T],
+      n: usize,
+  ) -> unit
+      where
+          T: Copy,
+          requires(n <= src.len),
+          requires(n <= dst.len),
+          ensures(dst.len >= n),
+  {
+      ...
+  }
+  ```
 
 ### 3.8 Memory Layouts, FFI & ABI Boundaries
 - `struct Foo { ... }` — **Internal layout:** compiler may reorder fields, pad, or scalar-replace freely; cannot cross an `export module ... abi(...)` public boundary by value.
@@ -274,7 +304,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
 - **Bounded Loops (`loop(max = N)`), `@no_recursion`, & Static Budgets:**
   - `loop(max = N) { ... }` requires a strictly positive compile-time constant integer `N > 0` (`E3003`), allows `break`/`continue` with guaranteed iteration-counter progression, and exports Lean 4 ranking-function termination obligations (`--profile=verify`).
   - `@no_recursion` statically verifies that a function participates in no direct or mutual call-graph recursion cycle (`E3004`).
-  - `@flatten` marks a function for zero-overhead abstraction flattening (`FMX_FLATTEN` / `__attribute__((flatten))`) and enforces the 5-blocker structural flatten audit at compile time (`E6001`: address escape, unproven raw pointer aliasing, unresolved indirect calls, unguarded/wrapping index intervals, non-pure effects or residual runtime asserts, and >64-byte struct/array pass-by-value parameters without `in`/`inout`), with machine-verifiable `fmx-tv-v3` `flatten-audit` witnesses (`fermix emit-tv --mode=flatten-audit`).
+  - `@flatten` marks a function for zero-overhead abstraction flattening (`FMX_FLATTEN` / `__attribute__((flatten))`) and enforces the 5-blocker structural flatten audit at compile time (`E6001`: address escape, unproven raw pointer aliasing, unresolved indirect calls, unguarded/wrapping index intervals, non-pure effects or residual runtime asserts, and >64-byte struct/array pass-by-value parameters without explicit pointer/slice/`inout` lowering), with machine-verifiable `fmx-tv-v3` `flatten-audit` witnesses (`fermix emit-tv --mode=flatten-audit`).
   - Exported C headers (`export-h` / `emit --lib`) emit machine-readable `FMX_STATIC_BUDGET(<fn>)`, `#define FMX_MAX_LOOP_ITERS_<fn>`, and `#define FMX_EST_STACK_BYTES_<fn>` macros for bounded and `@no_recursion` `export "C"` functions.
 - **First-Class Compilation Profiles & C Standards (`--profile` & `--c-std`):**
   - `--profile=hosted` (default) emits standard hosted C with diagnostic trap messages.
@@ -316,7 +346,8 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
    - Mutable slice parameter `inout buf: [T]` lowers to: `C_T * FMX_RESTRICT buf_ptr, size_t buf_len` (Rust FFI: `buf_ptr: *mut T, buf_len: usize`).
    - Slice lengths are strictly `size_t` (`usize` in Rust) on both `ILP32` (4 bytes) and `LP64` (8 bytes) — never hardcoded `uint64_t`.
 
-5. **Exclusive Mutable Reference Parameters (`inout T`):**
+5. **Read-Only (`x: T`, Route A) & Exclusive Mutable (`inout x: T`) Parameters:**
+   - At `export "C"` / `extern "C"` boundaries, plain `x: T` uses explicit C ABI passing rules with **no hidden compiler-invented pointer indirection**: scalar and small C-compatible types pass by value; when C expects a pointer, declare `*T` (`const T *`), `*var T` (`T *`), a slice (`[T]`), or `inout`. (For internal Fermix functions, the compiler may transparently lower large read-only aggregates to `const C_T * FMX_RESTRICT` without user-written `in` annotations.)
    - Scalar and struct `inout x: T` parameters lower to `C_T * FMX_RESTRICT x` (`x: *mut T` in Rust FFI), carrying non-aliasing guarantees enforced statically by `E1003`.
 
 6. **Pluggable Freestanding Trap C ABI (`--profile=freestanding`):**
@@ -447,7 +478,7 @@ GenericParam   = [ "comptime" ] Ident [ ":" TypeExpr ] ;
 
 ParamList      = Param { "," Param } [ "," ] ;
 Param          = [ ParamMode ] Ident ":" TypeExpr ;
-ParamMode      = "in" | "inout" | "sink" | "comptime" | "let" ; (* `let` is deprecated as a read-only compatibility alias; canonical read-only omits `let` and `fermix-fmt` strips it *)
+ParamMode      = "inout" | "sink" | "comptime" | "in" | "let" ; (* `in` and `let` are deprecated read-only aliases being retired pre-1.0; canonical read-only omits any modifier (Route A: `x: T`) and `fermix-fmt` strips them *)
 
 UsingClause    = "using" "(" [ CapParam { "," CapParam } [ "," ] ] ")" ;
 CapParam       = [ "inout" ] ( Ident ":" TypeExpr | TypeExpr ) ;
@@ -561,9 +592,9 @@ OwnedClosureExpr = "sink" [ "[" Ident { "," Ident } [ "," ] "]" ]
                    "fn" "(" [ Param { "," Param } [ "," ] ] ")"
                    [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 YieldExpr      = "yield" [ "inout" ] Expr ;
-CallArg        = [ "in" | "inout" | "sink" ] Expr ;
+CallArg        = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is deprecated/retiring pre-1.0; plain `x` is canonical *)
 WithExpr       = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
-WithBinding    = [ "inout" ] Ident "=" Expr ;
+WithBinding    = [ "inout" ] [ Ident "=" ] Expr ;
 
 (* Patterns *)
 Pattern        = SinglePat { "|" SinglePat } ;
