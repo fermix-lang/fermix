@@ -2101,6 +2101,197 @@ fn emit_for_stmt(stream: i64, src: i64,
     return pos + 1;
 }
 
+fn emit_comptime_for_iter(
+    stream: i64, src: i64,
+    out: i64,
+    var_pos: i64,
+    val: i64,
+    body_lb: i64, body_rb: i64,
+    ctx: i64, fc: i64,
+    locals_head: i64, cur_top: i64,
+    scope_depth: i64, depth: i64
+) using (FFI) {
+    let iter_src: i64 = fmx_str_new();
+    fmx_str_push_handle(iter_src, src);
+    let abs_val: i64 = if val < 0 { 0 - val } else { val };
+    let val_start: i64 = fmx_str_len(iter_src);
+    fmx_str_push_i64(iter_src, abs_val);
+    let val_end: i64 = fmx_str_len(iter_src);
+
+    let iter_toks: i64 = fmx_ast_new();
+    let var_a: i64 = fmx_ast_a(stream, var_pos);
+    let var_b: i64 = fmx_ast_b(stream, var_pos);
+    var shadow_depth: i64 = -1;
+    var brace_depth: i64 = 0;
+
+    var q: i64 = body_lb;
+    while q < body_rb {
+        let qk: i64 = tok_kind(stream, q);
+        if qk == TOK_LBRACE {
+            brace_depth += 1;
+            fmx_ast_push(iter_toks, qk, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
+            q += 1;
+            continue;
+        }
+        if qk == TOK_RBRACE {
+            if shadow_depth >= 0 && brace_depth == shadow_depth {
+                shadow_depth = -1;
+            }
+            brace_depth -= 1;
+            fmx_ast_push(iter_toks, qk, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
+            q += 1;
+            continue;
+        }
+        var should_subst: bool = false;
+        if shadow_depth < 0 && qk == TOK_IDENT && str_eq_range(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q), var_a, var_b) {
+            let prev_k: i64 = if q > body_lb { tok_kind(stream, q - 1) } else { TOK_EOF };
+            let prev2_k: i64 = if q > body_lb + 1 { tok_kind(stream, q - 2) } else { TOK_EOF };
+            let next_k: i64 = if q + 1 < body_rb { tok_kind(stream, q + 1) } else { TOK_EOF };
+            let is_after_dot: bool = prev_k == TOK_DOT && prev2_k != TOK_DOT;
+            let is_field_label: bool = next_k == TOK_COLON;
+            let is_decl_name: bool = (prev_k == TOK_IDENT && (
+                tok_is_kw(stream, src, q - 1, "let")
+                || tok_is_kw(stream, src, q - 1, "var")
+                || tok_is_kw(stream, src, q - 1, "const")
+                || tok_is_kw(stream, src, q - 1, "fn")
+                || tok_is_kw(stream, src, q - 1, "struct")
+                || tok_is_kw(stream, src, q - 1, "enum")
+                || tok_is_kw(stream, src, q - 1, "for")
+            ));
+            if is_decl_name {
+                shadow_depth = brace_depth;
+            } else if !is_after_dot && !is_field_label {
+                should_subst = true;
+            }
+        }
+        if should_subst {
+            if val < 0 {
+                fmx_ast_push(iter_toks, TOK_LPAREN, 0, 0, 0);
+                fmx_ast_push(iter_toks, TOK_MINUS, 0, 0, 0);
+                fmx_ast_push(iter_toks, TOK_INT, val_start, val_end, abs_val);
+                fmx_ast_push(iter_toks, TOK_RPAREN, 0, 0, 0);
+            } else {
+                fmx_ast_push(iter_toks, TOK_INT, val_start, val_end, val);
+            }
+        } else {
+            fmx_ast_push(iter_toks, qk, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
+        }
+        q += 1;
+    }
+    fmx_ast_push(iter_toks, TOK_EOF, 0, 0, 0);
+
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "{\n");
+    let _end_p: i64 = emit_block_body_tv(iter_toks, iter_src, out, 0, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "}\n");
+
+    fmx_ast_free(iter_toks);
+    fmx_str_free(iter_src);
+}
+
+fn emit_comptime_for_stmt(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    ctx: i64, fc: i64,
+    locals_head: i64, cur_top: i64,
+    scope_depth: i64, depth: i64
+) -> i64 using (FFI) {
+    let var_pos: i64 = pos + 2;
+    var p: i64 = var_pos + 1;
+    if tok_is_kw(stream, src, p, "in") {
+        p += 1;
+    }
+    let iter_s: i64 = p;
+
+    // Case A: Array literal `[c0, c1, ...]`
+    if tok_kind(stream, iter_s) == TOK_LBRACKET {
+        let rb_end: i64 = skip_balanced(stream, iter_s, TOK_LBRACKET, TOK_RBRACKET);
+        let body_lb: i64 = rb_end;
+        let body_rb: i64 = skip_balanced(stream, body_lb, TOK_LBRACE, TOK_RBRACE);
+
+        let scr: i64 = fmx_ast_new();
+        var ep: i64 = iter_s + 1;
+        while ep < rb_end - 1 && tok_kind(stream, ep) != TOK_EOF {
+            var ee: i64 = ep;
+            while ee < rb_end - 1 && tok_kind(stream, ee) != TOK_EOF {
+                let ek: i64 = tok_kind(stream, ee);
+                if ek == TOK_COMMA { break; }
+                if ek == TOK_LPAREN { ee = skip_balanced(stream, ee, TOK_LPAREN, TOK_RPAREN); continue; }
+                if ek == TOK_LBRACKET { ee = skip_balanced(stream, ee, TOK_LBRACKET, TOK_RBRACKET); continue; }
+                if ek == TOK_LBRACE { ee = skip_balanced(stream, ee, TOK_LBRACE, TOK_RBRACE); continue; }
+                ee += 1;
+            }
+            if ee > ep {
+                let ev: i64 = core_eval_module_const_int(stream, src, ep, ee, -1, scr);
+                if fmx_ast_tag(scr, ev) == 0 {
+                    emit_indent(out, depth);
+                    fmx_str_push_cstr(out, "#error \"fermix: comptime for array element must be a compile-time constant\"\n");
+                    fmx_ast_free(scr);
+                    return body_rb;
+                }
+                let val: i64 = fmx_ast_a(scr, ev);
+                emit_comptime_for_iter(stream, src, out, var_pos, val, body_lb, body_rb, ctx, fc, locals_head, cur_top, scope_depth, depth);
+            }
+            ep = ee + 1;
+        }
+        fmx_ast_free(scr);
+        return body_rb;
+    }
+
+    // Case B: Range `lo..hi` or `lo..=hi`
+    var dot_pos: i64 = iter_s;
+    while tok_kind(stream, dot_pos) != TOK_EOF && tok_kind(stream, dot_pos) != TOK_LBRACE {
+        let dk: i64 = tok_kind(stream, dot_pos);
+        if dk == TOK_LPAREN { dot_pos = skip_balanced(stream, dot_pos, TOK_LPAREN, TOK_RPAREN); continue; }
+        if dk == TOK_LBRACKET { dot_pos = skip_balanced(stream, dot_pos, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        if dk == TOK_DOT && tok_kind(stream, dot_pos + 1) == TOK_DOT { break; }
+        dot_pos += 1;
+    }
+    var is_incl: bool = false;
+    var hi_s: i64 = dot_pos + 2;
+    if tok_kind(stream, hi_s) == TOK_EQ {
+        is_incl = true;
+        hi_s += 1;
+    }
+    var hi_e: i64 = hi_s;
+    while tok_kind(stream, hi_e) != TOK_EOF && tok_kind(stream, hi_e) != TOK_LBRACE {
+        let hk: i64 = tok_kind(stream, hi_e);
+        if hk == TOK_LPAREN { hi_e = skip_balanced(stream, hi_e, TOK_LPAREN, TOK_RPAREN); continue; }
+        if hk == TOK_LBRACKET { hi_e = skip_balanced(stream, hi_e, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        hi_e += 1;
+    }
+    let body_lb: i64 = hi_e;
+    let body_rb: i64 = skip_balanced(stream, body_lb, TOK_LBRACE, TOK_RBRACE);
+
+    let scr: i64 = fmx_ast_new();
+    let lo_ev: i64 = core_eval_module_const_int(stream, src, iter_s, dot_pos, -1, scr);
+    let lo_ok: bool = fmx_ast_tag(scr, lo_ev) != 0;
+    let lo_val: i64 = fmx_ast_a(scr, lo_ev);
+    let hi_ev: i64 = core_eval_module_const_int(stream, src, hi_s, hi_e, -1, scr);
+    let hi_ok: bool = fmx_ast_tag(scr, hi_ev) != 0;
+    let hi_val: i64 = fmx_ast_a(scr, hi_ev);
+    fmx_ast_free(scr);
+
+    if !lo_ok || !hi_ok {
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "#error \"fermix: comptime for range bounds must be compile-time constants\"\n");
+        return body_rb;
+    }
+
+    var cur: i64 = lo_val;
+    while (if is_incl { cur <= hi_val } else { cur < hi_val }) {
+        emit_comptime_for_iter(stream, src, out, var_pos, cur, body_lb, body_rb, ctx, fc, locals_head, cur_top, scope_depth, depth);
+        if is_incl && cur == hi_val {
+            break;
+        }
+        cur += 1;
+    }
+    return body_rb;
+}
+
+
 fn emit_raw_assign_block(stream: i64, src: i64, out: i64, start_p: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, scope_depth: i64, depth: i64, name_pos: i64, assign_op: i64, lhs_buf: i64) -> i64 using (FFI) {
     var p: i64 = start_p;
     if tok_kind(stream, p) == TOK_LBRACE {
@@ -3602,6 +3793,9 @@ fn emit_stmt(stream: i64, src: i64,
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
         return res_p;
+    }
+    if tok_is_kw(stream, src, p, "comptime") && tok_is_kw(stream, src, p + 1, "for") {
+        return emit_comptime_for_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
     }
     if tok_is_kw(stream, src, p, "for") {
         return emit_for_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
