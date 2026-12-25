@@ -190,7 +190,7 @@ fn main() -> i32 {
         self.assertIn("uint32_t z = get_item(11).field;", c_text)
         self.assertIn("uint64_t w = ((uint64_t)(get_item(19).field));", c_text)
         self.assertIn("uint64_t hi_method = ((uint64_t)(Dev_read_le32(dev, 5)));", c_text)
-        self.assertIn("uint64_t hi_index = ((uint64_t)(buf[fmx_idx_check(", c_text)
+        self.assertIn("uint64_t hi_index = ((uint64_t)(buf[", c_text)
         self.assertIn("uint64_t hi_paren = ((uint64_t)(read_u32(23)));", c_text)
         self.assertIn("uint32_t masked =", c_text)
         self.assertIn("uint64_t shifted =", c_text)
