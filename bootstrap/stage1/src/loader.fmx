@@ -3170,16 +3170,98 @@ fn desugar_struct_update_and_defaults_src(src: i64, inout had_error: bool) -> i6
     return cur;
 }
 
+fn desugar_byte_string_src(src: i64) -> i64 using (FFI) {
+    let toks: i64 = fmx_ast_new();
+    let _tc: i64 = lex_source(src, toks);
+    var p: i64 = 0;
+    var has_bstr: bool = false;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_STR {
+            let a: i64 = fmx_ast_a(toks, p);
+            let b: i64 = fmx_ast_b(toks, p);
+            if b - a >= 3 && fmx_str_byte_at(src, a) == 98 && fmx_str_byte_at(src, a + 1) == 34 {
+                has_bstr = true;
+                break;
+            }
+        }
+        p += 1;
+    }
+    if !has_bstr {
+        fmx_ast_free(toks);
+        return src;
+    }
+    let out: i64 = fmx_str_new();
+    var cursor: i64 = 0;
+    p = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_STR {
+            let a: i64 = fmx_ast_a(toks, p);
+            let b: i64 = fmx_ast_b(toks, p);
+            if b - a >= 3 && fmx_str_byte_at(src, a) == 98 && fmx_str_byte_at(src, a + 1) == 34 {
+                let pre: i64 = fmx_str_slice(src, cursor, a);
+                fmx_str_push_handle(out, pre);
+                fmx_str_free(pre);
+                fmx_str_push_byte(out, 91);
+                var k: i64 = a + 2;
+                let end: i64 = b - 1;
+                var first: bool = true;
+                while k < end {
+                    var bv: i64 = fmx_str_byte_at(src, k);
+                    if bv == 92 && k + 1 < end {
+                        let esc: i64 = fmx_str_byte_at(src, k + 1);
+                        if esc == 110 { bv = 10; k += 2; }
+                        else if esc == 114 { bv = 13; k += 2; }
+                        else if esc == 116 { bv = 9; k += 2; }
+                        else if esc == 48 { bv = 0; k += 2; }
+                        else if esc == 92 { bv = 92; k += 2; }
+                        else if esc == 34 { bv = 34; k += 2; }
+                        else if esc == 39 { bv = 39; k += 2; }
+                        else if esc == 120 && k + 3 < end {
+                            let h1: i64 = hex_digit_val(fmx_str_byte_at(src, k + 2));
+                            let h2: i64 = hex_digit_val(fmx_str_byte_at(src, k + 3));
+                            bv = h1 * 16 + h2;
+                            k += 4;
+                        } else {
+                            bv = esc;
+                            k += 2;
+                        }
+                    } else {
+                        k += 1;
+                    }
+                    if !first {
+                        fmx_str_push_cstr(out, ", ");
+                    }
+                    first = false;
+                    fmx_str_push_i64(out, bv);
+                    fmx_str_push_cstr(out, "u8");
+                }
+                fmx_str_push_byte(out, 93);
+                cursor = b;
+            }
+        }
+        p += 1;
+    }
+    let tail: i64 = fmx_str_slice(src, cursor, fmx_str_len(src));
+    fmx_str_push_handle(out, tail);
+    fmx_str_free(tail);
+    fmx_ast_free(toks);
+    return out;
+}
+
 fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
     let path_h: i64 = fmx_str_from_cstr(in_path);
     let visited_buf: i64 = fmx_str_new();
-    let out_src: i64 = fmx_str_new();
-    let rc: i64 = load_file_recursive(path_h, visited_buf, out_src);
+    let raw_src: i64 = fmx_str_new();
+    let rc: i64 = load_file_recursive(path_h, visited_buf, raw_src);
     fmx_str_free(visited_buf);
     fmx_str_free(path_h);
     if rc < 0 {
-        fmx_str_free(out_src);
+        fmx_str_free(raw_src);
         return -1;
+    }
+    let out_src: i64 = desugar_byte_string_src(raw_src);
+    if out_src != raw_src {
+        fmx_str_free(raw_src);
     }
     var nu_err: bool = false;
     let nu_src: i64 = desugar_named_using_with_src(out_src, inout nu_err);

@@ -512,6 +512,18 @@ fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, 
     }
     var first: bool = true;
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT && tok_kind(stream, p + 2) == TOK_DOT {
+            if !first {
+                fmx_str_push_cstr(out, ", ");
+            }
+            first = false;
+            fmx_str_push_cstr(out, "...");
+            p += 3;
+            if tok_kind(stream, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
         var zp: i64 = p;
         var z_mut: bool = false;
         if tok_is_kw(stream, src, zp, "inout") || tok_is_kw(stream, src, zp, "in") {
