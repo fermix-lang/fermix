@@ -1046,6 +1046,23 @@ def check_new_syntax_gate_sync(root: Path = ROOT) -> list[str]:
     return []
 
 
+def check_sealed_redlines_sync(root: Path = ROOT) -> list[str]:
+    """Enforce Fermix 1.0's 3 Hard Sealed Redlines via scripts/verify-sealed-redlines.py."""
+    redline_script = root / "scripts" / "verify-sealed-redlines.py"
+    if not redline_script.is_file():
+        return ["Missing scripts/verify-sealed-redlines.py for Sealed Redlines check."]
+    proc = subprocess.run(
+        [sys.executable, str(redline_script), "--root", str(root)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        return [f"Sealed Redlines Gate failed: {detail}"]
+    return []
+
+
 def main() -> int:
     if "--pr-only" in sys.argv[1:]:
         pr_errors = check_pr_metadata()
@@ -1072,6 +1089,7 @@ def main() -> int:
     all_errors.extend(check_ssot_manifest_sync())
     all_errors.extend(check_spec_consistency())
     all_errors.extend(check_new_syntax_gate_sync())
+    all_errors.extend(check_sealed_redlines_sync())
     if "--check-pr" in sys.argv[1:]:
         all_errors.extend(check_pr_metadata())
 
