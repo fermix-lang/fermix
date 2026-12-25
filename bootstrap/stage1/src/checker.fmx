@@ -164,6 +164,32 @@ fn check_module_with_path_and_fuel(toks: i64, src: i64, base_path: str, diag_out
     return check_module_with_profile_and_fuel(toks, src, base_path, diag_out, fuel_limit, PROFILE_HOSTED, C_STD_C23);
 }
 
+fn check_const_array_oob(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    let hits: i64 = fmx_ast_new();
+    let n: i64 = pt_collect_const_array_oob(toks, src, hits);
+    var i: i64 = 0;
+    while i < n {
+        let tok_pos: i64 = fmx_ast_tag(hits, i);
+        let fn_pos: i64 = fmx_ast_a(hits, i);
+        let idx_val: i64 = fmx_ast_b(hits, i);
+        let arr_len: i64 = fmx_ast_c(hits, i);
+        let msg: i64 = fmx_str_new();
+        fmx_str_push_cstr(msg, "constant array index ");
+        fmx_str_push_i64(msg, idx_val);
+        fmx_str_push_cstr(msg, " is out of bounds for fixed-size array of length ");
+        fmx_str_push_i64(msg, arr_len);
+        let hint: i64 = fmx_str_new();
+        fmx_str_push_cstr(hint, "valid indices are 0..");
+        fmx_str_push_i64(hint, arr_len);
+        emit_diag_core(diag_out, src, toks, tok_pos, "error", "E3003", fn_pos, fmx_str_as_cstr(msg), -1, "", "", hint);
+        fmx_str_free(msg);
+        fmx_str_free(hint);
+        i += 1;
+    }
+    fmx_ast_free(hits);
+    return n;
+}
+
 fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
     let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
     var errs: i64 = 0;
@@ -189,6 +215,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_narrow_int_types(toks, src, diag_out, ctx);
     errs += check_orelse_option_types(toks, src, diag_out, ctx);
     errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
+    errs += check_const_array_oob(toks, src, diag_out);
     errs += check_arith_intrinsics(toks, src, diag_out, ctx);
     errs += check_p32_p33(toks, src, diag_out);
     errs += check_packed_atomic_ops(toks, src, diag_out);
@@ -220,9 +247,13 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
 
 fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, profile: i64, c_std: i64) -> i64 using (FFI) {
     while true {
+        let tmp_diag: i64 = fmx_str_new();
+        if diag_is_structured(diag_out) {
+            fmx_str_push_byte(tmp_diag, 1);
+        }
         let init_ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, base_path);
         var errs: i64 = 0;
-        var cur_src: i64 = rewrite_dot_enum_selectors(toks, src, init_ctx, diag_out, inout errs);
+        var cur_src: i64 = rewrite_dot_enum_selectors(toks, src, init_ctx, tmp_diag, inout errs);
         var cur_toks: i64 = toks;
         var ctx: i64 = init_ctx;
         var owned_rw: bool = false;
@@ -233,7 +264,9 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
             ctx = prescan_module_with_path(cur_toks, cur_src, false, profile, c_std, base_path);
             owned_rw = true;
         }
-        errs += check_module_passes_with_ctx(cur_toks, cur_src, ctx, base_path, diag_out, fuel_limit);
+        errs += check_module_passes_with_ctx(cur_toks, cur_src, ctx, base_path, tmp_diag, fuel_limit);
+        pt_sort_diags_into(tmp_diag, diag_out);
+        fmx_str_free(tmp_diag);
         ctx_free(ctx);
         if owned_rw {
             fmx_ast_free(cur_toks);

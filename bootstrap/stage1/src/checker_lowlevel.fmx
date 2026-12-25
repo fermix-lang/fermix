@@ -2027,6 +2027,20 @@ fn check_syntax_ergonomics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
             }
             var cur: i64 = skip_fn_ret(toks, src, rp_end);
             cur = skip_using_clause(toks, src, cur);
+            let bad_using_pos: i64 = pt_find_using_after_where(toks, src, cur);
+            if bad_using_pos >= 0 {
+                emit_diag_with_hint(
+                    diag_out,
+                    src,
+                    toks,
+                    bad_using_pos,
+                    "E1006",
+                    name_pos,
+                    "`using(...)` clause must appear before `where`",
+                    "move `using(...)` before `where`, e.g. `fn f(...) -> Ret using(...) where requires(...)`"
+                );
+                errs += 1;
+            }
             cur = skip_where_clause(toks, src, cur);
             if tok_kind(toks, cur) == TOK_LBRACE {
                 let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
