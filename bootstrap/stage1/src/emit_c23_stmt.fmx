@@ -4402,6 +4402,302 @@ fn emit_let_else_stmt(stream: i64, src: i64,
     return consume_opt_semi_tv(stream, end_p);
 }
 
+fn ternary_is_disallowed_kw(stream: i64, src: i64, p: i64) -> bool using (FFI) {
+    return tok_is_kw(stream, src, p, "if")
+        || tok_is_kw(stream, src, p, "else")
+        || tok_is_kw(stream, src, p, "match")
+        || tok_is_kw(stream, src, p, "while")
+        || tok_is_kw(stream, src, p, "for")
+        || tok_is_kw(stream, src, p, "loop")
+        || tok_is_kw(stream, src, p, "return")
+        || tok_is_kw(stream, src, p, "fail")
+        || tok_is_kw(stream, src, p, "yield")
+        || tok_is_kw(stream, src, p, "break")
+        || tok_is_kw(stream, src, p, "continue")
+        || tok_is_kw(stream, src, p, "catch")
+        || tok_is_kw(stream, src, p, "orelse")
+        || tok_is_kw(stream, src, p, "raw")
+        || tok_is_kw(stream, src, p, "let")
+        || tok_is_kw(stream, src, p, "var")
+        || tok_is_kw(stream, src, p, "defer")
+        || tok_is_kw(stream, src, p, "errdefer")
+        || tok_is_kw(stream, src, p, "comptime")
+        || tok_is_kw(stream, src, p, "ghost")
+        || tok_is_kw(stream, src, p, "observe")
+        || tok_is_kw(stream, src, p, "with")
+        || tok_is_kw(stream, src, p, "drop")
+        || tok_is_kw(stream, src, p, "move")
+        || tok_is_kw(stream, src, p, "copy")
+        || tok_is_kw(stream, src, p, "unsafe")
+        || tok_is_kw(stream, src, p, "async")
+        || tok_is_kw(stream, src, p, "await")
+        || tok_is_kw(stream, src, p, "spawn");
+}
+
+fn ternary_span_is_pure(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
+    if s >= e {
+        return false;
+    }
+    if anf_arg_has_side_effect(stream, src, s, e) {
+        return false;
+    }
+    var i: i64 = s;
+    while i < e {
+        let k: i64 = tok_kind(stream, i);
+        if k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ
+            || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ
+            || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
+            || k == TOK_SHL_EQ || k == TOK_SHR_EQ
+            || k == TOK_LBRACE || k == TOK_RBRACE
+            || k == TOK_SEMI || k == TOK_QUESTION || k == TOK_EOF {
+            return false;
+        }
+        if ternary_is_disallowed_kw(stream, src, i) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn ternary_tok_spans_eq(stream: i64, src: i64, a_s: i64, a_e: i64, b_s: i64, b_e: i64) -> bool using (FFI) {
+    let alen: i64 = a_e - a_s;
+    if alen <= 0 || alen != b_e - b_s {
+        return false;
+    }
+    var k: i64 = 0;
+    while k < alen {
+        if tok_kind(stream, a_s + k) != tok_kind(stream, b_s + k) {
+            return false;
+        }
+        if !tok_eq_tok(stream, src, a_s + k, b_s + k) {
+            return false;
+        }
+        k += 1;
+    }
+    return true;
+}
+
+fn ternary_parse_single_assign(
+    stream: i64, src: i64,
+    lb: i64, rb: i64,
+    inout lhs_s: i64, inout lhs_e: i64,
+    inout rhs_s: i64, inout rhs_e: i64
+) -> bool using (FFI) {
+    var q: i64 = lb + 1;
+    if q >= rb {
+        return false;
+    }
+    if tok_kind(stream, q) == TOK_AT || ternary_is_disallowed_kw(stream, src, q) {
+        return false;
+    }
+    var eq_pos: i64 = -1;
+    while q < rb {
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_LPAREN {
+            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if k == TOK_LBRACKET {
+            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+            continue;
+        }
+        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_SEMI || k == TOK_EOF {
+            return false;
+        }
+        if k == TOK_EQ {
+            if q + 1 < rb && tok_kind(stream, q + 1) == TOK_GT {
+                return false;
+            }
+            eq_pos = q;
+            break;
+        }
+        q += 1;
+    }
+    if eq_pos <= lb + 1 {
+        return false;
+    }
+    lhs_s = lb + 1;
+    lhs_e = eq_pos;
+    rhs_s = eq_pos + 1;
+    q = rhs_s;
+    while q < rb {
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_LPAREN {
+            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if k == TOK_LBRACKET {
+            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+            continue;
+        }
+        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_EOF {
+            return false;
+        }
+        if k == TOK_SEMI {
+            break;
+        }
+        q += 1;
+    }
+    rhs_e = q;
+    if rhs_e <= rhs_s {
+        return false;
+    }
+    if q < rb && tok_kind(stream, q) == TOK_SEMI {
+        q += 1;
+    }
+    return q == rb;
+}
+
+fn try_emit_if_else_ternary_store(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    let cond_pos: i64 = pos + 1;
+    var q: i64 = cond_pos;
+    while tok_kind(stream, q) != TOK_LBRACE && tok_kind(stream, q) != TOK_EOF {
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_LPAREN {
+            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            q += 1;
+        }
+    }
+    if tok_kind(stream, q) != TOK_LBRACE || q <= cond_pos {
+        return -1;
+    }
+    let then_lb: i64 = q;
+    let then_rb_after: i64 = skip_balanced(stream, then_lb, TOK_LBRACE, TOK_RBRACE);
+    let then_rb: i64 = then_rb_after - 1;
+    if then_rb <= then_lb || tok_kind(stream, then_rb) != TOK_RBRACE {
+        return -1;
+    }
+    if !tok_is_kw(stream, src, then_rb_after, "else") {
+        return -1;
+    }
+    if tok_kind(stream, then_rb_after + 1) != TOK_LBRACE {
+        return -1;
+    }
+    let else_lb: i64 = then_rb_after + 1;
+    let else_rb_after: i64 = skip_balanced(stream, else_lb, TOK_LBRACE, TOK_RBRACE);
+    let else_rb: i64 = else_rb_after - 1;
+    if else_rb <= else_lb || tok_kind(stream, else_rb) != TOK_RBRACE {
+        return -1;
+    }
+
+    var then_lhs_s: i64 = -1;
+    var then_lhs_e: i64 = -1;
+    var then_rhs_s: i64 = -1;
+    var then_rhs_e: i64 = -1;
+    if !ternary_parse_single_assign(stream, src, then_lb, then_rb, inout then_lhs_s, inout then_lhs_e, inout then_rhs_s, inout then_rhs_e) {
+        return -1;
+    }
+    var else_lhs_s: i64 = -1;
+    var else_lhs_e: i64 = -1;
+    var else_rhs_s: i64 = -1;
+    var else_rhs_e: i64 = -1;
+    if !ternary_parse_single_assign(stream, src, else_lb, else_rb, inout else_lhs_s, inout else_lhs_e, inout else_rhs_s, inout else_rhs_e) {
+        return -1;
+    }
+    if !ternary_tok_spans_eq(stream, src, then_lhs_s, then_lhs_e, else_lhs_s, else_lhs_e) {
+        return -1;
+    }
+    if !ternary_span_is_pure(stream, src, cond_pos, then_lb) {
+        return -1;
+    }
+    if !ternary_span_is_pure(stream, src, then_lhs_s, then_lhs_e) {
+        return -1;
+    }
+    if !ternary_span_is_pure(stream, src, then_rhs_s, then_rhs_e) {
+        return -1;
+    }
+    if !ternary_span_is_pure(stream, src, else_rhs_s, else_rhs_e) {
+        return -1;
+    }
+
+    var lhs_buf: i64 = fmx_str_new();
+    let lhs_end: i64 = emit_expr_ctx(stream, src, lhs_buf, then_lhs_s, ctx, fc, locals_head, cur_top);
+    if lhs_end != then_lhs_e {
+        fmx_str_free(lhs_buf);
+        return -1;
+    }
+    if tok_kind(stream, then_lhs_s) == TOK_IDENT && tok_kind(stream, then_lhs_s + 1) == TOK_LBRACKET {
+        var mut_sub_ret_tp: i64 = -1;
+        let mut_lhs_buf: i64 = fmx_str_new();
+        let mut_sub_end: i64 = try_emit_subscript_index_expr(stream, src, mut_lhs_buf, then_lhs_s, then_lhs_s + 1, ctx, fc, locals_head, cur_top, 1, false, inout mut_sub_ret_tp);
+        if mut_sub_end >= 0 {
+            if mut_sub_end == lhs_end {
+                fmx_str_free(lhs_buf);
+                lhs_buf = mut_lhs_buf;
+            } else if tok_kind(stream, mut_sub_end) == TOK_DOT {
+                let final_end: i64 = emit_ident_postfix_ctx(stream, src, mut_lhs_buf, mut_sub_end, then_lhs_s, -1, mut_sub_ret_tp, PARAM_VAL, false, ctx, fc, locals_head, cur_top);
+                if final_end == lhs_end {
+                    fmx_str_free(lhs_buf);
+                    lhs_buf = mut_lhs_buf;
+                } else {
+                    fmx_str_free(mut_lhs_buf);
+                }
+            } else {
+                fmx_str_free(mut_lhs_buf);
+            }
+        } else {
+            fmx_str_free(mut_lhs_buf);
+        }
+    }
+
+    let cond_buf: i64 = fmx_str_new();
+    let cond_end: i64 = emit_expr_ctx(stream, src, cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
+    if cond_end != then_lb {
+        fmx_str_free(lhs_buf);
+        fmx_str_free(cond_buf);
+        return -1;
+    }
+    let then_locals: i64 = collect_slice_bounds(stream, src, cond_pos, then_lb, fc, locals_head, false);
+    let e1_buf: i64 = fmx_str_new();
+    let e1_end: i64 = emit_expr_ctx(stream, src, e1_buf, then_rhs_s, ctx, fc, then_locals, cur_top);
+    if e1_end != then_rhs_e {
+        fmx_str_free(lhs_buf);
+        fmx_str_free(cond_buf);
+        fmx_str_free(e1_buf);
+        return -1;
+    }
+    let e2_buf: i64 = fmx_str_new();
+    let e2_end: i64 = emit_expr_ctx(stream, src, e2_buf, else_rhs_s, ctx, fc, locals_head, cur_top);
+    if e2_end != else_rhs_e {
+        fmx_str_free(lhs_buf);
+        fmx_str_free(cond_buf);
+        fmx_str_free(e1_buf);
+        fmx_str_free(e2_buf);
+        return -1;
+    }
+
+    let rhs_buf: i64 = fmx_str_new();
+    fmx_str_push_cstr(rhs_buf, "((");
+    fmx_str_push_handle(rhs_buf, cond_buf);
+    fmx_str_push_cstr(rhs_buf, ") ? (");
+    fmx_str_push_handle(rhs_buf, e1_buf);
+    fmx_str_push_cstr(rhs_buf, ") : (");
+    fmx_str_push_handle(rhs_buf, e2_buf);
+    fmx_str_push_cstr(rhs_buf, "))");
+
+    emit_fc2_assign_stmt(out, lhs_buf, rhs_buf, depth);
+
+    fmx_str_free(lhs_buf);
+    fmx_str_free(cond_buf);
+    fmx_str_free(e1_buf);
+    fmx_str_free(e2_buf);
+    fmx_str_free(rhs_buf);
+    return else_rb_after;
+}
+
 fn emit_stmt(stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -4502,6 +4798,10 @@ fn emit_stmt(stream: i64, src: i64,
             if il_end >= 0 {
                 return il_end;
             }
+        }
+        let folded_p: i64 = try_emit_if_else_ternary_store(stream, src, out, p, ctx, fc, locals_head, cur_top, depth);
+        if folded_p >= 0 {
+            return folded_p;
         }
         let cond_pos: i64 = p + 1;
         emit_indent(out, depth);
