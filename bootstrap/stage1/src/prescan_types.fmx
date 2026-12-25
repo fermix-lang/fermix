@@ -1641,7 +1641,8 @@ fn find_subscript_decl_for_type(
                 var trait_p: i64 = -1;
                 var type_p: i64 = -1;
                 var lb: i64 = -1;
-                if impl_parse_header(toks, src, p, inout trait_p, inout type_p, inout lb)
+                if tok_kind(toks, p + 1) != TOK_LBRACKET
+                    && impl_parse_header(toks, src, p, inout trait_p, inout type_p, inout lb)
                     && type_p >= 0
                     && tok_eq_tok(toks, src, type_p, recv_tp) {
                     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
@@ -1664,8 +1665,8 @@ fn find_subscript_decl_for_type(
                                     if pcount == 1 + nargs {
                                         is_impl = true;
                                         is_mut_sub = sub_is_mut;
-                                        // `impl` methods compile with `allow_const_ptr = false`.
-                                        wants_ptr_self = p0_inout || p0_in;
+                                        // Non-generic `impl` methods compile with `allow_const_ptr = true`.
+                                        wants_ptr_self = p0_inout || p0_in || (!p0_mut_sink && ctx_is_large_struct(ctx, toks, src, recv_tp));
                                         ret_tp = if sub_is_mut { after_p + 2 } else { after_p + 1 };
                                         return sname;
                                     }

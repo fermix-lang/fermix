@@ -1,10 +1,10 @@
 """Tests aligning `@flatten` (`E6001`) large-parameter audit with Route A (`Refs: #613`).
 
-Under Route A (`SPEC.md` §3.1), internal non-exported, non-`impl`, non-generic
-static functions automatically lower read-only `x: T` large struct parameters
+Under Route A (`SPEC.md` §3.1), internal non-exported, non-generic free functions
+and `impl` methods automatically lower read-only `x: T` large struct parameters
 to `const T * FMX_RESTRICT`. `@flatten` (`E6001`) must therefore accept those
 functions while continuing to reject functions that still pass >64B aggregates
-by value (`export "C"`, `pub` under `--lib`, `impl` methods, generic functions,
+by value (`export "C"`, `pub` under `--lib`, generic functions/impls,
 `var`/`sink` parameters) as well as large fixed-array parameters `[T; N]`.
 """
 
@@ -135,6 +135,17 @@ class FlattenRouteATests(unittest.TestCase):
         source = (
             "module route_a_pos;\n"
             "struct BigBuf { pub data: [u8; 128], pub tag: i64 }\n"
+            "impl BigBuf {\n"
+            "    @flatten fn sum_tag(self: BigBuf, idx: usize) -> i64 {\n"
+            "        return (self.data[idx & 127] as i64) + self.tag;\n"
+            "    }\n"
+            "}\n"
+            "struct Holder { pub v: i64 }\n"
+            "impl Holder {\n"
+            "    @flatten fn read_big(self, b: BigBuf, idx: usize) -> i64 {\n"
+            "        return (b.data[idx & 127] as i64) + self.v;\n"
+            "    }\n"
+            "}\n"
             "@flatten fn read_at(b: BigBuf, idx: usize) -> i64 {\n"
             "    return (b.data[idx & 127] as i64) + b.tag;\n"
             "}\n"
@@ -144,7 +155,10 @@ class FlattenRouteATests(unittest.TestCase):
             "fn main() -> i32 {\n"
             "    var buf: BigBuf = BigBuf.{ data: [0; 128], tag: 10 };\n"
             "    buf.data[3] = 7;\n"
+            "    let h: Holder = Holder.{ v: 5 };\n"
             "    @assert(read_let(buf, 3) == 17);\n"
+            "    @assert(buf.sum_tag(3) == 17);\n"
+            "    @assert(h.read_big(buf, 3) == 12);\n"
             "    return 0;\n"
             "}\n"
         )
@@ -195,8 +209,8 @@ class FlattenRouteATests(unittest.TestCase):
                 False,
             ),
             (
-                "neg_impl_method",
-                "module t; struct S { pub v: i64 } struct Big { pub data: [u8; 128] } impl S { @flatten fn bad(self, b: Big) -> u8 { return b.data[0]; } }\n",
+                "neg_generic_impl_method",
+                "module t; struct S[T] { pub v: T } struct Big { pub data: [u8; 128] } impl[T] S[T] { @flatten fn bad(self, b: Big) -> u8 { return b.data[0]; } }\n",
                 False,
             ),
             (

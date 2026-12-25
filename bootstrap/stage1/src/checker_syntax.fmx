@@ -1083,6 +1083,57 @@ fn check_fmt_intrinsics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
 }
 
 
+fn find_impl_method_param0_mode(toks: i64, src: i64, recv_tp: i64, mpos: i64, inout is_sink: bool) -> i64 using (FFI) {
+    is_sink = false;
+    if recv_tp < 0 || mpos < 0 {
+        return -1;
+    }
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "impl") && tok_kind(toks, p + 1) != TOK_LBRACKET {
+            var trait_p: i64 = -1;
+            var tp: i64 = -1;
+            var lb: i64 = -1;
+            if impl_parse_header(toks, src, p, inout trait_p, inout tp, inout lb) {
+                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                if tp >= 0 && tok_eq_tok(toks, src, tp, recv_tp) {
+                    var cur: i64 = lb + 1;
+                    while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
+                        if tok_is_kw(toks, src, cur, "fn") && tok_kind(toks, cur + 1) == TOK_IDENT && tok_eq_tok(toks, src, cur + 1, mpos) {
+                            var lp: i64 = cur + 2;
+                            if tok_kind(toks, lp) == TOK_LBRACKET {
+                                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+                            }
+                            if tok_kind(toks, lp) == TOK_LPAREN {
+                                if tok_is_kw(toks, src, lp + 1, "inout") {
+                                    return PARAM_INOUT;
+                                }
+                                if tok_is_kw(toks, src, lp + 1, "in") {
+                                    return PARAM_IN;
+                                }
+                                if tok_is_kw(toks, src, lp + 1, "sink") {
+                                    is_sink = true;
+                                    return PARAM_VAL;
+                                }
+                                return PARAM_VAL;
+                            }
+                        }
+                        if tok_kind(toks, cur) == TOK_LBRACE {
+                            cur = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        } else {
+                            cur += 1;
+                        }
+                    }
+                }
+                p = rb;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    return -1;
+}
+
 fn check_method_call_modes(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
@@ -1133,10 +1184,16 @@ fn check_method_call_modes(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 
                             if mpos >= 0 {
                                 let recv_s: i64 = prescan_find_recv_start(toks, q);
                                 let recv_tp: i64 = prescan_infer_expr_type(toks, src, ctx, env, env_n, recv_s, q, -1, -1, -1, -1);
-                                let free_fn: i64 = prescan_find_method_free_fn(ctx, toks, src, recv_tp, mpos);
-                                if free_fn >= 0 {
-                                    let declared: i64 = ctx_find_fn_param_mode(ctx, toks, src, free_fn, 0);
-                                    let is_sink: bool = ctx_fn_param_is_sink(ctx, toks, src, free_fn, 0);
+                                var is_sink: bool = false;
+                                var declared: i64 = find_impl_method_param0_mode(toks, src, recv_tp, mpos, inout is_sink);
+                                if declared < 0 {
+                                    let free_fn: i64 = prescan_find_method_free_fn(ctx, toks, src, recv_tp, mpos);
+                                    if free_fn >= 0 {
+                                        declared = ctx_find_fn_param_mode(ctx, toks, src, free_fn, 0);
+                                        is_sink = ctx_fn_param_is_sink(ctx, toks, src, free_fn, 0);
+                                    }
+                                }
+                                if declared >= 0 {
                                     if mode == 0 {
                                         if declared == PARAM_INOUT {
                                             emit_diag_with_hint(diag_out, src, toks, q, "E1007", name_pos, "method call mutates its receiver in place; missing `.inout.` receiver mode", "help: write `receiver.inout.method(...)` explicitly at the call site");
