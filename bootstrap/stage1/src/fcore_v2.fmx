@@ -2675,6 +2675,62 @@ fn fc2_body_is_assign_op(k: i64) -> i64 {
     return -1;
 }
 
+fn fc2_body_lower_if_chain(inout b: Fc2Body, toks: i64, src: i64, if_pos: i64, be: i64, do_opt: bool, inout next_p: i64) -> i64 using (FFI) {
+    let arms: i64 = fmx_ast_new();
+    var n_arms: i64 = 0;
+    var cur: i64 = if_pos;
+    var else_h: i64 = -1;
+    while cur < be && tok_is_kw(toks, src, cur, "if") {
+        let cs: i64 = cur + 1;
+        let ce: i64 = core_find_expr_end(toks, cs, true);
+        if ce >= be || tok_kind(toks, ce) != TOK_LBRACE {
+            break;
+        }
+        let then_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
+        let cond_nid: i64 = fc2_body_lower_val(inout b, toks, src, cs, ce, do_opt);
+        let then_h: i64 = fc2_body_lower_block(inout b, toks, src, ce + 1, then_end - 1, do_opt);
+        fmx_ast_push(arms, cond_nid, then_h, 0, 0);
+        n_arms += 1;
+        cur = then_end;
+        if cur >= be || !tok_is_kw(toks, src, cur, "else") {
+            break;
+        }
+        let after_else: i64 = cur + 1;
+        if after_else < be && tok_kind(toks, after_else) == TOK_LBRACE {
+            let else_end: i64 = core_skip_balanced(toks, after_else, TOK_LBRACE, TOK_RBRACE);
+            else_h = fc2_body_lower_block(inout b, toks, src, after_else + 1, else_end - 1, do_opt);
+            cur = else_end;
+            break;
+        }
+        if after_else < be && tok_is_kw(toks, src, after_else, "if") {
+            let next_ce: i64 = core_find_expr_end(toks, after_else + 1, true);
+            if next_ce >= be || tok_kind(toks, next_ce) != TOK_LBRACE {
+                break;
+            }
+            cur = after_else;
+            continue;
+        }
+        break;
+    }
+    var acc_else: i64 = else_h;
+    var i: i64 = n_arms - 1;
+    var root_nid: i64 = -1;
+    while i >= 0 {
+        let cn: i64 = fmx_ast_tag(arms, i);
+        let th: i64 = fmx_ast_a(arms, i);
+        let bnid: i64 = fc2_body_push_node(inout b, CORE_BRANCH, cn, th, acc_else);
+        if i == 0 {
+            root_nid = bnid;
+        } else {
+            acc_else = fc2_body_push_link(inout b, bnid, -1);
+        }
+        i -= 1;
+    }
+    fmx_ast_free(arms);
+    next_p = cur;
+    return root_nid;
+}
+
 fn fc2_body_lower_block(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be: i64, do_opt: bool) -> i64 using (FFI) {
     var head: i64 = -1;
     var tail: i64 = -1;
@@ -2742,34 +2798,13 @@ fn fc2_body_lower_block(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be: i64,
             let cs: i64 = p + 1;
             let ce: i64 = core_find_expr_end(toks, cs, true);
             if ce < be && tok_kind(toks, ce) == TOK_LBRACE {
-                let then_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
-                let cond_nid: i64 = fc2_body_lower_val(inout b, toks, src, cs, ce, do_opt);
-                let then_h: i64 = fc2_body_lower_block(inout b, toks, src, ce + 1, then_end - 1, do_opt);
-                var else_h: i64 = -1;
-                var next_p: i64 = then_end;
-                if next_p < be && tok_is_kw(toks, src, next_p, "else") {
-                    next_p += 1;
-                    if next_p < be && tok_kind(toks, next_p) == TOK_LBRACE {
-                        let else_end: i64 = core_skip_balanced(toks, next_p, TOK_LBRACE, TOK_RBRACE);
-                        else_h = fc2_body_lower_block(inout b, toks, src, next_p + 1, else_end - 1, do_opt);
-                        next_p = else_end;
-                    } else if next_p < be && tok_is_kw(toks, src, next_p, "if") {
-                        var eh_end: i64 = next_p;
-                        while eh_end < be && tok_kind(toks, eh_end) != TOK_LBRACE && tok_kind(toks, eh_end) != TOK_EOF { eh_end += 1; }
-                        if eh_end < be && tok_kind(toks, eh_end) == TOK_LBRACE {
-                            eh_end = core_skip_balanced(toks, eh_end, TOK_LBRACE, TOK_RBRACE);
-                            if eh_end < be && tok_is_kw(toks, src, eh_end, "else") && tok_kind(toks, eh_end + 1) == TOK_LBRACE {
-                                eh_end = core_skip_balanced(toks, eh_end + 1, TOK_LBRACE, TOK_RBRACE);
-                            }
-                        }
-                        else_h = fc2_body_lower_block(inout b, toks, src, next_p, eh_end, do_opt);
-                        next_p = eh_end;
-                    }
+                var next_p: i64 = p;
+                let bnid: i64 = fc2_body_lower_if_chain(inout b, toks, src, p, be, do_opt, inout next_p);
+                if bnid >= 0 {
+                    fc2_body_append_link(inout b, inout head, inout tail, bnid);
+                    p = next_p;
+                    continue;
                 }
-                let bnid: i64 = fc2_body_push_node(inout b, CORE_BRANCH, cond_nid, then_h, else_h);
-                fc2_body_append_link(inout b, inout head, inout tail, bnid);
-                p = next_p;
-                continue;
             }
         }
         if tok_is_kw(toks, src, p, "while") {
