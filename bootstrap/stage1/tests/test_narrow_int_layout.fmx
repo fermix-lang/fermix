@@ -7,7 +7,7 @@ pub frozen struct UartFrame {
     pub crc: u16,
 }
 
-pub struct SensorSample {
+pub frozen struct SensorSample {
     pub id: u8,
     pub status: i8,
     pub temp_c: i16,
