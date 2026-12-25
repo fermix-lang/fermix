@@ -1921,7 +1921,7 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64, include_std_b
         if (h & PRL_H_COPY_RAW) != 0 {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void fmx_copy_raw(void *dst, const void *src, size_t n) {\n#if defined(__GNUC__) || defined(__clang__)\n    __builtin_memcpy(dst, src, n);\n#else\n    uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src; size_t i; for (i = 0; i < n; ++i) { d[i] = s[i]; }\n#endif\n}\n");
         }
-        if (m & PRL_M_AUTO) != 0 {
+        if (m & PRL_M_AUTO) != 0 && ctx_c_std(ctx) != C_STD_C11 {
             fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_AUTO auto\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
         }
     }
@@ -2017,6 +2017,9 @@ fn anf_call_is_direct_multi_arg_seq(stream: i64, src: i64, ctx: i64, call_start:
             if ctx_find_fn_param_is_slice(ctx, stream, src, call_start, n_args) { return false; }
             if ctx_find_fn_param_is_fixed_array(ctx, stream, src, call_start, n_args) { return false; }
             let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, call_start, n_args);
+            if ctx_c_std(ctx) == C_STD_C11 && exp_tp < 0 {
+                return false;
+            }
             if exp_tp >= 0 && tok_is_kw(stream, src, exp_tp, "fn") && tok_kind(stream, exp_tp + 1) == TOK_LPAREN {
                 return false;
             }
@@ -2088,7 +2091,14 @@ fn emit_anf_call_seq(
         let is_lit: bool = anf_arg_is_literal(stream, src, p, ae);
         if !is_lit && idx <= last_fx {
             emit_indent(out, depth);
-            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_a_");
+            if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+                let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, call_start, idx);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+                emit_c_type_subst(stream, src, out, exp_tp, fc);
+                fmx_str_push_cstr(out, " __fmx_a_");
+            } else {
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_a_");
+            }
             fmx_str_push_i64(out, call_start);
             fmx_str_push_cstr(out, "_");
             fmx_str_push_i64(out, idx);
