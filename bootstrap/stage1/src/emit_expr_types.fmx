@@ -976,24 +976,42 @@ fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (
     fmx_str_push_cstr(out, " {\n    const void *data;\n");
 
     while tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
-        if tok_is_kw(stream, src, p, "fn") {
+        if tok_is_kw(stream, src, p, "fn") || tok_is_kw(stream, src, p, "subscript") {
+            let is_sub: bool = tok_is_kw(stream, src, p, "subscript");
             let mname: i64 = p + 1;
-            let lp: i64 = mname + 1;
+            let lp: i64 = if tok_kind(stream, mname) == TOK_LPAREN { mname } else { mname + 1 };
             let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+            let recv_mut: bool = tok_is_kw(stream, src, lp + 1, "inout") || tok_is_kw(stream, src, lp + 1, "sink");
+            let ret_is_inout: bool = is_sub && tok_kind(stream, rp) == TOK_ARROW && tok_is_kw(stream, src, rp + 1, "inout");
             fmx_str_push_cstr(out, "    ");
             if tok_kind(stream, rp) == TOK_ARROW {
-                emit_c_type(stream, src, out, rp + 1);
+                if ret_is_inout {
+                    emit_c_type(stream, src, out, rp + 2);
+                    fmx_str_push_cstr(out, " *");
+                } else {
+                    emit_c_type(stream, src, out, rp + 1);
+                }
             } else {
                 fmx_str_push_cstr(out, "void");
             }
             fmx_str_push_cstr(out, " (*");
-            emit_tok_text(stream, src, out, mname);
-            fmx_str_push_cstr(out, ")(const void *");
-            // Emit any additional parameters after `self: Self`
+            if tok_kind(stream, mname) == TOK_IDENT {
+                emit_tok_text(stream, src, out, mname);
+            } else if ret_is_inout {
+                fmx_str_push_cstr(out, "__subscript_mut");
+            } else {
+                fmx_str_push_cstr(out, "__subscript");
+            }
+            if recv_mut {
+                fmx_str_push_cstr(out, ")(void *");
+            } else {
+                fmx_str_push_cstr(out, ")(const void *");
+            }
+            // Emit any additional parameters after `self`
             var pp: i64 = lp + 1;
             var pidx: i64 = 0;
             while pp < rp - 1 && tok_kind(stream, pp) != TOK_EOF {
-                if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "sink") {
+                if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "sink") || tok_is_kw(stream, src, pp, "in") {
                     pp += 1;
                 }
                 pp += 1;
@@ -1003,7 +1021,7 @@ fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (
                 if pidx > 0 {
                     fmx_str_push_cstr(out, ", ");
                     pp = emit_c_type(stream, src, out, pp);
-                } else {
+                } else if tok_kind(stream, pp) != TOK_COMMA && tok_kind(stream, pp) != TOK_RPAREN {
                     pp += 1;
                 }
                 if tok_kind(stream, pp) == TOK_COMMA {
@@ -1080,9 +1098,9 @@ fn next_iface_method_decl(
 ) -> i64 using (FFI) {
     var mp: i64 = cur;
     while tok_kind(stream, mp) != TOK_RBRACE && tok_kind(stream, mp) != TOK_EOF {
-        if tok_is_kw(stream, src, mp, "fn") {
+        if tok_is_kw(stream, src, mp, "fn") || tok_is_kw(stream, src, mp, "subscript") {
             let mname: i64 = mp + 1;
-            let mlp: i64 = mname + 1;
+            let mlp: i64 = if tok_kind(stream, mname) == TOK_LPAREN { mname } else { mname + 1 };
             let mrp: i64 = skip_balanced(stream, mlp, TOK_LPAREN, TOK_RPAREN);
             let mend_ret: i64 = skip_fn_ret(stream, src, mrp);
             let mafter: i64 = skip_where_clause(stream, src, skip_using_clause(stream, src, mend_ret));
@@ -1109,14 +1127,14 @@ fn next_iface_method_decl(
 }
 
 fn skip_trampoline_param_mods(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if tok_is_kw(stream, src, pos, "inout") || tok_is_kw(stream, src, pos, "sink") {
+    if tok_is_kw(stream, src, pos, "inout") || tok_is_kw(stream, src, pos, "sink") || tok_is_kw(stream, src, pos, "in") {
         return pos + 1;
     }
     return pos;
 }
 
 fn iface_method_lp_rp(stream: i64, mname: i64, inout out_lp: i64, inout out_rp: i64) using (FFI) {
-    out_lp = mname + 1;
+    out_lp = if tok_kind(stream, mname) == TOK_LPAREN { mname } else { mname + 1 };
     out_rp = skip_balanced(stream, out_lp, TOK_LPAREN, TOK_RPAREN);
 }
 
@@ -1746,14 +1764,14 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64) using (FFI) {
     while _once {
         _once = false;
         if (m & PRL_M_RESTRICT) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
+            if ctx_c_std(ctx) == C_STD_C23 && !ctx_is_library(ctx) {
                 fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#define FMX_RESTRICT restrict\n#endif\n");
             } else {
                 fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n");
             }
         }
         if (m & PRL_M_INLINE) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
+            if ctx_c_std(ctx) == C_STD_C23 && !ctx_is_library(ctx) {
                 fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#define FMX_INLINE inline\n#endif\n");
             } else {
                 fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n");
@@ -1763,7 +1781,7 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64) using (FFI) {
             fmx_str_push_cstr(out, "#ifndef FMX_ALWAYS_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_ALWAYS_INLINE __attribute__((always_inline)) FMX_INLINE\n#else\n#define FMX_ALWAYS_INLINE FMX_INLINE\n#endif\n#endif\n");
         }
         if (m & PRL_M_MAYBE_UNUSED) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
+            if ctx_c_std(ctx) == C_STD_C23 && !ctx_is_library(ctx) {
                 fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#endif\n");
             } else {
                 fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");

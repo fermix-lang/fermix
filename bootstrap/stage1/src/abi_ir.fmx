@@ -1353,9 +1353,10 @@ fn abi_pwt_count_slots(toks: i64, src: i64, lb: i64) -> i64 using (FFI) {
     var p: i64 = lb + 1;
     var cnt: i64 = 0;
     while tok_kind(toks, p) != TOK_RBRACE && tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "fn") {
+        if tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript") {
             cnt += 1;
-            let rp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+            let lp: i64 = if tok_kind(toks, p + 1) == TOK_LPAREN { p + 1 } else { p + 2 };
+            let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
             p = skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, rp)));
             if tok_kind(toks, p) == TOK_LBRACE {
                 p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
@@ -1521,19 +1522,32 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
 
             var p: i64 = lb + 1;
             while tok_kind(toks, p) != TOK_RBRACE && tok_kind(toks, p) != TOK_EOF {
-                if tok_is_kw(toks, src, p, "fn") {
+                if tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript") {
+                    let is_sub: bool = tok_is_kw(toks, src, p, "subscript");
                     let mname: i64 = p + 1;
-                    let lp: i64 = mname + 1;
+                    let lp: i64 = if tok_kind(toks, mname) == TOK_LPAREN { mname } else { mname + 1 };
                     let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                     let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
+                    let ret_is_inout: bool = is_sub && tok_kind(toks, rp) == TOK_ARROW && tok_is_kw(toks, src, rp + 1, "inout");
                     fmx_str_push_cstr(out, "    ");
                     if tok_kind(toks, rp) == TOK_ARROW {
-                        emit_c_type(toks, src, out, rp + 1);
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
                     fmx_str_push_cstr(out, " (*");
-                    emit_tok_text(toks, src, out, mname);
+                    if tok_kind(toks, mname) == TOK_IDENT {
+                        emit_tok_text(toks, src, out, mname);
+                    } else if ret_is_inout {
+                        fmx_str_push_cstr(out, "__subscript_mut");
+                    } else {
+                        fmx_str_push_cstr(out, "__subscript");
+                    }
                     fmx_str_push_cstr(out, ")(");
                     if recv_mut {
                         fmx_str_push_cstr(out, "void *");
@@ -1573,11 +1587,13 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
             p = lb + 1;
             var sidx: i64 = 0;
             while tok_kind(toks, p) != TOK_RBRACE && tok_kind(toks, p) != TOK_EOF {
-                if tok_is_kw(toks, src, p, "fn") {
+                if tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript") {
+                    let is_sub: bool = tok_is_kw(toks, src, p, "subscript");
                     let mname: i64 = p + 1;
-                    let lp: i64 = mname + 1;
+                    let lp: i64 = if tok_kind(toks, mname) == TOK_LPAREN { mname } else { mname + 1 };
                     let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                     let has_ret: bool = tok_kind(toks, rp) == TOK_ARROW;
+                    let ret_is_inout: bool = is_sub && has_ret && tok_is_kw(toks, src, rp + 1, "inout");
                     let after_sig: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, rp)));
                     let has_body: bool = tok_kind(toks, after_sig) == TOK_LBRACE;
                     let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
@@ -1585,14 +1601,25 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     // Default thunk
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
                     fmx_str_push_cstr(out, " fmx_pwt_default_");
                     abi_pwt_emit_prefix(toks, src, ctx, iname, out);
                     fmx_str_push_cstr(out, "_");
-                    emit_tok_text(toks, src, out, mname);
+                    if tok_kind(toks, mname) == TOK_IDENT {
+                        emit_tok_text(toks, src, out, mname);
+                    } else if ret_is_inout {
+                        fmx_str_push_cstr(out, "__subscript_mut");
+                    } else {
+                        fmx_str_push_cstr(out, "__subscript");
+                    }
                     fmx_str_push_cstr(out, "(");
                     if recv_mut {
                         fmx_str_push_cstr(out, "void *self");
@@ -1608,21 +1635,37 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "    return ");
                         if !abi_pwt_emit_default_expr(toks, src, after_sig, out) {
                             fmx_str_push_cstr(out, "(");
-                            emit_c_type(toks, src, out, rp + 1);
+                            if ret_is_inout {
+                                emit_c_type(toks, src, out, rp + 2);
+                                fmx_str_push_cstr(out, " *");
+                            } else {
+                                emit_c_type(toks, src, out, rp + 1);
+                            }
                             fmx_str_push_cstr(out, ")0");
                         }
                         fmx_str_push_cstr(out, ";\n");
                     }
                     fmx_str_push_cstr(out, "}\nFMX_MAYBE_UNUSED static FMX_INLINE ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
                     fmx_str_push_cstr(out, " fmx_pwt_call_");
                     abi_pwt_emit_prefix(toks, src, ctx, iname, out);
                     fmx_str_push_cstr(out, "_");
-                    emit_tok_text(toks, src, out, mname);
+                    if tok_kind(toks, mname) == TOK_IDENT {
+                        emit_tok_text(toks, src, out, mname);
+                    } else if ret_is_inout {
+                        fmx_str_push_cstr(out, "__subscript_mut");
+                    } else {
+                        fmx_str_push_cstr(out, "__subscript");
+                    }
                     fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt, ");
                     if recv_mut {
                         fmx_str_push_cstr(out, "void *self");
@@ -1634,7 +1677,12 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     fmx_str_push_i64(out, sidx);
                     fmx_str_push_cstr(out, "U < pwt->slot_count) {\n        typedef ");
                     if has_ret {
-                        emit_c_type(toks, src, out, rp + 1);
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
                     } else {
                         fmx_str_push_cstr(out, "void");
                     }
@@ -1664,7 +1712,13 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     fmx_str_push_cstr(out, "fmx_pwt_default_");
                     abi_pwt_emit_prefix(toks, src, ctx, iname, out);
                     fmx_str_push_cstr(out, "_");
-                    emit_tok_text(toks, src, out, mname);
+                    if tok_kind(toks, mname) == TOK_IDENT {
+                        emit_tok_text(toks, src, out, mname);
+                    } else if ret_is_inout {
+                        fmx_str_push_cstr(out, "__subscript_mut");
+                    } else {
+                        fmx_str_push_cstr(out, "__subscript");
+                    }
                     fmx_str_push_cstr(out, "(self");
                     abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
                     fmx_str_push_cstr(out, ");\n}\n");
