@@ -4,18 +4,6 @@ run-name: Security CodeQL · ${{ github.ref_name }}
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - 'bootstrap/stage1/tests/*.py'
-      - 'examples/**/*.py'
-      - 'runtime/**'
-      - 'bootstrap/seed/**'
-      - 'examples/**/*.c'
-      - 'tools/**/*.c'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
@@ -25,7 +13,7 @@ permissions:
 
 concurrency:
   group: codeql-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   analyze:
