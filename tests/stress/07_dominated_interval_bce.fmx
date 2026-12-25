@@ -67,7 +67,7 @@ export "C" fn bce_control_mutated_base(buf: [u8], init_base: usize, n: usize) ->
     return acc;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var data: [u8; 32] = [0; 32];
     for i in 0..32 {
         data[i] = (i + 1) as u8;

@@ -49,7 +49,7 @@ fn nested_generic_chain_u32(x: u32) -> i64 {
     return inner + outer;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let c1: Cell[i64] = cell_new.[i64](10, 3);
     let c2: Cell[i64] = cell_new.[i64](20, 5);
     @assert(c1.value + c2.value == 30);

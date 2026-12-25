@@ -106,6 +106,7 @@ def resolve_stage1_compiler(
         f"-I{RUNTIME_DIR}",
         str(SEED_C),
         str(RUNTIME_C),
+        *([] if os.name == "nt" or "-pthread" in extra_cflags else ["-pthread"]),
         "-o",
         str(out),
     ]
@@ -188,6 +189,8 @@ class Stage1TestCase(unittest.TestCase):
         cmd.append(str(c_path))
         if link_runtime:
             cmd.append(str(RUNTIME_C))
+            if os.name != "nt" and "-pthread" not in cmd:
+                cmd.append("-pthread")
         cmd.extend(["-o", str(bin_path)])
 
         cc_res = run_cmd(cmd)

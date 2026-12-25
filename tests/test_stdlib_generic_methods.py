@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class StdlibMethodContractTests(unittest.TestCase):
 
         for required in (
             "impl AtomicI64 {",
-            "fn load(inout self: AtomicI64) -> i64",
+            "fn load(in self: AtomicI64) -> i64",
             "fn store(inout self: AtomicI64, val: i64)",
             "fn fetch_add(inout self: AtomicI64, delta: i64) -> i64",
             "fn fetch_sub(inout self: AtomicI64, delta: i64) -> i64",
@@ -75,7 +76,7 @@ class StdlibMethodContractTests(unittest.TestCase):
 
         # Hard boundaries: do not alter `arc_atomic_load` or `arc_chan_recv` signatures.
         self.assertIn(
-            "pub fn arc_atomic_load(inout a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
+            "pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
             sync_code,
         )
         self.assertIn(
@@ -234,7 +235,7 @@ class StdlibMethodE2ETests(unittest.TestCase):
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
-                "-pthread",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]
@@ -257,12 +258,15 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if p1 != 10 || p2 != 15 { return 1; }
     if !counter.compare_exchange(13, 42) { return 2; }
     if counter.compare_exchange(13, 99) { return 3; }
-    if counter.inout.load() != 42 { return 4; }
+    if counter.load() != 42 { return 4; }
     counter.inout.store(7);
-    if !counter.inout.cas(7, 9) || atomic_load(inout counter) != 9 { return 5; }
+    if !counter.inout.cas(7, 9) || counter.load() != 9 { return 5; }
     if atomic_fetch_add(inout counter, 1) != 9 { return 6; }
     atomic_store(inout counter, 20);
-    if !atomic_cas(inout counter, 20, 21) || atomic_load(inout counter) != 21 { return 7; }
+    if !atomic_cas(inout counter, 20, 21) || counter.load() != 21 { return 7; }
+    let c_ro: AtomicI64 = atomic_new(7);
+    let v_ro: i64 = c_ro.load();
+    if v_ro != 7 || c_ro.load() != 7 { return 20; }
 
     // 2. Arc[T] generic UFCS + Arc[AtomicI64] helpers
     var ac: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(100));
@@ -272,8 +276,8 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if ac2.inout.fetch_sub(3) != 110 { return 10; }
     ac.inout.store(50);
     if !ac2.inout.cas(50, 77) { return 11; }
-    if arc_atomic_load(inout ac) != 77 { return 12; }
-    if arc_atomic_fetch_add(inout ac2, 3) != 77 || arc_atomic_load(inout ac) != 80 { return 13; }
+    if arc_atomic_load(in ac) != 77 { return 12; }
+    if arc_atomic_fetch_add(inout ac2, 3) != 77 || arc_atomic_load(in ac) != 80 { return 13; }
 
     // 3. MutexI64 inherent impl + UFCS + Arc[MutexI64] + legacy flat aliases
     var m: MutexI64 = mutex_new(10);

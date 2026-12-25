@@ -1,12 +1,20 @@
 module drop_raii;
 
+static var g_drop_log: [i64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+static var g_drop_len: usize = 0;
+
 frozen struct Guard {
     pub id: i64,
 }
 
 impl Drop for Guard {
-    fn drop(sink self: Guard) {
-        @print_kv("drop_guard", self.id);
+    fn drop(sink self: Guard) using (Mem) {
+        raw(Mem) {
+            if g_drop_len < 8 {
+                g_drop_log[g_drop_len] = self.id;
+                g_drop_len += 1;
+            }
+        }
     }
 }
 
@@ -15,18 +23,25 @@ fn acquire(id: i64) -> Guard {
     return Guard.{ id: id };
 }
 
-fn consume_early(sink g: Guard) -> i64 {
+fn consume_early(sink g: Guard) -> i64 using (Mem) {
     return g.id;
 }
 
-fn test_drop_lifecycle() -> bool {
+fn test_drop_lifecycle() -> bool using (Mem) {
+    raw(Mem) {
+        g_drop_len = 0;
+    }
     let g1: Guard = acquire(1);
     let g2: Guard = acquire(2);
     let moved_id: i64 = consume_early(sink g2);
-    return g1.id == 1 && moved_id == 2;
+    var ok: bool = false;
+    raw(Mem) {
+        ok = g1.id == 1 && moved_id == 2 && g_drop_len == 1 && g_drop_log[0] == 2;
+    }
+    return ok;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO, Mem) {
     let g1: Guard = acquire(10);
     let g2: Guard = acquire(20);
     @print_kv("g1", g1.id);

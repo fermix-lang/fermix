@@ -513,7 +513,7 @@ def verify_emit_tv_witness(stage1: Path, root: Path, work: Path, env: dict[str, 
     json_path = tv_dir / "tv_sample.json"
     fmx_path.write_text(
         """module tv_sample;
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     defer @print(42);
     errdefer @print(99);
     @print(1);
@@ -715,7 +715,7 @@ fn may_fail(v: i64) -> i64!i32 {
 fn apply_fn(f: fn(i64) -> i64, x: i64) -> i64 {
     return f(x);
 }
-fn demo(opt: Opt, v: i64) -> i64!i32 {
+fn demo(opt: Opt, v: i64) -> i64!i32 using (IO) {
     errdefer @print(99);
     let base: i64 = match opt {
         Opt.None => 0,
@@ -1799,7 +1799,7 @@ fn run_chain(inout a: BoxA, m: Metric) -> i64 using (Mem) {
     return got.value + a.items[1].len();
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     var st: State = State.{ metrics: vec_new.[Metric]() };
     let r = run(inout st, Metric.{ value: 5 });
     var a: BoxA = BoxA.{ items: [vec_new.[Metric](), vec_new.[Metric]()] };

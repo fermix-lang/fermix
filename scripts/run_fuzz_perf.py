@@ -236,7 +236,7 @@ def generate_fuzz_case(rng: random.Random, index: int, corpus: list[bytes]) -> b
                     )
                 )
         body = " ".join(parts)
-        return f"fn fuzz_body() -> i64 {{\n{body}\n}}\n".encode("utf-8")
+        return f"fn fuzz_body() -> i64 {{\n{body}\n}}\n".encode()
 
     if strategy == 1:
         # Mutate lines extracted from real corpus examples (dropping top-level `fn `

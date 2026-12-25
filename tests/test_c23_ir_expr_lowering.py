@@ -14,6 +14,7 @@ Verifies F-Core v2 Table 3 -> C23 expression lowering across:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import unittest
@@ -223,6 +224,7 @@ class C23IrExprLoweringTests(Stage1TestCase):
                 f"-I{RUNTIME_DIR}",
                 str(c_path),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(exe_path),
             ]

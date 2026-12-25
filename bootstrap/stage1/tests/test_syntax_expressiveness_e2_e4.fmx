@@ -56,7 +56,7 @@ fn fold_range(n: i64, init: i64, step: fn(i64, i64) -> i64) -> i64 {
     return acc;
 }
 
-fn main() -> i32 using (KernelCaps) {
+fn main() -> i32 using (KernelCaps, IO) {
     // 1. Type alias + composed capability set alias (E4)
     let addr: PhysAddr = kernel_step(4096);
     if addr != 4108 {

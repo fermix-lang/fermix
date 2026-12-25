@@ -533,7 +533,7 @@ def _strip_diff_prefix(raw: str) -> str:
     cleaned = raw.strip()
     if cleaned.startswith('"') and cleaned.endswith('"'):
         cleaned = cleaned[1:-1]
-    if cleaned.startswith("a/") or cleaned.startswith("b/"):
+    if cleaned.startswith(("a/", "b/")):
         return cleaned[2:]
     return cleaned
 
@@ -613,7 +613,7 @@ def parse_unified_diff(diff_text: str) -> list[FileDiff]:
             else:
                 cur_new = _strip_diff_prefix(raw)
             continue
-        if line.startswith("@@") or line.startswith("\\ "):
+        if line.startswith(("@@", "\\ ")):
             continue
         if line.startswith("+"):
             cur_added.append(line[1:])
@@ -625,7 +625,7 @@ def parse_unified_diff(diff_text: str) -> list[FileDiff]:
 
 
 def _is_test_path(path: str) -> bool:
-    return path.startswith("tests/") or path.startswith("bootstrap/stage1/tests/")
+    return path.startswith(("tests/", "bootstrap/stage1/tests/"))
 
 
 def _is_dedicated_abi_file(path: str) -> bool:
@@ -633,17 +633,14 @@ def _is_dedicated_abi_file(path: str) -> bool:
         return True
     if path == "docs/abi.md" or path == "bootstrap/stage1/src/abi_ir.fmx":
         return True
-    if path.startswith("tests/abi_v1_rc_golden/") and path.endswith(".h"):
-        return True
-    return False
+    return bool(path.startswith("tests/abi_v1_rc_golden/") and path.endswith(".h"))
 
 
 def _is_diag_or_cli_surface_file(path: str) -> bool:
     if _is_test_path(path):
         return False
     return (
-        path.startswith("bootstrap/stage1/src/")
-        or path.startswith("tools/fermix-pkg/")
+        path.startswith(("bootstrap/stage1/src/", "tools/fermix-pkg/"))
         or path == "SPEC.md"
         or path == "docs/abi.md"
     )
@@ -1041,9 +1038,9 @@ def detect_test_naming_violations(file_diffs: list[FileDiff]) -> tuple[TestNamin
 
 def classify_subsystem(path: str) -> str:
     """Map a repository-relative path to its primary subsystem bucket."""
-    if path.startswith("tests/") or path.startswith("bootstrap/stage1/tests/"):
+    if path.startswith(("tests/", "bootstrap/stage1/tests/")):
         return "tests"
-    if path.startswith("bootstrap/stage1/") or path.startswith("bootstrap/"):
+    if path.startswith(("bootstrap/stage1/", "bootstrap/")):
         return "stage1"
     if path.startswith("runtime/"):
         return "runtime"
@@ -2007,9 +2004,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Read unified diff from a file instead of invoking git diff.",
     )
     args = parser.parse_args(argv)
-    if not (args.semantic or args.pr_summary):
-        if args.old is None or args.new is None:
-            parser.error("the following arguments are required: old, new (or pass --pr-summary / --semantic)")
+    if not (args.semantic or args.pr_summary) and (args.old is None or args.new is None):
+        parser.error("the following arguments are required: old, new (or pass --pr-summary / --semantic)")
     return args
 
 

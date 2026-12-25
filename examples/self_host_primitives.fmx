@@ -68,7 +68,7 @@ fn test_self_host_primitives() -> bool using (FFI) {
     return arr_sum == 130 && while_sum == 8 && len_lit == 13 && len_const == 13;
 }
 
-fn main() -> i32 using (FFI) {
+fn main() -> i32 using (FFI, IO) {
     let arr_sum: i64 = fill_and_sum_array();
     let while_sum: i64 = while_break_continue_sum();
     let len: i64 = strlen("fermix-stage1");

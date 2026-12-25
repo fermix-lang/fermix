@@ -586,7 +586,7 @@ fn run_intmap_tests() -> i64 {
     return final_v;
 }
 
-fn main() -> i32 using (FFI) {
+fn main() -> i32 using (FFI, IO) {
     let h: i64 = run_strview_tests();
     if h != 3214735720 {
         return 1;

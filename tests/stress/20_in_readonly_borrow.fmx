@@ -48,7 +48,7 @@ export "C" fn elf64_checksum_window(in p: Elf64Parser, base: usize, count: usize
     return acc;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var parser: Elf64Parser = Elf64Parser.{
         bytes: [0; 4096],
         len: 64,
