@@ -2982,8 +2982,10 @@ fn parse_call(inout c: Compiler) -> i64 {
 
     let si: i64 = find_sig(inout c, name_id);
     var ret_ty: i64 = TY_I64;
+    var callee_is_c_abi: bool = false;
     if si >= 0 {
         ret_ty = c.sig_ret[si];
+        callee_is_c_abi = c.sig_abi[si] != 0;
     }
 
     // sret classification for aggregate return
@@ -3043,8 +3045,15 @@ fn parse_call(inout c: Compiler) -> i64 {
                 next_slot += 1;
             }
         } else if ty_is_agg(inout c, ty) && ty_kind_of(inout c, ty) != TY_SLICE && ty_size_of(inout c, ty) > 16 {
-            // passed by pointer (matches Stage-1 C emitter for large struct params)
-            if next_int < 6 {
+            if callee_is_c_abi && ty_kind_of(inout c, ty) != TY_ARRAY {
+                // SysV AMD64 MEMORY class: pass >16B extern/export "C" aggregates by value on stack.
+                let sz: i64 = ty_size_of(inout c, ty);
+                l0k[i] = 3;
+                stack_off[i] = out_bytes;
+                var padded: i64 = ((sz + 7) / 8) * 8;
+                out_bytes += padded;
+            } else if next_int < 6 {
+                // passed by pointer (matches Stage-1 C emitter for internal large struct params)
                 l0k[i] = 1;
                 l0v[i] = next_int;
                 next_int += 1;
@@ -5484,10 +5493,12 @@ fn compile_function(inout c: Compiler, fi: i64) using (FFI) {
     let si: i64 = find_sig(inout c, name_id);
     var n_params: i64 = 0;
     var pstart: i64 = 0;
+    var fn_is_c_abi: bool = false;
     if si >= 0 {
         c.cur_ret_ty = c.sig_ret[si];
         pstart = c.sig_pstart[si];
         n_params = c.sig_pcount[si];
+        fn_is_c_abi = c.sig_abi[si] != 0;
     }
     // Determine sret and allocate hidden pointer slot
     let crt: i64 = c.cur_ret_ty;
@@ -5514,8 +5525,11 @@ fn compile_function(inout c: Compiler, fi: i64) using (FFI) {
         let pty: i64 = c.sig_pty[pstart + p_i];
         let pmode: i64 = c.sig_pmode[pstart + p_i];
         var is_ptr: bool = false;
+        var is_sysv_c_mem_agg: bool = false;
         if pmode == 1 || pmode == 2 {
             is_ptr = true;
+        } else if c.abi != ABI_WIN64 && fn_is_c_abi && ty_is_agg(inout c, pty) && ty_kind_of(inout c, pty) != TY_SLICE && ty_kind_of(inout c, pty) != TY_ARRAY && ty_size_of(inout c, pty) > 16 {
+            is_sysv_c_mem_agg = true;
         } else if ty_param_by_ptr(inout c, pty) || (ty_is_agg(inout c, pty) && ty_kind_of(inout c, pty) == TY_ARRAY) {
             is_ptr = true;
         }
@@ -5600,7 +5614,7 @@ fn compile_function(inout c: Compiler, fi: i64) using (FFI) {
                 else { ni += 1; }
                 b += 1;
             }
-            if next_int + ni <= 6 && next_sse + ns <= 8 {
+            if !is_sysv_c_mem_agg && next_int + ni <= 6 && next_sse + ns <= 8 {
                 b = 0;
                 while b < nbytes {
                     let is_sse: bool = agg_eightbyte_is_sse(inout c, pty, b * 8);

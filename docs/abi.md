@@ -205,7 +205,7 @@ Exported `interface` declarations containing `subscript` members lower directly 
 - **Slot Naming & Signatures**:
   - Read-only `subscript(in self, ...) -> T` lowers to slot **`__subscript`** with signature `C_T (*__subscript)(const void *, ...);` (or `void *` when the receiver is `inout`/`sink`).
   - Mutable `subscript(inout self, ...) -> inout T` lowers to slot **`__subscript_mut`** with signature `C_T *(*__subscript_mut)(void *, ...);`.
-  - Default fallback thunks (`fmx_pwt_default_<module>_<Interface>_<slot>`) and hot-path dispatch helpers (`fmx_pwt_call_<module>_<Interface>_<slot>`) use the identical `__subscript` / `__subscript_mut` slot name, byte offset `40 + (1 + i) * sizeof(void (*)(void))`, and `i < pwt->slot_count` bounds check.
+  - Default fallback thunks (`fmx_pwt_default_<module>_<Interface>_<slot>`) and hot-path dispatch helpers (`fmx_pwt_call_<module>_<Interface>_<slot>`) use the identical `__subscript` / `__subscript_mut` slot name, byte offset `40 + (1 + i) * sizeof(void (*)(void))`, and `i < pwt->slot_count` bounds check across `export-h`, `bindgen-rust`, and `emit-fmxi` (with `slot[i]: __subscript(...)` / `slot[i]: __subscript_mut(...)` emitted in interface declaration order).
   - `slot_count` counts both `fn` and `subscript` declarations in interface declaration order (`table_bytes == 40 + (1 + slot_count) * sizeof(void (*)(void))`).
 - **Monotonic-Prefix Compatibility**: Appending new trailing slots (including read-only or `inout` `subscript` slots) to an existing exported interface strictly preserves `ABI 1.0` monotonic-prefix compatibility and `interface_hash` stability without requiring a major ABI bump. Reordering, deleting, or altering the signature of any existing `fn` or `subscript` prefix slot remains a hard ABI break.
 
@@ -221,7 +221,7 @@ Exported `interface` declarations containing `subscript` members lower directly 
   - `E` MUST be a declared unit-only (fieldless) `enum`; tuple/struct payload enums and non-enum types are rejected (`E1006`).
   - The number of variants in `E` and all explicit discriminants MUST fit within the bit width of `U` (`u8`: 8, `u16`: 16, `u32`: 32, `u64`: 64; otherwise `E3003`).
 - **Deterministic Bit-Flag Constants**:
-  - **`export-h` (C)**: Emits `#define <Enum>_BIT_<Variant> ((uint32_t)1u << <discriminant>)` for `u8`/`u16`/`u32` (and `1ULL` / `UINT64_C(1)` shift form for `u64`).
+  - **`export-h` (C)**: Emits `#define <Enum>_BIT_<Variant> ((<C_U>)1u << <discriminant>)` for `u8`/`u16`/`u32` (i.e., `uint8_t`, `uint16_t`, `uint32_t`) and `((uint64_t)1ULL << <discriminant>)` for `u64`, honoring explicit enum discriminants.
   - **`bindgen-rust` (Rust)**: Emits `pub const <Enum>_BIT_<Variant>: <U> = 1<U> << <discriminant>;` (e.g., `1u32 << <discriminant>` or `1u64 << <discriminant>`).
 - **`.fmxi` & `explain-abi` Reporting**:
   - Canonical `.fmxi` signatures preserve the surface type `BitSet[E, U]`.

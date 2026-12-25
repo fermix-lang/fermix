@@ -811,6 +811,9 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
     if tok_is_kw(stream, src, p, "pub") {
         p += 1;
     }
+    if tok_is_kw(stream, src, p, "frozen") || tok_is_kw(stream, src, p, "resilient") {
+        p += 1;
+    }
     if tok_is_kw(stream, src, p, "enum") {
         p += 1;
     }
@@ -833,6 +836,14 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
         } else if tok_kind(stream, scan) == TOK_LBRACE {
             has_payload = true;
             scan = skip_balanced(stream, scan, TOK_LBRACE, TOK_RBRACE);
+        } else if tok_kind(stream, scan) == TOK_EQ {
+            scan += 1;
+            if tok_kind(stream, scan) == TOK_MINUS {
+                scan += 1;
+            }
+            if tok_kind(stream, scan) == TOK_INT {
+                scan += 1;
+            }
         }
         if tok_kind(stream, scan) == TOK_COMMA {
             scan += 1;
@@ -850,9 +861,31 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
     }
 
     var variant_idx: i64 = 0;
+    var next_disc: i64 = 0;
     while tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
         let var_pos: i64 = p;
+        var disc_val: i64 = next_disc;
         p += 1;
+
+        if tok_kind(stream, p) == TOK_LPAREN {
+            p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tok_kind(stream, p) == TOK_LBRACE {
+            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+        } else if tok_kind(stream, p) == TOK_EQ {
+            p += 1;
+            var neg: bool = false;
+            if tok_kind(stream, p) == TOK_MINUS {
+                neg = true;
+                p += 1;
+            }
+            if tok_kind(stream, p) == TOK_INT {
+                disc_val = fmx_ast_c(stream, p);
+                if neg {
+                    disc_val = -disc_val;
+                }
+                p += 1;
+            }
+        }
 
         if variant_idx > 0 {
             fmx_str_push_cstr(out, ",\n");
@@ -866,14 +899,10 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
         }
         emit_tok_text(stream, src, out, var_pos);
         fmx_str_push_cstr(out, " = ");
-        fmx_str_push_i64(out, variant_idx);
+        fmx_str_push_i64(out, disc_val);
         variant_idx += 1;
+        next_disc = disc_val + 1;
 
-        if tok_kind(stream, p) == TOK_LPAREN {
-            p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-        } else if tok_kind(stream, p) == TOK_LBRACE {
-            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-        }
         if tok_kind(stream, p) == TOK_COMMA {
             p += 1;
         }
