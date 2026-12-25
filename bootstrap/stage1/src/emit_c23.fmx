@@ -336,17 +336,17 @@ fn emit_fcore_lifted_closure(
                 fmx_str_push_i64(out, cl_pos);
                 fmx_str_push_cstr(out, " *)malloc(sizeof(__fmx_cenv_");
                 fmx_str_push_i64(out, cl_pos);
-                fmx_str_push_cstr(out, "));\n    if (__fmx_e != NULL) {\n");
+                fmx_str_push_cstr(out, "));\n    if (__fmx_e == NULL) {\n        FMX_TRAP_MSG(FMX_TRAP_CONTRACT, \"fermix trap: closure env allocation failed\");\n    }\n");
                 ci = 0;
                 while ci < cap_n {
-                    fmx_str_push_cstr(out, "        __fmx_e->");
+                    fmx_str_push_cstr(out, "    __fmx_e->");
                     emit_tok_text(stream, src, out, fmx_ast_a(caps, ci));
                     fmx_str_push_cstr(out, " = ");
                     emit_tok_text(stream, src, out, fmx_ast_a(caps, ci));
                     fmx_str_push_cstr(out, ";\n");
                     ci += 1;
                 }
-                fmx_str_push_cstr(out, "        __fmx_e->_fmx_heap_backed = true;\n    }\n    FmxOwnedClosure c = { __fmx_e, &__fmx_cl_vt_");
+                fmx_str_push_cstr(out, "    __fmx_e->_fmx_heap_backed = true;\n    FmxOwnedClosure c = { __fmx_e, &__fmx_cl_vt_");
                 fmx_str_push_i64(out, cl_pos);
                 fmx_str_push_cstr(out, " };\n    return c;\n}\n\n");
             } else {

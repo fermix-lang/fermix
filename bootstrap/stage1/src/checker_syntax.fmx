@@ -926,6 +926,34 @@ fn check_print_intrinsics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
             p = rp;
             continue;
         }
+        if tok_kind(toks, p) == TOK_AT && tok_is_kw(toks, src, p + 1, "matches") && tok_kind(toks, p + 2) == TOK_LPAREN {
+            let lp: i64 = p + 2;
+            let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            let argc: i64 = count_intrinsic_call_args(toks, lp, rp);
+            var comma_pos: i64 = -1;
+            var q: i64 = lp + 1;
+            var d: i64 = 0;
+            while q < rp - 1 && tok_kind(toks, q) != TOK_EOF {
+                let qk: i64 = tok_kind(toks, q);
+                if d == 0 && qk == TOK_COMMA {
+                    comma_pos = q;
+                    break;
+                } else if qk == TOK_LPAREN || qk == TOK_LBRACKET || qk == TOK_LBRACE {
+                    d += 1;
+                } else if qk == TOK_RPAREN || qk == TOK_RBRACKET || qk == TOK_RBRACE {
+                    if d > 0 { d -= 1; }
+                }
+                q += 1;
+            }
+            if argc != 2 || comma_pos <= lp + 1 || comma_pos >= rp - 2 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, p, "E1005", -1,
+                    "`@matches` requires exactly 2 arguments: @matches(expr, pattern)",
+                    "pass both a scrutinee expression and a pattern"
+                );
+                errs += 1;
+            }
+        }
         p += 1;
     }
     return errs;
