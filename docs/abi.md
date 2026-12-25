@@ -198,6 +198,35 @@ For dynamically dispatched resilient interfaces across shared-library boundaries
   - **`export-h` (C23/C99/C89)**: Emits the `FERMIX_PWT_T_DEFINED` guard, `FmxPwtHeader` / `fermix_pwt_t`, C11/C23-guarded `_Static_assert(sizeof(FmxPwtHeader) == 40, ...)`, concrete `FmxPwt_<module>_<Interface>` structs, `FMX_EXPORT extern const` witness declarations, a one-time load/bind header validator covering `abi_magic` / `abi_major` / `interface_hash` / `table_bytes`, and `static FMX_INLINE` hot-path dispatch helpers performing only the `i < slot_count` check plus the static default fallback thunk.
   - **`bindgen-rust`**: Emits `#[repr(C)] pub struct FmxPwtHeader` (40 bytes, matching field order and types), `#[repr(C)]` concrete PWT structs with `Option<unsafe extern "C" fn(...)>` slot pointers, a one-time load/bind header validator, and inline Rust dispatch helpers (`pub unsafe fn fmx_pwt_call_<module>_<Interface>_<method>` for raw witness-slot dispatch plus `pub fn fmx_pwt_default_<module>_<Interface>_<method>` fallbacks) enforcing the identical hot-path `i < slot_count` check and default fallback contract.
 
+### `interface subscript` PWT Slot ABI (ABI 1.0)
+
+Exported `interface` declarations containing `subscript` members lower directly into function-pointer slots inside `FmxPwt_<module>_<Interface>` under the canonical 40-byte `FmxPwtHeader` (`abi_magic`, `abi_major`, `abi_minor`, `table_bytes`, `slot_count`, `interface_hash`, `reserved[2]`) and fixed offset-`40` `drop_fn` slot:
+
+- **Slot Naming & Signatures**:
+  - Read-only `subscript(in self, ...) -> T` lowers to slot **`__subscript`** with signature `C_T (*__subscript)(const void *, ...);` (or `void *` when the receiver is `inout`/`sink`).
+  - Mutable `subscript(inout self, ...) -> inout T` lowers to slot **`__subscript_mut`** with signature `C_T *(*__subscript_mut)(void *, ...);`.
+  - Default fallback thunks (`fmx_pwt_default_<module>_<Interface>_<slot>`) and hot-path dispatch helpers (`fmx_pwt_call_<module>_<Interface>_<slot>`) use the identical `__subscript` / `__subscript_mut` slot name, byte offset `40 + (1 + i) * sizeof(void (*)(void))`, and `i < pwt->slot_count` bounds check.
+  - `slot_count` counts both `fn` and `subscript` declarations in interface declaration order (`table_bytes == 40 + (1 + slot_count) * sizeof(void (*)(void))`).
+- **Monotonic-Prefix Compatibility**: Appending new trailing slots (including read-only or `inout` `subscript` slots) to an existing exported interface strictly preserves `ABI 1.0` monotonic-prefix compatibility and `interface_hash` stability without requiring a major ABI bump. Reordering, deleting, or altering the signature of any existing `fn` or `subscript` prefix slot remains a hard ABI break.
+
+## `BitSet[E, U]` FFI & Layout Contract (ABI 1.0)
+
+`BitSet[E, U]` is a zero-cost, type-safe bit-flag set parameterized by a unit-only enum `E` and an unsigned backing integer `U` (`u8`, `u16`, `u32`, or `u64`):
+
+- **Representation, Size & Alignment**:
+  - Lowered directly to the backing unsigned integer `U` with **zero runtime overhead**: exact `sizeof` and `alignof` equal to `U`.
+  - Backing-type mapping: `u8` -> C `uint8_t` / Rust `u8` (1 B), `u16` -> C `uint16_t` / Rust `u16` (2 B), `u32` -> C `uint32_t` / Rust `u32` (4 B), `u64` -> C `uint64_t` / Rust `u64` (8 B).
+- **Compile-Time Constraints** (enforced in `bootstrap/stage1/src/checker_lowlevel.fmx`):
+  - `U` MUST be one of `u8`, `u16`, `u32`, or `u64` (otherwise `E1006`).
+  - `E` MUST be a declared unit-only (fieldless) `enum`; tuple/struct payload enums and non-enum types are rejected (`E1006`).
+  - The number of variants in `E` and all explicit discriminants MUST fit within the bit width of `U` (`u8`: 8, `u16`: 16, `u32`: 32, `u64`: 64; otherwise `E3003`).
+- **Deterministic Bit-Flag Constants**:
+  - **`export-h` (C)**: Emits `#define <Enum>_BIT_<Variant> ((uint32_t)1u << <discriminant>)` for `u8`/`u16`/`u32` (and `1ULL` / `UINT64_C(1)` shift form for `u64`).
+  - **`bindgen-rust` (Rust)**: Emits `pub const <Enum>_BIT_<Variant>: <U> = 1<U> << <discriminant>;` (e.g., `1u32 << <discriminant>` or `1u64 << <discriminant>`).
+- **`.fmxi` & `explain-abi` Reporting**:
+  - Canonical `.fmxi` signatures preserve the surface type `BitSet[E, U]`.
+  - `explain-abi` reports a `[BitSets]` section listing exact `size`, `align`, backing C/Rust type, and per-bit `<Variant>` mapping.
+
 ## Explicit `@export` Resilient Generics via VWT Dictionaries (`FmxGenericBufHandle`, `"FMX1"`, `v1.0.0-beta.2` / `#138`)
 
 For cross-library generic APIs whose type parameters may be instantiated with `resilient struct` types across shared-library (`.so` / `.dylib` / `.dll`) boundaries, Fermix defines an **explicit opt-in ABI-erased generic calling convention** driven by static `"FMX1"` Value Witness Table (`fermix_vwt_t`) dictionaries — with zero global metadata cache, zero runtime type registry, and full `--profile=freestanding` / `--profile=kernel` compatibility.
