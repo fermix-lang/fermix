@@ -54,6 +54,7 @@ def _build_stage1_from_source(work: Path, cc: str, c_std: str) -> Path:
             f"-I{RUNTIME_DIR}",
             str(SEED_C),
             str(RUNTIME_C),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(seed_bin),
         ]
@@ -76,6 +77,7 @@ def _build_stage1_from_source(work: Path, cc: str, c_std: str) -> Path:
             f"-I{RUNTIME_DIR}",
             str(stage1_c),
             str(RUNTIME_C),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(stage1_bin),
         ]
@@ -131,7 +133,7 @@ class TestStage1SubscriptYield(unittest.TestCase):
         ]
         if sys.platform.startswith("linux"):
             cc_args.append("-Wl,--gc-sections")
-        cc_args.extend([f"-I{RUNTIME_DIR}", str(c_path), str(RUNTIME_C), "-o", str(bin_path)])
+        cc_args.extend([f"-I{RUNTIME_DIR}", str(c_path), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(bin_path)])
 
         gcc = run_cmd(cc_args)
         self.assertEqual(gcc.returncode, 0, f"gcc failed for {name}:\n{gcc.stderr}\n{c_src[-1600:]}")

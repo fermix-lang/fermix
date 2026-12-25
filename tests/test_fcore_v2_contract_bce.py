@@ -87,7 +87,7 @@ class TestFcoreV2ContractBce(unittest.TestCase):
                 str(ROOT / "runtime"),
                 str(c_path),
                 str(ROOT / "runtime/fermix_std.c"),
-                "-lpthread",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ],

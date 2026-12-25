@@ -64,6 +64,7 @@ class TestForRangeNonnegBce(unittest.TestCase):
             str(ROOT / "runtime"),
             str(c_path),
             str(ROOT / "runtime/fermix_std.c"),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(bin_path),
             "-lm",

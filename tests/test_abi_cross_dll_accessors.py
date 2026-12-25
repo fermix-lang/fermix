@@ -33,7 +33,7 @@ def _resolve_compiler(work: Path) -> Path:
 
     stage1 = work / "stage1_bin"
     subprocess.run(
-        [CC, "-std=c23", "-O1", "-fwrapv", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), "-o", str(stage1)],
+        [CC, "-std=c23", "-O1", "-fwrapv", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(stage1)],
         cwd=ROOT,
         check=True,
     )
@@ -41,7 +41,7 @@ def _resolve_compiler(work: Path) -> Path:
     subprocess.run([str(stage1), "bootstrap/stage1/fermix1.fmx", str(stage2_c)], cwd=ROOT, check=True)
     stage2 = work / "stage2_bin"
     subprocess.run(
-        [CC, "-std=c23", "-O1", "-fwrapv", f"-I{RUNTIME_INC}", str(stage2_c), str(RUNTIME_C), "-o", str(stage2)],
+        [CC, "-std=c23", "-O1", "-fwrapv", f"-I{RUNTIME_INC}", str(stage2_c), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(stage2)],
         cwd=ROOT,
         check=True,
     )
@@ -143,6 +143,7 @@ class TestAbiCrossDllAccessors(unittest.TestCase):
                 f"-I{RUNTIME_INC}",
                 str(c_file),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(so_file),
             ],
@@ -295,6 +296,7 @@ int main(void) {
                 f"-I{RUNTIME_INC}",
                 str(c_file),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(so_file),
             ],

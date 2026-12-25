@@ -20,6 +20,7 @@ Verifies:
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import unittest
@@ -73,6 +74,7 @@ class EmitC23DivergentCatchLoopTests(Stage1TestCase):
             str(REPO_ROOT / "runtime"),
             str(c_path),
             str(REPO_ROOT / "runtime" / "fermix_std.c"),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(bin_path),
         ])
