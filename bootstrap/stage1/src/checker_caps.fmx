@@ -1226,6 +1226,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
             var upp: i64 = ulp + 1;
             while upp < urp - 1 {
                 var usink: bool = false;
+                upp = skip_byref_param_attr(toks, src, upp);
                 if tok_is_kw(toks, src, upp, "sink") {
                     usink = true;
                 }

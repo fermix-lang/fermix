@@ -2391,7 +2391,10 @@ fn check_simd_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (
                         continue;
                     }
                     var is_indirect: bool = false;
-                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
+                    if is_byref_param_attr(toks, src, pp) {
+                        is_indirect = true;
+                        pp += 2;
+                    } else if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
                         is_indirect = true;
                         pp += 1;
                     } else if tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
@@ -2655,6 +2658,7 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                         if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
                         continue;
                     }
+                    pp = skip_byref_param_attr(toks, src, pp);
                     if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
                         pp += 1;
                     }
