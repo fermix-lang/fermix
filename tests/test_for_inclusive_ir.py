@@ -61,7 +61,7 @@ class ForInclusiveNativeIrTests(Stage1TestCase):
 
         cc = find_cc()
         std_flag = detect_c_std_flag(cc, self.work)
-        nt_flags = ["-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else []
+        nt_flags = ["-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else ["-pthread"]
         cc_proc = _run(
             [
                 cc,
