@@ -2236,7 +2236,17 @@ fn struct_pat_is_irrefutable(toks: i64, src: i64, lb_pos: i64, rb_pos: i64) -> b
                         return false;
                     }
                     p = nrb;
+                } else if tok_kind(toks, p) == TOK_DOT
+                    && tok_kind(toks, p + 1) == TOK_LBRACE {
+                    let nlb: i64 = p + 1;
+                    let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                    if !struct_pat_is_irrefutable(toks, src, nlb, nrb) {
+                        return false;
+                    }
+                    p = nrb;
                 } else if tok_kind(toks, p) == TOK_IDENT
+                    && !tok_is_kw(toks, src, p, "true")
+                    && !tok_is_kw(toks, src, p, "false")
                     && tok_kind(toks, p + 1) != TOK_DOT
                     && tok_kind(toks, p + 1) != TOK_COLON {
                     // Bare variable binding `field: local`
@@ -2321,6 +2331,14 @@ fn check_struct_pat_fields(
                 let nlb: i64 = p + 2;
                 let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
                 errs += check_struct_pat_fields(toks, src, diag_out, ctx, nested_tp, nlb, nrb, fn_pos);
+                p = nrb;
+            } else if tok_kind(toks, p) == TOK_DOT
+                && tok_kind(toks, p + 1) == TOK_LBRACE {
+                let nlb: i64 = p + 1;
+                let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                if field_tp >= 0 {
+                    errs += check_struct_pat_fields(toks, src, diag_out, ctx, field_tp, nlb, nrb, fn_pos);
+                }
                 p = nrb;
             } else if tok_kind(toks, p) == TOK_IDENT
                 && tok_kind(toks, p + 1) == TOK_DOT
@@ -2415,6 +2433,7 @@ fn check_one_match(
     var saw_int_pat: bool = false;
     var saw_struct_pat: bool = false;
     var pat_enum_pos: i64 = -1;
+    let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, match_pos + 1, lbrace_pos);
 
     var ap: i64 = lbrace_pos + 1;
     while ap < match_end - 1 && tok_kind(toks, ap) != TOK_EOF {
@@ -2468,12 +2487,49 @@ fn check_one_match(
                 arm_has_false = true;
                 saw_bool_pat = true;
                 ap += 1;
-            } else if tok_kind(toks, ap) == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT {
+            } else if (tok_kind(toks, ap) == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT) || tok_kind(toks, ap) == TOK_INT {
                 saw_int_pat = true;
-                ap += 2;
-            } else if tok_kind(toks, ap) == TOK_INT {
-                saw_int_pat = true;
-                ap += 1;
+                let range_start: i64 = ap;
+                var lo_val: i64 = 0;
+                if tok_kind(toks, ap) == TOK_MINUS {
+                    lo_val = 0 - fmx_ast_c(toks, ap + 1);
+                    ap += 2;
+                } else {
+                    lo_val = fmx_ast_c(toks, ap);
+                    ap += 1;
+                }
+                if tok_kind(toks, ap) == TOK_DOT && tok_kind(toks, ap + 1) == TOK_DOT {
+                    ap += 2;
+                    var inclusive: bool = false;
+                    if tok_kind(toks, ap) == TOK_EQ {
+                        inclusive = true;
+                        ap += 1;
+                    }
+                    if scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) == NTY_UNKNOWN && !tok_is_kw(toks, src, scrut_tp, "char") {
+                        emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "range pattern requires an integer or char scrutinee", "use an integer or char value when matching with `..` or `..=`");
+                        errs += 1;
+                    }
+                    if (tok_kind(toks, ap) == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT) || tok_kind(toks, ap) == TOK_INT {
+                        var hi_val: i64 = 0;
+                        if tok_kind(toks, ap) == TOK_MINUS {
+                            hi_val = 0 - fmx_ast_c(toks, ap + 1);
+                            ap += 2;
+                        } else {
+                            hi_val = fmx_ast_c(toks, ap);
+                            ap += 1;
+                        }
+                        if inclusive && lo_val > hi_val {
+                            emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "inverted inclusive range pattern: lower bound exceeds upper bound", "ensure `lo <= hi` in `lo..=hi` match range patterns");
+                            errs += 1;
+                        } else if !inclusive && lo_val >= hi_val {
+                            emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "empty or inverted exclusive range pattern: lower bound must be less than upper bound", "ensure `lo < hi` in `lo..hi` match range patterns (or use `..=` for a single-value range)");
+                            errs += 1;
+                        }
+                    } else {
+                        emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "range pattern upper bound must be an integer or char literal", "write `lo..hi` or `lo..=hi` with literal bounds");
+                        errs += 1;
+                    }
+                }
             } else if tok_kind(toks, ap) == TOK_IDENT && tok_kind(toks, ap + 1) == TOK_DOT && tok_kind(toks, ap + 2) == TOK_LBRACE {
                 // Struct pattern `StructName.{ ... }`
                 saw_struct_pat = true;
@@ -2564,7 +2620,6 @@ fn check_one_match(
         }
     }
 
-    let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, match_pos + 1, lbrace_pos);
     var enum_pos: i64 = -1;
     if scrut_tp >= 0 && ctx_is_enum(ctx, toks, src, scrut_tp) {
         enum_pos = scrut_tp;
@@ -2644,6 +2699,66 @@ fn check_one_match(
     return errs;
 }
 
+fn register_struct_pat_locals_cty(
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    tenv: i64,
+    init_head: i64,
+    struct_tp: i64,
+    lb_pos: i64,
+    rb_pos: i64
+) -> i64 using (FFI) {
+    var thead: i64 = init_head;
+    var p: i64 = lb_pos + 1;
+    while p < rb_pos - 1 && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_DOT {
+            p += 2;
+            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
+        if tok_kind(toks, p) != TOK_IDENT {
+            p += 1;
+            continue;
+        }
+        let field_pos: i64 = p;
+        var field_tp: i64 = -1;
+        if struct_tp >= 0 {
+            field_tp = ctx_find_struct_field_type_pos(ctx, toks, src, struct_tp, field_pos);
+        }
+        p += 1;
+        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COLON {
+            p += 1;
+            if tok_is_kw(toks, src, p, "_") {
+                p += 1;
+            } else if tok_kind(toks, p) == TOK_IDENT && tok_kind(toks, p + 1) == TOK_DOT && tok_kind(toks, p + 2) == TOK_LBRACE {
+                let nlb: i64 = p + 2;
+                let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, p, nlb, nrb);
+                p = nrb;
+            } else if tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACE {
+                let nlb: i64 = p + 1;
+                let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, field_tp, nlb, nrb);
+                p = nrb;
+            } else if tok_kind(toks, p) == TOK_IDENT {
+                thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, p), fmx_ast_b(toks, p), thead);
+                p += 1;
+            } else {
+                p += 1;
+            }
+        } else {
+            thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, field_pos), fmx_ast_b(toks, field_pos), thead);
+        }
+        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return thead;
+}
+
 fn check_match_block(
     toks: i64,
     src: i64,
@@ -2666,6 +2781,62 @@ fn check_match_block(
             continue;
         }
         if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+            let is_named_struct_pat: bool = tok_kind(toks, p + 1) == TOK_IDENT
+                && tok_kind(toks, p + 2) == TOK_DOT
+                && tok_kind(toks, p + 3) == TOK_LBRACE;
+            let is_inferred_struct_pat: bool = tok_kind(toks, p + 1) == TOK_DOT
+                && tok_kind(toks, p + 2) == TOK_LBRACE;
+            if is_named_struct_pat || is_inferred_struct_pat {
+                var slb: i64 = p + 2;
+                var st_tp: i64 = -1;
+                if is_named_struct_pat {
+                    slb = p + 3;
+                    st_tp = p + 1;
+                }
+                let srb: i64 = skip_balanced(toks, slb, TOK_LBRACE, TOK_RBRACE);
+                let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
+                var eq_p: i64 = srb;
+                var is_let_else: bool = false;
+                if eq_p < stmt_end && tok_kind(toks, eq_p) == TOK_EQ {
+                    var scan_p: i64 = eq_p + 1;
+                    while scan_p < stmt_end && tok_kind(toks, scan_p) != TOK_EOF {
+                        if tok_is_kw(toks, src, scan_p, "else") && tok_kind(toks, scan_p + 1) == TOK_LBRACE {
+                            is_let_else = true;
+                            break;
+                        }
+                        let sk: i64 = tok_kind(toks, scan_p);
+                        if sk == TOK_LPAREN { scan_p = skip_balanced(toks, scan_p, TOK_LPAREN, TOK_RPAREN); }
+                        else if sk == TOK_LBRACKET { scan_p = skip_balanced(toks, scan_p, TOK_LBRACKET, TOK_RBRACKET); }
+                        else if sk == TOK_LBRACE { scan_p = skip_balanced(toks, scan_p, TOK_LBRACE, TOK_RBRACE); }
+                        else { scan_p += 1; }
+                    }
+                }
+                if !is_let_else && !struct_pat_is_irrefutable(toks, src, slb, srb) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, slb, "E1006", fn_pos,
+                        "refutable struct pattern in `let` binding",
+                        "use `let ... else { ... };` or `match` for refutable patterns"
+                    );
+                    errs += 1;
+                }
+                if eq_p < stmt_end && tok_kind(toks, eq_p) == TOK_EQ {
+                    let rhs_start: i64 = eq_p + 1;
+                    var rhs_end: i64 = stmt_end;
+                    if rhs_end > rhs_start && tok_kind(toks, rhs_end - 1) == TOK_SEMI {
+                        rhs_end -= 1;
+                    }
+                    errs += check_match_range(toks, src, diag_out, ctx, rhs_start, stmt_end, fn_pos, tenv, thead);
+                    if st_tp < 0 {
+                        st_tp = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, rhs_start, rhs_end);
+                    }
+                }
+                if st_tp >= 0 {
+                    errs += check_struct_pat_fields(toks, src, diag_out, ctx, st_tp, slb, srb, fn_pos);
+                }
+                thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, st_tp, slb, srb);
+                p = stmt_end;
+                continue;
+            }
             let name_pos: i64 = p + 1;
             let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
             var q: i64 = name_pos + 1;
