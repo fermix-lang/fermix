@@ -37,13 +37,15 @@ fn emit_using_clause_has_ident(stream: i64, src: i64, using_pos: i64, cap: str) 
     }
     var p: i64 = using_pos + 1;
     if tok_kind(stream, p) == TOK_LPAREN {
-        let rp: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+        let end_p: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN) - 1;
         p += 1;
-        while p < rp - 1 && tok_kind(stream, p) != TOK_EOF {
-            if tok_kind(stream, p) == TOK_IDENT && tok_is_kw(stream, src, p, cap) {
+        while p < end_p && tok_kind(stream, p) != TOK_EOF {
+            if classify_named_using_item(stream, src, p, end_p) == 0
+                && tok_kind(stream, p) == TOK_IDENT
+                && tok_is_kw(stream, src, p, cap) {
                 return true;
             }
-            p += 1;
+            p = skip_using_item_to_comma(stream, p, end_p);
         }
         return false;
     }

@@ -2329,20 +2329,16 @@ fn emit_at_matches_intrinsic(
                 fmx_str_push_cstr(cond_buf, "))");
                 pp = np;
             } else {
-                fmx_str_push_cstr(cond_buf, "(");
                 fmx_str_push_handle(cond_buf, tmp_name);
                 fmx_str_push_cstr(cond_buf, " == ");
                 if lo_neg { fmx_str_push_cstr(cond_buf, "-"); }
                 fmx_str_push_i64(cond_buf, lo_val);
-                fmx_str_push_cstr(cond_buf, ")");
                 pp = np;
             }
         } else if tok_is_kw(stream, src, pp, "true") || tok_is_kw(stream, src, pp, "false") {
-            fmx_str_push_cstr(cond_buf, "(");
             fmx_str_push_handle(cond_buf, tmp_name);
             fmx_str_push_cstr(cond_buf, " == ");
             emit_tok_text(stream, src, cond_buf, pp);
-            fmx_str_push_cstr(cond_buf, ")");
             pp += 1;
         } else if k == TOK_IDENT && tok_kind(stream, pp + 1) == TOK_DOT && tok_kind(stream, pp + 2) == TOK_LBRACE {
             let slb: i64 = pp + 2;
@@ -2361,21 +2357,17 @@ fn emit_at_matches_intrinsic(
             }
             let is_payload: bool = ctx >= 0 && ctx_is_payload_enum(ctx, stream, src, enum_pos);
             if is_payload {
-                fmx_str_push_cstr(cond_buf, "(");
                 fmx_str_push_handle(cond_buf, tmp_name);
                 fmx_str_push_cstr(cond_buf, ".tag == ");
                 emit_tok_text(stream, src, cond_buf, enum_pos);
                 fmx_str_push_cstr(cond_buf, "_Tag_");
                 emit_tok_text(stream, src, cond_buf, var_pos);
-                fmx_str_push_cstr(cond_buf, ")");
             } else {
-                fmx_str_push_cstr(cond_buf, "(");
                 fmx_str_push_handle(cond_buf, tmp_name);
                 fmx_str_push_cstr(cond_buf, " == ");
                 emit_tok_text(stream, src, cond_buf, enum_pos);
                 fmx_str_push_cstr(cond_buf, "_");
                 emit_tok_text(stream, src, cond_buf, var_pos);
-                fmx_str_push_cstr(cond_buf, ")");
             }
             pp = var_pos + 1;
             if pp < pat_end && tok_kind(stream, pp) == TOK_LPAREN {
@@ -2426,11 +2418,9 @@ fn emit_at_matches_intrinsic(
                 pp = prb;
             }
         } else {
-            fmx_str_push_cstr(cond_buf, "(");
             fmx_str_push_handle(cond_buf, tmp_name);
             fmx_str_push_cstr(cond_buf, " == ");
             emit_tok_text(stream, src, cond_buf, pp);
-            fmx_str_push_cstr(cond_buf, ")");
             pp += 1;
         }
 
