@@ -472,8 +472,7 @@ def _is_protected_branch_refspec(
 ) -> bool:
     clean = refspec.lstrip("+")
     target = clean.split(":", 1)[1] if ":" in clean else clean
-    if target.startswith("refs/heads/"):
-        target = target[len("refs/heads/") :]
+    target = target.removeprefix("refs/heads/")
     return target in protected_branches
 
 
@@ -966,7 +965,7 @@ def _parse_ci_timestamp(raw: Any) -> float | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     try:
-        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw.strip())
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
         return parsed.timestamp()
@@ -1156,8 +1155,10 @@ def check_pr_ci_status(
             pr_head = str(pr_data.get("headRefOid") or "").strip()
             if local_head and pr_head and local_head != pr_head:
                 return [
-                    f"{pr_label} head SHA ({pr_head[:12]}) does not match local HEAD "
-                    f"({local_head[:12]}); push your commit and wait for CI checks."
+                    (
+                        f"{pr_label} head SHA ({pr_head[:12]}) does not match local HEAD "
+                        f"({local_head[:12]}); push your commit and wait for CI checks."
+                    )
                 ]
             raw_rollup = pr_data.get("statusCheckRollup")
             if isinstance(raw_rollup, list):
@@ -1173,8 +1174,10 @@ def check_pr_ci_status(
             names = ", ".join(failed[:5])
             extra = f" (+{len(failed) - 5} more)" if len(failed) > 5 else ""
             return [
-                f"{pr_label} has {len(failed)} failing CI check(s): {names}{extra}. "
-                "Reproduce and fix locally, push, and confirm CI is green before stopping."
+                (
+                    f"{pr_label} has {len(failed)} failing CI check(s): {names}{extra}. "
+                    "Reproduce and fix locally, push, and confirm CI is green before stopping."
+                )
             ]
 
         if pending and block_on_pending:
@@ -1185,8 +1188,10 @@ def check_pr_ci_status(
             names = ", ".join(pending[:5])
             extra = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
             return [
-                f"{pr_label} still has {len(pending)} pending/running CI check(s): "
-                f"{names}{extra}. Wait for CI completion before stopping."
+                (
+                    f"{pr_label} still has {len(pending)} pending/running CI check(s): "
+                    f"{names}{extra}. Wait for CI completion before stopping."
+                )
             ]
 
         return []
@@ -1551,8 +1556,10 @@ def _fetch_open_prs_for_relay(repo_root: Path) -> list[dict[str, Any]] | None:
             "--limit",
             "100",
             "--json",
-            "number,state,isDraft,mergeStateStatus,autoMergeRequest,labels,"
-            "statusCheckRollup,headRefName,title,body,author,isCrossRepository",
+            (
+                "number,state,isDraft,mergeStateStatus,autoMergeRequest,labels,"
+                "statusCheckRollup,headRefName,title,body,author,isCrossRepository"
+            ),
         ],
         repo_root,
     )
