@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """New Syntax Gate: enforce strict non-increasing high-water marks on flat
-token-stream scans (`tok_is_kw` and `skip_balanced`) in Stage-1 checker and
-C23 emitter.
+token-stream scans (`tok_is_kw`, `skip_balanced`/`pb_skip_balanced`) and
+source-to-source desugar passes (`desugar_*_src`) in Stage-1 checker,
+C23 emitter, and loader.
 
 New language features and analysis checks must consume structured
 `FcoreV2Module` IR rather than adding new ad-hoc token-stream
-scans in `checker.fmx` or `emit_c23.fmx`.
+scans in `checker.fmx`, `emit_c23.fmx`, or `loader.fmx`.
 """
 
 from __future__ import annotations
@@ -28,12 +29,18 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "tok_is_kw": 228,
         "skip_balanced": 91,
     },
+    "bootstrap/stage1/src/loader.fmx": {
+        "tok_is_kw": 191,
+        "skip_balanced": 93,
+        "desugar_passes": 10,
+    },
 }
 
 _COMMENT_OR_STRING_RE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
 _HELPER_PATTERNS: dict[str, re.Pattern[str]] = {
     "tok_is_kw": re.compile(r"\btok_is_kw\s*\("),
-    "skip_balanced": re.compile(r"\bskip_balanced\s*\("),
+    "skip_balanced": re.compile(r"\b(?:pb_)?skip_balanced\s*\("),
+    "desugar_passes": re.compile(r"\bfn\s+desugar_\w+_src\s*\("),
 }
 
 
@@ -43,7 +50,7 @@ def strip_comments_and_strings(source_text: str) -> str:
 
 
 def count_token_scan_calls(source_text: str) -> dict[str, int]:
-    """Count `tok_is_kw(...)` and `skip_balanced(...)` calls in Fermix code."""
+    """Count token-stream scan calls and `desugar_*_src` passes in Fermix code."""
     code = strip_comments_and_strings(source_text)
     return {name: len(pattern.findall(code)) for name, pattern in _HELPER_PATTERNS.items()}
 

@@ -36,16 +36,19 @@ class TestNewSyntaxGate(unittest.TestCase):
 
     def test_ignores_comments_and_string_literals(self) -> None:
         sample = """
-        // tok_is_kw(toks, src, p, "fn") skip_balanced(toks, p, 1, 2)
+        // tok_is_kw(toks, src, p, "fn") skip_balanced(toks, p, 1, 2) pb_skip_balanced(toks, p)
+        // fn desugar_commented_src(src: i64) -> i64 { return src; }
         fn demo() {
-            let msg: str = "tok_is_kw(a, b) and skip_balanced(c, d)";
+            let msg: str = "tok_is_kw(a, b) and skip_balanced(c, d) fn desugar_str_src(s: i64)";
             if tok_is_kw(toks, src, p, "let") {
                 p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                p = pb_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
             }
         }
+        fn desugar_real_src(src: i64) -> i64 { return src; }
         """
         counts = gate.count_token_scan_calls(sample)
-        self.assertEqual(counts, {"tok_is_kw": 1, "skip_balanced": 1})
+        self.assertEqual(counts, {"tok_is_kw": 1, "skip_balanced": 2, "desugar_passes": 1})
 
     def test_allows_decreasing_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,14 +57,27 @@ class TestNewSyntaxGate(unittest.TestCase):
             src_dir.mkdir(parents=True)
             (src_dir / "checker.fmx").write_text("fn ok() { tok_is_kw(a); }\n", encoding="utf-8")
             (src_dir / "emit_c23.fmx").write_text("fn ok() { skip_balanced(a); }\n", encoding="utf-8")
+            (src_dir / "loader.fmx").write_text(
+                "fn desugar_alpha_src(s: i64) { tok_is_kw(a); pb_skip_balanced(b); }\n",
+                encoding="utf-8",
+            )
             limits = {
                 "bootstrap/stage1/src/checker.fmx": {"tok_is_kw": 2, "skip_balanced": 1},
                 "bootstrap/stage1/src/emit_c23.fmx": {"tok_is_kw": 1, "skip_balanced": 2},
+                "bootstrap/stage1/src/loader.fmx": {
+                    "tok_is_kw": 2,
+                    "skip_balanced": 2,
+                    "desugar_passes": 2,
+                },
             }
             errors, measured = gate.check_new_syntax_gate(root=root, limits=limits)
             self.assertEqual(errors, [])
             self.assertEqual(measured["bootstrap/stage1/src/checker.fmx"]["tok_is_kw"], 1)
             self.assertEqual(measured["bootstrap/stage1/src/emit_c23.fmx"]["skip_balanced"], 1)
+            self.assertEqual(
+                measured["bootstrap/stage1/src/loader.fmx"],
+                {"tok_is_kw": 1, "skip_balanced": 1, "desugar_passes": 1},
+            )
 
     def test_rejects_increasing_tok_is_kw_or_skip_balanced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,14 +90,27 @@ class TestNewSyntaxGate(unittest.TestCase):
             (src_dir / "emit_c23.fmx").write_text(
                 "fn bad() { skip_balanced(a); skip_balanced(b); }\n", encoding="utf-8"
             )
+            (src_dir / "loader.fmx").write_text(
+                "fn desugar_one_src(s: i64) { tok_is_kw(a); tok_is_kw(b); }\n"
+                "fn desugar_two_src(s: i64) { pb_skip_balanced(a); }\n",
+                encoding="utf-8",
+            )
             limits = {
                 "bootstrap/stage1/src/checker.fmx": {"tok_is_kw": 1, "skip_balanced": 0},
                 "bootstrap/stage1/src/emit_c23.fmx": {"tok_is_kw": 0, "skip_balanced": 1},
+                "bootstrap/stage1/src/loader.fmx": {
+                    "tok_is_kw": 1,
+                    "skip_balanced": 0,
+                    "desugar_passes": 1,
+                },
             }
             errors, _ = gate.check_new_syntax_gate(root=root, limits=limits)
-            self.assertEqual(len(errors), 2)
+            self.assertEqual(len(errors), 5)
             self.assertTrue(any("checker.fmx" in e and "tok_is_kw" in e for e in errors))
             self.assertTrue(any("emit_c23.fmx" in e and "skip_balanced" in e for e in errors))
+            self.assertTrue(any("loader.fmx" in e and "tok_is_kw" in e for e in errors))
+            self.assertTrue(any("loader.fmx" in e and "skip_balanced" in e for e in errors))
+            self.assertTrue(any("loader.fmx" in e and "desugar_passes" in e for e in errors))
 
     def test_missing_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
