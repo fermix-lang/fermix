@@ -355,6 +355,9 @@ fn prescan_extern_fn_item(
             var epp: i64 = elp + 1;
             var epidx: i64 = 0;
             while epp < eafter - 1 && tok_kind(toks, epp) != TOK_EOF {
+                if tok_kind(toks, epp) == TOK_DOT && tok_kind(toks, epp + 1) == TOK_DOT && tok_kind(toks, epp + 2) == TOK_DOT {
+                    break;
+                }
                 var eflags: i64 = 0;
                 if tok_is_kw(toks, src, epp, "inout") {
                     eflags = 2;

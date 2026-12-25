@@ -1887,8 +1887,14 @@ fn anf_arg_has_side_effect(stream: i64, src: i64, s: i64, e: i64) -> bool using 
     var i: i64 = s;
     while i < e {
         let k: i64 = tok_kind(stream, i);
-        if k == TOK_LPAREN || k == TOK_AT {
+        if k == TOK_AT {
             return true;
+        }
+        if k == TOK_LPAREN && i > s {
+            let pk: i64 = tok_kind(stream, i - 1);
+            if pk == TOK_IDENT || pk == TOK_RBRACKET || pk == TOK_RPAREN {
+                return true;
+            }
         }
         if tok_is_kw(stream, src, i, "inout") || tok_is_kw(stream, src, i, "sink") {
             return true;

@@ -2995,7 +2995,7 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
             let rhs_stmt_end: i64 = anf_stmt_expr_end(stream, lhs_end_pos + 1);
             let lhs_fx: bool = anf_arg_has_side_effect(stream, src, lhs_start_pos, lhs_end_pos);
             let rhs_fx: bool = anf_arg_has_side_effect(stream, src, lhs_end_pos + 1, rhs_stmt_end);
-            if lhs_fx || rhs_fx {
+            if (lhs_fx || rhs_fx) && !anf_lhs_is_packed_member(stream, src, ctx, fc, locals_head, lhs_start_pos, lhs_end_pos) {
                 emit_indent(out, depth);
                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_lp_");
                 fmx_str_push_i64(out, lhs_start_pos);
