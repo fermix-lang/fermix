@@ -2381,7 +2381,7 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
                             if is_arr {
                                 emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large fixed-array parameter (>64B); use slice `[T]` or `inout`");
                             } else {
-                                emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large struct parameter (>64B) by value; internal non-generic free functions borrow read-only `x: T` via `const T *` (Route A), otherwise use `inout` or a raw pointer");
+                                emit_diag_ident(diag_out, src, toks, pname_pos, "E6001", fn_pos, "`@flatten` function `", fn_pos, "` passes large struct parameter (>64B) by value; internal non-generic functions and `impl` methods borrow read-only `x: T` via `const T *` (Route A), otherwise use `inout` or a raw pointer");
                             }
                             errs += 1;
                         }
@@ -2426,17 +2426,20 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
     let ns_arr: i64 = fmx_ast_new();
     var total_errs: i64 = 0;
     var impl_end: i64 = -1;
+    var impl_is_generic: bool = false;
     var p: i64 = 0;
 
     while tok_kind(toks, p) != TOK_EOF {
         if impl_end >= 0 && p >= impl_end {
             impl_end = -1;
+            impl_is_generic = false;
         }
         if tok_is_kw(toks, src, p, "extern") {
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
         if impl_end < 0 && (tok_is_kw(toks, src, p, "impl") || tok_is_kw(toks, src, p, "interface")) {
+            impl_is_generic = tok_is_kw(toks, src, p, "interface") || tok_kind(toks, p + 1) == TOK_LBRACKET;
             var qi: i64 = p + 1;
             while tok_kind(toks, qi) != TOK_EOF && tok_kind(toks, qi) != TOK_LBRACE && tok_kind(toks, qi) != TOK_SEMI {
                 qi += 1;
@@ -2457,7 +2460,7 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                 lparen_pos = skip_balanced(toks, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
             }
             let in_impl: bool = impl_end >= 0 && p < impl_end;
-            let allow_const_ptr: bool = ctx >= 0 && !in_impl && !is_generic && flatten_fn_is_static_linkage(toks, src, ctx, fn_kw_pos);
+            let allow_const_ptr: bool = ctx >= 0 && !is_generic && ((in_impl && !impl_is_generic) || (!in_impl && flatten_fn_is_static_linkage(toks, src, ctx, fn_kw_pos)));
             if tok_kind(toks, lparen_pos) != TOK_LPAREN {
                 p += 1;
                 continue;

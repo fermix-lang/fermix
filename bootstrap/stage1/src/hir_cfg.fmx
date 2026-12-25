@@ -54,6 +54,7 @@ const HIR_SYM_NON_SEND: i64 = 4;
 const HIR_SYM_VOID_PTR: i64 = 8;
 const HIR_SYM_UNINIT_BUF: i64 = 16;
 const HIR_SYM_PARAM: i64 = 32;
+const HIR_SYM_SINK: i64 = 64;
 
 // ---- HIR Statement Kinds ----
 const HIR_STMT_DECL: i64 = 1;
@@ -991,7 +992,10 @@ fn hir_bind_fn_params(inout g: HirCfg, lparen_pos: i64) -> i64 using (FFI) {
         if tok_is_kw(g.toks, g.src, p, "inout") || tok_is_kw(g.toks, g.src, p, "var") {
             extra_fl = extra_fl | HIR_SYM_MUT;
             p += 1;
-        } else if tok_is_kw(g.toks, g.src, p, "let") || tok_is_kw(g.toks, g.src, p, "sink") || tok_is_kw(g.toks, g.src, p, "in") {
+        } else if tok_is_kw(g.toks, g.src, p, "sink") {
+            extra_fl = extra_fl | HIR_SYM_SINK;
+            p += 1;
+        } else if tok_is_kw(g.toks, g.src, p, "let") || tok_is_kw(g.toks, g.src, p, "in") {
             p += 1;
         }
         let pname: i64 = p;
@@ -1710,6 +1714,82 @@ fn hir_is_sink_ignored_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return false;
 }
 
+pub struct HirCallStack {
+    pub callee: [i64; 32],
+    pub arg_idx: [i64; 32],
+    pub br_depth: [i64; 32],
+    pub cb_depth: [i64; 32],
+    pub depth: i64,
+}
+
+fn hir_call_stack_new() -> HirCallStack {
+    return HirCallStack.{
+        callee: @zeroed(),
+        arg_idx: @zeroed(),
+        br_depth: @zeroed(),
+        cb_depth: @zeroed(),
+        depth: 0,
+    };
+}
+
+fn hir_call_callee_at_lparen(toks: i64, src: i64, start_p: i64, lp_pos: i64) -> i64 using (FFI) {
+    if lp_pos <= start_p {
+        return -1;
+    }
+    var p: i64 = lp_pos - 1;
+    if tok_kind(toks, p) == TOK_RBRACKET {
+        var bdepth: i64 = 1;
+        while p > start_p && bdepth > 0 {
+            p -= 1;
+            let pk: i64 = tok_kind(toks, p);
+            if pk == TOK_RBRACKET { bdepth += 1; }
+            else if pk == TOK_LBRACKET { bdepth -= 1; }
+        }
+        if bdepth != 0 || p <= start_p {
+            return -1;
+        }
+        if p > start_p && tok_kind(toks, p - 1) == TOK_DOT {
+            p -= 1;
+        }
+        if p <= start_p {
+            return -1;
+        }
+        p -= 1;
+    }
+    if tok_kind(toks, p) != TOK_IDENT || hir_is_sink_ignored_kw(toks, src, p) {
+        return -1;
+    }
+    if p > start_p && tok_kind(toks, p - 1) == TOK_DOT {
+        // Ignore method calls here (receiver is not a free fn), except enum variant constructors.
+        if p >= start_p + 2 && tok_kind(toks, p - 2) == TOK_IDENT {
+            return p;
+        }
+        return -1;
+    }
+    return p;
+}
+
+fn hir_call_arg_is_sink(g: HirCfg, callee_pos: i64, arg_idx: i64) -> bool using (FFI) {
+    if callee_pos < 0 || g.ctx < 0 {
+        return false;
+    }
+    if callee_pos > 0 && tok_kind(g.toks, callee_pos - 1) == TOK_DOT {
+        if callee_pos >= 2 && ctx_is_enum(g.ctx, g.toks, g.src, callee_pos - 2) {
+            return true;
+        }
+        return false;
+    }
+    if ctx_find_fn_param_mode(g.ctx, g.toks, g.src, callee_pos, arg_idx) >= 0 {
+        return ctx_fn_param_is_sink(g.ctx, g.toks, g.src, callee_pos, arg_idx);
+    }
+    return false;
+}
+
+fn hir_sym_is_borrowed_drop_param(g: HirCfg, sym_id: i64) -> bool using (FFI) {
+    let fl: i64 = hir_sym_flags(g, sym_id);
+    return (fl & HIR_SYM_DROP) != 0 && (fl & HIR_SYM_PARAM) != 0 && (fl & HIR_SYM_SINK) == 0 && (fl & HIR_SYM_MUT) == 0;
+}
+
 fn hir_transfer_move_expr(
     inout g: HirCfg,
     inout st: MoveState,
@@ -1723,20 +1803,36 @@ fn hir_transfer_move_expr(
         return;
     }
     var q: i64 = start_p;
-    var call_depth: i64 = 0;
+    var cs: HirCallStack = hir_call_stack_new();
     while q < end_p && tok_kind(g.toks, q) != TOK_EOF {
         let k: i64 = tok_kind(g.toks, q);
         if k == TOK_LPAREN {
-            call_depth += 1;
+            if cs.depth < 32 {
+                cs.callee[cs.depth] = hir_call_callee_at_lparen(g.toks, g.src, start_p, q);
+                cs.arg_idx[cs.depth] = 0;
+                cs.br_depth[cs.depth] = 0;
+                cs.cb_depth[cs.depth] = 0;
+            }
+            cs.depth += 1;
             q += 1;
             continue;
         }
         if k == TOK_RPAREN {
-            if call_depth > 0 {
-                call_depth -= 1;
+            if cs.depth > 0 {
+                cs.depth -= 1;
             }
             q += 1;
             continue;
+        }
+        if cs.depth > 0 && cs.depth <= 32 {
+            let top_i: i64 = cs.depth - 1;
+            if k == TOK_LBRACKET { cs.br_depth[top_i] += 1; }
+            else if k == TOK_RBRACKET && cs.br_depth[top_i] > 0 { cs.br_depth[top_i] -= 1; }
+            else if k == TOK_LBRACE { cs.cb_depth[top_i] += 1; }
+            else if k == TOK_RBRACE && cs.cb_depth[top_i] > 0 { cs.cb_depth[top_i] -= 1; }
+            else if k == TOK_COMMA && cs.br_depth[top_i] == 0 && cs.cb_depth[top_i] == 0 {
+                cs.arg_idx[top_i] += 1;
+            }
         }
         if is_owned_closure_expr(g.toks, g.src, q) {
             let fn_tok: i64 = owned_closure_fn_pos(g.toks, g.src, q);
@@ -1798,6 +1894,12 @@ fn hir_transfer_move_expr(
                         emit_diag_ident(g.diag_out, g.src, g.toks, vpos, "E1002", g.fn_pos, "use of moved value `", vpos, "`");
                         g.errs += 1;
                     }
+                } else if hir_sym_is_borrowed_drop_param(g, sym_id) {
+                    if emit_diags {
+                        emit_diag_ident(g.diag_out, g.src, g.toks, vpos, "E1002", g.fn_pos, "cannot move borrowed `Drop` parameter `", vpos, "`; declare `sink` to take ownership");
+                        g.errs += 1;
+                    }
+                    move_state_set(inout st, sym_id, MOVE_MOVED);
                 } else {
                     move_state_set(inout st, sym_id, MOVE_MOVED);
                 }
@@ -1834,15 +1936,24 @@ fn hir_transfer_move_expr(
                             g.errs += 1;
                         }
                     } else if !next_is_dot && (hir_sym_flags(g, sym_id) & HIR_SYM_DROP) != 0 {
-                        if forbid_bare_drop && call_depth == 0 {
+                        if forbid_bare_drop && cs.depth == 0 {
                             if emit_diags {
                                 emit_diag_ident(g.diag_out, g.src, g.toks, q, "E1002", g.fn_pos, "cannot implicitly shallow-copy `Drop` value `", q, "`; use `sink` to transfer ownership");
                                 g.errs += 1;
                             }
                             move_state_set(inout st, sym_id, MOVE_MOVED);
-                        } else if call_depth > 0 {
-                            // Passing a non-Copy `Drop` value by value consumes ownership
-                            move_state_set(inout st, sym_id, MOVE_MOVED);
+                        } else if cs.depth > 0 && cs.depth <= 32 {
+                            let top_i: i64 = cs.depth - 1;
+                            // Route A: default `x: DropType` parameters are read-only borrows; only `sink` moves ownership.
+                            if hir_call_arg_is_sink(g, cs.callee[top_i], cs.arg_idx[top_i]) {
+                                if hir_sym_is_borrowed_drop_param(g, sym_id) {
+                                    if emit_diags {
+                                        emit_diag_ident(g.diag_out, g.src, g.toks, q, "E1002", g.fn_pos, "cannot move borrowed `Drop` parameter `", q, "`; declare `sink` to take ownership");
+                                        g.errs += 1;
+                                    }
+                                }
+                                move_state_set(inout st, sym_id, MOVE_MOVED);
+                            }
                         }
                     }
                 }
@@ -2577,6 +2688,10 @@ fn hir_cfg_bind_fn_params_from_fcore_v2(
         var extra_fl: i64 = HIR_SYM_PARAM;
         if pmode == FC2_PM_INOUT {
             extra_fl = extra_fl | HIR_SYM_MUT;
+        } else if pmode == FC2_PM_SINK {
+            extra_fl = extra_fl | HIR_SYM_SINK;
+        } else if pname_sym.idx > 0 && tok_is_kw(g.toks, g.src, pname_sym.idx - 1, "var") {
+            extra_fl = extra_fl | HIR_SYM_MUT;
         }
         var tinfo: HirTypeInfo = HirTypeInfo.{ kind: HIR_TY_UNKNOWN, tok: -1, flags: 0, buf_len: -1 };
         let pname_pos: i64 = pname_sym.idx;
@@ -3003,20 +3118,36 @@ fn hir_tv_step_move_expr(
         return;
     }
     var q: i64 = start_p;
-    var call_depth: i64 = 0;
+    var cs: HirCallStack = hir_call_stack_new();
     while q < end_p && tok_kind(g.toks, q) != TOK_EOF {
         let k: i64 = tok_kind(g.toks, q);
         if k == TOK_LPAREN {
-            call_depth += 1;
+            if cs.depth < 32 {
+                cs.callee[cs.depth] = hir_call_callee_at_lparen(g.toks, g.src, start_p, q);
+                cs.arg_idx[cs.depth] = 0;
+                cs.br_depth[cs.depth] = 0;
+                cs.cb_depth[cs.depth] = 0;
+            }
+            cs.depth += 1;
             q += 1;
             continue;
         }
         if k == TOK_RPAREN {
-            if call_depth > 0 {
-                call_depth -= 1;
+            if cs.depth > 0 {
+                cs.depth -= 1;
             }
             q += 1;
             continue;
+        }
+        if cs.depth > 0 && cs.depth <= 32 {
+            let top_i: i64 = cs.depth - 1;
+            if k == TOK_LBRACKET { cs.br_depth[top_i] += 1; }
+            else if k == TOK_RBRACKET && cs.br_depth[top_i] > 0 { cs.br_depth[top_i] -= 1; }
+            else if k == TOK_LBRACE { cs.cb_depth[top_i] += 1; }
+            else if k == TOK_RBRACE && cs.cb_depth[top_i] > 0 { cs.cb_depth[top_i] -= 1; }
+            else if k == TOK_COMMA && cs.br_depth[top_i] == 0 && cs.cb_depth[top_i] == 0 {
+                cs.arg_idx[top_i] += 1;
+            }
         }
         if is_owned_closure_expr(g.toks, g.src, q) {
             let fn_tok: i64 = owned_closure_fn_pos(g.toks, g.src, q);
@@ -3067,8 +3198,9 @@ fn hir_tv_step_move_expr(
                 let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, q);
                 if sym_id >= 0 {
                     let mv: i64 = move_state_get(st, sym_id);
+                    let is_tv_move_call: bool = cs.depth > 0 && cs.depth <= 32 && hir_call_arg_is_sink(g, cs.callee[cs.depth - 1], cs.arg_idx[cs.depth - 1]);
                     if (mv & MOVE_MOVED) == 0 && !next_is_dot && (hir_sym_flags(g, sym_id) & HIR_SYM_DROP) != 0
-                        && ((forbid_bare_drop && call_depth == 0) || call_depth > 0) {
+                        && ((forbid_bare_drop && cs.depth == 0) || is_tv_move_call) {
                         move_state_set(inout st, sym_id, MOVE_MOVED);
                         hir_tv_emit_op(out, inout first, "move", sym_id);
                     } else {

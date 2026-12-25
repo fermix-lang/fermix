@@ -55,7 +55,7 @@ class StdlibMethodContractTests(unittest.TestCase):
 
         for required in (
             "impl AtomicI64 {",
-            "fn load(in self: AtomicI64) -> i64",
+            "fn load(self: AtomicI64) -> i64",
             "fn store(inout self: AtomicI64, val: i64)",
             "fn fetch_add(inout self: AtomicI64, delta: i64) -> i64",
             "fn fetch_sub(inout self: AtomicI64, delta: i64) -> i64",

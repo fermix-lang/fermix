@@ -56,7 +56,7 @@ impl Drop for AtomicI64 {
 }
 
 impl AtomicI64 {
-    fn load(in self: AtomicI64) -> i64 using (FFI) {
+    fn load(self: AtomicI64) -> i64 using (FFI) {
         var v: i64 = 0;
         raw(FFI) {
             v = fmx_atomic_load(self.handle);
