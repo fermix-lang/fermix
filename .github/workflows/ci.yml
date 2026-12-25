@@ -186,7 +186,7 @@ jobs:
         run: |
           gcc --version
           rustc --version
-          python3 scripts/verify-abi-v1-rc.py --compiler "$HOME/.cache/fermix-bootstrap/fermix1_stage2"
+          python3 scripts/verify-abi-v1.py --compiler "$HOME/.cache/fermix-bootstrap/fermix1_stage2"
           python3 examples/resilient_abi_upgrade/verify_hot_upgrade.py --stage1 "$HOME/.cache/fermix-bootstrap/fermix1_stage2"
           python3 examples/fmx_motor_ctrl/verify_motor_ctrl.py --compiler "$HOME/.cache/fermix-bootstrap/fermix1_stage2"
 

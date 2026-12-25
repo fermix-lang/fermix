@@ -23,11 +23,11 @@
 
 | Capability | Status |
 | --- | --- |
-| Stage-1 ABI projections (`export-h`, `bindgen-rust`, `emit-fmxi`, `import-h`, `--with-provenance`, `capabilities`, `explain-abi`) and golden/adversarial gates | **Delivered** in `bootstrap/stage1/` and verified by `scripts/verify-abi-v1-rc.py` and `scripts/verify-abi-adversarial.py`. |
+| Stage-1 ABI projections (`export-h`, `bindgen-rust`, `emit-fmxi`, `import-h`, `--with-provenance`, `capabilities`, `explain-abi`) and golden/adversarial gates | **Delivered** in `bootstrap/stage1/` and verified by `scripts/verify-abi-v1.py` and `scripts/verify-abi-adversarial.py`. |
 | `FMXPKG1` `.fmxlib` pack/inspect/verify/extract-obj, `fermix.toml`/`fermix.lock` validation, and crypto registry policy/transcript helpers | **Reference implementation delivered** in pure Python under `tools/fermix-pkg/`; it validates container structure, manifests, and algorithm policy but does **not** ship cryptographic signing or signature-verification primitives. |
 | Compiler-native `.fmxlib` linking, native signature verification, kernel/loader enforcement, and binding the module's `"FMX1"` ABI hash / declared `using(...)` capability set into signed transcripts | **Planned** (specified contract; not yet emitted or enforced by the Stage-1 compiler or `fermix-pkg`). |
 
-This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1-rc.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
+This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
 
 **Wire-Compatibility Guarantee:** Fermix ABI 1.0.0-beta.2 retains the canonical 40-byte `"FMX1"` (`0x464D5831`) binary header for both Value Witness Tables (`fermix_vwt_t`) and Protocol Witness Tables (`FmxPwtHeader`), keeping all Core B1–B26, VWT, PWT, and `FmxGenericBufHandle` binary layouts 100% wire-compatible with `1.0.0-beta.1` producers and consumers while consolidating the pillars shipped in the `1.0.0-beta.2` line: dynamic polymorphism (`dyn Interface`), escaping `sink fn` closures, non-binding `async fn`/`.await` state machines and `Simd[T, N]` boundaries, `--profile=library` / `--trap=hook` zero-`stdio` host contracts, provenance/drift tooling, `FMXPKG1` `.fmxlib` containers with crypto-agile inline signing envelopes, and L1–L5 monotonic capability attenuation.
 
@@ -151,11 +151,11 @@ This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, bin
         return (sum.cents == 1300 && vwt->magic == FERMIX_VWT_MAGIC) ? 0 : 1;
     }
     ```
-- **"Born Frozen" Compatibility Rule (B24)**: Switching an existing public type between `frozen` (transparent layout) and `resilient` (opaque handle + VWT) is a breaking ABI change and is rejected by `verify_born_frozen_compat()` in `scripts/verify-abi-v1-rc.py`.
+- **"Born Frozen" Compatibility Rule (B24)**: Switching an existing public type between `frozen` (transparent layout) and `resilient` (opaque handle + VWT) is a breaking ABI change and is rejected by `verify_born_frozen_compat()` in `scripts/verify-abi-v1.py`.
 - **Stable Plain-Text Module Interface `.fmxi` (B26)**:
   - Emitted deterministically from the canonical `AbiModule` SSOT via `fermix emit-fmxi <input.fmx> [out.fmxi | -o <out.fmxi>]`.
   - Contains the header `// fermix-module-interface v1.0`, `abi_version = "FMX1";`, `endian = "little";`, public `enum`, `@frozen`, and opaque `@resilient` type declarations, `@export("C") pub fn` signatures preserving canonical read-only (`x: T`), `inout`, and `sink` parameter modes and `T ! E` fallible returns (with ZST/capability erasure), and a `vwt fmx_vwt_<module>_<Type>` contract summary for resilient types.
-  - Strictly excludes private implementation bodies, private resilient fields, and generic monomorphizations, and is golden-snapshot verified by `scripts/verify-abi-v1-rc.py`.
+  - Strictly excludes private implementation bodies, private resilient fields, and generic monomorphizations, and is golden-snapshot verified by `scripts/verify-abi-v1.py`.
 
 ## Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `"FMX1"`, `v1.0.0-beta.2` / `#138`)
 

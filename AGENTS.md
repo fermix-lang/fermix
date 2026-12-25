@@ -5,7 +5,7 @@
 ## 1. 八条绝对红线
 
 1. **零外部 Rust 依赖与纯 Stage-1 主仓**：历史 Rust Stage-0 参考实现已归档至 [fermix-lang/fermix-stage0-archive](https://github.com/fermix-lang/fermix-stage0-archive) 并从本仓移除；当前主仓由纯 Fermix 自举 Stage-1（`bootstrap/stage1/`）、纯 C23 运行时（`runtime/fermix_std.{c,h}`）与标准库（`std/`）组成，且由 `scripts/verify-governance.py` 机械禁止重新引入 Rust 工作区目录或外部 Rust 依赖。新增外部依赖前必须先在 `docs/DECISIONS.md` 留下 ADR 并获维护者批准；所有编译器特性、优化与修复工作均在 `bootstrap/stage1/` 中推进。
-2. **规范、ABI 快照与实现单一事实来源**：凡新增或修改语言语法、诊断码、ABI 规则或 CLI 契约，必须**同批**更新 [SPEC.md](SPEC.md) 与对应单测，禁止“代码漂移、文档滞后”或残留 Rust 术语（如 `let mut`）；**ABI v1.0.0-beta.2（`1.0.0-beta.2` / `"FMX1"`）** 已由 CI 黄金快照门禁（`scripts/verify-abi-v1-rc.py` / `tests/abi_v1_rc_golden/`）逐字节锁定，禁止无授权破坏性漂移。
+2. **规范、ABI 快照与实现单一事实来源**：凡新增或修改语言语法、诊断码、ABI 规则或 CLI 契约，必须**同批**更新 [SPEC.md](SPEC.md) 与对应单测，禁止“代码漂移、文档滞后”或残留 Rust 术语（如 `let mut`）；**ABI v1.0.0-beta.2（`1.0.0-beta.2` / `"FMX1"`）** 已由 CI 黄金快照门禁（`scripts/verify-abi-v1.py` / `tests/abi_v1_rc_golden/`）逐字节锁定，禁止无授权破坏性漂移。
 3. **跨平台工具链中性**：严禁在源码、测试或脚本中硬编码宿主机绝对路径（如 `/tmp/tools/gcc15`、`/usr/bin/as`）；C23 后端必须通过环境变量与 `PATH` 跨平台探测 `CC` / `gcc` / `clang` / `zig cc`。
 4. **编译管线语义顺序**：必须坚持**定义点泛型检查在单态化之前**（ADR-02）；禁止退回“先单态化再做类型检查”的 C++ 模板式延迟报错路径。
 5. **进度与基线治理**：禁止根目录 `TODO.md`（进度统一维护在 GitHub Issue / Discussion）；保持 `.gitattributes` 统一 `eol=lf`；PowerShell 写 UTF-8 禁用 `>` 重定向。
@@ -29,7 +29,7 @@
 | [SPEC.md](SPEC.md) | `bootstrap/stage1/`、`bootstrap/seed/fermix1.c`、`runtime/`、`std/`、`examples/`、`tools/` |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | [docs/DECISIONS.en.md](docs/DECISIONS.en.md)、全仓编译器架构与后端策略 |
 | [ssot/manifest.json](ssot/manifest.json) | `bootstrap/stage1/src/cli.fmx`、`SPEC.md`、`scripts/verify-translation-validation.py`、`.github/workflows/`、`README*.md`、`AGENTS.md`（编译器/ABI 版本、协议/schema、外部 SHA pin 与生态计数单一事实来源） |
-| `tests/abi_v1_rc_golden/` + `scripts/verify-abi-v1-rc.py` | `.github/workflows/ci.yml`（ABI v1.0.0-beta.2 `1.0.0-beta.2` C89/C99/C23 头文件、Rust 绑定与 `"FMX1"` 弹性 ABI 逐字节快照门禁） |
+| `tests/abi_v1_rc_golden/` + `scripts/verify-abi-v1.py` | `.github/workflows/ci.yml`（ABI v1.0.0-beta.2 `1.0.0-beta.2` C89/C99/C23 头文件、Rust 绑定与 `"FMX1"` 弹性 ABI 逐字节快照门禁） |
 | `scripts/verify-bootstrap.py` + `.github/workflows/ci.yml` | `bootstrap/seed/fermix1.c`、`bootstrap/stage1/`、[docs/STAGE0_FREEZE.zh-CN.md](docs/STAGE0_FREEZE.zh-CN.md)、[docs/STAGE0_FREEZE.md](docs/STAGE0_FREEZE.md)（零 Rust 自举固定点、二进制预算与种子刷新门禁） |
 | `bootstrap/stage1/src/abi_ir.fmx` | `bootstrap/stage1/src/emit_c23.fmx`、`tests/abi_v1_rc_golden/`、`runtime/fermix_std.{c,h}`、`std/`（ABI 头文件、弹性 VWT/PWT 与 C23 运行时契约） |
 | `bootstrap/stage1/src/emit_c23.fmx` | `bootstrap/stage1/src/cli.fmx`、`runtime/fermix_std.{c,h}`（C23 代码发射与跨平台编译器探测） |
@@ -38,16 +38,16 @@
 
 ## 3. 子系统按需 SOP
 
-1. **自举 Stage-1 编译器（`bootstrap/stage1/`，活跃主开发目录）**：所有后续编译器特性、后端优化与契约演进均在 `bootstrap/stage1/` 下推进；常规 PR 严禁手动改动 `bootstrap/seed/fermix1.c`（未挂 `seed-break-glass` 标签将被 CI 拦截），须通过 `python3 scripts/verify-bootstrap.py --decoupled`（解耦自举不动点校验）与 `python3 scripts/verify-abi-v1-rc.py`；种子刷新统一由 `.github/workflows/seed-refresh.yml` 滚动 PR（或维护者加挂 `seed-break-glass` 标签后运行 `python3 scripts/verify-bootstrap.py --refresh-seed`）按 [docs/STAGE0_FREEZE.zh-CN.md](docs/STAGE0_FREEZE.zh-CN.md) 完成。
+1. **自举 Stage-1 编译器（`bootstrap/stage1/`，活跃主开发目录）**：所有后续编译器特性、后端优化与契约演进均在 `bootstrap/stage1/` 下推进；常规 PR 严禁手动改动 `bootstrap/seed/fermix1.c`（未挂 `seed-break-glass` 标签将被 CI 拦截），须通过 `python3 scripts/verify-bootstrap.py --decoupled`（解耦自举不动点校验）与 `python3 scripts/verify-abi-v1.py`；种子刷新统一由 `.github/workflows/seed-refresh.yml` 滚动 PR（或维护者加挂 `seed-break-glass` 标签后运行 `python3 scripts/verify-bootstrap.py --refresh-seed`）按 [docs/STAGE0_FREEZE.zh-CN.md](docs/STAGE0_FREEZE.zh-CN.md) 完成。
 2. **纯 C23 运行时与标准库（`runtime/`、`std/`）**：`runtime/fermix_std.{c,h}` 承载 Stage-1 生成代码所依赖的扁平整数句柄 HIR 节点池、I/O 与内存运行时，`std/` 提供纯 Fermix 标准库模块；二者不得引入宿主绝对路径或隐式第三方依赖。`resilient struct` 存在 `Drop` 实现时，必须置位对应 VWT 析构标记并接入 `destroy` 槽位；VWT 魔数为 `"FMX1"`（`0x464D_5831`）。
-3. **治理、文档与 CI（`.github/`、`docs/`、`scripts/`）**：改动 CI 或门禁脚本后必须本地运行 `python3 scripts/verify_examples.py`、`python3 scripts/verify-governance.py`、`python3 scripts/verify-abi-v1-rc.py` 与 `python3 -m unittest discover -s tests -v` 验证零告警通过。
+3. **治理、文档与 CI（`.github/`、`docs/`、`scripts/`）**：改动 CI 或门禁脚本后必须本地运行 `python3 scripts/verify_examples.py`、`python3 scripts/verify-governance.py`、`python3 scripts/verify-abi-v1.py` 与 `python3 -m unittest discover -s tests -v` 验证零告警通过。
 
 ## 4. 验证等价性铁律
 
 - **本地必跑门禁**：
   ```sh
   python3 scripts/verify-bootstrap.py --decoupled
-  python3 scripts/verify-abi-v1-rc.py
+  python3 scripts/verify-abi-v1.py
   python3 scripts/verify_examples.py
   python3 scripts/verify-governance.py
   python3 -m unittest discover -s tests -v
