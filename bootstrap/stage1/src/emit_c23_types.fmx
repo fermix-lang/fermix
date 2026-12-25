@@ -928,6 +928,108 @@ fn collect_deferred_structs_v2(ctx: i64, v2: FcoreV2Module, stream: i64, src: i6
     return def_n;
 }
 
+fn struct_decl_lbrace_pos(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    if tok_is_kw(stream, src, p, "pub") { p += 1; }
+    if tok_is_kw(stream, src, p, "frozen") || tok_is_kw(stream, src, p, "resilient") { p += 1; }
+    if tok_is_kw(stream, src, p, "struct") { p += 1; }
+    p += 1;
+    if tok_kind(stream, p) == TOK_LBRACE {
+        return p;
+    }
+    return -1;
+}
+
+// Emits struct fields while skipping `= <default_expr>` initializers (kept here
+// to avoid touching `emit_expr_types.fmx` while PR #629 modifies it).
+fn emit_struct_fields_body_skip_defaults(stream: i64, src: i64, out: i64, start_p: i64, fc: i64) -> i64 using (FFI) {
+    var p: i64 = start_p;
+    var field_count: i64 = 0;
+    while tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
+        while tok_kind(stream, p) == TOK_AT {
+            p = skip_decorator(stream, p);
+        }
+        if tok_is_kw(stream, src, p, "pub") {
+            p += 1;
+        }
+        let field_pos: i64 = p;
+        p += 1;
+        if tok_kind(stream, p) == TOK_COLON {
+            p += 1;
+        }
+        fmx_str_push_cstr(out, "    ");
+        if tok_kind(stream, p) == TOK_LBRACKET {
+            let lbrack: i64 = p;
+            p += 1;
+            p = emit_c_type_subst(stream, src, out, p, fc);
+            fmx_str_push_cstr(out, " ");
+            emit_c_ident(stream, src, out, field_pos);
+            fmx_str_push_cstr(out, "[");
+            if tok_kind(stream, p) == TOK_SEMI {
+                p += 1;
+            }
+            let rb: i64 = skip_balanced(stream, lbrack, TOK_LBRACKET, TOK_RBRACKET);
+            let scratch: i64 = fmx_ast_new();
+            let ev: i64 = core_eval_module_const_int(stream, src, p, rb - 1, -1, scratch);
+            if fmx_ast_tag(scratch, ev) != 0 && fmx_ast_b(scratch, ev) == rb - 1 {
+                fmx_str_push_i64(out, fmx_ast_a(scratch, ev));
+                p = rb;
+            } else {
+                p = emit_expr(stream, src, out, p);
+            }
+            fmx_ast_free(scratch);
+            fmx_str_push_cstr(out, "];\n");
+            if tok_kind(stream, p) == TOK_RBRACKET {
+                p += 1;
+            }
+        } else {
+            p = emit_c_type_subst(stream, src, out, p, fc);
+            fmx_str_push_cstr(out, " ");
+            emit_c_ident(stream, src, out, field_pos);
+            fmx_str_push_cstr(out, ";\n");
+        }
+        field_count += 1;
+        while tok_kind(stream, p) != TOK_COMMA && tok_kind(stream, p) != TOK_SEMI && tok_kind(stream, p) != TOK_RBRACE && tok_kind(stream, p) != TOK_EOF {
+            let k: i64 = tok_kind(stream, p);
+            if k == TOK_LPAREN { p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN); }
+            else if k == TOK_LBRACKET { p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET); }
+            else if k == TOK_LBRACE { p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE); }
+            else { p += 1; }
+        }
+        if tok_kind(stream, p) == TOK_COMMA || tok_kind(stream, p) == TOK_SEMI {
+            p += 1;
+        }
+    }
+    if field_count == 0 {
+        fmx_str_push_cstr(out, "    uint8_t _empty;\n");
+    }
+    if tok_kind(stream, p) == TOK_RBRACE {
+        p += 1;
+    }
+    return p;
+}
+
+fn emit_struct_decl_native(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
+    let slb: i64 = struct_decl_lbrace_pos(stream, src, pos);
+    if slb < 0 || !struct_lbrace_has_defaults(stream, slb) {
+        return emit_struct_decl(stream, src, out, pos);
+    }
+    var p: i64 = pos;
+    if tok_is_kw(stream, src, p, "pub") { p += 1; }
+    if tok_is_kw(stream, src, p, "frozen") || tok_is_kw(stream, src, p, "resilient") { p += 1; }
+    if tok_is_kw(stream, src, p, "struct") { p += 1; }
+    let name_pos: i64 = p;
+    fmx_str_push_cstr(out, "typedef struct ");
+    emit_decl_attrs(stream, src, out, pos, true);
+    emit_tok_text(stream, src, out, name_pos);
+    fmx_str_push_cstr(out, " {\n");
+    let end_p: i64 = emit_struct_fields_body_skip_defaults(stream, src, out, slb + 1, -1);
+    fmx_str_push_cstr(out, "} ");
+    emit_tok_text(stream, src, out, name_pos);
+    fmx_str_push_cstr(out, ";\n");
+    return end_p;
+}
+
 // Pass 1a: emit leaf structs/enums/interfaces, monomorphized generic structs,
 // deferred structs, and deduplicated Result/Tuple structs via F-Core v2 `v2.decls`.
 fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, emit_ctors: bool) using (FFI) {
@@ -939,7 +1041,7 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
         let da: i64 = fmx_ast_a(v2.decls, di);
         if dk == FC2_DECL_STRUCT {
             if !ast_contains_a(deferred_structs, def_n, da) {
-                emit_struct_decl(stream, src, out, da);
+                emit_struct_decl_native(stream, src, out, da);
             }
         } else if dk == FC2_DECL_ENUM {
             emit_enum_decl(stream, src, out, da, emit_ctors);
@@ -983,7 +1085,17 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
         let d_loc: i64 = fmx_ast_new();
         let d_cln: i64 = fmx_ast_new();
         let sfc: i64 = make_fn_ctx_2(tp1, ta1, tp2, ta2, -1, -1, d_loc, d_cln);
-        emit_struct_decl_mono(stream, src, out, slb, sname, ta1, ta2, sfc);
+        if struct_lbrace_has_defaults(stream, slb) {
+            fmx_str_push_cstr(out, "typedef struct ");
+            emit_mangled_name2(stream, src, out, sname, ta1, ta2);
+            fmx_str_push_cstr(out, " {\n");
+            emit_struct_fields_body_skip_defaults(stream, src, out, slb + 1, sfc);
+            fmx_str_push_cstr(out, "} ");
+            emit_mangled_name2(stream, src, out, sname, ta1, ta2);
+            fmx_str_push_cstr(out, ";\n");
+        } else {
+            emit_struct_decl_mono(stream, src, out, slb, sname, ta1, ta2, sfc);
+        }
         fmx_ast_free(sfc);
         fmx_ast_free(d_cln);
         fmx_ast_free(d_loc);
@@ -1021,7 +1133,7 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
                 fb += 1;
             }
         }
-        emit_struct_decl(stream, src, out, fmx_ast_a(deferred_structs, picked));
+        emit_struct_decl_native(stream, src, out, fmx_ast_a(deferred_structs, picked));
         fmx_ast_push(emitted_def, 1, picked, 0, 0);
         em_n += 1;
     }
