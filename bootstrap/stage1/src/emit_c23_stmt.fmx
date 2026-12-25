@@ -867,6 +867,9 @@ fn match_needs_chain(stream: i64, src: i64, lbrace_pos: i64) -> bool using (FFI)
             if tok_is_kw(stream, src, p, "if") {
                 return true;
             }
+            if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
+                return true;
+            }
             if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACE {
                 return true;
             }
@@ -1203,16 +1206,61 @@ fn emit_match_chain_stmt(stream: i64, src: i64,
                 arm_is_default = true;
                 fmx_str_push_cstr(cond_buf, "true");
                 p += 1;
-            } else if k == TOK_MINUS && tok_kind(stream, p + 1) == TOK_INT {
-                fmx_str_push_cstr(cond_buf, "(__fmx_match == -");
-                fmx_str_push_i64(cond_buf, fmx_ast_c(stream, p + 1));
-                fmx_str_push_cstr(cond_buf, ")");
-                p += 2;
-            } else if k == TOK_INT {
-                fmx_str_push_cstr(cond_buf, "(__fmx_match == ");
-                fmx_str_push_i64(cond_buf, fmx_ast_c(stream, p));
-                fmx_str_push_cstr(cond_buf, ")");
-                p += 1;
+            } else if (k == TOK_MINUS && tok_kind(stream, p + 1) == TOK_INT) || k == TOK_INT {
+                var lo_neg: bool = false;
+                var lo_val: i64 = 0;
+                var np: i64 = p;
+                if k == TOK_MINUS {
+                    lo_neg = true;
+                    lo_val = fmx_ast_c(stream, np + 1);
+                    np += 2;
+                } else {
+                    lo_val = fmx_ast_c(stream, np);
+                    np += 1;
+                }
+                if tok_kind(stream, np) == TOK_DOT && tok_kind(stream, np + 1) == TOK_DOT {
+                    np += 2;
+                    var inclusive: bool = false;
+                    if tok_kind(stream, np) == TOK_EQ {
+                        inclusive = true;
+                        np += 1;
+                    }
+                    var hi_neg: bool = false;
+                    var hi_val: i64 = 0;
+                    if tok_kind(stream, np) == TOK_MINUS && tok_kind(stream, np + 1) == TOK_INT {
+                        hi_neg = true;
+                        hi_val = fmx_ast_c(stream, np + 1);
+                        np += 2;
+                    } else if tok_kind(stream, np) == TOK_INT {
+                        hi_val = fmx_ast_c(stream, np);
+                        np += 1;
+                    }
+                    fmx_str_push_cstr(cond_buf, "((__fmx_match >= ");
+                    if lo_neg {
+                        fmx_str_push_cstr(cond_buf, "-");
+                    }
+                    fmx_str_push_i64(cond_buf, lo_val);
+                    fmx_str_push_cstr(cond_buf, ") && (__fmx_match ");
+                    if inclusive {
+                        fmx_str_push_cstr(cond_buf, "<= ");
+                    } else {
+                        fmx_str_push_cstr(cond_buf, "< ");
+                    }
+                    if hi_neg {
+                        fmx_str_push_cstr(cond_buf, "-");
+                    }
+                    fmx_str_push_i64(cond_buf, hi_val);
+                    fmx_str_push_cstr(cond_buf, "))");
+                    p = np;
+                } else {
+                    fmx_str_push_cstr(cond_buf, "(__fmx_match == ");
+                    if lo_neg {
+                        fmx_str_push_cstr(cond_buf, "-");
+                    }
+                    fmx_str_push_i64(cond_buf, lo_val);
+                    fmx_str_push_cstr(cond_buf, ")");
+                    p = np;
+                }
             } else if tok_is_kw(stream, src, p, "true") || tok_is_kw(stream, src, p, "false") {
                 fmx_str_push_cstr(cond_buf, "(__fmx_match == ");
                 emit_tok_text(stream, src, cond_buf, p);
@@ -2404,6 +2452,184 @@ fn emit_labeled_construct(
     return next_p;
 }
 
+fn emit_struct_destructure_bindings(
+    stream: i64, src: i64,
+    out: i64,
+    base_buf: i64,
+    lb_pos: i64,
+    rb_pos: i64,
+    depth: i64
+) using (FFI) {
+    var p: i64 = lb_pos + 1;
+    while p < rb_pos - 1 && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
+            p += 2;
+            if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
+        if tok_kind(stream, p) != TOK_IDENT {
+            p += 1;
+            continue;
+        }
+        let field_pos: i64 = p;
+        p += 1;
+        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COLON {
+            p += 1;
+            if tok_is_kw(stream, src, p, "_") {
+                p += 1;
+            } else if tok_kind(stream, p) == TOK_IDENT
+                && tok_kind(stream, p + 1) == TOK_DOT
+                && tok_kind(stream, p + 2) == TOK_LBRACE {
+                let nlb: i64 = p + 2;
+                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
+                let sub_base: i64 = fmx_str_new();
+                fmx_str_push_handle(sub_base, base_buf);
+                fmx_str_push_cstr(sub_base, ".");
+                emit_tok_text(stream, src, sub_base, field_pos);
+                emit_struct_destructure_bindings(stream, src, out, sub_base, nlb, nrb, depth);
+                fmx_str_free(sub_base);
+                p = nrb;
+            } else if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_LBRACE {
+                let nlb: i64 = p + 1;
+                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
+                let sub_base: i64 = fmx_str_new();
+                fmx_str_push_handle(sub_base, base_buf);
+                fmx_str_push_cstr(sub_base, ".");
+                emit_tok_text(stream, src, sub_base, field_pos);
+                emit_struct_destructure_bindings(stream, src, out, sub_base, nlb, nrb, depth);
+                fmx_str_free(sub_base);
+                p = nrb;
+            } else if tok_kind(stream, p) == TOK_IDENT {
+                emit_indent(out, depth);
+                if tok_starts_with_underscore_raw(stream, src, p) {
+                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+                }
+                fmx_str_push_cstr(out, "auto ");
+                emit_tok_text(stream, src, out, p);
+                fmx_str_push_cstr(out, " = ");
+                fmx_str_push_handle(out, base_buf);
+                fmx_str_push_cstr(out, ".");
+                emit_tok_text(stream, src, out, field_pos);
+                fmx_str_push_cstr(out, ";\n");
+                p += 1;
+            } else {
+                p += 1;
+            }
+        } else {
+            emit_indent(out, depth);
+            if tok_starts_with_underscore_raw(stream, src, field_pos) {
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            }
+            fmx_str_push_cstr(out, "auto ");
+            emit_tok_text(stream, src, out, field_pos);
+            fmx_str_push_cstr(out, " = ");
+            fmx_str_push_handle(out, base_buf);
+            fmx_str_push_cstr(out, ".");
+            emit_tok_text(stream, src, out, field_pos);
+            fmx_str_push_cstr(out, ";\n");
+        }
+        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+}
+
+fn emit_struct_destructure_stmt(
+    stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    slb: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    let srb: i64 = skip_balanced(stream, slb, TOK_LBRACE, TOK_RBRACE);
+    var p: i64 = srb;
+    if tok_kind(stream, p) == TOK_EQ {
+        p += 1;
+    }
+    emit_indent(out, depth);
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto __fmx_d_");
+    fmx_str_push_i64(out, pos);
+    fmx_str_push_cstr(out, " = ");
+    p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+    fmx_str_push_cstr(out, ";\n");
+
+    let base_buf: i64 = fmx_str_new();
+    fmx_str_push_cstr(base_buf, "__fmx_d_");
+    fmx_str_push_i64(base_buf, pos);
+    emit_struct_destructure_bindings(stream, src, out, base_buf, slb, srb, depth);
+    fmx_str_free(base_buf);
+    return consume_opt_semi_tv(stream, p);
+}
+
+fn register_struct_destructure_locals_tv(
+    stream: i64, src: i64,
+    locals: i64,
+    init_head: i64,
+    ctx: i64,
+    struct_tp: i64,
+    lb_pos: i64,
+    rb_pos: i64
+) -> i64 using (FFI) {
+    var head: i64 = init_head;
+    var p: i64 = lb_pos + 1;
+    while p < rb_pos - 1 && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
+            p += 2;
+            if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
+                p += 1;
+            }
+            continue;
+        }
+        if tok_kind(stream, p) != TOK_IDENT {
+            p += 1;
+            continue;
+        }
+        let field_pos: i64 = p;
+        var field_tp: i64 = -1;
+        if struct_tp >= 0 {
+            field_tp = ctx_find_struct_field_type_pos(ctx, stream, src, struct_tp, field_pos);
+        }
+        p += 1;
+        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COLON {
+            p += 1;
+            if tok_is_kw(stream, src, p, "_") {
+                p += 1;
+            } else if tok_kind(stream, p) == TOK_IDENT
+                && tok_kind(stream, p + 1) == TOK_DOT
+                && tok_kind(stream, p + 2) == TOK_LBRACE {
+                let nlb: i64 = p + 2;
+                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
+                head = register_struct_destructure_locals_tv(stream, src, locals, head, ctx, p, nlb, nrb);
+                p = nrb;
+            } else if tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_LBRACE {
+                let nlb: i64 = p + 1;
+                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
+                head = register_struct_destructure_locals_tv(stream, src, locals, head, ctx, field_tp, nlb, nrb);
+                p = nrb;
+            } else if tok_kind(stream, p) == TOK_IDENT {
+                let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
+                head = fmx_ast_push(locals, tag, fmx_ast_a(stream, p), fmx_ast_b(stream, p), head);
+                p += 1;
+            } else {
+                p += 1;
+            }
+        } else {
+            let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
+            head = fmx_ast_push(locals, tag, fmx_ast_a(stream, field_pos), fmx_ast_b(stream, field_pos), head);
+        }
+        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return head;
+}
+
 fn emit_let_var_stmt(stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -2418,6 +2644,12 @@ fn emit_let_var_stmt(stream: i64, src: i64,
     var p: i64 = pos;
     if tok_kind(stream, p + 1) == TOK_LPAREN {
         return emit_tuple_destructure_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, depth);
+    }
+    if tok_kind(stream, p + 1) == TOK_IDENT && tok_kind(stream, p + 2) == TOK_DOT && tok_kind(stream, p + 3) == TOK_LBRACE {
+        return emit_struct_destructure_stmt(stream, src, out, p, p + 3, ctx, fc, locals_head, cur_top, depth);
+    }
+    if tok_kind(stream, p + 1) == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACE {
+        return emit_struct_destructure_stmt(stream, src, out, p, p + 2, ctx, fc, locals_head, cur_top, depth);
     }
     p += 1;
     let name_pos: i64 = p;
@@ -3624,6 +3856,44 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     }
                     bp += 1;
                 }
+                continue;
+            }
+            let is_named_sdestr: bool = tok_kind(stream, p + 1) == TOK_IDENT
+                && tok_kind(stream, p + 2) == TOK_DOT
+                && tok_kind(stream, p + 3) == TOK_LBRACE;
+            let is_inferred_sdestr: bool = tok_kind(stream, p + 1) == TOK_DOT
+                && tok_kind(stream, p + 2) == TOK_LBRACE;
+            if is_named_sdestr || is_inferred_sdestr {
+                var slb: i64 = p + 2;
+                var st_tp: i64 = -1;
+                if is_named_sdestr {
+                    slb = p + 3;
+                    st_tp = resolve_type_pos(stream, src, fc, p + 1);
+                }
+                let srb: i64 = skip_balanced(stream, slb, TOK_LBRACE, TOK_RBRACE);
+                if st_tp < 0 && tok_kind(stream, srb) == TOK_EQ {
+                    let rhs_p: i64 = srb + 1;
+                    if tok_kind(stream, rhs_p) == TOK_IDENT {
+                        let rtag: i64 = locals_lookup(locals, src, locals_head, fmx_ast_a(stream, rhs_p), fmx_ast_b(stream, rhs_p));
+                        let rtp: i64 = local_tag_type(rtag);
+                        if rtp >= 0 {
+                            st_tp = rtp;
+                        } else if tok_kind(stream, rhs_p + 1) == TOK_LPAREN {
+                            let fret: i64 = ctx_find_fn_ret(ctx, stream, src, rhs_p);
+                            if fret >= 0 {
+                                st_tp = fret;
+                            }
+                        } else if core_struct_lit_lbrace(stream, src, rhs_p, -1) >= 0 {
+                            st_tp = rhs_p;
+                        }
+                    }
+                }
+                if c89_hoist {
+                    p = emit_stmt(stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+                } else {
+                    p = emit_stmt(stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+                }
+                locals_head = register_struct_destructure_locals_tv(stream, src, locals, locals_head, ctx, st_tp, slb, srb);
                 continue;
             }
             let is_immut_let: bool = tok_is_kw(stream, src, p, "let");
