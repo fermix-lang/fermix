@@ -961,6 +961,23 @@ fn ctx_find_fn_param_type(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param
     return -1;
 }
 
+fn ctx_find_fn_param_array_elem_type(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> i64 using (FFI) {
+    let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
+    let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
+    var i: i64 = 0;
+    while i < n {
+        if fmx_ast_tag(arr, i) == param_idx && tok_eq_tok(toks, src, fmx_ast_a(arr, i), fn_name_pos) {
+            let tp: i64 = fmx_ast_b(arr, i);
+            if tp >= 0 && tok_kind(toks, tp) == TOK_LBRACKET && tok_kind(toks, tp + 1) != TOK_RBRACKET {
+                return tp + 1;
+            }
+            return -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
 fn ctx_find_fn_param_const_ptr(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> i64 using (FFI) {
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
