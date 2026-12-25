@@ -116,6 +116,7 @@ EXPECTED_EXPORTED_SYMBOLS: tuple[str, ...] = (
     "adv_apply_closure",
     "adv_host_roundtrip",
     "fmx_vwt_abi_adversarial_OpaqueLedger",
+    "fmx_get_vwt_abi_adversarial_OpaqueLedger",
 )
 
 FORBIDDEN_INTERNAL_SYMBOLS: tuple[str, ...] = (
@@ -186,6 +187,7 @@ int main(void) {
 
     /* Opaque resilient struct via FMX1 VWT */
     const fermix_vwt_t *vwt = &fmx_vwt_abi_adversarial_OpaqueLedger;
+    assert(fmx_get_vwt_abi_adversarial_OpaqueLedger() == vwt);
     assert(vwt->magic == FERMIX_VWT_MAGIC);
     assert(vwt->size >= sizeof(int64_t));
     assert(vwt->init_default != NULL);
