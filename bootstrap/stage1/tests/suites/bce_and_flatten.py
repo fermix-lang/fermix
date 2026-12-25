@@ -1139,8 +1139,33 @@ def verify_in_readonly_borrow_and_flatten(
             "E1007",
         ),
         (
-            "flatten_neg_large_struct_byval",
-            "module t; struct Big { pub data: [u8; 128] } @flatten fn bad(b: Big) -> u8 { return b.data[0]; }\n",
+            "flatten_neg_large_struct_export_byval",
+            'module t; frozen struct Big { pub data: [u8; 128] } @flatten export "C" fn bad(b: Big) -> u8 { return b.data[0]; }\n',
+            "E6001",
+        ),
+        (
+            "flatten_neg_large_struct_pub_byval",
+            "module t; frozen struct Big { pub data: [u8; 128] } @flatten pub fn bad(b: Big) -> u8 { return b.data[0]; }\n",
+            "E6001",
+        ),
+        (
+            "flatten_neg_large_struct_impl_byval",
+            "module t; struct S { pub v: i64 } struct Big { pub data: [u8; 128] } impl S { @flatten fn bad(self, b: Big) -> u8 { return b.data[0]; } }\n",
+            "E6001",
+        ),
+        (
+            "flatten_neg_large_struct_generic_byval",
+            "module t; struct Big { pub data: [u8; 128] } @flatten fn bad[T](b: Big, x: T) -> T { let _u: u8 = b.data[0]; return x; }\n",
+            "E6001",
+        ),
+        (
+            "flatten_neg_large_struct_var_byval",
+            "module t; struct Big { pub data: [u8; 128] } @flatten fn bad(var b: Big) -> u8 { return b.data[0]; }\n",
+            "E6001",
+        ),
+        (
+            "flatten_neg_large_struct_sink_byval",
+            "module t; struct Big { pub data: [u8; 128] } @flatten fn bad(sink b: Big) -> u8 { return b.data[0]; }\n",
             "E6001",
         ),
         (
