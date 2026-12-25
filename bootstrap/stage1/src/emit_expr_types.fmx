@@ -1728,28 +1728,16 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64) using (FFI) {
     while _once {
         _once = false;
         if (m & PRL_M_RESTRICT) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
-                fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#define FMX_RESTRICT restrict\n#endif\n");
-            } else {
-                fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n");
-            }
+            fmx_str_push_cstr(out, "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_RESTRICT restrict\n#else\n#define FMX_RESTRICT\n#endif\n#endif\n");
         }
         if (m & PRL_M_INLINE) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
-                fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#define FMX_INLINE inline\n#endif\n");
-            } else {
-                fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n");
-            }
+            fmx_str_push_cstr(out, "#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_INLINE __inline__\n#else\n#define FMX_INLINE\n#endif\n#endif\n");
         }
         if (m & PRL_M_ALWAYS_INLINE) != 0 {
             fmx_str_push_cstr(out, "#ifndef FMX_ALWAYS_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_ALWAYS_INLINE __attribute__((always_inline)) FMX_INLINE\n#else\n#define FMX_ALWAYS_INLINE FMX_INLINE\n#endif\n#endif\n");
         }
         if (m & PRL_M_MAYBE_UNUSED) != 0 {
-            if ctx_c_std(ctx) == C_STD_C23 {
-                fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#endif\n");
-            } else {
-                fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");
-            }
+            fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");
         }
         if (m & PRL_M_INTERRUPT) != 0 {
             fmx_str_push_cstr(out, "#ifndef FMX_INTERRUPT\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(__x86_64__) && !defined(__i386__)\n#define FMX_INTERRUPT __attribute__((interrupt))\n#else\n#define FMX_INTERRUPT\n#endif\n#endif\n");
