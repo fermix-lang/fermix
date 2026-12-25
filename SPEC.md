@@ -15,14 +15,14 @@ Fermix 1.0 is governed by a three-pillar North Star constitution:
 > **Auditable · Verifiable · Extensible**  
 > *Concrete engineering mechanisms (compiler passes, IR encodings, diagnostic adapters, sandbox runtimes, and packaging formats) remain evolvable within major versions, provided every evolution preserves these three pillars and respects the sealed redlines below.*
 
-- **Auditable:** Source code expresses ownership, mutation (`inout`), ownership transfer (`sink`), effects (`using`), unsafe blocks (`raw(Cap)`), and ABI layouts explicitly with one canonical spelling. No hidden heap allocation, implicit control flow, or opaque syntactic sugar obscures program behavior during human or automated review.
+- **Auditable:** Source code expresses ownership, mutation (`inout`), ownership transfer (`sink`), effects (`using`), unsafe blocks (`raw(Cap)`), and ABI layouts explicitly with no implicit semantic sugar; compatible surface spellings are mechanically normalized to a single canonical form by `fermix-fmt`. No hidden heap allocation, implicit control flow, or opaque syntactic sugar obscures program behavior during human or automated review.
 - **Verifiable:** Core semantics, bounds, contracts (`where requires` / `static requires`), effect usage, capability attenuation, and ABI boundaries are mechanically checkable by the compiler and exportable to machine-verified formal witnesses (obligation schema `fmx-lean-v1` / bridge schema `fmx-lean-v2`, `fmx-tv-v3`).
 - **Extensible:** Third-party tooling, domain analyzers, language-server integrations, and target ecosystems extend Fermix through narrow, versioned, capability-gated seams rather than by mutating the parser, type checker, or trusted computing base (TCB).
 
 ### 0.1 Six First-Class Open Extension Seams
 
 1. **Versioned, Checksummed `FcoreV2` / `HirCfg` Wire Envelope:** External analyzers, proof exporters, and alternative backends consume canonical, schema-versioned, checksummed IR snapshots serialized at the `FcoreV2` and `HirCfg` boundaries. Consumers validate the version header and integrity digest before reading; unknown incompatible versions fail closed.
-2. **Namespaced Attributes (`@vendor.attr(...)`):** Vendor- and tool-specific annotations use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005` rather than `::`). Unrecognized namespaced attributes are preserved in AST/IR metadata for external tools without affecting core type-checking semantics unless explicitly registered in the compiler's attribute allowlist.
+2. **Namespaced Attributes (`@vendor.attr(...)`):** Vendor- and tool-specific annotations use dot-qualified names (`@vendor.attr(...)`, using `.` per `E1005` rather than `::`). Third-party `@vendor.attr(...)` annotations are strictly metadata preserved in AST/IR for out-of-process tools and MUST NEVER alter core type-checking or verification semantics; any attribute affecting core semantics MUST enter the formal specification and an explicit `edition`.
 3. **Canonical Diagnostic JSON + Thin SARIF Adapter:** All compiler diagnostics emit a single canonical JSON schema (Section 5) carrying stable `code`, `severity`, `span`, `labels`, `help`, and `fix_id` fields. SARIF 2.1.0 is produced by a thin adapter strictly outside `checker*.fmx` (`fermix check --format=sarif` and `scripts/diag_to_sarif.py`) over that JSON stream.
 4. **Out-of-Process Pure IR Analyzers (and Optional Future Wasm-Sandboxed Lint Passes):** Custom lints, static audits, and domain verifiers execute out-of-process against read-only IR/diagnostic artifacts per [docs/ANALYZER_CONTRACT.md](docs/ANALYZER_CONTRACT.md) (with optional future Wasm-sandboxed lint passes restricted to deterministic, pure, side-effect-free execution). They never execute inside the compiler's address space.
 5. **`edition` & `fermix capabilities` Gating:** Breaking surface cleanups and opt-in language/tooling features are gated by explicit module/project editions and advertised via the machine-readable `fermix capabilities --format=json` manifest (`fmx-capabilities-v1`). Tools probe declared capabilities instead of sniffing compiler version strings.
@@ -34,7 +34,7 @@ The following boundaries are permanently sealed for the Fermix 1.x line and MUST
 
 1. **No Syntax, Token-Tree, or Procedural Macros:** Fermix strictly forbids C-style preprocessors, token-tree macros, and procedural macros that rewrite arbitrary syntax outside typed, fuel-bounded `comptime` evaluation and lexical `@name(...)` intrinsics.
 2. **No `dlopen` In-Process C/Rust Compiler Plugins:** The compiler MUST NOT dynamically load (`dlopen` / `LoadLibrary`) arbitrary native shared libraries into the compiler process to hook parsing, type checking, IR transformation, or codegen.
-3. **No `FcoreV2 -> HirCfg` Bypass:** Lowering to executable backends, verification witnesses, and ABI projections MUST traverse the canonical `FcoreV2 -> HirCfg` pipeline. Extensions and alternate frontends MUST NOT inject unchecked raw AST or target code directly into backends, bypassing semantic, effect, or contract verification.
+3. **No Canonical Verified IR Pipeline Bypass:** Lowering to executable backends, verification witnesses, and ABI projections MUST traverse the canonical verified IR pipeline (currently `FcoreV2 -> HirCfg` in 1.0). Extensions and alternate frontends MUST NOT inject unchecked raw AST or target code directly into backends, bypassing semantic, effect, or contract verification.
 
 ---
 
@@ -164,6 +164,7 @@ fn submit_read(
 - **Root Capability Injection (`main`):** Capabilities declared on `fn main(...) using(...)` (including ambient runtime capabilities such as `FFI` for calling `extern "C"` functions) are supplied via **Root Capability Injection** by the host/runtime—not as an ad-hoc special-case bypass. Callees receive only attenuated or delegated subsets via `using(...)` / `with(...)`.
 - Low-level escape hatches are capability-scoped rather than monolithic (ADR-09, ADR-11): bare `raw { ... }` is forbidden (`E2006`); callers must name explicit raw capabilities (`raw(Mem)`, `raw(Asm)`, `raw(FFI)`, or comma-separated combinations such as `raw(Mem, Asm)`) and declare all matching `using(Mem)` / `using(Asm)` / `using(FFI)` capabilities on the enclosing function (`E2007`). `Mem` and `Asm` are never injected implicitly by the runtime, even into `main`.
 - Thread spawning requires the explicit `Spawn` capability (`using(Spawn)`, ADR-12): spawning threads without `using(Spawn)` emits `E5002`. Alongside `Mem` and `Asm`, `Spawn` is never injected implicitly, even into `main`.
+- **Architecture-Agnostic SIMD Capability (`using(Simd)`, `#639`, ADR-16):** The portable capability lattice decouples SIMD authorization from x86-specific `Avx2` to the architecture-agnostic `Simd` capability. `@cpu_has(...)` is retained strictly for target microarchitecture specialization with an always-correct scalar fallback; see Section 3.14.
 - **Capability Set Aliases (E4):** Reusable capability bundles are declared without new keywords via `type KernelCaps = using(Mem, Asm, FFI);` (and may compose other capability aliases such as `type BareMetal = using(Mem, Asm); type Kernel = using(BareMetal, FFI);`). Expanding aliases inside `using(...)` preserves full `E2007`/`E5002` capability checking and call-graph propagation.
 - **Unused Capability Strict Enforcement (`E2008`):** Every function/subscript that declares `using(...)` must consume each declared capability in its body or transitive call subtree (including expanded capability aliases). Any declared capability that is never used is always rejected at compile time with `E2008` plus a `hint:` naming the redundant capability/capabilities to remove; Fermix provides no global relaxed-mode opt-out.
 - **Escaping `sink fn` Capture Boxing & Contravariant Capabilities (`E2001`):** Escaping `sink fn` closures with captures are heap-boxed only when the enclosing function declares `using(Alloc)` (including `IO`, `FsCap`, and `NetCap` capability tracking); missing `Alloc` is rejected in hosted and freestanding profiles rather than silently dropping captures. Capabilities required by `sink` parameters/local `Drop` values, closure-level `using(...)` clauses, and generic `impl` methods dispatched through `dyn Interface` must be declared by the enclosing function or covered contravariantly by the interface method or `dyn Interface using(...)` clause.
@@ -419,6 +420,25 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
 - **Zero-Byte Proof Erasure (`ghost` / `observe`) & Structured JSON Contract Diagnostics**:
   - `ghost fn`, `ghost let`, `ghost { ... }`, `ghost assert <expr>;`, and `observe <expr>;` are checked for strict purity (`E4002` rejects runtime state mutation, `raw(...)`, `inout`, and non-pure/FFI calls), extracted into Lean 4 (`emit-lean`) as executable definitions/theorem obligations, and completely erased (0 bytes, 0 symbols, 0 runtime overhead) in C23 codegen (`emit`).
   - `fermix check --json-contracts <file.fmx>` (alias `--json`) emits machine-readable JSON containing `status`, `abi_mode`, `summary`, `contracts` (proven vs unknown/refuted with concrete counterexample witnesses), `bce_proofs`, and `diagnostics`.
+
+### 3.14 Vector Length Agnostic (VLA) SIMD & `Simd` Capability Lattice (`#639`, ADR-16)
+
+Fermix establishes **Vector Length Agnostic (VLA) SIMD** as its canonical, first-class portable vector abstraction, decoupling portable language semantics from hardware register widths and vendor-specific instruction sets:
+
+- **Sizeless Register-Only Isolation (`E6002`):** VLA vector values are **sizeless and register-only** temporaries whose lane count is determined dynamically by the target hardware/lowering tier. They are statically forbidden in:
+  1. `struct` fields (including `frozen` and `resilient struct` definitions),
+  2. `sizeof` / compile-time layout queries, and
+  3. `@export`, `export "C"`, `extern "C"`, and `"FMX1"` witness/ABI boundaries.
+  Violations are rejected by the extended `E6002` diagnostic; callers pass scalar slices (`[T]` / `inout [T]`) across memory and ABI boundaries.
+- **Explicit `vsetvl(rem)` Active-Lane Slice Binding:** Portable VLA loops explicitly bind the active lane count `vl = vsetvl(rem)` to the remaining slice length `rem` with the invariant `1 <= vl <= rem` (when `rem > 0`). Because every vector load/store operates strictly on the active `vl`-lane prefix within the remaining slice, loops require **zero separate scalar tail**, remain **`FMX_TRAP_OOB`-safe** by construction, and admit **hardware-width-independent Lean 4 (`fermix-formal`) scalar-vs-vector equivalence reduction** (proving loop semantics independent of any concrete ISA vector width).
+- **Capability Lattice Decoupling (`using(Simd)` vs. `@cpu_has(...)`):**
+  - The capability lattice is decoupled from x86-specific `Avx2` to the architecture-agnostic **`Simd`** capability (`using(Simd)`).
+  - `@cpu_has(...)` (e.g. `@cpu_has(Avx2)`) is retained strictly for **target microarchitecture specialization** inside an always-correct fallback branch; it does not define the portable capability lattice.
+- **Multi-Tier Lowering Contract:**
+  1. **Native VLA tier:** RVV 1.0 and ARM SVE2 lower `vsetvl(rem)` and active-lane vector operations directly to native scalable vector instructions with predicated/active-lane zero-tail execution.
+  2. **Fixed-width SIMD tier:** x86 AVX2/AVX10 and ARM NEON lower VLA loops to fixed-width vector bodies plus masked or scalar tail loops preserving identical `1 <= vl <= rem` observable semantics.
+  3. **Tier 1 ISO C23 portable fallback:** Targets without native SIMD lowering emit readable ISO C23 `FMX_RESTRICT` slice loops, guaranteeing deterministic, alias-free execution on any host compiler.
+- **Pre-1.0 Disposition of Fixed-Width `Simd[T, N]`:** Fixed-width `Simd[T, N]` (`1 <= N <= 64`) is retained solely as a **target-specialized** construct and is **superseded by VLA** as Fermix's portable pre-1.0 surface abstraction. All `E6002` ABI, `struct`-field, and `resilient struct` exclusions remain intact for both VLA vectors and fixed-width `Simd[T, N]`.
 
 ## 4. Formal Context-Free Grammar (EBNF)
 
@@ -691,7 +711,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E5004` | Async Safety | Synthesized future frame size exceeds `@max_future_bytes(N)` ceiling |
 | `E5005` | Async Safety | `@no_await` guard type (e.g. spinlock / DMA guard) held live across `.await` |
 | `E6001` | Zero-Cost Flatten | `@flatten` function violates zero-overhead flattening guarantee (address escape, raw pointer aliasing, indirect call, unguarded/wrapping interval, non-pure effect / residual runtime assert, >64B pass-by-value parameter, or mixing `@flatten` with cross-boundary ABI-erased resilient generics) |
-| `E6002` | SIMD ABI Boundary | By-value `Simd[T, N]` passed or returned across `@export` / `export "C"` / `extern "C"` boundary or stored directly as a field in a `resilient struct` |
+| `E6002` | SIMD ABI Boundary | Sizeless register-only VLA vector or fixed-width `Simd[T, N]` used in a `struct` field (incl. `resilient struct`), `sizeof` / layout query, or passed/returned by value across `@export` / `export "C"` / `extern "C"` / `"FMX1"` boundaries (`#639`, ADR-16) |
 
 ---
 
