@@ -182,6 +182,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_scoped_raw(toks, src, diag_out);
     errs += check_capability_propagation(toks, src, diag_out);
     errs += check_unused_capabilities(toks, src, diag_out);
+    errs += check_named_using_and_with(toks, src, diag_out);
     errs += check_mvs_immutability_and_aliasing(toks, src, diag_out, ctx);
     errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
     errs += check_flatten_audit_module(toks, src, diag_out, ctx);
