@@ -2214,7 +2214,7 @@ fn lean_find_loop_step_var(stream: i64, src: i64, lb: i64, rb: i64, inv_s: i64, 
     while p < rb - 1 && tok_kind(stream, p) != TOK_EOF {
         if tok_kind(stream, p) == TOK_IDENT {
             let nk: i64 = tok_kind(stream, p + 1);
-            let is_assign: bool = nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ;
+            let is_assign: bool = nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ;
             if is_assign && lean_range_uses_ident(stream, src, inv_s, inv_e, p) {
                 var is_inc1: bool = false;
                 if nk == TOK_PLUS_EQ && tok_kind(stream, p + 2) == TOK_INT && fmx_ast_c(stream, p + 2) == 1 && tok_kind(stream, p + 3) == TOK_SEMI {

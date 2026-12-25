@@ -28,7 +28,7 @@ fn is_if_expr_preceder(toks: i64, src: i64, prev_pos: i64) -> bool using (FFI) {
         return false;
     }
     let pk: i64 = tok_kind(toks, prev_pos);
-    if pk == TOK_EQ || pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_LPAREN || pk == TOK_COMMA || pk == TOK_LBRACKET {
+    if pk == TOK_EQ || pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_STAR_EQ || pk == TOK_SLASH_EQ || pk == TOK_PERCENT_EQ || pk == TOK_LPAREN || pk == TOK_COMMA || pk == TOK_LBRACKET {
         return true;
     }
     if pk == TOK_PLUS || pk == TOK_MINUS || pk == TOK_STAR || pk == TOK_SLASH || pk == TOK_PERCENT {
@@ -803,8 +803,9 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             );
             let after_rb: i64 = skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
             let is_match_pat: bool = (tok_kind(toks, after_rb) == TOK_EQ && tok_kind(toks, after_rb + 1) == TOK_GT) || tok_kind(toks, after_rb) == TOK_PIPE;
+            let is_pat_bind_pat: bool = tok_kind(toks, after_rb) == TOK_EQ;
             let is_enum_variant_decl: bool = p > 0 && (tok_kind(toks, p - 1) == TOK_COMMA || tok_kind(toks, p - 1) == TOK_LBRACE) && (tok_kind(toks, after_rb) == TOK_COMMA || tok_kind(toks, after_rb) == TOK_RBRACE);
-            if !prev_is_decl_kw && !is_match_pat && !is_enum_variant_decl {
+            if !prev_is_decl_kw && !is_match_pat && !is_pat_bind_pat && !is_enum_variant_decl {
                 if p >= 2 && tok_kind(toks, p - 1) == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT && ctx_is_enum(ctx, toks, src, p - 2) {
                     emit_diag_with_hint(diag_out, src, toks, p + 1, "E1005", -1, "dotless struct enum variant `Enum.Variant { ... }` is forbidden under strict LL(2); use `Enum.Variant.{ ... }`", "help: replace `Enum.Variant { field: val }` with `Enum.Variant.{ field: val }`");
                     errs += 1;
@@ -1727,7 +1728,9 @@ fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using 
             continue;
         }
         // Inside function body: `return <expr>` or `let`/`var` missing `;` before next line statement keyword
-        if top >= 0 && fmx_ast_tag(stack, top) == TOK_LBRACE && (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "return")) {
+        if top >= 0 && fmx_ast_tag(stack, top) == TOK_LBRACE
+            && (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "return"))
+            && !(tok_is_kw(toks, src, p, "let") && p > 0 && (tok_is_kw(toks, src, p - 1, "if") || tok_is_kw(toks, src, p - 1, "while"))) {
             let st_kw: i64 = p;
             var q: i64 = p + 1;
             var nd: i64 = 0;
@@ -1754,7 +1757,8 @@ fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using 
                         || prev_k == TOK_SHL || prev_k == TOK_SHR || prev_k == TOK_LT
                         || prev_k == TOK_LE || prev_k == TOK_GT || prev_k == TOK_GE
                         || prev_k == TOK_EQEQ || prev_k == TOK_NE || prev_k == TOK_PLUS_EQ
-                        || prev_k == TOK_MINUS_EQ || prev_k == TOK_AMP_EQ || prev_k == TOK_PIPE_EQ
+                        || prev_k == TOK_MINUS_EQ || prev_k == TOK_STAR_EQ || prev_k == TOK_SLASH_EQ
+                        || prev_k == TOK_PERCENT_EQ || prev_k == TOK_AMP_EQ || prev_k == TOK_PIPE_EQ
                         || prev_k == TOK_CARET_EQ || prev_k == TOK_SHL_EQ || prev_k == TOK_SHR_EQ;
                     if !prev_continues && (
                         tok_is_kw(toks, src, q, "let")
@@ -2314,4 +2318,292 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
     }
     return errs;
 }
+
+// ---- Native `let ... else` divergence check (sunk from loader.fmx, #605) ----
+
+fn chk_pb_skip_if_chain(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    if !tok_is_kw(toks, src, p, "if") {
+        return p;
+    }
+    p += 1;
+    while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tk == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            p += 1;
+        }
+    }
+    if tok_kind(toks, p) == TOK_LBRACE {
+        p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+    }
+    if tok_is_kw(toks, src, p, "else") {
+        p += 1;
+        if tok_is_kw(toks, src, p, "if") {
+            return chk_pb_skip_if_chain(toks, src, p);
+        }
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        }
+    }
+    return p;
+}
+
+fn chk_pb_parse_pat_eq(toks: i64, src: i64, pat_start: i64) -> i64 using (FFI) {
+    var p: i64 = pat_start;
+    let k: i64 = tok_kind(toks, p);
+    if tok_is_kw(toks, src, p, "_") {
+        p += 1;
+        if tok_kind(toks, p) == TOK_EQ { return p; }
+        return -1;
+    }
+    if k == TOK_MINUS && tok_kind(toks, p + 1) == TOK_INT {
+        p += 2;
+        if tok_kind(toks, p) == TOK_EQ { return p; }
+        return -1;
+    }
+    if k == TOK_INT {
+        p += 1;
+        if tok_kind(toks, p) == TOK_EQ { return p; }
+        return -1;
+    }
+    if k == TOK_IDENT && ((tok_kind(toks, p + 1) == TOK_DOT && tok_kind(toks, p + 2) == TOK_IDENT)
+        || (tok_kind(toks, p + 1) == TOK_COLON && tok_kind(toks, p + 2) == TOK_COLON && tok_kind(toks, p + 3) == TOK_IDENT)) {
+        if tok_kind(toks, p + 1) == TOK_DOT {
+            p = p + 3;
+        } else {
+            p = p + 4;
+        }
+        if tok_kind(toks, p) == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tok_kind(toks, p) == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        }
+        if tok_kind(toks, p) == TOK_EQ { return p; }
+        return -1;
+    }
+    if k == TOK_IDENT && tok_kind(toks, p + 1) == TOK_EQ {
+        return p + 1;
+    }
+    return -1;
+}
+
+fn chk_pb_find_let_else_expr_end(toks: i64, src: i64, start: i64) -> i64 using (FFI) {
+    var p: i64 = start;
+    while tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_SEMI || tk == TOK_RBRACE {
+            return p;
+        }
+        if tok_is_kw(toks, src, p, "if") {
+            p = chk_pb_skip_if_chain(toks, src, p);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "match") {
+            p += 1;
+            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
+                if tok_kind(toks, p) == TOK_LPAREN {
+                    p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                } else if tok_kind(toks, p) == TOK_LBRACKET {
+                    p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+                } else {
+                    p += 1;
+                }
+            }
+            if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            }
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "else") {
+            return p;
+        }
+        if tk == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if tk == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            continue;
+        }
+        if tk == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+fn chk_pb_skip_stmt(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
+    var p: i64 = start;
+    while p < limit && tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_SEMI {
+            return p + 1;
+        }
+        if tk == TOK_LBRACE {
+            return skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        }
+        if tk == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if tk == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            continue;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+fn chk_pb_if_diverges(toks: i64, src: i64, pos: i64, limit: i64) -> bool using (FFI) {
+    var p: i64 = pos;
+    if !tok_is_kw(toks, src, p, "if") {
+        return false;
+    }
+    p += 1;
+    while p < limit && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if tk == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else {
+            p += 1;
+        }
+    }
+    if tok_kind(toks, p) != TOK_LBRACE {
+        return false;
+    }
+    let then_rb: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+    if !chk_pb_block_diverges(toks, src, p + 1, then_rb - 1) {
+        return false;
+    }
+    if !tok_is_kw(toks, src, then_rb, "else") {
+        return false;
+    }
+    let after_else: i64 = then_rb + 1;
+    if tok_is_kw(toks, src, after_else, "if") {
+        return chk_pb_if_diverges(toks, src, after_else, limit);
+    }
+    if tok_kind(toks, after_else) == TOK_LBRACE {
+        let else_rb: i64 = skip_balanced(toks, after_else, TOK_LBRACE, TOK_RBRACE);
+        return chk_pb_block_diverges(toks, src, after_else + 1, else_rb - 1);
+    }
+    return false;
+}
+
+fn chk_pb_stmt_diverges(toks: i64, src: i64, pos: i64, limit: i64) -> bool using (FFI) {
+    if tok_is_kw(toks, src, pos, "return")
+        || tok_is_kw(toks, src, pos, "fail")
+        || tok_is_kw(toks, src, pos, "break")
+        || tok_is_kw(toks, src, pos, "continue") {
+        return true;
+    }
+    if tok_kind(toks, pos) == TOK_AT && pos + 1 < limit && tok_is_kw(toks, src, pos + 1, "panic") {
+        return true;
+    }
+    if tok_is_kw(toks, src, pos, "if") {
+        return chk_pb_if_diverges(toks, src, pos, limit);
+    }
+    if tok_kind(toks, pos) == TOK_LBRACE {
+        let rb: i64 = skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+        return chk_pb_block_diverges(toks, src, pos + 1, rb - 1);
+    }
+    if tok_is_kw(toks, src, pos, "match") {
+        var mp: i64 = pos + 1;
+        while mp < limit && tok_kind(toks, mp) != TOK_LBRACE && tok_kind(toks, mp) != TOK_EOF {
+            if tok_kind(toks, mp) == TOK_LPAREN {
+                mp = skip_balanced(toks, mp, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(toks, mp) == TOK_LBRACKET {
+                mp = skip_balanced(toks, mp, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                mp += 1;
+            }
+        }
+        if tok_kind(toks, mp) != TOK_LBRACE {
+            return false;
+        }
+        let mrb: i64 = skip_balanced(toks, mp, TOK_LBRACE, TOK_RBRACE);
+        var ap: i64 = mp + 1;
+        var arm_count: i64 = 0;
+        while ap < mrb - 1 && tok_kind(toks, ap) != TOK_EOF {
+            if tok_kind(toks, ap) == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
+                let bp: i64 = ap + 2;
+                arm_count += 1;
+                if tok_kind(toks, bp) == TOK_LBRACE {
+                    let brb: i64 = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                    if !chk_pb_block_diverges(toks, src, bp + 1, brb - 1) {
+                        return false;
+                    }
+                    ap = brb;
+                } else {
+                    if !chk_pb_stmt_diverges(toks, src, bp, mrb - 1) {
+                        return false;
+                    }
+                    ap = chk_pb_skip_stmt(toks, bp, mrb - 1);
+                }
+                if tok_kind(toks, ap) == TOK_COMMA {
+                    ap += 1;
+                }
+                continue;
+            }
+            ap += 1;
+        }
+        return arm_count > 0;
+    }
+    return false;
+}
+
+fn chk_pb_block_diverges(toks: i64, src: i64, start: i64, end: i64) -> bool using (FFI) {
+    var p: i64 = start;
+    while p < end && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_SEMI {
+            p += 1;
+            continue;
+        }
+        if chk_pb_stmt_diverges(toks, src, p, end) {
+            return true;
+        }
+        if tok_is_kw(toks, src, p, "if") {
+            p = chk_pb_skip_if_chain(toks, src, p);
+        } else {
+            p = chk_pb_skip_stmt(toks, p, end);
+        }
+    }
+    return false;
+}
+
+fn check_let_else_divergence(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "let")
+            && (p == 0 || (!tok_is_kw(toks, src, p - 1, "if") && !tok_is_kw(toks, src, p - 1, "while"))) {
+            let eq_p: i64 = chk_pb_parse_pat_eq(toks, src, p + 1);
+            if eq_p >= 0 {
+                let expr_start: i64 = eq_p + 1;
+                let expr_end: i64 = chk_pb_find_let_else_expr_end(toks, src, expr_start);
+                if expr_end > expr_start && tok_is_kw(toks, src, expr_end, "else") && tok_kind(toks, expr_end + 1) == TOK_LBRACE {
+                    let else_lb: i64 = expr_end + 1;
+                    let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
+                    if !chk_pb_block_diverges(toks, src, else_lb + 1, else_rb - 1) {
+                        fmx_str_push_cstr(diag_out, "error: let-else branch must diverge (expected return, fail, break, continue, or @panic)\n");
+                        errs += 1;
+                    }
+                    p = else_rb;
+                    continue;
+                }
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 

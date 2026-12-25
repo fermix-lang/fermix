@@ -1290,7 +1290,8 @@ fn ct_eval_block(
         }
         if tok_kind(toks, p) == TOK_IDENT {
             let op_k: i64 = tok_kind(toks, p + 1);
-            if op_k == TOK_EQ || op_k == TOK_PLUS_EQ || op_k == TOK_MINUS_EQ {
+            if op_k == TOK_EQ || op_k == TOK_PLUS_EQ || op_k == TOK_MINUS_EQ
+                || op_k == TOK_STAR_EQ || op_k == TOK_SLASH_EQ || op_k == TOK_PERCENT_EQ {
                 let vname: i64 = p;
                 let es: i64 = p + 2;
                 var ee: i64 = es;
@@ -1305,6 +1306,18 @@ fn ct_eval_block(
                     if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v + rhs; }
                 } else if op_k == TOK_MINUS_EQ {
                     if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v - rhs; }
+                } else if op_k == TOK_STAR_EQ {
+                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v * rhs; }
+                } else if op_k == TOK_SLASH_EQ {
+                    if rhs == 0 { return false; }
+                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) {
+                        if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = cur_v; } else { rhs = cur_v / rhs; }
+                    }
+                } else if op_k == TOK_PERCENT_EQ {
+                    if rhs == 0 { return false; }
+                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) {
+                        if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = 0; } else { rhs = cur_v % rhs; }
+                    }
                 }
                 env_head = fmx_ast_push(env, vname, rhs, env_head, 0);
                 p = ee + 1;

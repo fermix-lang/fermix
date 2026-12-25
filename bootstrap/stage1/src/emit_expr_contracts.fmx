@@ -32,7 +32,7 @@ fn contract_expr_is_pure(stream: i64, s: i64, e: i64) -> bool using (FFI) {
         if tk == TOK_EOF || tk == TOK_SEMI || tk == TOK_LBRACE || tk == TOK_RBRACE || tk == TOK_AT || tk == TOK_QUESTION {
             return false;
         }
-        if tk == TOK_EQ || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ || tk == TOK_AMP_EQ || tk == TOK_PIPE_EQ || tk == TOK_CARET_EQ || tk == TOK_SHL_EQ || tk == TOK_SHR_EQ {
+        if tk == TOK_EQ || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ || tk == TOK_STAR_EQ || tk == TOK_SLASH_EQ || tk == TOK_PERCENT_EQ || tk == TOK_AMP_EQ || tk == TOK_PIPE_EQ || tk == TOK_CARET_EQ || tk == TOK_SHL_EQ || tk == TOK_SHR_EQ {
             return false;
         }
         if tk == TOK_IDENT && p + 1 < e && tok_kind(stream, p + 1) == TOK_LPAREN {

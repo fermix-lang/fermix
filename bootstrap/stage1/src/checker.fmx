@@ -174,6 +174,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_syntax_ergonomics(toks, src, diag_out);
     errs += check_chained_cmp_syntax(toks, src, diag_out);
     errs += check_struct_update_and_defaults(toks, src, diag_out, ctx);
+    errs += check_let_else_divergence(toks, src, diag_out);
     errs += check_print_intrinsics(toks, src, diag_out);
     errs += check_fmt_intrinsics(toks, src, diag_out);
     errs += check_method_call_modes(toks, src, diag_out, ctx);
@@ -417,6 +418,7 @@ fn ghost_is_assign_op(k: i64) -> bool {
     while true {
 
         return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ
+            || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ
             || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
             || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
     }
