@@ -203,12 +203,16 @@ typedef struct FermixHandle {
     uint32_t gen;
 } FermixHandle;
 
+/* gen == 0 is invalid; odd gen = occupied/active, even gen (>= 2) = free. */
 typedef struct FermixArenaSlot {
-    int64_t value;
+    union {
+        int64_t value;
+        uint32_t next_free;
+    };
     uint32_t gen;
-    uint32_t next_free;
-    bool occupied;
 } FermixArenaSlot;
+
+FERMIX_STATIC_ASSERT(sizeof(FermixArenaSlot) == 16, "FermixArenaSlot must be 16 bytes");
 
 typedef struct FermixArena {
     FermixArenaSlot *slots;
@@ -330,6 +334,7 @@ int64_t fmx_ast_tag(int64_t arena_h, int64_t node_id);
 int64_t fmx_ast_a(int64_t arena_h, int64_t node_id);
 int64_t fmx_ast_b(int64_t arena_h, int64_t node_id);
 int64_t fmx_ast_c(int64_t arena_h, int64_t node_id);
+bool fmx_ast_get(int64_t arena_h, int64_t node_id, int64_t *out_tag, int64_t *out_a, int64_t *out_b, int64_t *out_c);
 void fmx_ast_free(int64_t arena_h);
 
 /* =========================================================================

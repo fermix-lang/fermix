@@ -109,8 +109,6 @@ pub frozen struct FermixHandle {
 pub frozen struct FermixArenaSlot {
     pub value: i64,
     pub gen: u32,
-    pub next_free: u32,
-    pub occupied: bool,
 }
 
 pub frozen struct FermixArena {

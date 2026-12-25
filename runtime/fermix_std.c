@@ -142,10 +142,6 @@ static uint64_t fermix_hash_i64(int64_t key) {
     return x ^ (x >> 31U);
 }
 
-static uint32_t fermix_next_gen(uint32_t g) {
-    return (g == UINT32_MAX) ? 1U : (g + 1U);
-}
-
 /* =========================================================================
  * FermixVecI64
  * ========================================================================= */
@@ -696,6 +692,19 @@ void fermix_hashmap_i64_free(FermixHashMapI64 *m) {
  * FermixArena (Generational Arena with Compaction)
  * ========================================================================= */
 
+static bool fermix_slot_occupied(const FermixArenaSlot *slot) {
+    return (slot->gen & 1U) != 0U;
+}
+
+static uint32_t fermix_next_active_gen(uint32_t g) {
+    uint32_t odd = g | 1U;
+    return (odd == UINT32_MAX) ? 1U : (odd + 2U);
+}
+
+static uint32_t fermix_next_free_gen(uint32_t g) {
+    return (g == UINT32_MAX) ? 2U : (g + 1U);
+}
+
 FermixArena fermix_arena_new(void) {
     return (FermixArena){
         .slots = FERMIX_NULLPTR,
@@ -715,11 +724,16 @@ FermixHandle fermix_arena_alloc(FermixArena *a, int64_t value) {
         uint32_t idx = a->free_head;
         FermixArenaSlot *slot = &a->slots[idx];
         a->free_head = slot->next_free;
-        slot->next_free = FERMIX_FREE_NONE;
+        uint32_t gen = (slot->gen == 0U || (slot->gen & 1U) != 0U)
+            ? 1U
+            : (slot->gen + 1U);
+        if (gen > a->max_gen) {
+            a->max_gen = gen;
+        }
         slot->value = value;
-        slot->occupied = true;
+        slot->gen = gen;
         a->live_count++;
-        return (FermixHandle){ .index = idx, .gen = slot->gen };
+        return (FermixHandle){ .index = idx, .gen = gen };
     }
 
     if (a->len == a->cap) {
@@ -734,12 +748,11 @@ FermixHandle fermix_arena_alloc(FermixArena *a, int64_t value) {
 
     uint32_t idx = (uint32_t)a->len;
     a->len++;
-    uint32_t gen = a->max_gen;
+    uint32_t gen = (a->max_gen | 1U);
+    a->max_gen = gen;
     a->slots[idx] = (FermixArenaSlot){
         .value = value,
         .gen = gen,
-        .next_free = FERMIX_FREE_NONE,
-        .occupied = true,
     };
     a->live_count++;
     return (FermixHandle){ .index = idx, .gen = gen };
@@ -750,7 +763,7 @@ bool fermix_arena_get(const FermixArena *a, FermixHandle h, int64_t *out_value) 
         return false;
     }
     const FermixArenaSlot *slot = &a->slots[h.index];
-    if (!slot->occupied || slot->gen != h.gen) {
+    if (!fermix_slot_occupied(slot) || slot->gen != h.gen) {
         return false;
     }
     if (out_value != FERMIX_NULLPTR) {
@@ -764,7 +777,7 @@ bool fermix_arena_set(FermixArena *a, FermixHandle h, int64_t value) {
         return false;
     }
     FermixArenaSlot *slot = &a->slots[h.index];
-    if (!slot->occupied || slot->gen != h.gen) {
+    if (!fermix_slot_occupied(slot) || slot->gen != h.gen) {
         return false;
     }
     slot->value = value;
@@ -776,14 +789,10 @@ bool fermix_arena_remove(FermixArena *a, FermixHandle h) {
         return false;
     }
     FermixArenaSlot *slot = &a->slots[h.index];
-    if (!slot->occupied || slot->gen != h.gen) {
+    if (!fermix_slot_occupied(slot) || slot->gen != h.gen) {
         return false;
     }
-    slot->occupied = false;
-    slot->gen = fermix_next_gen(slot->gen);
-    if (slot->gen > a->max_gen) {
-        a->max_gen = slot->gen;
-    }
+    slot->gen = fermix_next_free_gen(slot->gen);
     slot->next_free = a->free_head;
     a->free_head = h.index;
     a->live_count--;
@@ -808,7 +817,7 @@ FermixArenaCompaction fermix_arena_compact(FermixArena *a) {
 
     /* Advance generation epoch past all previously issued generations so every
      * pre-compaction handle is guaranteed stale unless updated via remaps. */
-    uint32_t compact_gen = fermix_next_gen(a->max_gen);
+    uint32_t compact_gen = fermix_next_active_gen(a->max_gen);
     a->max_gen = compact_gen;
 
     if (live == 0) {
@@ -833,7 +842,7 @@ FermixArenaCompaction fermix_arena_compact(FermixArena *a) {
 
     size_t dst = 0;
     for (size_t i = 0; i < a->len; ++i) {
-        if (!a->slots[i].occupied) {
+        if (!fermix_slot_occupied(&a->slots[i])) {
             continue;
         }
         FermixHandle old_h = { .index = (uint32_t)i, .gen = a->slots[i].gen };
@@ -841,8 +850,6 @@ FermixArenaCompaction fermix_arena_compact(FermixArena *a) {
         new_slots[dst] = (FermixArenaSlot){
             .value = a->slots[i].value,
             .gen = compact_gen,
-            .next_free = FERMIX_FREE_NONE,
-            .occupied = true,
         };
         remaps[dst] = (FermixHandleRemap){
             .old_handle = old_h,
@@ -1668,6 +1675,29 @@ int64_t fmx_ast_c(int64_t arena_h, int64_t node_id) {
     int64_t result = (node != FERMIX_NULLPTR) ? node->c : -1;
     fmx_pool_unlock(locked);
     return result;
+}
+
+bool fmx_ast_get(int64_t arena_h, int64_t node_id, int64_t *out_tag, int64_t *out_a, int64_t *out_b, int64_t *out_c) {
+    int locked = fmx_pool_lock();
+    const FmxAstNode *node = fmx_ast_get_node_locked(arena_h, node_id);
+    if (node == FERMIX_NULLPTR) {
+        fmx_pool_unlock(locked);
+        return false;
+    }
+    if (out_tag != FERMIX_NULLPTR) {
+        *out_tag = node->tag;
+    }
+    if (out_a != FERMIX_NULLPTR) {
+        *out_a = node->a;
+    }
+    if (out_b != FERMIX_NULLPTR) {
+        *out_b = node->b;
+    }
+    if (out_c != FERMIX_NULLPTR) {
+        *out_c = node->c;
+    }
+    fmx_pool_unlock(locked);
+    return true;
 }
 
 void fmx_ast_free(int64_t arena_h) {
