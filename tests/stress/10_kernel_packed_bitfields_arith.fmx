@@ -63,7 +63,7 @@ fn bounded_wrapping_crc(seed: u32, rounds: i64) -> u32 {
     return acc;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     // 1. Packed struct exact byte offsets & alignment
     @assert(HDR_FLAGS_OFF == 1);
     @assert(HDR_SEQ_OFF == 2);

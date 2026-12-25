@@ -29,7 +29,7 @@ Create `hello.fmx`:
 ```fermix
 module hello;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     @print_kv("hello_fermix", 42);
     return 0;
 }
@@ -90,7 +90,7 @@ fn test_sum_to() -> bool {
     return sum_to(10) == 55;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let p: Vec2 = Vec2.{ x: 2, y: 3 };
     let q: Vec2 = Vec2.{ x: 4, y: 5 };
     @print_kv("dot", dot(p, q));

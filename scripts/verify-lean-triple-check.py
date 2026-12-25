@@ -87,6 +87,7 @@ def run_cmd(
         capture_output=True,
         text=True,
         timeout=timeout,
+        check=False,
     )
     if check and proc.returncode != 0:
         raise RuntimeError(
@@ -124,6 +125,7 @@ def find_c_compiler() -> tuple[str, str]:
                 input="int main(void) { return 0; }\n",
                 capture_output=True,
                 text=True,
+                check=False,
             )
             if proc.returncode == 0:
                 return cc, std

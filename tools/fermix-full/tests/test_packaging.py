@@ -106,7 +106,7 @@ class FermixFullPackagingTests(unittest.TestCase):
             source = work / "sample.fmx"
             source.write_text(
                 'module sample;\n'
-                'fn main() -> i32 {\n'
+                'fn main() -> i32 using (IO) {\n'
                 '    @print_kv("ok", 7);\n'
                 '    return 0;\n'
                 '}\n',

@@ -19,7 +19,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +30,7 @@ RUNTIME_DIR = REPO_ROOT / "runtime"
 RUNTIME_C = RUNTIME_DIR / "fermix_std.c"
 
 FERMIX_FORMAL_REPO = "https://github.com/fermix-lang/fermix-formal.git"
-FERMIX_FORMAL_SHA = "432453fec6dc157a663e160fb431ecc024f38946"
+FERMIX_FORMAL_SHA = "9a63179071a83fc222fa2a61ace46711234f721e"
 
 DISALLOWED_CORE_OPS = frozenset({"block", "defer", "errdefer"})
 
@@ -338,7 +337,7 @@ def validate_v2_witness_structure(witness: dict[str, Any], expected_kind: str, e
             raise RuntimeError("cursor-bce guard invariant pos + margin <= len violated")
         for acc in accesses:
             if not isinstance(acc, dict):
-                raise RuntimeError("cursor-bce access entry must be an object")
+                raise TypeError("cursor-bce access entry must be an object")
             if acc.get("op") not in V2_CURSOR_BCE_ACCESS_OPS:
                 raise RuntimeError(f"cursor-bce invalid access op: {acc.get('op')!r}")
             off = acc.get("offset")
@@ -349,7 +348,7 @@ def validate_v2_witness_structure(witness: dict[str, Any], expected_kind: str, e
             if not isinstance(width, int) or isinstance(width, bool) or width <= 0:
                 raise RuntimeError("cursor-bce access.width must be a positive integer")
             if not isinstance(elided, bool):
-                raise RuntimeError("cursor-bce access.elided must be a boolean")
+                raise TypeError("cursor-bce access.elided must be a boolean")
             if elided and off + width > guard["margin"]:
                 raise RuntimeError(
                     f"cursor-bce unsound elision: offset({off}) + width({width}) > margin({guard['margin']})"
@@ -358,7 +357,7 @@ def validate_v2_witness_structure(witness: dict[str, Any], expected_kind: str, e
     surface = witness.get("surface")
     lowered = witness.get("lowered")
     if not isinstance(surface, dict) or not isinstance(lowered, dict):
-        raise RuntimeError("fmx-tv-v2 witness missing 'surface' or 'lowered' object")
+        raise TypeError("fmx-tv-v2 witness missing 'surface' or 'lowered' object")
 
     surf_ops = collect_ops(surface)
     core_ops = collect_ops(lowered)
@@ -391,6 +390,7 @@ def fmx_tv_supports_source_crosscheck(lake_bin: Path, formal_dir: Path) -> bool:
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     combined = f"{proc.stdout}\n{proc.stderr}"
     return "--source" in combined
@@ -430,6 +430,7 @@ def run_fmx_tv_check(
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     raw = proc.stdout.strip() or proc.stderr.strip()
     try:
@@ -604,7 +605,7 @@ def _v3_step_cfg_block(
     ini = list(init_in)
     for op in ops:
         if not isinstance(op, dict):
-            raise RuntimeError(f"v3 cfg op is not an object: {op!r}")
+            raise TypeError(f"v3 cfg op is not an object: {op!r}")
         kind = op.get("op")
         sym = op.get("sym")
         if kind not in V3_CFG_OPS:
@@ -651,7 +652,7 @@ def validate_v3_cfg_witness(witness: dict[str, Any]) -> None:
             if sym.get("id") != idx:
                 raise RuntimeError(f"v3 cfg {fname}: symbol id mismatch at {idx}: {sym!r}")
             if not isinstance(sym.get("name"), str) or not isinstance(sym.get("isDrop"), bool):
-                raise RuntimeError(f"v3 cfg {fname}: malformed symbol {sym!r}")
+                raise TypeError(f"v3 cfg {fname}: malformed symbol {sym!r}")
             if not isinstance(sym.get("isUninitBuf"), bool) or not isinstance(sym.get("bufLen"), int) or sym["bufLen"] < 0:
                 raise RuntimeError(f"v3 cfg {fname}: invalid buf metadata {sym!r}")
 
@@ -661,7 +662,7 @@ def validate_v3_cfg_witness(witness: dict[str, Any]) -> None:
                 raise RuntimeError(f"v3 cfg {fname}: block id mismatch at {idx}: {blk.get('id')!r}")
             by_id[idx] = blk
             if not isinstance(blk.get("reachable"), bool):
-                raise RuntimeError(f"v3 cfg {fname} bb {idx}: reachable must be bool")
+                raise TypeError(f"v3 cfg {fname} bb {idx}: reachable must be bool")
             if blk.get("terminator") not in V3_CFG_TERMINATORS:
                 raise RuntimeError(f"v3 cfg {fname} bb {idx}: invalid terminator {blk.get('terminator')!r}")
             for field in ("moveIn", "moveOut", "initIn", "initOut"):
@@ -672,7 +673,7 @@ def validate_v3_cfg_witness(witness: dict[str, Any]) -> None:
                     raise RuntimeError(f"v3 cfg {fname} bb {idx}: {field} values out of 0..3: {vec!r}")
             ops = blk.get("ops")
             if not isinstance(ops, list):
-                raise RuntimeError(f"v3 cfg {fname} bb {idx}: ops must be list")
+                raise TypeError(f"v3 cfg {fname} bb {idx}: ops must be list")
 
         for blk in blocks:
             bid = blk["id"]
@@ -729,7 +730,7 @@ def validate_v3_core_ir_witness(witness: dict[str, Any]) -> None:
         if not isinstance(fname, str) or not fname:
             raise RuntimeError(f"v3 core-ir function missing name: {fn!r}")
         if not isinstance(fn.get("isGenericInstance"), bool):
-            raise RuntimeError(f"v3 core-ir {fname}: isGenericInstance must be bool")
+            raise TypeError(f"v3 core-ir {fname}: isGenericInstance must be bool")
         if not isinstance(fn.get("mangledName"), str) or not fn["mangledName"]:
             raise RuntimeError(f"v3 core-ir {fname}: mangledName missing")
         if not isinstance(fn.get("surfaceOpCount"), int) or fn["surfaceOpCount"] < 0:
@@ -738,7 +739,7 @@ def validate_v3_core_ir_witness(witness: dict[str, Any]) -> None:
             raise RuntimeError(f"v3 core-ir {fname}: invalid coreOpCount")
         steps = fn.get("loweringSteps")
         if not isinstance(steps, list):
-            raise RuntimeError(f"v3 core-ir {fname}: loweringSteps must be list")
+            raise TypeError(f"v3 core-ir {fname}: loweringSteps must be list")
         for step in steps:
             pkind = step.get("pass")
             if pkind not in V3_CORE_IR_PASSES:
@@ -879,11 +880,11 @@ def validate_v3_c23_refinement_witness(witness: dict[str, Any]) -> None:
 
         frames = fn.get("stackFrames")
         if not isinstance(frames, list):
-            raise RuntimeError(f"v3 c23-refinement {fname}: stackFrames must be list")
+            raise TypeError(f"v3 c23-refinement {fname}: stackFrames must be list")
         frame_slots: dict[str, dict[str, Any]] = {}
         for sf in frames:
             if not isinstance(sf, dict):
-                raise RuntimeError(f"v3 c23-refinement {fname}: stackFrame must be object")
+                raise TypeError(f"v3 c23-refinement {fname}: stackFrame must be object")
             slot = sf.get("slot")
             sz = sf.get("sizeBytes")
             al = sf.get("alignBytes")
@@ -901,10 +902,10 @@ def validate_v3_c23_refinement_witness(witness: dict[str, Any]) -> None:
 
         ops = fn.get("ops")
         if not isinstance(ops, list):
-            raise RuntimeError(f"v3 c23-refinement {fname}: ops must be list")
+            raise TypeError(f"v3 c23-refinement {fname}: ops must be list")
         for op in ops:
             if not isinstance(op, dict):
-                raise RuntimeError(f"v3 c23-refinement {fname}: op must be object")
+                raise TypeError(f"v3 c23-refinement {fname}: op must be object")
             okind = op.get("kind")
             if okind not in V3_C23_OP_KINDS:
                 raise RuntimeError(f"v3 c23-refinement {fname}: unknown op kind {okind!r}")
@@ -987,26 +988,26 @@ def validate_v3_flatten_audit_witness(witness: dict[str, Any]) -> None:
     flatten_count = 0
     for fn in fns:
         if not isinstance(fn, dict):
-            raise RuntimeError(f"v3 flatten-audit function must be object: {fn!r}")
+            raise TypeError(f"v3 flatten-audit function must be object: {fn!r}")
         fname = fn.get("name")
         if not isinstance(fname, str) or not fname:
             raise RuntimeError(f"v3 flatten-audit function missing name: {fn!r}")
         is_flat = fn.get("flattenAnnotated")
         if not isinstance(is_flat, bool):
-            raise RuntimeError(f"v3 flatten-audit {fname}: flattenAnnotated must be bool")
+            raise TypeError(f"v3 flatten-audit {fname}: flattenAnnotated must be bool")
         esc_max = fn.get("escapeMax")
         if esc_max not in V3_FLATTEN_VALID_ESCAPES:
             raise RuntimeError(f"v3 flatten-audit {fname}: invalid escapeMax {esc_max!r}")
         disjoint = fn.get("aliasingDisjoint")
         if not isinstance(disjoint, bool):
-            raise RuntimeError(f"v3 flatten-audit {fname}: aliasingDisjoint must be bool")
+            raise TypeError(f"v3 flatten-audit {fname}: aliasingDisjoint must be bool")
         for counter in ("indirectCallCount", "topIntervalCount", "residualAssertCount", "effectMask"):
             val = fn.get(counter)
             if not isinstance(val, int) or isinstance(val, bool) or val < 0:
                 raise RuntimeError(f"v3 flatten-audit {fname}: {counter} must be non-negative int, got {val!r}")
         syms = fn.get("symbols")
         if not isinstance(syms, list):
-            raise RuntimeError(f"v3 flatten-audit {fname}: symbols must be list")
+            raise TypeError(f"v3 flatten-audit {fname}: symbols must be list")
         for sym in syms:
             if not isinstance(sym, dict) or not isinstance(sym.get("name"), str) or not sym["name"]:
                 raise RuntimeError(f"v3 flatten-audit {fname}: malformed symbol {sym!r}")

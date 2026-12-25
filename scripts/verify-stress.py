@@ -488,6 +488,7 @@ def _run_freestanding_case(case: StressCase, src: Path, stage1: Path, cc: str, w
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
+            check=False,
         )
         if emit_proc.returncode != 0:
             return CaseResult(
@@ -514,6 +515,7 @@ def _run_freestanding_case(case: StressCase, src: Path, stage1: Path, cc: str, w
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
+            check=False,
         )
         if cc_proc.returncode != 0:
             return CaseResult(
@@ -547,6 +549,7 @@ def run_stress_case(
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
+        check=False,
     )
     if emit_proc.returncode != 0:
         msg = (emit_proc.stderr or emit_proc.stdout).strip()[:300]
@@ -575,14 +578,14 @@ def run_stress_case(
         "-o",
         str(out_bin),
     ]
-    cc_proc = subprocess.run(cc_cmd, cwd=REPO_ROOT, capture_output=True, text=True)
+    cc_proc = subprocess.run(cc_cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
     if cc_proc.returncode != 0:
         msg = (cc_proc.stderr or cc_proc.stdout).strip()[:300]
         if case.mode == "xfail" and case.xfail_stage == "gcc":
             return CaseResult(case.name, case.file, case.category, case.mode, "XFAIL", f"{case.xfail_reason} (reproduced at gcc)")
         return CaseResult(case.name, case.file, case.category, case.mode, "FAIL", f"gcc ASan+UBSan failed: {msg}")
 
-    run_proc = subprocess.run([str(out_bin)], cwd=REPO_ROOT, capture_output=True, text=True)
+    run_proc = subprocess.run([str(out_bin)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
     if case.mode == "expect_trap":
         combined_err = (run_proc.stderr or "") + (run_proc.stdout or "")
         if run_proc.returncode == 0:

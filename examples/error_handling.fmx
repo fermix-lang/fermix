@@ -20,7 +20,7 @@ fn test_errors() -> bool {
     return ok_val == 50 && err_val == -99 && direct_ok == 25 && direct_err == -42;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let ok_val: i64 = div_and_add(84, 2, 8) catch e => -1;
     let err_val: i64 = div_and_add(84, 0, 8) catch e => -99;
     @print_kv("ok_val", ok_val);

@@ -84,7 +84,7 @@ fn match_return_block_arms(pkt: Pkt) -> u64 {
     };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var src: [u8; 16] = [0; 16];
     var dst: [u8; 16] = [0; 16];
     for i in 0..16 {

@@ -51,6 +51,7 @@ class HirCfgAliasProjectionTests(Stage1TestCase):
                 "-O1",
                 str(stage2_c),
                 str(STD_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(stage2_bin),
                 "-lm",

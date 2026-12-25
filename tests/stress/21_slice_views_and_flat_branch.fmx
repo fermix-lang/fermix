@@ -82,7 +82,7 @@ fn eval_packet_tag(pkt: PacketTag) -> u64 {
     return out;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var backing: [u8; 4096] = [0; 4096];
     var out_buf: [u8; 4096] = [0; 4096];
 

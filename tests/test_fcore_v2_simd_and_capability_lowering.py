@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import os
 import platform
 import unittest
 from pathlib import Path
@@ -227,6 +228,7 @@ fn main() -> i32 {
                 str(c_out),
                 str(ROOT / "runtime" / "fermix_std.c"),
                 f"-I{ROOT / 'runtime'}",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o", str(bin_out),
             ])
             self.assertEqual(cc_p.returncode, 0, cc_p.stderr)

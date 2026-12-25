@@ -112,7 +112,7 @@ fn bst_sum_all(t: StackBst) -> i64 {
     return total;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     // 1. Variable initializer with @zeroed() on a struct containing [T; N] fields
     var blank: StackBst = @zeroed();
     if blank.count != 0 || blank.root != 0 || blank.keys[0] != 0 || blank.keys[63] != 0 {

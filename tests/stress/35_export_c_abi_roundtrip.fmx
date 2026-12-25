@@ -71,7 +71,7 @@ fn err_code(e: AbiErr) -> i64 {
     };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let h0: AbiHeader = abi_header_pack(0x464D5831, 0x00A5, 7, 64, 1000);
     // tag = 0x464D5831 ^ (0xA5 << 16) ^ 7
     let expected_tag: u64 = (0x464D5831 as u64) ^ (0x00A5 as u64) * 65536 + 7;

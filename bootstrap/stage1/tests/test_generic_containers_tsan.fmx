@@ -69,7 +69,7 @@ fn container_worker(total_h: i64) using (FFI, Mem) {
     }
 }
 
-fn main() -> i32 using (Spawn, FFI) {
+fn main() -> i32 using (Spawn, FFI, IO) {
     let total_h: i64 = raw(FFI) {
         fmx_atomic_new(0)
     };

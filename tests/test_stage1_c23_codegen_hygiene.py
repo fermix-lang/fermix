@@ -36,7 +36,7 @@ def _resolve_stage1(work: Path) -> Path:
 
     seed_bin = work / "seed_fermix1"
     subprocess.run(
-        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), "-o", str(seed_bin)],
+        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(seed_bin)],
         cwd=ROOT,
         check=True,
     )
@@ -48,7 +48,7 @@ def _resolve_stage1(work: Path) -> Path:
     )
     stage1_bin = work / "stage1_cur"
     subprocess.run(
-        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(stage1_c), str(RUNTIME_C), "-o", str(stage1_bin)],
+        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(stage1_c), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(stage1_bin)],
         cwd=ROOT,
         check=True,
     )
@@ -290,7 +290,7 @@ fn main() -> i32 {
             """\
 module print_kv_matrix;
 
-fn fallible_step(should_fail: bool) -> i64 ! i32 {
+fn fallible_step(should_fail: bool) -> i64 ! i32 using (IO) {
     errdefer @print_kv("errdefer_kv", 99);
     defer @print_kv("defer_kv", 11);
     if should_fail {
@@ -299,12 +299,12 @@ fn fallible_step(should_fail: bool) -> i64 ! i32 {
     return 42;
 }
 
-async fn async_step(v: i64) -> i64 {
+async fn async_step(v: i64) -> i64 using (IO) {
     @print_kv("async_kv", v);
     return v + 1;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let v_i8: i8 = -8;
     let v_i16: i16 = -16;
     let v_i32: i32 = -32;
@@ -426,7 +426,7 @@ fn main() -> i32 {
             """\
 module c89_c99_sort_print;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var scores: [i64; 6] = [42, 7, 19, 3, 99, 12];
     var i: i64 = 0;
     while i < 6 {

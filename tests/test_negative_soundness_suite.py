@@ -57,6 +57,7 @@ def _compile_c(cc: str, c_src: Path, out_bin: Path) -> None:
         str(c_src),
         str(RUNTIME_C),
         f"-I{RUNTIME_DIR}",
+        *([] if os.name == "nt" else ["-pthread"]),
         "-o",
         str(out_bin),
     ]

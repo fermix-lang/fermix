@@ -32,7 +32,7 @@ fn combine_stats(s: Stats, p: Pair) -> Stats {
     };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var data: [i64; 8] = [14, 3, 27, 8, 19, 1, 31, 6];
     var i: i64 = 0;
     while i < 8 {

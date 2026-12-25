@@ -1134,7 +1134,7 @@ def verify_defer_stmt_builtins(
     fmx_path.write_text(
         """module defer_builtins;
 
-fn test_defer_lifo() {
+fn test_defer_lifo() using (IO) {
     defer @print_kv("single", 42);
     defer { @print_kv("block", 42); }
     defer {
@@ -1148,7 +1148,7 @@ fn test_defer_lifo() {
     @print_kv("body", 1);
 }
 
-fn may_fail(should_fail: bool) -> i64 ! i32 {
+fn may_fail(should_fail: bool) -> i64 ! i32 using (IO) {
     errdefer @print_kv("err_single", 99);
     errdefer { @print_kv("err_block", 88); }
     defer @assert(true);
@@ -1159,7 +1159,7 @@ fn may_fail(should_fail: bool) -> i64 ! i32 {
     return 10;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     test_defer_lifo();
     let ok_val: i64 = may_fail(false) catch -1;
     @print_kv("ok_path", ok_val);
@@ -1378,7 +1378,7 @@ fn run_wrapper(inout stats: FrameStats, should_fail: bool) -> i32 ! DecodeError 
     return 1;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var st: FrameStats = FrameStats.{ ok_runs: 0, err_cleanups: 0 };
     let r1: i32 = run_wrapper(inout st, false) catch 0;
     let r2: i32 = run_wrapper(inout st, true) catch 0;
@@ -1457,7 +1457,7 @@ fn ring_push(inout buf: [u32; CAP], idx: usize, v: u32) -> u32 {
     return buf[idx & ((1 << 10) - 1)];
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var pkt: Packet = Packet.{ length: 4, data: [0; 64] };
     pkt.data[0] = 11;
     pkt.data[2] = 42;
@@ -1505,7 +1505,7 @@ fn deliver(sink f: Frame) -> i32 {
     return f.seq;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var count: i32 = 3;
     var acc: i32 = 0;
     while count > 0 {

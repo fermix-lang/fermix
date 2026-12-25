@@ -691,7 +691,7 @@ fn emit_call_args_from(
                     fmx_str_push_cstr(out, ")");
                 } else {
                     fmx_str_push_cstr(out, "(const ");
-                    emit_tok_text(stream, src, out, const_ptr_tp);
+                    emit_c_type_subst(stream, src, out, const_ptr_tp, fc);
                     fmx_str_push_cstr(out, "[1]){ ");
                     p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, " }");
@@ -1679,7 +1679,7 @@ fn emit_method_sugar(
         if !oks0 {
             if const_ptr_tp >= 0 {
                 fmx_str_push_cstr(out, "(const ");
-                emit_tok_text(stream, src, out, const_ptr_tp);
+                emit_c_type_subst(stream, src, out, const_ptr_tp, fc);
                 fmx_str_push_cstr(out, "[1]){ ");
             }
             let tmp: i64 = fmx_str_new();
