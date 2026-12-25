@@ -3679,7 +3679,9 @@ fn emit_block_body_tv(stream: i64, src: i64,
                                 type_pos = -100 - ms_idx;
                             }
                         } else if tok_kind(stream, after_cb) == TOK_LPAREN {
-                            let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, rhs_p);
+                            let after_gc: i64 = skip_balanced(stream, after_cb, TOK_LPAREN, TOK_RPAREN);
+                            let rhs_end_gc: i64 = find_infer_expr_end(stream, src, rhs_p);
+                            let rtp: i64 = if after_gc >= rhs_end_gc { ctx_find_fn_ret(ctx, stream, src, rhs_p) } else { -1 };
                             if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
                                 let gs_idx: i64 = ctx_find_generic_struct(ctx, stream, src, rtp);
                                 if gs_idx >= 0 {
@@ -3716,16 +3718,14 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     type_pos = rhs_p;
                 } else if tok_kind(stream, rhs_p) == TOK_IDENT && tok_kind(stream, rhs_p + 1) == TOK_LPAREN {
                     let after_call: i64 = skip_balanced(stream, rhs_p + 1, TOK_LPAREN, TOK_RPAREN);
-                    let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, rhs_p);
-                    if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
-                        var ret_tp: i64 = rtp;
-                        if tok_kind(stream, rtp + 1) != TOK_LBRACKET {
-                            ret_tp = resolve_type_pos(stream, src, fc, rtp);
-                        }
-                        let rhs_end_dc: i64 = find_infer_expr_end(stream, src, rhs_p);
-                        if after_call < rhs_end_dc && (tok_kind(stream, after_call) == TOK_DOT || tok_kind(stream, after_call) == TOK_LBRACKET) {
-                            type_pos = infer_postfix_chain_type(stream, src, after_call, rhs_end_dc, ret_tp, false, ctx, fc);
-                        } else {
+                    let rhs_end_dc: i64 = find_infer_expr_end(stream, src, rhs_p);
+                    if after_call >= rhs_end_dc {
+                        let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, rhs_p);
+                        if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
+                            var ret_tp: i64 = rtp;
+                            if tok_kind(stream, rtp + 1) != TOK_LBRACKET {
+                                ret_tp = resolve_type_pos(stream, src, fc, rtp);
+                            }
                             type_pos = ret_tp;
                         }
                     }
