@@ -180,7 +180,7 @@ fn build_dot_import_rel(toks: i64, file_src: i64, start_pos: i64) -> i64 using (
     return rel_h;
 }
 
-fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64) -> i64 using (FFI) {
+fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mod: i64) -> i64 using (FFI) {
     let norm: i64 = normalize_path(path_h);
     if visited_contains(visited_buf, norm) {
         fmx_str_free(norm);
@@ -197,6 +197,9 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64) -> i64 using
 
     let toks: i64 = fmx_ast_new();
     lex_source(file_src, toks);
+    if out_entry_mod >= 0 {
+        scan_entry_module_name(toks, file_src, out_entry_mod);
+    }
 
     // First, recursively splice all imported files in dependency order
     var p: i64 = 0;
@@ -235,7 +238,7 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64) -> i64 using
                 let rel_h: i64 = fmx_str_slice(file_src, raw_a, raw_b);
                 let dep_path: i64 = resolve_import_path(norm, rel_h);
                 fmx_str_free(rel_h);
-                let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src);
+                let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
                 fmx_str_free(dep_path);
                 if rc < 0 {
                     fmx_ast_free(toks);
@@ -255,7 +258,7 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64) -> i64 using
             let rel_h: i64 = build_dot_import_rel(toks, file_src, p + 1);
             let dep_path: i64 = resolve_import_path(norm, rel_h);
             fmx_str_free(rel_h);
-            let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src);
+            let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
             fmx_str_free(dep_path);
             if rc < 0 {
                 fmx_ast_free(toks);
@@ -426,11 +429,11 @@ fn resolve_embed_bytes_path_h(base_h: i64, rel_h: i64) -> i64 using (FFI) {
 //  `using(cap: T, inout cap2: U)` / scoped `with(cap = expr, ...)` — are
 //  handled natively in the Stage-1 compiler pipeline.)
 
-fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
+fn load_source_with_entry_mod(in_path: str, out_entry_mod: i64) -> i64 using (FFI) {
     let path_h: i64 = fmx_str_from_cstr(in_path);
     let visited_buf: i64 = fmx_str_new();
     let raw_src: i64 = fmx_str_new();
-    let rc: i64 = load_file_recursive(path_h, visited_buf, raw_src);
+    let rc: i64 = load_file_recursive(path_h, visited_buf, raw_src, out_entry_mod);
     fmx_str_free(visited_buf);
     fmx_str_free(path_h);
     if rc < 0 {
@@ -438,4 +441,8 @@ fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
         return -1;
     }
     return raw_src;
+}
+
+fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
+    return load_source_with_entry_mod(in_path, -1);
 }

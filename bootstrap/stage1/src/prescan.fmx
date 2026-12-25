@@ -1251,6 +1251,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
     let tuple_types: i64 = fmx_ast_new();
     let tt_count: i64 = prescan_collect_tuple_types(toks, src, tuple_types);
     fmx_ast_push(ctx, tuple_types, tt_count, 0, 0);
+    fmx_ast_push(ctx, fmx_str_new(), 0, 0, 0);
     return ctx;
 }
 

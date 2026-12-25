@@ -1103,6 +1103,36 @@ fn emit_tok_text(toks: i64, src: i64, out: i64, pos: i64) using (FFI) {
     fmx_str_free(s);
 }
 
+fn scan_entry_module_name(toks: i64, src: i64, out: i64) -> bool using (FFI) {
+    var p: i64 = 0;
+    var mod_pos: i64 = -1;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "module") && tok_kind(toks, p + 1) == TOK_IDENT {
+            mod_pos = p + 1;
+            break;
+        }
+        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") && tok_kind(toks, p + 2) == TOK_IDENT {
+            mod_pos = p + 2;
+            break;
+        }
+        if tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") {
+            break;
+        }
+        p += 1;
+    }
+    if mod_pos < 0 {
+        return false;
+    }
+    emit_tok_text(toks, src, out, mod_pos);
+    var mp: i64 = mod_pos;
+    while tok_kind(toks, mp + 1) == TOK_DOT && tok_kind(toks, mp + 2) == TOK_IDENT {
+        fmx_str_push_cstr(out, "_");
+        mp += 2;
+        emit_tok_text(toks, src, out, mp);
+    }
+    return true;
+}
+
 fn is_c_reserved_keyword(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if pos < 0 || tok_kind(toks, pos) != TOK_IDENT {
         return false;
