@@ -524,9 +524,9 @@ fn ir_dump_eff_mask(out: i64, mask: i64) using (FFI) {
         fmx_str_push_cstr(out, "Spawn");
         first = false;
     }
-    if (mask & CORE_EFF_AVX2) != 0 {
+    if (mask & CORE_EFF_SIMD) != 0 {
         if !first { fmx_str_push_cstr(out, "|"); }
-        fmx_str_push_cstr(out, "Avx2");
+        fmx_str_push_cstr(out, "Simd");
     }
 }
 

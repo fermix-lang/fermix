@@ -315,7 +315,7 @@ fn resolve_cap_ident_flags(toks: i64, src: i64, ident_pos: i64, depth: i64) -> i
     if tok_is_kw(toks, src, ident_pos, "Spawn") {
         return 8;
     }
-    if tok_is_kw(toks, src, ident_pos, "Avx2") {
+    if tok_is_kw(toks, src, ident_pos, "Simd") || tok_is_kw(toks, src, ident_pos, "Avx2") {
         return 16;
     }
     if tok_is_kw(toks, src, ident_pos, "Alloc") {
@@ -436,8 +436,12 @@ fn has_flag_spawn(flags: i64) -> bool {
     return ((flags / 8) % 2) != 0;
 }
 
-fn has_flag_avx2(flags: i64) -> bool {
+fn has_flag_simd(flags: i64) -> bool {
     return ((flags / 16) % 2) != 0;
+}
+
+fn has_flag_avx2(flags: i64) -> bool {
+    return has_flag_simd(flags);
 }
 
 fn has_flag_alloc(flags: i64) -> bool {
@@ -462,7 +466,7 @@ fn cap_flags_missing(req: i64, have: i64) -> i64 {
     if has_flag_raw_mem(req) && !has_flag_raw_mem(have) { miss = miss | 2; }
     if has_flag_asm(req) && !has_flag_asm(have) { miss = miss | 4; }
     if has_flag_spawn(req) && !has_flag_spawn(have) { miss = miss | 8; }
-    if has_flag_avx2(req) && !has_flag_avx2(have) { miss = miss | 16; }
+    if has_flag_simd(req) && !has_flag_simd(have) { miss = miss | 16; }
     if has_flag_alloc(req) && !has_flag_alloc(have) { miss = miss | 32; }
     if has_flag_io(req) && !has_flag_io(have) { miss = miss | 64; }
     if has_flag_fs(req) && !has_flag_fs(have) { miss = miss | 128; }
@@ -485,7 +489,7 @@ fn cap_flags_label(flags: i64, out: i64) using (FFI) {
     if has_flag_raw_mem(flags) { cap_append_one(out, "Mem", first); first = false; }
     if has_flag_asm(flags) { cap_append_one(out, "Asm", first); first = false; }
     if has_flag_spawn(flags) { cap_append_one(out, "Spawn", first); first = false; }
-    if has_flag_avx2(flags) { cap_append_one(out, "Avx2", first); first = false; }
+    if has_flag_simd(flags) { cap_append_one(out, "Simd", first); first = false; }
     if has_flag_alloc(flags) { cap_append_one(out, "Alloc", first); first = false; }
     if has_flag_io(flags) { cap_append_one(out, "IO", first); first = false; }
     if has_flag_fs(flags) { cap_append_one(out, "FsCap", first); first = false; }
@@ -534,7 +538,12 @@ fn cpu_has_discharged_flags(toks: i64, src: i64, cond_start: i64, cond_end: i64)
                 p += 5;
                 continue;
             }
-            if tok_is_kw(toks, src, p + 3, "Avx2") {
+            if tok_is_kw(toks, src, p + 3, "Avx2")
+                || tok_is_kw(toks, src, p + 3, "Avx")
+                || tok_is_kw(toks, src, p + 3, "Sse2")
+                || tok_is_kw(toks, src, p + 3, "Avx512f")
+                || tok_is_kw(toks, src, p + 3, "Neon")
+                || tok_is_kw(toks, src, p + 3, "Rvv") {
                 found = found | 16;
             }
             p += 5;
@@ -929,6 +938,10 @@ fn check_cap_body_range(
                     errs += 1;
                 }
             }
+            if is_direct_call && tok_is_kw(toks, src, q, "vsetvl") && !has_flag_simd(flags) {
+                emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+                errs += 1;
+            }
             let cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
             if cf > 0 {
                 if has_flag_ffi(cf) && !has_flag_ffi(flags) {
@@ -947,8 +960,8 @@ fn check_cap_body_range(
                     emit_diag_ident(diag_out, src, toks, q, "E5002", name_pos, "call to `using (Spawn)` function `", q, "` requires `using (Spawn)`");
                     errs += 1;
                 }
-                if has_flag_avx2(cf) && !has_flag_avx2(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Avx2)` function `", q, "` requires `using (Avx2)` or `if @cpu_has(Avx2)` guard");
+                if has_flag_simd(cf) && !has_flag_simd(flags) {
+                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Simd)` function `", q, "` requires `using (Simd)` or `if @cpu_has(...)` guard");
                     errs += 1;
                 }
                 if has_flag_alloc(cf) && !has_flag_alloc(flags) {
@@ -1097,8 +1110,8 @@ fn build_unused_cap_hint(unused: i64) -> i64 using (FFI) {
         append_unused_cap_name(hint, "Spawn", first);
         first = false;
     }
-    if has_flag_avx2(unused) {
-        append_unused_cap_name(hint, "Avx2", first);
+    if has_flag_simd(unused) {
+        append_unused_cap_name(hint, "Simd", first);
         first = false;
     }
     fmx_str_push_cstr(hint, " from the `using(...)` clause (or consume it in the function body)");
@@ -1199,7 +1212,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
         var df: i64 = 0;
         var sig_q: i64 = name_pos + 1;
         while sig_q < using_pos {
-            if tok_kind(toks, sig_q) == TOK_IDENT && tok_is_kw(toks, src, sig_q, "Simd") {
+            if tok_kind(toks, sig_q) == TOK_IDENT && (tok_is_kw(toks, src, sig_q, "Simd") || tok_is_kw(toks, src, sig_q, "Vla")) {
                 df = df | 16;
             }
             sig_q += 1;
@@ -1257,7 +1270,13 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                 } else if tok_is_kw(toks, src, q + 1, "print") || tok_is_kw(toks, src, q + 1, "print_kv") || tok_is_kw(toks, src, q + 1, "println") {
                     df = df | 64;
                 } else if tok_is_kw(toks, src, q + 1, "cpu_has") {
-                    if tok_kind(toks, q + 3) == TOK_IDENT && tok_is_kw(toks, src, q + 3, "Avx2") {
+                    if tok_kind(toks, q + 3) == TOK_IDENT
+                        && (tok_is_kw(toks, src, q + 3, "Avx2")
+                            || tok_is_kw(toks, src, q + 3, "Avx")
+                            || tok_is_kw(toks, src, q + 3, "Sse2")
+                            || tok_is_kw(toks, src, q + 3, "Avx512f")
+                            || tok_is_kw(toks, src, q + 3, "Neon")
+                            || tok_is_kw(toks, src, q + 3, "Rvv")) {
                         df = df | 16;
                     }
                 }
@@ -1269,7 +1288,10 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                 df = df | 8;
             }
             if tok_kind(toks, q) == TOK_IDENT {
-                if tok_is_kw(toks, src, q, "Simd") || tok_is_kw(toks, src, q, "Avx2") {
+                if tok_is_kw(toks, src, q, "Simd")
+                    || tok_is_kw(toks, src, q, "Avx2")
+                    || tok_is_kw(toks, src, q, "Vla")
+                    || tok_is_kw(toks, src, q, "vsetvl") {
                     df = df | 16;
                 }
                 let is_direct_call: bool = tok_kind(toks, q + 1) == TOK_LPAREN;
@@ -1366,7 +1388,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
             if has_flag_spawn(decl_flags) && !has_flag_spawn(reach) {
                 unused = unused | 8;
             }
-            if has_flag_avx2(decl_flags) && !has_flag_avx2(reach) {
+            if has_flag_simd(decl_flags) && !has_flag_simd(reach) {
                 unused = unused | 16;
             }
             if unused != 0 {

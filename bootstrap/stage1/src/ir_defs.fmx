@@ -72,6 +72,8 @@ const CORE_EFF_FFI: i64 = 4;
 const CORE_EFF_IO: i64 = 8;
 const CORE_EFF_ALLOC: i64 = 16;
 const CORE_EFF_SPAWN: i64 = 32;
+const CORE_EFF_SIMD: i64 = 64;
+// Legacy alias for architecture-agnostic CORE_EFF_SIMD (#639, ADR-16)
 const CORE_EFF_AVX2: i64 = 64;
 
 // ---- Module-level ABI layout mode (`export module ... abi("1.0") resilient;`) ----

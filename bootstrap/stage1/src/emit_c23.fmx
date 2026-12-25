@@ -514,8 +514,32 @@ fn emit_cpu_has_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     fmx_str_push_cstr(out, "#endif\n\n");
 }
 
+fn emit_vla_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
+    if (v2.scan_flags & FC2_SCAN_VLA) == 0 { return; }
+    // Tier 1 ISO C23 portable fallback for `vsetvl(rem)` active-lane slice binding (#639, ADR-16).
+    // Guarantees 0 when rem <= 0 and 1 <= vl <= rem when rem > 0 for zero-tail FMX_RESTRICT slice loops.
+    fmx_str_push_cstr(out, "#ifndef FMX_VLA_HELPERS\n#define FMX_VLA_HELPERS\n");
+    fmx_str_push_cstr(out, "static FMX_INLINE size_t __fmx_vsetvl(int64_t rem) {\n");
+    fmx_str_push_cstr(out, "    if (rem <= 0) { return 0u; }\n");
+    fmx_str_push_cstr(out, "    size_t r = (size_t)rem;\n");
+    fmx_str_push_cstr(out, "#if defined(__riscv_vector)\n");
+    fmx_str_push_cstr(out, "    size_t vl = 0u;\n");
+    fmx_str_push_cstr(out, "    __asm__ volatile (\"vsetvli %0, %1, e32, m1, ta, ma\" : \"=r\"(vl) : \"r\"(r));\n");
+    fmx_str_push_cstr(out, "    return (vl >= 1u && vl <= r) ? vl : r;\n");
+    fmx_str_push_cstr(out, "#elif defined(__AVX512F__)\n");
+    fmx_str_push_cstr(out, "    return r < 16u ? r : 16u;\n");
+    fmx_str_push_cstr(out, "#elif defined(__AVX2__) || defined(__AVX__)\n");
+    fmx_str_push_cstr(out, "    return r < 8u ? r : 8u;\n");
+    fmx_str_push_cstr(out, "#elif defined(__SSE2__) || defined(__ARM_NEON) || defined(__ARM_FEATURE_SVE)\n");
+    fmx_str_push_cstr(out, "    return r < 4u ? r : 4u;\n");
+    fmx_str_push_cstr(out, "#else\n");
+    fmx_str_push_cstr(out, "    return r < 4u ? r : 4u;\n");
+    fmx_str_push_cstr(out, "#endif\n}\n#endif\n\n");
+}
+
 fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     emit_cpu_has_helpers_v2(v2, out);
+    emit_vla_helpers_v2(v2, out);
     var ti: i64 = 0;
     while ti < v2.n_types {
         if fmx_ast_tag(v2.types, ti) == FC2_TY_VECTOR {

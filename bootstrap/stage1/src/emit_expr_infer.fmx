@@ -813,6 +813,9 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
         return -1;
     }
     if k == TOK_IDENT {
+        if tok_is_kw(stream, src, p, "vsetvl") && p + 1 < end && tok_kind(stream, p + 1) == TOK_LPAREN {
+            return INFER_TY_USIZE;
+        }
         if tok_is_kw(stream, src, p, "Simd") && p + 1 < end && tok_kind(stream, p + 1) == TOK_LBRACKET {
             let srb: i64 = skip_balanced(stream, p + 1, TOK_LBRACKET, TOK_RBRACKET);
             if srb < end && tok_kind(stream, srb) == TOK_DOT && (tok_kind(stream, srb + 1) == TOK_LBRACE || tok_is_kw(stream, src, srb + 1, "splat")) {
