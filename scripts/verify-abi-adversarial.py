@@ -818,9 +818,435 @@ def main(argv: list[str] | None = None) -> int:
                 work_dir=work_dir,
             )
 
+        run_interface_subscript_pwt_adversarial_gate(
+            stage1=stage1,
+            cc=cc,
+            cxx=cxx,
+            require_cxx=args.require_cxx,
+            require_rust=args.require_rust,
+            mode=args.mode,
+            work_dir=work_dir,
+        )
+
     elapsed = time.monotonic() - t0
     print(f"ABI adversarial gate PASSED (mode={args.mode}, {elapsed:.2f}s).")
     return 0
+
+
+SUBSCRIPT_PWT_V1_FMX_SOURCE = """export module sub_pwt_adv;
+
+pub interface IndexStore {
+    subscript(in self, idx: usize) -> i64;
+    subscript(inout self, idx: usize) -> inout i64;
+}
+"""
+
+SUBSCRIPT_PWT_V2_FMX_SOURCE = """export module sub_pwt_adv;
+
+pub interface IndexStore {
+    subscript(in self, idx: usize) -> i64;
+    subscript(inout self, idx: usize) -> inout i64;
+    fn len(in self) -> usize {
+        return 0;
+    }
+}
+"""
+
+SUBSCRIPT_PWT_PROVIDER_C = r"""#include "sub_pwt_v2.h"
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct SubBuf {
+    int64_t data[4];
+} SubBuf;
+
+static int64_t sub_buf_get(const void *self, size_t idx) {
+    const SubBuf *b = (const SubBuf *)self;
+    if (idx >= 4u) {
+        return -1;
+    }
+    return b->data[idx];
+}
+
+static int64_t *sub_buf_get_mut(void *self, size_t idx) {
+    SubBuf *b = (SubBuf *)self;
+    if (idx >= 4u) {
+        return NULL;
+    }
+    return &b->data[idx];
+}
+
+static size_t sub_buf_len(const void *self) {
+    (void)self;
+    return 4u;
+}
+
+typedef struct FmxPwt_sub_pwt_adv_IndexStore_v1_layout {
+    FmxPwtHeader header;
+    void (*drop_fn)(void *);
+    int64_t (*__subscript)(const void *, size_t);
+    int64_t *(*__subscript_mut)(void *, size_t);
+} FmxPwt_sub_pwt_adv_IndexStore_v1_layout;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(FmxPwtHeader) == 40, "FmxPwtHeader must be 40 bytes");
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, header) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, header),
+    "header offset mismatch"
+);
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, drop_fn),
+    "drop_fn offset mismatch"
+);
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, __subscript) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, __subscript),
+    "__subscript offset mismatch"
+);
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, __subscript_mut),
+    "__subscript_mut offset mismatch"
+);
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, len) == sizeof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout),
+    "v2 trailing slot must follow v1 prefix"
+);
+#endif
+
+static const FmxPwt_sub_pwt_adv_IndexStore_v1_layout SUB_BUF_PWT_V1 = {
+    {
+        FERMIX_PWT_MAGIC,
+        FERMIX_PWT_ABI_MAJOR,
+        0u,
+        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (2u + 1u) * sizeof(void (*)(void))),
+        2u,
+        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
+        { 0u, 0u }
+    },
+    NULL,
+    sub_buf_get,
+    sub_buf_get_mut
+};
+
+static const FmxPwt_sub_pwt_adv_IndexStore SUB_BUF_PWT_V2 = {
+    {
+        FERMIX_PWT_MAGIC,
+        FERMIX_PWT_ABI_MAJOR,
+        1u,
+        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (3u + 1u) * sizeof(void (*)(void))),
+        3u,
+        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
+        { 0u, 0u }
+    },
+    NULL,
+    sub_buf_get,
+    sub_buf_get_mut,
+    sub_buf_len
+};
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("default")))
+#endif
+const FmxPwtHeader *sub_pwt_get_v1(void) {
+    return &SUB_BUF_PWT_V1.header;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("default")))
+#endif
+const FmxPwtHeader *sub_pwt_get_v2(void) {
+    return &SUB_BUF_PWT_V2.header;
+}
+"""
+
+SUBSCRIPT_PWT_C_HOST = r"""#include "sub_pwt_v2.h"
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+
+extern const FmxPwtHeader *sub_pwt_get_v1(void);
+extern const FmxPwtHeader *sub_pwt_get_v2(void);
+
+typedef struct SubBuf {
+    int64_t data[4];
+} SubBuf;
+
+int main(void) {
+    const FmxPwtHeader *pwt_v1 = sub_pwt_get_v1();
+    const FmxPwtHeader *pwt_v2 = sub_pwt_get_v2();
+
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(pwt_v1) == 1);
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(pwt_v2) == 1);
+    assert(fmx_pwt_bind_sub_pwt_adv_IndexStore(pwt_v1) == pwt_v1);
+    assert(fmx_pwt_bind_sub_pwt_adv_IndexStore(pwt_v2) == pwt_v2);
+    assert(pwt_v1->slot_count == 2u);
+    assert(pwt_v2->slot_count == 3u);
+    assert(pwt_v1->interface_hash == FMX_PWT_HASH_sub_pwt_adv_IndexStore);
+    assert(pwt_v2->interface_hash == FMX_PWT_HASH_sub_pwt_adv_IndexStore);
+
+    /* Reject malformed headers. */
+    FmxPwtHeader bad_magic = *pwt_v1;
+    bad_magic.abi_magic ^= 1u;
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_magic) == 0);
+    FmxPwtHeader bad_hash = *pwt_v1;
+    bad_hash.interface_hash ^= 1u;
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_hash) == 0);
+    FmxPwtHeader bad_bytes = *pwt_v1;
+    bad_bytes.table_bytes += (uint32_t)sizeof(void (*)(void));
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_bytes) == 0);
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(NULL) == 0);
+
+    SubBuf buf = { { 10, 20, 30, 40 } };
+
+    /* Dispatch __subscript and __subscript_mut through v1 PWT. */
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v1, &buf, 2u) == 30);
+    int64_t *slot_v1 = fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(pwt_v1, &buf, 2u);
+    assert(slot_v1 != NULL);
+    *slot_v1 = 42;
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v1, &buf, 2u) == 42);
+
+    /* Monotonic-prefix compat: v2 PWT dispatched on __subscript / __subscript_mut slots. */
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v2, &buf, 2u) == 42);
+    int64_t *slot_v2 = fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(pwt_v2, &buf, 1u);
+    assert(slot_v2 != NULL);
+    *slot_v2 = 99;
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v1, &buf, 1u) == 99);
+
+    /* Trailing slot fallback: v1 PWT falls back to default (0), v2 PWT returns 4. */
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore_len(pwt_v1, &buf) == 0u);
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore_len(pwt_v2, &buf) == 4u);
+    return 0;
+}
+"""
+
+SUBSCRIPT_PWT_CPP_HOST = r"""#include "sub_pwt_v2.h"
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+
+extern "C" const FmxPwtHeader *sub_pwt_get_v1(void);
+extern "C" const FmxPwtHeader *sub_pwt_get_v2(void);
+
+struct SubBuf {
+    int64_t data[4];
+};
+
+static_assert(sizeof(FmxPwtHeader) == 40);
+static_assert(FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3U);
+
+int main() {
+    const FmxPwtHeader *pwt_v1 = sub_pwt_get_v1();
+    const FmxPwtHeader *pwt_v2 = sub_pwt_get_v2();
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(pwt_v1) == 1);
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(pwt_v2) == 1);
+
+    SubBuf buf{{5, 10, 15, 20}};
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v1, &buf, 3u) == 20);
+    int64_t *p = fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(pwt_v2, &buf, 3u);
+    assert(p != nullptr);
+    *p = 77;
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(pwt_v2, &buf, 3u) == 77);
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore_len(pwt_v1, &buf) == 0u);
+    assert(fmx_pwt_call_sub_pwt_adv_IndexStore_len(pwt_v2, &buf) == 4u);
+    return 0;
+}
+"""
+
+
+def _extract_pwt_hash(text: str, marker: str) -> str:
+    for line in text.splitlines():
+        if marker in line:
+            for token in line.replace("(", " ").replace(")", " ").replace(";", " ").split():
+                if token.startswith("0x") or token.startswith("0X"):
+                    return token.rstrip("_uU64").lower()
+    raise RuntimeError(f"Could not find hex hash after marker {marker!r}")
+
+
+def run_interface_subscript_pwt_adversarial_gate(
+    stage1: Path,
+    cc: str,
+    cxx: str | None,
+    require_cxx: bool,
+    require_rust: bool,
+    mode: str,
+    work_dir: Path,
+) -> None:
+    sub_dir = work_dir / "subscript_pwt"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    v1_fmx = sub_dir / "sub_pwt_v1.fmx"
+    v2_fmx = sub_dir / "sub_pwt_v2.fmx"
+    v1_fmx.write_text(SUBSCRIPT_PWT_V1_FMX_SOURCE, encoding="utf-8")
+    v2_fmx.write_text(SUBSCRIPT_PWT_V2_FMX_SOURCE, encoding="utf-8")
+
+    for src in (v1_fmx, v2_fmx):
+        run_cmd([str(stage1), "check", str(src)], cwd=sub_dir)
+
+    # 1. C header + .fmxi + Rust bindgen emission checks for v1 and v2.
+    v1_h = sub_dir / "sub_pwt_v1.h"
+    v2_h = sub_dir / "sub_pwt_v2.h"
+    run_cmd([str(stage1), "export-h", "--profile=freestanding", "--c-std=c23", str(v1_fmx), "-o", str(v1_h)], cwd=sub_dir)
+    run_cmd([str(stage1), "export-h", "--profile=freestanding", "--c-std=c23", str(v2_fmx), "-o", str(v2_h)], cwd=sub_dir)
+    v1_h_text = v1_h.read_text(encoding="utf-8")
+    v2_h_text = v2_h.read_text(encoding="utf-8")
+    for needle in (
+        "FMX_PWT_SLOTS_sub_pwt_adv_IndexStore 2U",
+        "int64_t (*__subscript)(const void *, size_t);",
+        "int64_t * (*__subscript_mut)(void *, size_t);",
+        "fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(",
+        "fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(",
+    ):
+        if needle not in v1_h_text:
+            raise RuntimeError(f"sub_pwt_v1.h missing expected declaration: {needle!r}")
+    for needle in (
+        "FMX_PWT_SLOTS_sub_pwt_adv_IndexStore 3U",
+        "int64_t (*__subscript)(const void *, size_t);",
+        "int64_t * (*__subscript_mut)(void *, size_t);",
+        "size_t (*len)(const void *);",
+        "fmx_pwt_call_sub_pwt_adv_IndexStore_len(",
+    ):
+        if needle not in v2_h_text:
+            raise RuntimeError(f"sub_pwt_v2.h missing expected declaration: {needle!r}")
+    h_hash_v1 = _extract_pwt_hash(v1_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+    h_hash_v2 = _extract_pwt_hash(v2_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+    if h_hash_v1 != h_hash_v2:
+        raise RuntimeError(f"PWT interface_hash drifted across additive slot v1={h_hash_v1} v2={h_hash_v2}")
+
+    v1_fmxi = sub_dir / "sub_pwt_v1.fmxi"
+    v2_fmxi = sub_dir / "sub_pwt_v2.fmxi"
+    run_cmd([str(stage1), "emit-fmxi", str(v1_fmx), "-o", str(v1_fmxi)], cwd=sub_dir)
+    run_cmd([str(stage1), "emit-fmxi", str(v2_fmx), "-o", str(v2_fmxi)], cwd=sub_dir)
+    v1_fmxi_text = v1_fmxi.read_text(encoding="utf-8")
+    v2_fmxi_text = v2_fmxi.read_text(encoding="utf-8")
+    if f"pwt fmx_pwt_sub_pwt_adv_IndexStore abi_minor=0 slots=2 hash={h_hash_v1}" not in v1_fmxi_text:
+        raise RuntimeError(f"Unexpected v1 .fmxi PWT summary:\n{v1_fmxi_text}")
+    if f"pwt fmx_pwt_sub_pwt_adv_IndexStore abi_minor=0 slots=3 hash={h_hash_v2}" not in v2_fmxi_text:
+        raise RuntimeError(f"Unexpected v2 .fmxi PWT summary:\n{v2_fmxi_text}")
+
+    # 2. Cross-DLL C/C++ runtime dispatch and monotonic-prefix check.
+    if mode in ("all", "c"):
+        for c_std in ("c89", "c99", "c23"):
+            hdr_std = sub_dir / f"sub_pwt_v1_{c_std}.h"
+            run_cmd(
+                [str(stage1), "export-h", "--profile=freestanding", f"--c-std={c_std}", str(v1_fmx), "-o", str(hdr_std)],
+                cwd=sub_dir,
+            )
+            probe_c = sub_dir / f"sub_pwt_probe_{c_std}.c"
+            probe_c.write_text(f'#include "{hdr_std.name}"\nint fmx_sub_probe_{c_std}(void) {{ return 0; }}\n', encoding="utf-8")
+            run_cmd(
+                [cc, f"-std={c_std}", "-pedantic", "-Werror", "-Wall", "-Wextra", "-ffreestanding", "-c", str(probe_c), f"-I{sub_dir}", "-o", str(sub_dir / f"sub_pwt_probe_{c_std}.o")],
+                cwd=sub_dir,
+            )
+
+        provider_c = sub_dir / "sub_pwt_provider.c"
+        provider_c.write_text(SUBSCRIPT_PWT_PROVIDER_C, encoding="utf-8")
+        provider_so = sub_dir / "libsub_pwt_provider.so"
+        run_cmd(
+            [cc, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-shared", "-fPIC", f"-I{sub_dir}", str(provider_c), "-o", str(provider_so)],
+            cwd=sub_dir,
+        )
+
+        host_c = sub_dir / "sub_pwt_host.c"
+        host_c.write_text(SUBSCRIPT_PWT_C_HOST, encoding="utf-8")
+        host_bin = sub_dir / "sub_pwt_host"
+        run_cmd(
+            [
+                cc,
+                "-std=c23",
+                "-O1",
+                "-g",
+                "-fsanitize=address,undefined",
+                "-fno-omit-frame-pointer",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{sub_dir}",
+                str(host_c),
+                f"-L{sub_dir}",
+                "-lsub_pwt_provider",
+                f"-Wl,-rpath,{sub_dir}",
+                "-o",
+                str(host_bin),
+            ],
+            cwd=sub_dir,
+        )
+        asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0", "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
+        run_cmd([str(host_bin)], cwd=sub_dir, env=asan_env)
+        print("[PASS] CI-1f: interface subscript (__subscript/__subscript_mut) cross-DLL C PWT monotonic-prefix ASan+UBSan")
+
+        if cxx is None:
+            if require_cxx:
+                raise RuntimeError("C++ compiler required (--require-cxx) but not found on PATH or $CXX")
+            print("[SKIP] CI-1g: interface subscript cross-DLL C++23 PWT host (no g++/clang++ found)")
+        else:
+            host_cpp = sub_dir / "sub_pwt_host.cpp"
+            host_cpp.write_text(SUBSCRIPT_PWT_CPP_HOST, encoding="utf-8")
+            host_cpp_bin = sub_dir / "sub_pwt_host_cpp"
+            run_cmd(
+                [
+                    cxx,
+                    "-std=c++23",
+                    "-pedantic",
+                    "-Werror",
+                    f"-I{sub_dir}",
+                    str(host_cpp),
+                    f"-L{sub_dir}",
+                    "-lsub_pwt_provider",
+                    f"-Wl,-rpath,{sub_dir}",
+                    "-o",
+                    str(host_cpp_bin),
+                ],
+                cwd=sub_dir,
+            )
+            run_cmd([str(host_cpp_bin)], cwd=sub_dir)
+            print("[PASS] CI-1g: interface subscript (__subscript/__subscript_mut) cross-DLL C++23 PWT dispatch")
+
+    # 3. Rust bindgen `#![no_std]` PWT header/hash/slot_count check for v1 and v2.
+    if mode in ("all", "rust"):
+        rustc = resolve_tool(None, "RUSTC", ("rustc",))
+        if rustc is None:
+            if require_rust:
+                raise RuntimeError("rustc required (--require-rust) but not found on PATH or $RUSTC")
+            print("[SKIP] CI-2c: interface subscript Rust bindgen PWT check (rustc not found)")
+        else:
+            v1_rs = sub_dir / "sub_pwt_v1.rs"
+            v2_rs = sub_dir / "sub_pwt_v2.rs"
+            run_cmd([str(stage1), "bindgen-rust", str(v1_fmx), "-o", str(v1_rs)], cwd=sub_dir)
+            run_cmd([str(stage1), "bindgen-rust", str(v2_fmx), "-o", str(v2_rs)], cwd=sub_dir)
+            v1_rs_text = v1_rs.read_text(encoding="utf-8")
+            v2_rs_text = v2_rs.read_text(encoding="utf-8")
+            if "FMX_PWT_SLOTS_sub_pwt_adv_IndexStore: u32 = 2;" not in v1_rs_text:
+                raise RuntimeError("v1 Rust bindings missing slot_count = 2")
+            if "FMX_PWT_SLOTS_sub_pwt_adv_IndexStore: u32 = 3;" not in v2_rs_text:
+                raise RuntimeError("v2 Rust bindings missing slot_count = 3")
+            rs_hash_v1 = _extract_pwt_hash(v1_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+            rs_hash_v2 = _extract_pwt_hash(v2_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+            if rs_hash_v1 != h_hash_v1 or rs_hash_v2 != h_hash_v2:
+                raise RuntimeError(f"Rust bindgen PWT hash mismatch: c={h_hash_v1} rs_v1={rs_hash_v1} rs_v2={rs_hash_v2}")
+            probe_rs = sub_dir / "sub_pwt_nostd.rs"
+            probe_rs.write_text(
+                f"""#![no_std]
+pub mod v1 {{
+    include!("{v1_rs.as_posix()}");
+}}
+pub mod v2 {{
+    include!("{v2_rs.as_posix()}");
+}}
+const _: () = {{
+    assert!(core::mem::size_of::<v1::FmxPwtHeader>() == 40);
+    assert!(core::mem::size_of::<v2::FmxPwtHeader>() == 40);
+    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore);
+    assert!(v1::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 2);
+    assert!(v2::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3);
+}};
+""",
+                encoding="utf-8",
+            )
+            for edition in ("2021", "2024"):
+                run_cmd(
+                    [rustc, "--edition", edition, "-D", "warnings", "--crate-type", "lib", str(probe_rs), "-o", str(sub_dir / f"libsub_pwt_ed{edition}.rlib")],
+                    cwd=sub_dir,
+                )
+            print("[PASS] CI-2c: interface subscript Rust bindgen `#![no_std]` PWT header/hash/slot_count (Edition 2021 & 2024)")
+
 
 
 if __name__ == "__main__":
