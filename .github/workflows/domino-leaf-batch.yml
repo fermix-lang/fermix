@@ -20,12 +20,12 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
-    uses: fermix-lang/.github/.github/workflows/_reusable-domino-leaf-batch.yml@b41794bdbac10d37a4fc28d200c69f903de43499 # main
+    uses: fermix-lang/.github/.github/workflows/_reusable-domino-leaf-batch.yml@2e6135cbdca88f7c9e9d08bbc714cbe1aae43657 # main
     with:
       base_branch: main
       ci_workflow: ci.yml
       max_batch_size: 4
       ci_routes_path: .github/ci-routes.json
-      control_plane_ref: b41794bdbac10d37a4fc28d200c69f903de43499
+      control_plane_ref: 2e6135cbdca88f7c9e9d08bbc714cbe1aae43657
     secrets:
       ci_bot_token: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}

@@ -1168,7 +1168,7 @@ fn ty_is_float(inout c: Compiler, t: i64) -> bool {
 
 fn ty_is_agg(inout c: Compiler, t: i64) -> bool {
     let k: i64 = ty_kind_of(inout c, t);
-    return k == TY_STRUCT || k == TY_ARRAY || k == TY_SLICE || k == TY_ENUM;
+    return k == TY_STRUCT || k == TY_ARRAY || k == TY_SLICE;
 }
 
 fn ty_size_of(inout c: Compiler, t: i64) -> i64 {

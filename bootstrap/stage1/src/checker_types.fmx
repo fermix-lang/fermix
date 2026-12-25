@@ -2662,15 +2662,7 @@ fn check_one_match(
                         emit_tok_text(toks, src, missing_buf, vname);
                         missing_n += 1;
                     }
-                    vp += 1;
-                    if tok_kind(toks, vp) == TOK_LPAREN {
-                        vp = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
-                    } else if tok_kind(toks, vp) == TOK_LBRACE {
-                        vp = skip_balanced(toks, vp, TOK_LBRACE, TOK_RBRACE);
-                    }
-                    if tok_kind(toks, vp) == TOK_COMMA {
-                        vp += 1;
-                    }
+                    vp = pt_skip_enum_variant_tail(toks, vp + 1);
                 }
                 if missing_n > 0 {
                     fmx_str_push_cstr(missing_buf, " (or wildcard _)");

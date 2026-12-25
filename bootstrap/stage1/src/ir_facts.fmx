@@ -771,8 +771,8 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                 head = fmx_ast_push(env, cs + 2, n, 2, head);
                             }
                         }
-                    } else if !is_neg && ce - cs == 3 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 2) == TOK_IDENT {
-                        let op: i64 = tok_kind(toks, cs + 1);
+                    } else if ce - cs == 3 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 2) == TOK_IDENT {
+                        let op: i64 = core_eff_cmp_op(tok_kind(toks, cs + 1), is_neg);
                         if op == TOK_LT && core_env_is_nonneg(env, head, toks, src, cs) {
                             head = core_push_idx_lt_for_var(env, head, toks, src, cs, cs + 2);
                             head = fmx_ast_push(env, cs, cs + 2, 14, head);
@@ -780,11 +780,11 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                             head = core_push_idx_lt_for_var(env, head, toks, src, cs + 2, cs);
                             head = fmx_ast_push(env, cs + 2, cs, 14, head);
                         }
-                    } else if !is_neg && ce - cs == 5 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_LT && tok_kind(toks, cs + 2) == TOK_IDENT && tok_kind(toks, cs + 3) == TOK_DOT && tok_is_kw(toks, src, cs + 4, "len") {
+                    } else if ce - cs == 5 && tok_kind(toks, cs) == TOK_IDENT && core_eff_cmp_op(tok_kind(toks, cs + 1), is_neg) == TOK_LT && tok_kind(toks, cs + 2) == TOK_IDENT && tok_kind(toks, cs + 3) == TOK_DOT && tok_is_kw(toks, src, cs + 4, "len") {
                         if core_env_is_nonneg(env, head, toks, src, cs) {
                             head = fmx_ast_push(env, cs, cs + 2, 7, head);
                         }
-                    } else if !is_neg && ce - cs == 5 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_DOT && tok_is_kw(toks, src, cs + 2, "len") && tok_kind(toks, cs + 3) == TOK_GT && tok_kind(toks, cs + 4) == TOK_IDENT {
+                    } else if ce - cs == 5 && tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_DOT && tok_is_kw(toks, src, cs + 2, "len") && core_eff_cmp_op(tok_kind(toks, cs + 3), is_neg) == TOK_GT && tok_kind(toks, cs + 4) == TOK_IDENT {
                         if core_env_is_nonneg(env, head, toks, src, cs + 4) {
                             head = fmx_ast_push(env, cs + 4, cs, 7, head);
                         }
