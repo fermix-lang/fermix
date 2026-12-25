@@ -943,17 +943,19 @@ static const FmxPwt_sub_pwt_adv_IndexStore SUB_BUF_PWT_V2 = {
     sub_buf_len
 };
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((visibility("default")))
+#if defined(_WIN32)
+#define SUB_PWT_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
+#define SUB_PWT_EXPORT __attribute__((visibility("default")))
+#else
+#define SUB_PWT_EXPORT
 #endif
-const FmxPwtHeader *sub_pwt_get_v1(void) {
+
+SUB_PWT_EXPORT const FmxPwtHeader *sub_pwt_get_v1(void) {
     return &SUB_BUF_PWT_V1.header;
 }
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((visibility("default")))
-#endif
-const FmxPwtHeader *sub_pwt_get_v2(void) {
+SUB_PWT_EXPORT const FmxPwtHeader *sub_pwt_get_v2(void) {
     return &SUB_BUF_PWT_V2.header;
 }
 """
@@ -963,8 +965,14 @@ SUBSCRIPT_PWT_C_HOST = r"""#include "sub_pwt_v2.h"
 #include <stddef.h>
 #include <stdint.h>
 
-extern const FmxPwtHeader *sub_pwt_get_v1(void);
-extern const FmxPwtHeader *sub_pwt_get_v2(void);
+#if defined(_WIN32)
+#define SUB_PWT_IMPORT __declspec(dllimport)
+#else
+#define SUB_PWT_IMPORT
+#endif
+
+extern SUB_PWT_IMPORT const FmxPwtHeader *sub_pwt_get_v1(void);
+extern SUB_PWT_IMPORT const FmxPwtHeader *sub_pwt_get_v2(void);
 
 typedef struct SubBuf {
     int64_t data[4];
@@ -1023,8 +1031,14 @@ SUBSCRIPT_PWT_CPP_HOST = r"""#include "sub_pwt_v2.h"
 #include <cstddef>
 #include <cstdint>
 
-extern "C" const FmxPwtHeader *sub_pwt_get_v1(void);
-extern "C" const FmxPwtHeader *sub_pwt_get_v2(void);
+#if defined(_WIN32)
+#define SUB_PWT_IMPORT __declspec(dllimport)
+#else
+#define SUB_PWT_IMPORT
+#endif
+
+extern "C" SUB_PWT_IMPORT const FmxPwtHeader *sub_pwt_get_v1(void);
+extern "C" SUB_PWT_IMPORT const FmxPwtHeader *sub_pwt_get_v2(void);
 
 struct SubBuf {
     int64_t data[4];
@@ -1056,7 +1070,7 @@ def _extract_pwt_hash(text: str, marker: str) -> str:
     for line in text.splitlines():
         if marker in line:
             for token in line.replace("(", " ").replace(")", " ").replace(";", " ").split():
-                if token.startswith("0x") or token.startswith("0X"):
+                if token.startswith(("0x", "0X")):
                     return token.rstrip("_uU64").lower()
     raise RuntimeError(f"Could not find hex hash after marker {marker!r}")
 
@@ -1118,8 +1132,14 @@ def run_interface_subscript_pwt_adversarial_gate(
     v2_fmxi_text = v2_fmxi.read_text(encoding="utf-8")
     if f"pwt fmx_pwt_sub_pwt_adv_IndexStore abi_minor=0 slots=2 hash={h_hash_v1}" not in v1_fmxi_text:
         raise RuntimeError(f"Unexpected v1 .fmxi PWT summary:\n{v1_fmxi_text}")
+    for needle in ("slot[0]: __subscript(", "slot[1]: __subscript_mut("):
+        if needle not in v1_fmxi_text:
+            raise RuntimeError(f"v1 .fmxi missing subscript slot {needle!r}:\n{v1_fmxi_text}")
     if f"pwt fmx_pwt_sub_pwt_adv_IndexStore abi_minor=0 slots=3 hash={h_hash_v2}" not in v2_fmxi_text:
         raise RuntimeError(f"Unexpected v2 .fmxi PWT summary:\n{v2_fmxi_text}")
+    for needle in ("slot[0]: __subscript(", "slot[1]: __subscript_mut(", "slot[2]: len("):
+        if needle not in v2_fmxi_text:
+            raise RuntimeError(f"v2 .fmxi missing ordered slot {needle!r}:\n{v2_fmxi_text}")
 
     # 2. Cross-DLL C/C++ runtime dispatch and monotonic-prefix check.
     if mode in ("all", "c"):
@@ -1131,46 +1151,99 @@ def run_interface_subscript_pwt_adversarial_gate(
             )
             probe_c = sub_dir / f"sub_pwt_probe_{c_std}.c"
             probe_c.write_text(f'#include "{hdr_std.name}"\nint fmx_sub_probe_{c_std}(void) {{ return 0; }}\n', encoding="utf-8")
+            probe_flags = [
+                cc,
+                f"-std={c_std}",
+                "-pedantic",
+                "-Werror",
+                "-Wall",
+                "-Wextra",
+                "-ffreestanding",
+            ]
+            if os.name == "nt" and c_std == "c89":
+                # Windows UCRT/clang stdint.h expands UINT64_C(...) to ...ULL.
+                probe_flags.append("-Wno-long-long")
             run_cmd(
-                [cc, f"-std={c_std}", "-pedantic", "-Werror", "-Wall", "-Wextra", "-ffreestanding", "-c", str(probe_c), f"-I{sub_dir}", "-o", str(sub_dir / f"sub_pwt_probe_{c_std}.o")],
+                [*probe_flags, "-c", str(probe_c), f"-I{sub_dir}", "-o", str(sub_dir / f"sub_pwt_probe_{c_std}.o")],
                 cwd=sub_dir,
             )
 
         provider_c = sub_dir / "sub_pwt_provider.c"
         provider_c.write_text(SUBSCRIPT_PWT_PROVIDER_C, encoding="utf-8")
-        provider_so = sub_dir / "libsub_pwt_provider.so"
-        run_cmd(
-            [cc, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-shared", "-fPIC", f"-I{sub_dir}", str(provider_c), "-o", str(provider_so)],
-            cwd=sub_dir,
-        )
-
         host_c = sub_dir / "sub_pwt_host.c"
         host_c.write_text(SUBSCRIPT_PWT_C_HOST, encoding="utf-8")
-        host_bin = sub_dir / "sub_pwt_host"
-        run_cmd(
-            [
-                cc,
-                "-std=c23",
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-fno-omit-frame-pointer",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                f"-I{sub_dir}",
-                str(host_c),
-                f"-L{sub_dir}",
-                "-lsub_pwt_provider",
-                f"-Wl,-rpath,{sub_dir}",
-                "-o",
-                str(host_bin),
-            ],
-            cwd=sub_dir,
-        )
-        asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0", "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
-        run_cmd([str(host_bin)], cwd=sub_dir, env=asan_env)
-        print("[PASS] CI-1f: interface subscript (__subscript/__subscript_mut) cross-DLL C PWT monotonic-prefix ASan+UBSan")
+
+        if os.name == "nt":
+            provider_dll = sub_dir / "sub_pwt_provider.dll"
+            provider_lib = sub_dir / "sub_pwt_provider.lib"
+            run_cmd(
+                [
+                    cc,
+                    "-std=c23",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-shared",
+                    f"-Wl,/implib:{provider_lib}",
+                    f"-I{sub_dir}",
+                    str(provider_c),
+                    "-o",
+                    str(provider_dll),
+                ],
+                cwd=sub_dir,
+            )
+            host_bin = sub_dir / "sub_pwt_host.exe"
+            run_cmd(
+                [
+                    cc,
+                    "-std=c23",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    f"-I{sub_dir}",
+                    str(host_c),
+                    str(provider_lib),
+                    "-o",
+                    str(host_bin),
+                ],
+                cwd=sub_dir,
+            )
+            win_env = {**os.environ, "PATH": f"{sub_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+            run_cmd([str(host_bin)], cwd=sub_dir, env=win_env)
+            print("[PASS] CI-1f (Win64): interface subscript (__subscript/__subscript_mut) cross-DLL C PWT monotonic-prefix")
+        else:
+            provider_so = sub_dir / "libsub_pwt_provider.so"
+            run_cmd(
+                [cc, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-shared", "-fPIC", f"-I{sub_dir}", str(provider_c), "-o", str(provider_so)],
+                cwd=sub_dir,
+            )
+            host_bin = sub_dir / "sub_pwt_host"
+            run_cmd(
+                [
+                    cc,
+                    "-std=c23",
+                    "-O1",
+                    "-g",
+                    "-fsanitize=address,undefined",
+                    "-fno-omit-frame-pointer",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    f"-I{sub_dir}",
+                    str(host_c),
+                    f"-L{sub_dir}",
+                    "-lsub_pwt_provider",
+                    f"-Wl,-rpath,{sub_dir}",
+                    "-o",
+                    str(host_bin),
+                ],
+                cwd=sub_dir,
+            )
+            asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0", "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
+            run_cmd([str(host_bin)], cwd=sub_dir, env=asan_env)
+            print("[PASS] CI-1f: interface subscript (__subscript/__subscript_mut) cross-DLL C PWT monotonic-prefix ASan+UBSan")
 
         if cxx is None:
             if require_cxx:
@@ -1179,27 +1252,36 @@ def run_interface_subscript_pwt_adversarial_gate(
         else:
             host_cpp = sub_dir / "sub_pwt_host.cpp"
             host_cpp.write_text(SUBSCRIPT_PWT_CPP_HOST, encoding="utf-8")
-            host_cpp_bin = sub_dir / "sub_pwt_host_cpp"
-            run_cmd(
-                [
-                    cxx,
-                    "-std=c++23",
-                    "-pedantic",
-                    "-Werror",
-                    f"-I{sub_dir}",
-                    str(host_cpp),
-                    f"-L{sub_dir}",
-                    "-lsub_pwt_provider",
-                    f"-Wl,-rpath,{sub_dir}",
-                    "-o",
-                    str(host_cpp_bin),
-                ],
-                cwd=sub_dir,
-            )
-            run_cmd([str(host_cpp_bin)], cwd=sub_dir)
+            if os.name == "nt":
+                host_cpp_bin = sub_dir / "sub_pwt_host_cpp.exe"
+                run_cmd(
+                    [cxx, "-std=c++23", "-pedantic", "-Werror", f"-I{sub_dir}", str(host_cpp), str(sub_dir / "sub_pwt_provider.lib"), "-o", str(host_cpp_bin)],
+                    cwd=sub_dir,
+                )
+                win_env = {**os.environ, "PATH": f"{sub_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+                run_cmd([str(host_cpp_bin)], cwd=sub_dir, env=win_env)
+            else:
+                host_cpp_bin = sub_dir / "sub_pwt_host_cpp"
+                run_cmd(
+                    [
+                        cxx,
+                        "-std=c++23",
+                        "-pedantic",
+                        "-Werror",
+                        f"-I{sub_dir}",
+                        str(host_cpp),
+                        f"-L{sub_dir}",
+                        "-lsub_pwt_provider",
+                        f"-Wl,-rpath,{sub_dir}",
+                        "-o",
+                        str(host_cpp_bin),
+                    ],
+                    cwd=sub_dir,
+                )
+                run_cmd([str(host_cpp_bin)], cwd=sub_dir)
             print("[PASS] CI-1g: interface subscript (__subscript/__subscript_mut) cross-DLL C++23 PWT dispatch")
 
-    # 3. Rust bindgen `#![no_std]` PWT header/hash/slot_count check for v1 and v2.
+    # 3. Rust bindgen `#![no_std]` PWT header/hash/slot_count/offset check for v1 and v2.
     if mode in ("all", "rust"):
         rustc = resolve_tool(None, "RUSTC", ("rustc",))
         if rustc is None:
@@ -1217,6 +1299,18 @@ def run_interface_subscript_pwt_adversarial_gate(
                 raise RuntimeError("v1 Rust bindings missing slot_count = 2")
             if "FMX_PWT_SLOTS_sub_pwt_adv_IndexStore: u32 = 3;" not in v2_rs_text:
                 raise RuntimeError("v2 Rust bindings missing slot_count = 3")
+            for needle in (
+                "pub __subscript: Option<unsafe extern \"C\" fn(*const c_void, usize) -> i64>,",
+                "pub __subscript_mut: Option<unsafe extern \"C\" fn(*mut c_void, usize) -> *mut i64>,",
+                "pub unsafe fn fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(",
+                "pub unsafe fn fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(",
+            ):
+                if needle not in v1_rs_text:
+                    raise RuntimeError(f"v1 Rust bindings missing subscript contract: {needle!r}")
+                if needle not in v2_rs_text:
+                    raise RuntimeError(f"v2 Rust bindings missing subscript contract: {needle!r}")
+            if "pub len: Option<unsafe extern \"C\" fn(*const c_void) -> usize>," not in v2_rs_text:
+                raise RuntimeError("v2 Rust bindings missing trailing len slot")
             rs_hash_v1 = _extract_pwt_hash(v1_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
             rs_hash_v2 = _extract_pwt_hash(v2_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
             if rs_hash_v1 != h_hash_v1 or rs_hash_v2 != h_hash_v2:
@@ -1231,11 +1325,19 @@ pub mod v2 {{
     include!("{v2_rs.as_posix()}");
 }}
 const _: () = {{
+    let ptr_sz = core::mem::size_of::<usize>();
     assert!(core::mem::size_of::<v1::FmxPwtHeader>() == 40);
     assert!(core::mem::size_of::<v2::FmxPwtHeader>() == 40);
     assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore);
     assert!(v1::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 2);
     assert!(v2::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 40);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 40 + ptr_sz);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 40 + 2 * ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 40 + ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 40 + 2 * ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, len) == 40 + 3 * ptr_sz);
+    assert!(core::mem::size_of::<v2::FmxPwt_sub_pwt_adv_IndexStore>() == 40 + 4 * ptr_sz);
 }};
 """,
                 encoding="utf-8",
@@ -1245,7 +1347,7 @@ const _: () = {{
                     [rustc, "--edition", edition, "-D", "warnings", "--crate-type", "lib", str(probe_rs), "-o", str(sub_dir / f"libsub_pwt_ed{edition}.rlib")],
                     cwd=sub_dir,
                 )
-            print("[PASS] CI-2c: interface subscript Rust bindgen `#![no_std]` PWT header/hash/slot_count (Edition 2021 & 2024)")
+            print("[PASS] CI-2c: interface subscript Rust bindgen `#![no_std]` PWT header/hash/slot_count/offset (Edition 2021 & 2024)")
 
 
 
