@@ -156,7 +156,10 @@ class TestCToolchainFallback(unittest.TestCase):
         self.assertIn("fn resolve_c23_std_flag(cc: str) -> str using (FFI)", cli_src)
         self.assertIn('return "-std=c23";', cli_src)
         self.assertIn('return "-std=c2x";', cli_src)
-        self.assertGreaterEqual(cli_src.count("let c_std_flag: str = resolve_c23_std_flag(cc);"), 2)
+        self.assertIn("fn resolve_c_std_compiler_flag(cc: str, c_std: i64) -> str using (FFI)", cli_src)
+        self.assertIn('return "-std=c11";', cli_src)
+        self.assertIn("let c_std_flag: str = resolve_c_std_compiler_flag(cc, c_std);", cli_src)
+        self.assertIn("let c_std_flag: str = resolve_c23_std_flag(cc);", cli_src)
         self.assertNotIn('"-std=c23 -O2 -fwrapv -Wall -Wextra -Werror"', cli_src)
 
     def test_verify_abi_v1_rc_narrow_stdint_long_long_retry(self) -> None:

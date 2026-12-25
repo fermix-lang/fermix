@@ -143,7 +143,7 @@ fermix test <file.fmx|dir>
 fermix check [--comptime-fuel=N] [--format=json] <file.fmx>
 
 # C/Rust interop, C emission (hosted | freestanding | audit | verify | library), and formal extraction
-fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] [--trap=hook] [--with-provenance] [--c-std=c23|c99|c89] <file.fmx> <out_prefix>
+fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] [--trap=hook] [--with-provenance] [--c-std=c23|c11|c99|c89] <file.fmx> <out_prefix>
 fermix export-h [--explain-abi] [--profile=hosted|freestanding|audit|verify|library] [--trap=hook] [--with-provenance] <file.fmx> -o <out.h>
 fermix explain-abi <file.fmx> [-o <out.txt>]
 fermix import-h <header.h> [out.fmx]

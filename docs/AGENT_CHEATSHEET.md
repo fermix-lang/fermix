@@ -142,8 +142,8 @@ Verified against `SPEC.md` §5 and `bootstrap/stage1/src/checker.fmx`.
 # Semantic / safety check (JSON ideal for agents)
 fermix1 check --format=json [--comptime-fuel=1000000] <in.fmx> [diag_out.txt]
 
-# Emit C23/C99/C89 source, library pair (<out>.h + <out>.c), or Lean 4 obligations
-fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify] [--c-std=c23|c99|c89] <in.fmx> <out>
+# Emit C23/C11/C99/C89 source, library pair (<out>.h + <out>.c), or Lean 4 obligations
+fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify] [--c-std=c23|c11|c99|c89] <in.fmx> <out>
 
 # Build / run / test
 fermix1 build [--std] [--static] [--no-cache] [--profile=<p>] <in.fmx> -o <out_bin>
@@ -151,7 +151,7 @@ fermix1 run   [--std] [--no-cache] <in.fmx>
 fermix1 test  [--std] <in.fmx>
 
 # ABI & FFI interop generators
-fermix1 export-h     [--profile=hosted|freestanding] [--c-std=c23|c99|c89] <in.fmx> [-o <out.h>]
+fermix1 export-h     [--profile=hosted|freestanding] [--c-std=c23|c11|c99|c89] <in.fmx> [-o <out.h>]
 fermix1 bindgen-rust <in.fmx> [-o <out.rs>]       # zero-unsafe Rust FFI bindings from AbiModule IR
 fermix1 emit-fmxi    <in.fmx> [-o <out.fmxi>]     # stable module interface
 ```
