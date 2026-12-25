@@ -69,7 +69,7 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
             self.assertIn(prof, profiles)
 
         c_stds = caps.get("c_standards")
-        self.assertEqual(c_stds, ["c23", "c99", "c89"])
+        self.assertEqual(c_stds, ["c23", "c11", "c99", "c89"])
 
         features = caps.get("features")
         self.assertIsInstance(features, list)

@@ -59,6 +59,19 @@ fn resolve_c23_std_flag(cc: str) -> str using (FFI) {
     return "-std=c2x";
 }
 
+fn resolve_c_std_compiler_flag(cc: str, c_std: i64) -> str using (FFI) {
+    if c_std == C_STD_C11 {
+        return "-std=c11";
+    }
+    if c_std == C_STD_C99 {
+        return "-std=c99";
+    }
+    if c_std == C_STD_C89 {
+        return "-std=c89";
+    }
+    return resolve_c23_std_flag(cc);
+}
+
 fn resolve_native_backend() -> i64 using (FFI) {
     let env_bin: str = fermix_os_getenv("FERMIX_NATIVE_BACKEND");
     if !cstr_eq(env_bin, "") {
@@ -189,6 +202,9 @@ fn parse_c_std_flag_val(val: str) -> i64 using (FFI) {
     if cstr_eq(val, "c23") || cstr_eq(val, "C23") {
         return C_STD_C23;
     }
+    if cstr_eq(val, "c11") || cstr_eq(val, "C11") {
+        return C_STD_C11;
+    }
     if cstr_eq(val, "c99") || cstr_eq(val, "C99") {
         return C_STD_C99;
     }
@@ -249,7 +265,7 @@ fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, 
 // ============================================================================
 
 fn print_global_help() using (FFI) {
-    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json|sarif)\n  emit               Emit C23/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
+    puts("Fermix Self-Hosting Compiler (fermix 1.0.0-beta.2, ABI 1.0.0-beta.2)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json|sarif)\n  emit               Emit C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C11/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
 }
 
 fn print_subcmd_help(sub: str) -> bool using (FFI) {
@@ -259,7 +275,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "emit") {
-        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit-lean") {
@@ -271,7 +287,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "build") {
-        puts("Usage: fermix build [options] <in.fmx> -o <out_bin>\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path\n  --emit-c                   Emit C source instead of compiling a binary\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix build [options] <in.fmx> -o <out_bin>\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path\n  --emit-c                   Emit C source instead of compiling a binary\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "run") {
@@ -287,7 +303,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "export-h") {
-        puts("Usage: fermix export-h [options] <in.fmx> [-o <out.h>]\n\nEmit C23/C99/C89 public ABI header (or ABI boundary report with --explain-abi).\n\nOptions:\n  -o <out.h>                 Output header path (default: <stem>.h)\n  --explain-abi              Print human/agent-readable ABI boundary report from AbiModule\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c99|c89 (default: c23)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+        puts("Usage: fermix export-h [options] <in.fmx> [-o <out.h>]\n\nEmit C23/C11/C99/C89 public ABI header (or ABI boundary report with --explain-abi).\n\nOptions:\n  -o <out.h>                 Output header path (default: <stem>.h)\n  --explain-abi              Print human/agent-readable ABI boundary report from AbiModule\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "explain-abi") {
@@ -410,7 +426,7 @@ fn run_capabilities_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("unexpected argument '", arg, "' for 'capabilities'", "capabilities");
         return 2;
     }
-    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"sarif_diagnostics\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
+    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"1.0.0-beta.2\",\"abi\":\"1.0.0-beta.2\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c11\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"sarif_diagnostics\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
     return 0;
     }
     return 0;
@@ -1433,8 +1449,8 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     return 0;
 }
 
-fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, fuel_limit: i64) -> i32 using (FFI) {
-    let c_buf: i64 = compile_file_to_c_buf_with_fuel(in_path, PROFILE_HOSTED, C_STD_C23, fuel_limit);
+fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, profile: i64, c_std: i64, fuel_limit: i64) -> i32 using (FFI) {
+    let c_buf: i64 = compile_file_to_c_buf_with_fuel(in_path, profile, c_std, fuel_limit);
     if c_buf == -2 {
         return 1;
     }
@@ -1446,7 +1462,7 @@ fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link:
     if static_link {
         cc = resolve_static_cc_compiler();
     }
-    let c_std_flag: str = resolve_c23_std_flag(cc);
+    let c_std_flag: str = resolve_c_std_compiler_flag(cc, c_std);
     let flags_h: i64 = fmx_str_new();
     fmx_str_push_cstr(flags_h, c_std_flag);
     fmx_str_push_cstr(flags_h, " -O2 -fwrapv -Wall -Wextra -Werror");
@@ -1524,6 +1540,10 @@ fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link:
         fmx_str_free(cache_dir);
     }
     return rc;
+}
+
+fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, fuel_limit: i64) -> i32 using (FFI) {
+    return build_file_to_bin_with_config(in_path, out_bin, link_std, static_link, no_cache, PROFILE_HOSTED, C_STD_C23, fuel_limit);
 }
 
 fn build_file_to_bin_with_fuel(in_path: str, out_bin: str, link_std: bool, no_cache: bool, fuel_limit: i64) -> i32 using (FFI) {
@@ -1827,6 +1847,11 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
             i += 1;
             continue;
         }
+        if cstr_eq(arg, "--c-std=c11") || cstr_eq(arg, "--c-std=C11") {
+            c_std = C_STD_C11;
+            i += 1;
+            continue;
+        }
         if cstr_eq(arg, "--c-std=c99") || cstr_eq(arg, "--c-std=C99") {
             c_std = C_STD_C99;
             i += 1;
@@ -2100,6 +2125,12 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
             i += 1;
             continue;
         }
+        if cstr_eq(arg, "--c-std=c11") || cstr_eq(arg, "--c-std=C11") {
+            c_std = C_STD_C11;
+            has_c_std = true;
+            i += 1;
+            continue;
+        }
         if cstr_eq(arg, "--c-std=c99") || cstr_eq(arg, "--c-std=C99") {
             c_std = C_STD_C99;
             has_c_std = true;
@@ -2257,7 +2288,7 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
     if backend == 2 {
         return build_file_to_native_bin(in_path, out_bin, false);
     }
-    return build_file_to_bin_ex(in_path, out_bin, link_std, static_link, no_cache, fuel_limit);
+    return build_file_to_bin_with_config(in_path, out_bin, link_std, static_link, no_cache, profile, c_std, fuel_limit);
     }
     return 0;
 }
@@ -2837,6 +2868,11 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
         }
         if cstr_eq(arg, "--c-std=c23") || cstr_eq(arg, "--c-std=C23") {
             c_std = C_STD_C23;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--c-std=c11") || cstr_eq(arg, "--c-std=C11") {
+            c_std = C_STD_C11;
             i += 1;
             continue;
         }

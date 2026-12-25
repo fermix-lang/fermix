@@ -700,6 +700,9 @@ fn emit_pruned_preamble_and_body(
             fmx_str_push_cstr(out, "#include <stdbool.h>\n");
         }
         fmx_str_push_cstr(out, "#include <stddef.h>\n#include <stdint.h>\n");
+        if ctx_c_std(ctx) == C_STD_C11 && !ctx_is_freestanding(ctx) {
+            fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)\n#include <stdatomic.h>\n#endif\n");
+        }
     }
     if !ctx_is_freestanding(ctx) {
         if (m & PRL_HDR_STDIO) != 0 {
@@ -724,7 +727,22 @@ fn emit_pruned_preamble_and_body(
         macro_m = m - (m & hdr_m);
     }
     fmx_str_push_cstr(out, "\n");
-    emit_portable_macros_pruned(out, ctx, macro_m, h, include_std_base);
+    var rem_m: i64 = macro_m;
+    if ctx_c_std(ctx) == C_STD_C11 {
+        if (rem_m & PRL_M_MAYBE_UNUSED) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");
+            rem_m = rem_m - (rem_m & PRL_M_MAYBE_UNUSED);
+        }
+        if (rem_m & PRL_M_NORETURN) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
+            rem_m = rem_m - (rem_m & PRL_M_NORETURN);
+        }
+        if (rem_m & PRL_M_AUTO) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__clang__)\n#define FMX_AUTO _Pragma(\"clang diagnostic push\") _Pragma(\"clang diagnostic ignored \\\"-Wgnu-auto-type\\\"\") __auto_type _Pragma(\"clang diagnostic pop\")\n#elif defined(__GNUC__)\n#define FMX_AUTO _Pragma(\"GCC diagnostic push\") _Pragma(\"GCC diagnostic ignored \\\"-Wpedantic\\\"\") __auto_type _Pragma(\"GCC diagnostic pop\")\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
+            rem_m = rem_m - (rem_m & PRL_M_AUTO);
+        }
+    }
+    emit_portable_macros_pruned(out, ctx, rem_m, h, include_std_base);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
     fmx_str_push_handle(out, body_buf);

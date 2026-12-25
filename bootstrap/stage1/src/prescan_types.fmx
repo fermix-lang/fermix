@@ -43,6 +43,7 @@ const PROFILE_VERIFY: i64 = 3;
 const PROFILE_KERNEL: i64 = 4;
 const PROFILE_LIBRARY: i64 = 5;
 const C_STD_C23: i64 = 23;
+const C_STD_C11: i64 = 11;
 const C_STD_C99: i64 = 99;
 const C_STD_C89: i64 = 89;
 const DEFAULT_COMPTIME_FUEL: i64 = 1000000;
