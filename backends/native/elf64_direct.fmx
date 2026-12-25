@@ -1542,7 +1542,7 @@ fn build_multisec_o0_elf() -> MultiImgBuf {
     return finalize_multi_elf64(inout ctx);
 }
 
-fn main() -> i32 using (FFI, Mem) {
+fn main() -> i32 using (FFI, Mem, IO) {
     var elf_sum: CodeBuf = build_loop_sum_elf();
     var elf_arith: CodeBuf = build_arith_elf();
     let elf_o0: MultiImgBuf = build_multisec_o0_elf();

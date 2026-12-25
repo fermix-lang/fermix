@@ -128,7 +128,7 @@ fn stress_early_return_raii(trigger_early: bool) -> i64 using (Mem) {
     return c.epoch;
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     let early_epoch: i64 = stress_early_return_raii(true);
     @assert(early_epoch == 40);
 

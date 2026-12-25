@@ -60,7 +60,7 @@ class TestInterfaceDefaultMethodCodegen(unittest.TestCase):
                         f"-I{RUNTIME_INC}",
                         "-o",
                         str(exe_path),
-                        "-pthread",
+                        *([] if os.name == "nt" else ["-pthread"]),
                         "-lm",
                     ],
                     capture_output=True,

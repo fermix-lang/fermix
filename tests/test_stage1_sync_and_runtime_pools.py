@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -59,7 +60,7 @@ class Stage1SyncAndRuntimePoolTests(Stage1TestCase):
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
-                "-pthread",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]
@@ -286,7 +287,7 @@ int main(void) {
                     str(harness_c),
                     str(RUNTIME_C),
                     f"-I{RUNTIME_DIR}",
-                    "-pthread",
+                    *([] if os.name == "nt" else ["-pthread"]),
                     "-o",
                     str(bin_path),
                 ]

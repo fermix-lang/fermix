@@ -37,7 +37,7 @@ fn test_dispatch() -> bool {
     return a1 == 72 && a2 == 108;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let sq: Square = Square.{ side: 6 };
     let rc: Rect = Rect.{ width: 4, height: 9 };
     @print_kv("square_area_x2", measure_scaled(sq, 2));

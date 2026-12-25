@@ -73,7 +73,7 @@ fn ref_crc_like_scalar(in data: [u8], seed: u32, len: usize) -> u32 {
     return crc;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var data: [u8; 16] = [0; 16];
     for i in 0..16 {
         data[i] = (i * 7 + 3) as u8;

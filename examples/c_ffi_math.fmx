@@ -6,7 +6,7 @@ fn hypotenuse(a: f64, b: f64) -> f64 using (FFI) {
     return hypot(a, b);
 }
 
-fn main() -> i32 using (FFI) {
+fn main() -> i32 using (FFI, IO) {
     let h: f64 = hypotenuse(3.0, 4.0);
     @print_kv("hypot", h);
     return 0;

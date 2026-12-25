@@ -56,10 +56,7 @@ impl Drop for AtomicI64 {
 }
 
 impl AtomicI64 {
-    // Note: uses `inout self` to match `atomic_load` / `arc_atomic_load` on
-    // `main`. Switching read-only atomic loads to `in self` is tracked
-    // separately in #549 so this change does not duplicate that fix.
-    fn load(inout self: AtomicI64) -> i64 using (FFI) {
+    fn load(in self: AtomicI64) -> i64 using (FFI) {
         var v: i64 = 0;
         raw(FFI) {
             v = fmx_atomic_load(self.handle);
@@ -114,8 +111,8 @@ pub fn atomic_new(init: i64) -> AtomicI64 using (FFI) {
     return AtomicI64.{ handle: h };
 }
 
-// Deprecated: prefer `AtomicI64.load` / `a.inout.load()`.
-pub fn atomic_load(inout a: AtomicI64) -> i64 using (FFI) {
+// Deprecated: prefer `AtomicI64.load`.
+pub fn atomic_load(in a: AtomicI64) -> i64 using (FFI) {
     var v: i64 = 0;
     raw(FFI) {
         v = fmx_atomic_load(a.handle);
@@ -514,7 +511,7 @@ pub fn spawn(worker: sink fn(i64) -> unit, arg: i64) -> JoinHandle using (Spawn,
 // Arc Handles for Sync Primitives
 // =========================================================================
 
-pub fn arc_atomic_load(inout a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
+pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
             fermix_trap("null Arc handle");

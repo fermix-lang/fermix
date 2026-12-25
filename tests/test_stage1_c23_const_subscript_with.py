@@ -50,6 +50,7 @@ def _build_stage1_from_source(work: Path, cc: str, c_std: str) -> Path:
             f"-I{RUNTIME_DIR}",
             str(SEED_C),
             str(RUNTIME_C),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(seed_bin),
         ]
@@ -72,6 +73,7 @@ def _build_stage1_from_source(work: Path, cc: str, c_std: str) -> Path:
             f"-I{RUNTIME_DIR}",
             str(stage1_c),
             str(RUNTIME_C),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(stage1_bin),
         ]
@@ -125,6 +127,7 @@ class TestIssue446C23Parity(unittest.TestCase):
                 f"-I{RUNTIME_DIR}",
                 str(c_path),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]

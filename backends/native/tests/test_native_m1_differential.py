@@ -173,7 +173,7 @@ fn loop_with_not(limit: i64) -> i64 {
     return sum;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let d1: i64 = safe_div_gt(100, 0, 5);
     let d2: i64 = safe_div_gt(100, 10, 5);
     let d3: i64 = safe_div_gt(100, 25, 5);

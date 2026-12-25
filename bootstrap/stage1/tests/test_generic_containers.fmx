@@ -406,7 +406,7 @@ fn test_non_copy_drop_elements() -> i64 using (Mem, FFI) {
     return 0;
 }
 
-fn main() -> i32 using (Mem, FFI) {
+fn main() -> i32 using (Mem, FFI, IO) {
     let rc1: i64 = test_vec_i64_and_point();
     if rc1 != 0 {
         @print_kv("vec_fail", rc1);

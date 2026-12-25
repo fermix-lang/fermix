@@ -219,12 +219,12 @@ class C23DeadPreludePruningTest(unittest.TestCase):
         s1_bin = tmp / "s1"
 
         subprocess.run(
-            [CC, "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), "-o", str(s0_bin)],
+            [CC, "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(s0_bin)],
             check=True,
         )
         subprocess.run([str(s0_bin), str(STAGE1_SRC), str(s1_c)], check=True)
         subprocess.run(
-            [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(s1_c), str(RUNTIME_C), "-o", str(s1_bin)],
+            [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(s1_c), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(s1_bin)],
             check=True,
         )
         cls._stage1_bin = s1_bin
@@ -268,7 +268,7 @@ class C23DeadPreludePruningTest(unittest.TestCase):
             if compile_only:
                 cc_cmd.extend(["-c", str(c_path), "-o", str(out_path)])
             else:
-                cc_cmd.extend([str(c_path), str(RUNTIME_C), "-o", str(out_path)])
+                cc_cmd.extend([str(c_path), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(out_path)])
             subprocess.run(cc_cmd, check=True)
             if not compile_only:
                 run = subprocess.run([str(out_path)], check=False)

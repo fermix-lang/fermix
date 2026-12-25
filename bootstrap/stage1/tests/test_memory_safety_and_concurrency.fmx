@@ -276,7 +276,7 @@ fn test_concurrent_channel() -> i64 using (Spawn, FFI) {
     return 0;
 }
 
-fn main() -> i32 using (Spawn, FFI) {
+fn main() -> i32 using (Spawn, FFI, IO) {
     let r1: i64 = test_wrapv_and_bounds();
     if r1 != 0 {
         return r1 as i32;

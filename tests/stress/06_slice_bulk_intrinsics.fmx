@@ -63,7 +63,7 @@ fn test_u32_and_i64_bulk_ops(inout u32_dst: [u32], inout i64_dst: [i64], i64_src
     }
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var src_u8: [u8; 16] = [0; 16];
     var dst_u8: [u8; 16] = [0; 16];
     for i in 0..16 {

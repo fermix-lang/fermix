@@ -27,9 +27,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
 
 HELLO_SIZE_LIMIT_BYTES: int = 24_576  # 24 KiB
 FERMIX1_SIZE_LIMIT_BYTES: int = 8_388_608  # 8 MiB (v4 approved headroom for core fermix)
@@ -224,6 +224,7 @@ def run_cmd(
         capture_output=True,
         text=True,
         timeout=180,
+        check=False,
     )
 
 
@@ -973,7 +974,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         print("QUALITY GATE PASSED")
         return 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — top-level CLI error boundary
         print(f"[FAIL] {exc}", file=sys.stderr)
         return 1
 

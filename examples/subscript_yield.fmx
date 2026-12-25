@@ -28,7 +28,7 @@ fn test_subscript_projection() -> bool {
     return v0 + v3 == 50;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let q: Quad = Quad.{ a: 10, b: 20, c: 30, d: 40 };
     @print_kv("elem0", elem(q, 0));
     @print_kv("elem3", elem(q, 3));

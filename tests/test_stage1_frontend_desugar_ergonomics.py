@@ -151,7 +151,7 @@ comptime fn ct_compute(seed: i64) -> i64 {
 
 const CT_RES: i64 = ct_compute(5);
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     // 1. Basic scalar compound ops & RHS precedence (`x *= 2 + 3` == `x * (2 + 3)`)
     var x: i64 = 4;
     x *= 2 + 3;

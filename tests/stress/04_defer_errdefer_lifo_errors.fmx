@@ -85,7 +85,7 @@ fn nested_transaction(mode: i64) -> i64 ! TxErr using (Mem) {
     return 999;
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     // Case A: direct `fail` at depth 3
     reset_trace();
     let r_fail: i64 = nested_transaction(1) catch e => tx_err_code(e);
