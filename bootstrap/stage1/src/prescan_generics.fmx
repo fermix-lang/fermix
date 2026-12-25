@@ -85,17 +85,8 @@ fn ctx_find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64,
                         if tok_eq_tok(toks, src, fp, field_pos) {
                             return fp + 2;
                         }
-                        fp += 2;
-                        while fp < rb && tok_kind(toks, fp) != TOK_COMMA && tok_kind(toks, fp) != TOK_EOF {
-                            if tok_kind(toks, fp) == TOK_LPAREN {
-                                fp = skip_balanced(toks, fp, TOK_LPAREN, TOK_RPAREN);
-                            } else if tok_kind(toks, fp) == TOK_LBRACKET {
-                                fp = skip_balanced(toks, fp, TOK_LBRACKET, TOK_RBRACKET);
-                            } else {
-                                fp += 1;
-                            }
-                        }
-                        if tok_kind(toks, fp) == TOK_COMMA {
+                        fp = skip_struct_field_tail(toks, fp + 2, rb);
+                        if tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI {
                             fp += 1;
                         }
                         continue;

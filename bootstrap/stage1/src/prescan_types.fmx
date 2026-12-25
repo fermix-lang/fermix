@@ -1040,6 +1040,8 @@ fn estimate_struct_size_at(ctx: i64, toks: i64, src: i64, slb: i64, depth: i64) 
                 fp = skip_balanced(toks, fp, TOK_LBRACKET, TOK_RBRACKET);
             } else if tok_kind(toks, fp) == TOK_LPAREN {
                 fp = skip_balanced(toks, fp, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(toks, fp) == TOK_LBRACE {
+                fp = skip_balanced(toks, fp, TOK_LBRACE, TOK_RBRACE);
             } else {
                 fp += 1;
             }
@@ -1049,6 +1051,152 @@ fn estimate_struct_size_at(ctx: i64, toks: i64, src: i64, slb: i64, depth: i64) 
         }
     }
     return total;
+}
+
+// ---- Native struct defaults & `..base` update metadata helpers (Issue #605) ----
+
+fn is_prim_type_kw_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, "i8")
+        || tok_is_kw(toks, src, pos, "i16")
+        || tok_is_kw(toks, src, pos, "i32")
+        || tok_is_kw(toks, src, pos, "i64")
+        || tok_is_kw(toks, src, pos, "i128")
+        || tok_is_kw(toks, src, pos, "u8")
+        || tok_is_kw(toks, src, pos, "u16")
+        || tok_is_kw(toks, src, pos, "u32")
+        || tok_is_kw(toks, src, pos, "u64")
+        || tok_is_kw(toks, src, pos, "u128")
+        || tok_is_kw(toks, src, pos, "isize")
+        || tok_is_kw(toks, src, pos, "usize")
+        || tok_is_kw(toks, src, pos, "f32")
+        || tok_is_kw(toks, src, pos, "f64")
+        || tok_is_kw(toks, src, pos, "bool")
+        || tok_is_kw(toks, src, pos, "char")
+        || tok_is_kw(toks, src, pos, "byte")
+        || tok_is_kw(toks, src, pos, "Str")
+        || tok_is_kw(toks, src, pos, "str")
+        || tok_is_kw(toks, src, pos, "unit")
+        || tok_is_kw(toks, src, pos, "void");
+}
+
+fn skip_struct_field_tail(toks: i64, start_p: i64, rb: i64) -> i64 using (FFI) {
+    var p: i64 = start_p;
+    while p < rb && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else if k == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        } else {
+            p += 1;
+        }
+    }
+    return p;
+}
+
+fn struct_lbrace_has_defaults(toks: i64, slb: i64) -> bool using (FFI) {
+    if slb < 0 || tok_kind(toks, slb) != TOK_LBRACE {
+        return false;
+    }
+    let rb: i64 = skip_balanced(toks, slb, TOK_LBRACE, TOK_RBRACE) - 1;
+    var scan: i64 = slb + 1;
+    var sd: i64 = 0;
+    while scan < rb && tok_kind(toks, scan) != TOK_EOF {
+        let sk: i64 = tok_kind(toks, scan);
+        if sk == TOK_LPAREN || sk == TOK_LBRACKET || sk == TOK_LBRACE {
+            sd += 1;
+        } else if sk == TOK_RPAREN || sk == TOK_RBRACKET || sk == TOK_RBRACE {
+            sd -= 1;
+        } else if sd == 0 && sk == TOK_EQ {
+            return true;
+        }
+        scan += 1;
+    }
+    return false;
+}
+
+// Collects struct fields from `{ ... }`:
+//   `fields`: (tag=0, a=fname_tok, b=type_start, c=type_end)
+//   `fdefs`:  (tag=has_def(0/1), a=def_start, b=def_end, c=0)
+fn struct_lbrace_collect_fields(toks: i64, src: i64, slb: i64, fields: i64, fdefs: i64) -> i64 using (FFI) {
+    if slb < 0 || tok_kind(toks, slb) != TOK_LBRACE {
+        return 0;
+    }
+    let rb: i64 = skip_balanced(toks, slb, TOK_LBRACE, TOK_RBRACE) - 1;
+    var count: i64 = 0;
+    var fp: i64 = slb + 1;
+    while fp < rb && tok_kind(toks, fp) != TOK_EOF {
+        while fp < rb && tok_kind(toks, fp) == TOK_AT {
+            fp = skip_decorator(toks, fp);
+        }
+        if fp < rb && tok_is_kw(toks, src, fp, "pub") {
+            fp += 1;
+        }
+        if fp >= rb || tok_kind(toks, fp) != TOK_IDENT || tok_kind(toks, fp + 1) != TOK_COLON {
+            fp = skip_struct_field_tail(toks, fp, rb);
+            if fp < rb && (tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI) {
+                fp += 1;
+            }
+            continue;
+        }
+        let fname_tok: i64 = fp;
+        let ts: i64 = fp + 2;
+        var te: i64 = ts;
+        while te < rb && tok_kind(toks, te) != TOK_COMMA && tok_kind(toks, te) != TOK_SEMI && tok_kind(toks, te) != TOK_EQ && tok_kind(toks, te) != TOK_EOF {
+            let tk2: i64 = tok_kind(toks, te);
+            if tk2 == TOK_LPAREN { te = skip_balanced(toks, te, TOK_LPAREN, TOK_RPAREN); }
+            else if tk2 == TOK_LBRACKET { te = skip_balanced(toks, te, TOK_LBRACKET, TOK_RBRACKET); }
+            else if tk2 == TOK_LBRACE { te = skip_balanced(toks, te, TOK_LBRACE, TOK_RBRACE); }
+            else { te += 1; }
+        }
+        var has_def: i64 = 0;
+        var ds: i64 = -1;
+        var de: i64 = -1;
+        var next_fp: i64 = te;
+        if te < rb && tok_kind(toks, te) == TOK_EQ {
+            has_def = 1;
+            ds = te + 1;
+            de = skip_struct_field_tail(toks, ds, rb);
+            next_fp = de;
+        }
+        fmx_ast_push(fields, 0, fname_tok, ts, te);
+        fmx_ast_push(fdefs, has_def, ds, de, 0);
+        count += 1;
+        fp = next_fp;
+        if fp < rb && (tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI) {
+            fp += 1;
+        }
+    }
+    return count;
+}
+
+// Returns true if struct literal `{ ... }` contains a non-bare `..base` spread at depth 0.
+fn struct_lit_has_update(toks: i64, slit_lb: i64) -> bool using (FFI) {
+    if slit_lb < 0 || tok_kind(toks, slit_lb) != TOK_LBRACE {
+        return false;
+    }
+    let rb: i64 = skip_balanced(toks, slit_lb, TOK_LBRACE, TOK_RBRACE) - 1;
+    var fp: i64 = slit_lb + 1;
+    while fp < rb && tok_kind(toks, fp) != TOK_EOF {
+        var fe: i64 = fp;
+        while fe < rb && tok_kind(toks, fe) != TOK_COMMA && tok_kind(toks, fe) != TOK_EOF {
+            let fk: i64 = tok_kind(toks, fe);
+            if fk == TOK_LPAREN { fe = skip_balanced(toks, fe, TOK_LPAREN, TOK_RPAREN); }
+            else if fk == TOK_LBRACKET { fe = skip_balanced(toks, fe, TOK_LBRACKET, TOK_RBRACKET); }
+            else if fk == TOK_LBRACE { fe = skip_balanced(toks, fe, TOK_LBRACE, TOK_RBRACE); }
+            else { fe += 1; }
+        }
+        if fe > fp && tok_kind(toks, fp) == TOK_DOT && fp + 1 < fe && tok_kind(toks, fp + 1) == TOK_DOT && fp + 2 < fe {
+            return true;
+        }
+        fp = fe;
+        if fp < rb && tok_kind(toks, fp) == TOK_COMMA {
+            fp += 1;
+        }
+    }
+    return false;
 }
 
 fn ctx_is_large_struct(ctx: i64, toks: i64, src: i64, type_pos: i64) -> bool using (FFI) {

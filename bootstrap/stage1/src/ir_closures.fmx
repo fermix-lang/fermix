@@ -722,7 +722,19 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
         while q < rb - 1 && tok_kind(toks, q) != TOK_EOF {
             if tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_DOT {
                 q += 2;
-                if q < rb - 1 && tok_kind(toks, q) == TOK_COMMA {
+                var sdepth: i64 = 0;
+                while q < rb - 1 && tok_kind(toks, q) != TOK_EOF {
+                    let sk: i64 = tok_kind(toks, q);
+                    if sk == TOK_LPAREN || sk == TOK_LBRACKET || sk == TOK_LBRACE {
+                        sdepth += 1;
+                    } else if sk == TOK_RPAREN || sk == TOK_RBRACKET || sk == TOK_RBRACE {
+                        if sdepth > 0 {
+                            sdepth -= 1;
+                        }
+                    } else if sk == TOK_COMMA && sdepth == 0 {
+                        q += 1;
+                        break;
+                    }
                     q += 1;
                 }
                 continue;

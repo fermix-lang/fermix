@@ -1072,6 +1072,8 @@ fn struct_has_drop_field(
                 fp = skip_balanced(toks, fp, TOK_LBRACKET, TOK_RBRACKET);
             } else if tok_kind(toks, fp) == TOK_LPAREN {
                 fp = skip_balanced(toks, fp, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(toks, fp) == TOK_LBRACE {
+                fp = skip_balanced(toks, fp, TOK_LBRACE, TOK_RBRACE);
             } else {
                 fp += 1;
             }

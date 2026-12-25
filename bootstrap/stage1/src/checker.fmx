@@ -173,6 +173,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_vendor_attributes(toks, src, diag_out, false);
     errs += check_syntax_ergonomics(toks, src, diag_out);
     errs += check_chained_cmp_syntax(toks, src, diag_out);
+    errs += check_struct_update_and_defaults(toks, src, diag_out, ctx);
     errs += check_print_intrinsics(toks, src, diag_out);
     errs += check_fmt_intrinsics(toks, src, diag_out);
     errs += check_method_call_modes(toks, src, diag_out, ctx);
