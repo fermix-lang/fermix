@@ -287,7 +287,7 @@ fn sc_l2r_trace_or(first_ok: bool, second_ok: bool, inout log0: i64, inout log1:
             "fmx_wrap_mod_i64(a, b)",
             "fmx_wrap_shl_i64(a, b)",
             "fmx_wrap_shr_i64(a, b)",
-            "fmx_wrap_shl_i64(((int64_t)1), ((int64_t)63))",
+            "fmx_wrap_shl_i64((int64_t)1, (int64_t)63)",
             ") ? ((bool)(!!(",
             ") ? true : ((bool)(!!(",
         ):
