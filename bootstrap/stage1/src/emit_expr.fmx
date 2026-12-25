@@ -1886,6 +1886,10 @@ fn emit_anf_binop_hoist(
         fmx_str_free(lhs_var);
         return;
     }
+    if ce == cs + 1 && tok_kind(stream, cs) == TOK_INT {
+        emit_cast_ctx(stream, src, out_var, cs, ctx, fc, locals_head, cur_top);
+        return;
+    }
     emit_indent(out, depth);
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_v_");
     fmx_str_push_i64(out, cs);
@@ -1931,6 +1935,98 @@ fn anf_lhs_has_index(stream: i64, lhs_start: i64, lhs_end: i64) -> bool using (F
             return true;
         }
         i += 1;
+    }
+    return false;
+}
+
+fn lookup_module_static_type_pos(stream: i64, src: i64, ident_pos: i64) -> i64 using (FFI) {
+    if ident_pos < 0 || tok_kind(stream, ident_pos) != TOK_IDENT {
+        return -1;
+    }
+    var p: i64 = 0;
+    while tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_LBRACE {
+            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if tok_is_kw(stream, src, p, "static") {
+            var q: i64 = p + 1;
+            if tok_is_kw(stream, src, q, "var") {
+                q += 1;
+            }
+            if tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, ident_pos) && tok_kind(stream, q + 1) == TOK_COLON {
+                return q + 2;
+            }
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+fn ctx_type_is_packed_struct(stream: i64, src: i64, ctx: i64, tp: i64) -> bool using (FFI) {
+    if ctx < 0 {
+        return false;
+    }
+    if tp <= -100 {
+        let ms_idx: i64 = -(tp + 100);
+        let ms_arr: i64 = fmx_ast_tag(ctx, CTX_MONO_STRUCTS);
+        let gs_arr: i64 = fmx_ast_tag(ctx, CTX_GENERIC_STRUCTS);
+        let gs_idx: i64 = fmx_ast_tag(ms_arr, ms_idx);
+        let gs_name: i64 = fmx_ast_a(gs_arr, gs_idx);
+        return gs_name > 0 && decl_has_attr(stream, src, gs_name - 1, "packed");
+    }
+    if tp < 0 || tp >= INFER_TY_BASE {
+        return false;
+    }
+    let base_tp: i64 = unwrap_struct_type_pos(stream, src, tp);
+    if base_tp < 0 || base_tp >= INFER_TY_BASE {
+        return false;
+    }
+    let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
+    let sd_n: i64 = fmx_ast_a(ctx, CTX_STRUCT_DEFS);
+    var si: i64 = 0;
+    while si < sd_n {
+        let sname_pos: i64 = fmx_ast_a(sd_arr, si);
+        if tok_eq_tok(stream, src, sname_pos, base_tp) {
+            return sname_pos > 0 && decl_has_attr(stream, src, sname_pos - 1, "packed");
+        }
+        si += 1;
+    }
+    return false;
+}
+
+fn anf_lhs_is_packed_member(
+    stream: i64, src: i64,
+    ctx: i64, fc: i64, locals_head: i64,
+    lhs_start: i64, lhs_end: i64
+) -> bool using (FFI) {
+    if ctx < 0 || lhs_end <= lhs_start {
+        return false;
+    }
+    var p: i64 = lhs_start;
+    var depth: i64 = 0;
+    while p < lhs_end {
+        let k: i64 = tok_kind(stream, p);
+        if depth == 0 && k == TOK_DOT && p > lhs_start {
+            var base_tp: i64 = infer_expr_type_range(stream, src, lhs_start, p, ctx, fc, locals_head);
+            if base_tp == -1 && tok_kind(stream, lhs_start) == TOK_IDENT {
+                let stp: i64 = lookup_module_static_type_pos(stream, src, lhs_start);
+                if stp >= 0 {
+                    base_tp = infer_postfix_chain_type(stream, src, lhs_start + 1, p, stp, false, ctx, fc);
+                }
+            }
+            if ctx_type_is_packed_struct(stream, src, ctx, base_tp) {
+                return true;
+            }
+        }
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth > 0 {
+                depth -= 1;
+            }
+        }
+        p += 1;
     }
     return false;
 }
