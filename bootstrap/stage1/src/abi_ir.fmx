@@ -568,6 +568,9 @@ fn abi_extract_fn_sig(
 
     var cur: i64 = lp + 1;
     while cur < rp - 1 && tok_kind(toks, cur) != TOK_EOF {
+        if tok_kind(toks, cur) == TOK_DOT && tok_kind(toks, cur + 1) == TOK_DOT && tok_kind(toks, cur + 2) == TOK_DOT {
+            break;
+        }
         var is_inout: i64 = 0;
         var is_in: i64 = 0;
         var param_mode: i64 = 0;

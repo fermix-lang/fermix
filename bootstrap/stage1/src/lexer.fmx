@@ -116,6 +116,145 @@ fn has_num_suffix_at(src: i64, n: i64, pos: i64) -> bool using (FFI) {
         || fmx_str_slice_eq_cstr(src, pos, len, "f64") != 0;
 }
 
+fn parse_unicode_escape_at(src: i64, n: i64, brace_pos: i64, inout out_cp: i64, inout out_end: i64) -> bool using (FFI) {
+    if brace_pos >= n || fmx_str_byte_at(src, brace_pos) != 123 {
+        return false;
+    }
+    var k: i64 = brace_pos + 1;
+    var uval: i64 = 0;
+    var udig: i64 = 0;
+    while k < n && fmx_str_byte_at(src, k) != 125 {
+        let uv: i64 = hex_digit_val(fmx_str_byte_at(src, k));
+        if uv < 0 || udig >= 6 {
+            return false;
+        }
+        uval = uval * 16 + uv;
+        udig += 1;
+        k += 1;
+    }
+    if udig < 1 || k >= n || fmx_str_byte_at(src, k) != 125 {
+        return false;
+    }
+    if uval > 1114111 || (uval >= 55296 && uval <= 57343) {
+        return false;
+    }
+    out_cp = uval;
+    out_end = k + 1;
+    return true;
+}
+
+fn emit_octal_byte_c23(out: i64, b: i64) using (FFI) {
+    let v: i64 = b & 255;
+    fmx_str_push_byte(out, 92);
+    fmx_str_push_byte(out, 48 + ((v / 64) % 8));
+    fmx_str_push_byte(out, 48 + ((v / 8) % 8));
+    fmx_str_push_byte(out, 48 + (v % 8));
+}
+
+fn emit_utf8_codepoint_c23(out: i64, cp: i64) using (FFI) {
+    if cp < 128 {
+        emit_octal_byte_c23(out, cp);
+    } else if cp < 2048 {
+        emit_octal_byte_c23(out, 192 + (cp / 64));
+        emit_octal_byte_c23(out, 128 + (cp % 64));
+    } else if cp < 65536 {
+        emit_octal_byte_c23(out, 224 + (cp / 4096));
+        emit_octal_byte_c23(out, 128 + ((cp / 64) % 64));
+        emit_octal_byte_c23(out, 128 + (cp % 64));
+    } else {
+        emit_octal_byte_c23(out, 240 + (cp / 262144));
+        emit_octal_byte_c23(out, 128 + ((cp / 4096) % 64));
+        emit_octal_byte_c23(out, 128 + ((cp / 64) % 64));
+        emit_octal_byte_c23(out, 128 + (cp % 64));
+    }
+}
+
+fn emit_str_lit_c23(src: i64, out: i64, a: i64, b: i64) using (FFI) {
+    if b <= a {
+        return;
+    }
+    let b0: i64 = fmx_str_byte_at(src, a);
+    // Raw string literal `r"..."` / `r#"..."#`
+    if b0 == 114 {
+        var hashes: i64 = 0;
+        var pos: i64 = a + 1;
+        while pos < b && fmx_str_byte_at(src, pos) == 35 {
+            hashes += 1;
+            pos += 1;
+        }
+        if pos < b && fmx_str_byte_at(src, pos) == 34 {
+            let body_start: i64 = pos + 1;
+            let body_end: i64 = b - 1 - hashes;
+            fmx_str_push_byte(out, 34);
+            var k: i64 = body_start;
+            while k < body_end {
+                let ch: i64 = fmx_str_byte_at(src, k);
+                if ch == 92 {
+                    fmx_str_push_byte(out, 92);
+                    fmx_str_push_byte(out, 92);
+                } else if ch == 34 {
+                    fmx_str_push_byte(out, 92);
+                    fmx_str_push_byte(out, 34);
+                } else if ch == 10 {
+                    fmx_str_push_byte(out, 92);
+                    fmx_str_push_byte(out, 110);
+                } else if ch == 13 {
+                    fmx_str_push_byte(out, 92);
+                    fmx_str_push_byte(out, 114);
+                } else if ch == 9 {
+                    fmx_str_push_byte(out, 92);
+                    fmx_str_push_byte(out, 116);
+                } else {
+                    fmx_str_push_byte(out, ch);
+                }
+                k += 1;
+            }
+            fmx_str_push_byte(out, 34);
+            return;
+        }
+    }
+    // Normal string literal `"..."`: lower `\u{...}` and `\xNN` to unambiguous 3-digit C23 octal escapes
+    if b0 == 34 && b - a >= 2 {
+        fmx_str_push_byte(out, 34);
+        var k: i64 = a + 1;
+        let end: i64 = b - 1;
+        while k < end {
+            let ch: i64 = fmx_str_byte_at(src, k);
+            if ch == 92 && k + 1 < end {
+                let esc: i64 = fmx_str_byte_at(src, k + 1);
+                if esc == 117 && k + 2 < end && fmx_str_byte_at(src, k + 2) == 123 {
+                    var cp: i64 = 0;
+                    var uend: i64 = 0;
+                    if parse_unicode_escape_at(src, end, k + 2, inout cp, inout uend) {
+                        emit_utf8_codepoint_c23(out, cp);
+                        k = uend;
+                        continue;
+                    }
+                } else if esc == 120 && k + 3 < end {
+                    let h1: i64 = hex_digit_val(fmx_str_byte_at(src, k + 2));
+                    let h2: i64 = hex_digit_val(fmx_str_byte_at(src, k + 3));
+                    if h1 >= 0 && h2 >= 0 {
+                        emit_octal_byte_c23(out, h1 * 16 + h2);
+                        k += 4;
+                        continue;
+                    }
+                }
+                fmx_str_push_byte(out, ch);
+                fmx_str_push_byte(out, esc);
+                k += 2;
+                continue;
+            }
+            fmx_str_push_byte(out, ch);
+            k += 1;
+        }
+        fmx_str_push_byte(out, 34);
+        return;
+    }
+    let s: i64 = fmx_str_slice(src, a, b);
+    fmx_str_push_handle(out, s);
+    fmx_str_free(s);
+}
+
 // ---- Lexer: tokenizes `src` into 4-word records in `toks` AST Arena ----
 fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
     let n: i64 = fmx_str_len(src);
@@ -134,6 +273,113 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
             while i < n && fmx_str_byte_at(src, i) != 10 {
                 i += 1;
             }
+            continue;
+        }
+        // Nested block comment `/* ... */`
+        if c == 47 && i + 1 < n && fmx_str_byte_at(src, i + 1) == 42 {
+            let start: i64 = i;
+            i += 2;
+            var depth: i64 = 1;
+            while i < n && depth > 0 {
+                let bc: i64 = fmx_str_byte_at(src, i);
+                if bc == 47 && i + 1 < n && fmx_str_byte_at(src, i + 1) == 42 {
+                    depth += 1;
+                    i += 2;
+                } else if bc == 42 && i + 1 < n && fmx_str_byte_at(src, i + 1) == 47 {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if depth > 0 {
+                fmx_ast_push(toks, TOK_BAD_LIT, start, i, 0);
+                count += 1;
+            }
+            continue;
+        }
+        // Raw string literal `r"..."` or `r#"..."#` (strict LL(2), no whitespace after `r`)
+        if c == 114 && i + 1 < n && (fmx_str_byte_at(src, i + 1) == 34 || fmx_str_byte_at(src, i + 1) == 35) {
+            let start: i64 = i;
+            var hashes: i64 = 0;
+            var j: i64 = i + 1;
+            while j < n && fmx_str_byte_at(src, j) == 35 {
+                hashes += 1;
+                j += 1;
+            }
+            if j < n && fmx_str_byte_at(src, j) == 34 {
+                j += 1;
+                var closed: bool = false;
+                while j < n {
+                    if fmx_str_byte_at(src, j) == 34 {
+                        var h: i64 = 0;
+                        while h < hashes && j + 1 + h < n && fmx_str_byte_at(src, j + 1 + h) == 35 {
+                            h += 1;
+                        }
+                        if h == hashes {
+                            j = j + 1 + hashes;
+                            closed = true;
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if closed {
+                    fmx_ast_push(toks, TOK_STR, start, j, 0);
+                } else {
+                    fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
+                }
+                i = j;
+                count += 1;
+                continue;
+            }
+        }
+        // Byte-string literal `b"..."` (strict LL(2), no whitespace after `b`)
+        if c == 98 && i + 1 < n && fmx_str_byte_at(src, i + 1) == 34 {
+            let start: i64 = i;
+            var j: i64 = i + 2;
+            var closed: bool = false;
+            var bad: bool = false;
+            while j < n {
+                let bc: i64 = fmx_str_byte_at(src, j);
+                if bc == 92 {
+                    if j + 1 >= n {
+                        bad = true;
+                        j += 1;
+                        break;
+                    }
+                    let esc: i64 = fmx_str_byte_at(src, j + 1);
+                    if esc == 110 || esc == 114 || esc == 116 || esc == 48 || esc == 92 || esc == 34 || esc == 39 {
+                        j += 2;
+                    } else if esc == 120 {
+                        if j + 3 < n && hex_digit_val(fmx_str_byte_at(src, j + 2)) >= 0 && hex_digit_val(fmx_str_byte_at(src, j + 3)) >= 0 {
+                            j += 4;
+                        } else {
+                            bad = true;
+                            j += 2;
+                        }
+                    } else {
+                        bad = true;
+                        j += 2;
+                    }
+                } else if bc == 34 {
+                    j += 1;
+                    closed = true;
+                    break;
+                } else if bc >= 128 {
+                    bad = true;
+                    j += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            if closed && !bad {
+                fmx_ast_push(toks, TOK_STR, start, j, 0);
+            } else {
+                fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
+            }
+            i = j;
+            count += 1;
             continue;
         }
         // Identifier or keyword
@@ -274,8 +520,12 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                     break;
                 }
             }
+            var is_float: bool = false;
+            var num_bad: bool = dec_bad_us;
+            var mant_prev_us: bool = dec_prev_us;
             if i + 1 < n && fmx_str_byte_at(src, i) == 46 && (is_digit(fmx_str_byte_at(src, i + 1)) || fmx_str_byte_at(src, i + 1) == 95) {
-                var frac_bad_us: bool = dec_bad_us || dec_prev_us;
+                is_float = true;
+                var frac_bad_us: bool = num_bad || mant_prev_us;
                 var frac_prev_us: bool = false;
                 var fdig: i64 = 0;
                 i += 1;
@@ -295,8 +545,39 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                         break;
                     }
                 }
-                let ftrail_bad: bool = frac_prev_us && !has_num_suffix_at(src, n, i);
-                if fdig == 0 || frac_bad_us || ftrail_bad {
+                num_bad = frac_bad_us || fdig == 0;
+                mant_prev_us = frac_prev_us;
+            }
+            if i < n && (fmx_str_byte_at(src, i) == 101 || fmx_str_byte_at(src, i) == 69) {
+                is_float = true;
+                if mant_prev_us {
+                    num_bad = true;
+                }
+                i += 1;
+                if i < n && (fmx_str_byte_at(src, i) == 43 || fmx_str_byte_at(src, i) == 45) {
+                    i += 1;
+                }
+                var edig: i64 = 0;
+                var exp_prev_us: bool = false;
+                var exp_bad_us: bool = false;
+                while i < n {
+                    let ed: i64 = fmx_str_byte_at(src, i);
+                    if is_digit(ed) {
+                        edig += 1;
+                        exp_prev_us = false;
+                        i += 1;
+                    } else if ed == 95 {
+                        if edig == 0 || exp_prev_us {
+                            exp_bad_us = true;
+                        }
+                        exp_prev_us = true;
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let etrail_bad: bool = exp_prev_us && !has_num_suffix_at(src, n, i);
+                if edig == 0 || exp_bad_us || etrail_bad || num_bad {
                     while i < n && is_alnum(fmx_str_byte_at(src, i)) {
                         i += 1;
                     }
@@ -307,12 +588,14 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 count += 1;
                 continue;
             }
-            let dtrail_bad: bool = dec_prev_us && !has_num_suffix_at(src, n, i);
-            if dec_bad_us || dtrail_bad {
+            let trail_bad: bool = mant_prev_us && !has_num_suffix_at(src, n, i);
+            if num_bad || trail_bad {
                 while i < n && is_alnum(fmx_str_byte_at(src, i)) {
                     i += 1;
                 }
                 fmx_ast_push(toks, TOK_BAD_LIT, start, i, 0);
+            } else if is_float {
+                fmx_ast_push(toks, TOK_FLOAT, start, i, 0);
             } else {
                 fmx_ast_push(toks, TOK_INT, start, i, val);
             }
@@ -366,23 +649,11 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                             ok = true;
                         }
                     } else if esc == 117 && j + 3 < n && fmx_str_byte_at(src, j + 2) == 123 {
-                        var k: i64 = j + 3;
-                        var uval: i64 = 0;
-                        var udig: i64 = 0;
-                        var ubad: bool = false;
-                        while k < n && fmx_str_byte_at(src, k) != 125 {
-                            let uv: i64 = hex_digit_val(fmx_str_byte_at(src, k));
-                            if uv < 0 || udig >= 6 {
-                                ubad = true;
-                                break;
-                            }
-                            uval = uval * 16 + uv;
-                            udig += 1;
-                            k += 1;
-                        }
-                        if !ubad && udig >= 1 && k < n && fmx_str_byte_at(src, k) == 125 && uval <= 1114111 && !(uval >= 55296 && uval <= 57343) {
-                            cp = uval;
-                            j = k + 1;
+                        var ucp: i64 = 0;
+                        var uend: i64 = 0;
+                        if parse_unicode_escape_at(src, n, j + 2, inout ucp, inout uend) {
+                            cp = ucp;
+                            j = uend;
                             ok = true;
                         }
                     }
@@ -448,22 +719,53 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
             count += 1;
             continue;
         }
-        // String literal `"..."` (stores raw slice including quotes)
+        // String literal `"..."` (stores raw slice including quotes; validates `\xNN` and `\u{...}`)
         if c == 34 {
             let start: i64 = i;
             i += 1;
+            var str_closed: bool = false;
+            var str_bad: bool = false;
             while i < n {
                 let sc: i64 = fmx_str_byte_at(src, i);
-                if sc == 92 && i + 1 < n {
-                    i += 2;
+                if sc == 92 {
+                    if i + 1 >= n {
+                        str_bad = true;
+                        i += 1;
+                        break;
+                    }
+                    let esc: i64 = fmx_str_byte_at(src, i + 1);
+                    if esc == 120 {
+                        if i + 3 < n && hex_digit_val(fmx_str_byte_at(src, i + 2)) >= 0 && hex_digit_val(fmx_str_byte_at(src, i + 3)) >= 0 {
+                            i += 4;
+                        } else {
+                            str_bad = true;
+                            i += 2;
+                        }
+                    } else if esc == 117 {
+                        var ucp: i64 = 0;
+                        var uend: i64 = 0;
+                        if i + 2 < n && fmx_str_byte_at(src, i + 2) == 123 && parse_unicode_escape_at(src, n, i + 2, inout ucp, inout uend) {
+                            i = uend;
+                        } else {
+                            str_bad = true;
+                            i += 2;
+                        }
+                    } else {
+                        i += 2;
+                    }
                 } else if sc == 34 {
                     i += 1;
+                    str_closed = true;
                     break;
                 } else {
                     i += 1;
                 }
             }
-            fmx_ast_push(toks, TOK_STR, start, i, 0);
+            if str_closed && !str_bad {
+                fmx_ast_push(toks, TOK_STR, start, i, 0);
+            } else {
+                fmx_ast_push(toks, TOK_BAD_LIT, start, i, 0);
+            }
             count += 1;
             continue;
         }

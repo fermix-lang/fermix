@@ -1265,13 +1265,16 @@ def verify_json_diagnostics_and_hints(
         if needle not in hints_joined:
             raise RuntimeError(f"JSON hints missing expected fragment `{needle}`:\n{hints_joined}")
 
-    # 4. Contract checks: `using(...)` before `-> Ret` and C variadic `...` are rejected with E1006,
-    # while `extern "C"` parameters named `raw` do NOT trigger E2006 false positives.
+    # 4. Contract checks: `using(...)` before `-> Ret` and non-extern C variadic `...` are rejected with E1006,
+    # while `extern "C"` trailing `...` is permitted and `extern "C"` parameters named `raw` do NOT trigger E2006 false positives.
     sig_err_fmx = work / "neg_signature_syntax.fmx"
     sig_err_fmx.write_text(
         "module neg_signature_syntax;\n"
         "extern \"C\" fn printf(fmt: str, ...) -> i32;\n"
         "extern \"C\" fn ok_extern_raw(raw: i64) -> i64;\n"
+        "fn bad_variadic(fmt: str, ...) -> i32 {\n"
+        "    return 0;\n"
+        "}\n"
         "fn bad_order() using(FFI) -> i64 {\n"
         "    return 0;\n"
         "}\n"
@@ -1290,8 +1293,10 @@ def verify_json_diagnostics_and_hints(
         raise RuntimeError("Expected non-zero exit for invalid signature syntax fixture")
     sig_items = json.loads(sig_proc.stdout)
     sig_msgs = [(it.get("function"), it.get("code"), it.get("message", "")) for it in sig_items]
-    if not any(fn == "printf" and code == "E1006" and "variadic" in msg for fn, code, msg in sig_msgs):
-        raise RuntimeError(f"Missing E1006 variadic diagnostic for extern C fn: {sig_msgs!r}")
+    if any(fn == "printf" and code == "E1006" for fn, code, _msg in sig_msgs):
+        raise RuntimeError(f"Unexpected E1006 for valid variadic extern C fn `printf`: {sig_msgs!r}")
+    if not any(fn == "bad_variadic" and code == "E1006" and "variadic" in msg for fn, code, msg in sig_msgs):
+        raise RuntimeError(f"Missing E1006 variadic diagnostic for non-extern fn: {sig_msgs!r}")
     if any(fn == "ok_extern_raw" and code == "E2006" for fn, code, _msg in sig_msgs):
         raise RuntimeError(f"Unexpected E2006 false positive on extern C param `raw`: {sig_msgs!r}")
     if not any(fn == "bad_order" and code == "E1006" and "using" in msg for fn, code, msg in sig_msgs):

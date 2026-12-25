@@ -2554,6 +2554,14 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             var all_params_pure: bool = !is_generic;
             var pp: i64 = lparen + 1;
             while tok_kind(stream, pp) != TOK_RPAREN && tok_kind(stream, pp) != TOK_EOF {
+                if tok_kind(stream, pp) == TOK_DOT && tok_kind(stream, pp + 1) == TOK_DOT && tok_kind(stream, pp + 2) == TOK_DOT {
+                    all_params_pure = false;
+                    pp += 3;
+                    if tok_kind(stream, pp) == TOK_COMMA {
+                        pp += 1;
+                    }
+                    continue;
+                }
                 var is_mut_mode: bool = false;
                 if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "sink") {
                     is_mut_mode = true;
