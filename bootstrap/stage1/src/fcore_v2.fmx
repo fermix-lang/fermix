@@ -1362,7 +1362,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CONST_INT, t_i64, expr_id_none(), -1, fmx_ast_c(toks, p), 0, fn_idx);
         out_id = e.idx;
         p += 1;
-    } else if k == TOK_STR || k == TOK_ML_STR {
+    } else if k == TOK_STR || k == TOK_ML_STR || k == TOK_BYTE_STR {
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CONST_STR, t_i64, expr_id_none(), -1, p, 0, fn_idx);
         out_id = e.idx;
         p += 1;

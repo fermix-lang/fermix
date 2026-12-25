@@ -1432,7 +1432,7 @@ fn check_orelse_option_types(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i6
             if ls < 0 { ls = 0; }
             var lhs_tp: i64 = -1;
             // Direct literal check
-            if tok_kind(toks, ls) == TOK_INT || tok_kind(toks, ls) == TOK_FLOAT || tok_kind(toks, ls) == TOK_STR || tok_is_kw(toks, src, ls, "true") || tok_is_kw(toks, src, ls, "false") {
+            if tok_kind(toks, ls) == TOK_INT || tok_kind(toks, ls) == TOK_FLOAT || tok_kind(toks, ls) == TOK_STR || tok_kind(toks, ls) == TOK_BYTE_STR || tok_is_kw(toks, src, ls, "true") || tok_is_kw(toks, src, ls, "false") {
                 lhs_tp = -2;
             } else if tok_kind(toks, ls) == TOK_IDENT {
                 // Option.Some(...) / Option.None / Foo.Bar
@@ -3330,7 +3330,7 @@ fn is_dot_enum_lead_pos(toks: i64, src: i64, dot_pos: i64) -> bool using (FFI) {
     }
     let pk: i64 = tok_kind(toks, dot_pos - 1);
     if pk == TOK_RPAREN || pk == TOK_RBRACKET || pk == TOK_RBRACE
-        || pk == TOK_INT || pk == TOK_FLOAT || pk == TOK_STR || pk == TOK_ML_STR
+        || pk == TOK_INT || pk == TOK_FLOAT || pk == TOK_STR || pk == TOK_ML_STR || pk == TOK_BYTE_STR
         || pk == TOK_QUESTION || pk == TOK_DOT {
         return false;
     }

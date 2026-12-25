@@ -2478,7 +2478,7 @@ fn check_fail_expr_compat(
     }
     // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`) against enum/struct error type
     if decl_is_enum || decl_is_struct {
-        let is_lit: bool = (ek == TOK_INT || ek == TOK_FLOAT || ek == TOK_STR
+        let is_lit: bool = (ek == TOK_INT || ek == TOK_FLOAT || ek == TOK_STR || ek == TOK_BYTE_STR
             || tok_is_kw(toks, src, ep, "true") || tok_is_kw(toks, src, ep, "false"))
             && is_fail_stmt_end(tok_kind(toks, ep + 1));
         let is_neg_lit: bool = ek == TOK_MINUS
