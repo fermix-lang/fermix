@@ -249,6 +249,40 @@ pub fn string_as_cstr(inout s: SafeString) -> str using (FFI) {
     return cstr;
 }
 
+pub fn string_equals(inout a: SafeString, inout b: SafeString) -> bool using (FFI) {
+    return string_eq(inout a, inout b);
+}
+
+impl SafeString {
+    fn raw_view(inout self: SafeString) -> FermixStr {
+        return string_raw_view(inout self);
+    }
+
+    fn push_cstr(inout self: SafeString, suffix: str) using (FFI) {
+        string_push_cstr(inout self, suffix);
+    }
+
+    fn push_i64(inout self: SafeString, val: i64) using (FFI) {
+        string_push_i64(inout self, val);
+    }
+
+    fn len(inout self: SafeString) -> usize {
+        return string_len(inout self);
+    }
+
+    fn equals(inout self: SafeString, inout other: SafeString) -> bool using (FFI) {
+        return string_eq(inout self, inout other);
+    }
+
+    fn contains(inout self: SafeString, needle: str) -> bool using (FFI) {
+        return string_contains(inout self, needle);
+    }
+
+    fn as_cstr(inout self: SafeString) -> str using (FFI) {
+        return string_as_cstr(inout self);
+    }
+}
+
 // =========================================================================
 // VecI64 (RAII Bounds-Checked Dynamic Vector of i64, Non-Send, Move-Only)
 // =========================================================================
@@ -347,6 +381,32 @@ pub fn vec_i64_len(inout v: VecI64) -> usize {
 
 pub fn vec_i64_cap(inout v: VecI64) -> usize {
     return v.cap;
+}
+
+impl VecI64 {
+    fn push(inout self: VecI64, value: i64) using (FFI) {
+        vec_i64_push(inout self, value);
+    }
+
+    fn pop(inout self: VecI64) -> i64 using (FFI) {
+        return vec_i64_pop(inout self);
+    }
+
+    fn get(inout self: VecI64, index: usize) -> i64 using (FFI) {
+        return vec_i64_get(inout self, index);
+    }
+
+    fn set(inout self: VecI64, index: usize, value: i64) using (FFI) {
+        vec_i64_set(inout self, index, value);
+    }
+
+    fn len(inout self: VecI64) -> usize {
+        return vec_i64_len(inout self);
+    }
+
+    fn cap(inout self: VecI64) -> usize {
+        return vec_i64_cap(inout self);
+    }
 }
 
 // =========================================================================
@@ -449,6 +509,32 @@ pub fn vec_f64_cap(inout v: VecF64) -> usize {
     return v.cap;
 }
 
+impl VecF64 {
+    fn push(inout self: VecF64, value: f64) using (FFI) {
+        vec_f64_push(inout self, value);
+    }
+
+    fn pop(inout self: VecF64) -> f64 using (FFI) {
+        return vec_f64_pop(inout self);
+    }
+
+    fn get(inout self: VecF64, index: usize) -> f64 using (FFI) {
+        return vec_f64_get(inout self, index);
+    }
+
+    fn set(inout self: VecF64, index: usize, value: f64) using (FFI) {
+        vec_f64_set(inout self, index, value);
+    }
+
+    fn len(inout self: VecF64) -> usize {
+        return vec_f64_len(inout self);
+    }
+
+    fn cap(inout self: VecF64) -> usize {
+        return vec_f64_cap(inout self);
+    }
+}
+
 // =========================================================================
 // HashMapI64 (RAII Open-Addressing Hash Map i64 -> i64, Non-Send, Move-Only)
 // =========================================================================
@@ -538,6 +624,32 @@ pub fn hashmap_i64_cap(inout m: HashMapI64) -> usize {
     return m.cap;
 }
 
+impl HashMapI64 {
+    fn insert(inout self: HashMapI64, key: i64, value: i64) -> bool using (FFI) {
+        return hashmap_i64_insert(inout self, key, value);
+    }
+
+    fn get(inout self: HashMapI64, key: i64, inout out_value: i64) -> bool using (FFI) {
+        return hashmap_i64_get(inout self, key, inout out_value);
+    }
+
+    fn contains(inout self: HashMapI64, key: i64) -> bool using (FFI) {
+        return hashmap_i64_contains(inout self, key);
+    }
+
+    fn remove(inout self: HashMapI64, key: i64) -> bool using (FFI) {
+        return hashmap_i64_remove(inout self, key);
+    }
+
+    fn len(inout self: HashMapI64) -> usize {
+        return hashmap_i64_len(inout self);
+    }
+
+    fn cap(inout self: HashMapI64) -> usize {
+        return hashmap_i64_cap(inout self);
+    }
+}
+
 // =========================================================================
 // Arena & ArenaCompaction (RAII Generational Arena with Compaction)
 // =========================================================================
@@ -612,6 +724,28 @@ pub fn arena_compaction_remap(inout c: ArenaCompaction, old_h: FermixHandle, ino
         }
     }
     return false;
+}
+
+impl ArenaCompaction {
+    fn count(inout self: ArenaCompaction) -> usize {
+        return arena_compaction_count(inout self);
+    }
+
+    fn old_capacity(inout self: ArenaCompaction) -> usize {
+        return arena_compaction_old_capacity(inout self);
+    }
+
+    fn new_capacity(inout self: ArenaCompaction) -> usize {
+        return arena_compaction_new_capacity(inout self);
+    }
+
+    fn reclaimed_slots(inout self: ArenaCompaction) -> usize {
+        return arena_compaction_reclaimed_slots(inout self);
+    }
+
+    fn remap(inout self: ArenaCompaction, old_h: FermixHandle, inout out_new: FermixHandle) -> bool using (Mem) {
+        return arena_compaction_remap(inout self, old_h, inout out_new);
+    }
 }
 
 pub struct Arena {
@@ -754,6 +888,36 @@ pub fn arena_compact(inout a: Arena) -> ArenaCompaction using (FFI) {
     };
 }
 
+impl Arena {
+    fn alloc(inout self: Arena, value: i64) -> FermixHandle using (FFI) {
+        return arena_alloc(inout self, value);
+    }
+
+    fn get(inout self: Arena, h: FermixHandle, inout out_value: i64) -> bool using (FFI) {
+        return arena_get(inout self, h, inout out_value);
+    }
+
+    fn set(inout self: Arena, h: FermixHandle, value: i64) -> bool using (FFI) {
+        return arena_set(inout self, h, value);
+    }
+
+    fn remove(inout self: Arena, h: FermixHandle) -> bool using (FFI) {
+        return arena_remove(inout self, h);
+    }
+
+    fn live_count(inout self: Arena) -> usize {
+        return arena_live_count(inout self);
+    }
+
+    fn capacity(inout self: Arena) -> usize {
+        return arena_capacity(inout self);
+    }
+
+    fn compact(inout self: Arena) -> ArenaCompaction using (FFI) {
+        return arena_compact(inout self);
+    }
+}
+
 // =========================================================================
 // UninitBuf (RAII Zero-Fill-Free Byte Buffer, Non-Send, Move-Only)
 // =========================================================================
@@ -854,4 +1018,30 @@ pub fn uninit_buf_reset(inout b: UninitBuf) using (FFI) {
     b.data = tmp.data;
     b.len_init = tmp.len_init;
     b.cap = tmp.cap;
+}
+
+impl UninitBuf {
+    fn write_byte(inout self: UninitBuf, byte: u8) -> bool using (Mem, FFI) {
+        return uninit_buf_write_byte(inout self, byte);
+    }
+
+    fn write_slice(inout self: UninitBuf, src: [u8]) -> bool using (Mem, FFI) {
+        return uninit_buf_write_slice(inout self, src);
+    }
+
+    fn len_init(inout self: UninitBuf) -> usize {
+        return uninit_buf_len_init(inout self);
+    }
+
+    fn cap(inout self: UninitBuf) -> usize {
+        return uninit_buf_cap(inout self);
+    }
+
+    fn read_byte(inout self: UninitBuf, index: usize) -> u8 using (FFI) {
+        return uninit_buf_read_byte(inout self, index);
+    }
+
+    fn reset(inout self: UninitBuf) using (FFI) {
+        uninit_buf_reset(inout self);
+    }
 }
