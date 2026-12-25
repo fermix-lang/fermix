@@ -3276,6 +3276,48 @@ fn parse_call(inout c: Compiler) -> i64 {
     return ret_ty;
 }
 
+fn parse_if_expr(inout c: Compiler) -> i64 {
+    adv(inout c); // if
+    let else_lbl: i64 = new_label(inout c);
+    let end_lbl: i64 = new_label(inout c);
+    let cty: i64 = parse_expr(inout c);
+    emit_cond_jump_false(inout c, cty, else_lbl);
+    skip_nl(inout c);
+    if cur_k(inout c) == TOK_LBRACE { adv(inout c); }
+    skip_nl(inout c);
+    let then_ty: i64 = parse_expr(inout c);
+    skip_nl(inout c);
+    if cur_k(inout c) == TOK_RBRACE { adv(inout c); }
+    skip_nl(inout c);
+    if cur_k(inout c) == TOK_IDENT && cur_is_id(inout c, "else") {
+        adv(inout c);
+        skip_nl(inout c);
+        emit_jmp(inout c, end_lbl);
+        emit_label(inout c, else_lbl);
+        var else_ty: i64 = then_ty;
+        if cur_k(inout c) == TOK_IDENT && cur_is_id(inout c, "if") {
+            else_ty = parse_if_expr(inout c);
+        } else {
+            if cur_k(inout c) == TOK_LBRACE { adv(inout c); }
+            skip_nl(inout c);
+            else_ty = parse_expr(inout c);
+            skip_nl(inout c);
+            if cur_k(inout c) == TOK_RBRACE { adv(inout c); }
+        }
+        emit_label(inout c, end_lbl);
+        if ty_is_float(inout c, else_ty) && !ty_is_float(inout c, then_ty) {
+            return else_ty;
+        }
+        return then_ty;
+    } else {
+        emit_jmp(inout c, end_lbl);
+        emit_label(inout c, else_lbl);
+        emit_mov_ri(inout c, REG_RAX, 0);
+        emit_label(inout c, end_lbl);
+        return then_ty;
+    }
+}
+
 fn parse_primary(inout c: Compiler) -> i64 {
     skip_nl(inout c);
     let k: i64 = cur_k(inout c);
@@ -3430,6 +3472,9 @@ fn parse_primary(inout c: Compiler) -> i64 {
     }
     if k == TOK_IDENT {
         let id: i64 = cur_v(inout c);
+        if str_matches_id(inout c, id, "if") {
+            return parse_if_expr(inout c);
+        }
         if str_matches_id(inout c, id, "true") {
             adv(inout c);
             emit_mov_ri(inout c, REG_RAX, 1);
@@ -4451,7 +4496,7 @@ fn is_v1_param_ignore(inout c: Compiler, id: i64) -> bool {
     if str_matches_id(inout c, id, "expr") || str_matches_id(inout c, id, "const_i64") { return true; }
     if str_matches_id(inout c, id, "const_bool") || str_matches_id(inout c, id, "unit") { return true; }
     if str_matches_id(inout c, id, "true") || str_matches_id(inout c, id, "false") { return true; }
-    if str_matches_id(inout c, id, "as") || str_matches_id(inout c, id, "else") { return true; }
+    if str_matches_id(inout c, id, "as") || str_matches_id(inout c, id, "if") || str_matches_id(inout c, id, "else") { return true; }
     if str_matches_id(inout c, id, "CORE_LET") || str_matches_id(inout c, id, "CORE_INOUT") { return true; }
     if str_matches_id(inout c, id, "CORE_BRANCH") || str_matches_id(inout c, id, "CORE_BOUNDED_LOOP") { return true; }
     if str_matches_id(inout c, id, "CORE_TAGGED_RET") || str_matches_id(inout c, id, "CORE_EFFECT_CALL") { return true; }
