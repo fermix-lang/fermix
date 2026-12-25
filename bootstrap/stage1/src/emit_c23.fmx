@@ -738,7 +738,7 @@ fn emit_pruned_preamble_and_body(
             rem_m = rem_m - (rem_m & PRL_M_NORETURN);
         }
         if (rem_m & PRL_M_AUTO) != 0 {
-            fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__clang__)\n#define FMX_AUTO _Pragma(\"clang diagnostic push\") _Pragma(\"clang diagnostic ignored \\\"-Wgnu-auto-type\\\"\") __auto_type _Pragma(\"clang diagnostic pop\")\n#elif defined(__GNUC__)\n#define FMX_AUTO _Pragma(\"GCC diagnostic push\") _Pragma(\"GCC diagnostic ignored \\\"-Wpedantic\\\"\") __auto_type _Pragma(\"GCC diagnostic pop\")\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
+            fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __extension__ __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
             rem_m = rem_m - (rem_m & PRL_M_AUTO);
         }
     }
