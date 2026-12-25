@@ -441,10 +441,60 @@ class C23DeadPreludePruningTest(unittest.TestCase):
             lib_c = (tmp / "lib_pure.c").read_text(encoding="utf-8")
             for banned in (*OPTIONAL_STDLIB_HEADERS, "FMX_DEF_I_ARITH", "FMX_TRAP", "FMX_INTERRUPT"):
                 self.assertNotIn(banned, lib_c)
+            for std in ("-std=c89", "-std=c99", "-std=c23"):
+                subprocess.run(
+                    [CC, std, "-O2", "-Wall", "-Wextra", "-Werror", "-c", str(tmp / "lib_pure.c"), "-o", str(tmp / f"lib_pure_{std[5:]}.o")],
+                    check=True,
+                )
+
+    def test_lib_mode_default_emits_portable_macro_guards_for_c89_c99_c23(self) -> None:
+        assert self._stage1_bin is not None
+        with tempfile.TemporaryDirectory(prefix="fmx_606_lib_") as td:
+            tmp = Path(td)
+            src_path = tmp / "lib_idx.fmx"
+            prefix = tmp / "lib_idx"
+            src_path.write_text(IDX_CHECK_FMX, encoding="utf-8")
             subprocess.run(
-                [CC, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", str(tmp / "lib_pure.c"), "-o", str(tmp / "lib_pure.o")],
+                [str(self._stage1_bin), "emit", "--lib", str(src_path), str(prefix)],
                 check=True,
             )
+            lib_c = (tmp / "lib_idx.c").read_text(encoding="utf-8")
+            lib_h = (tmp / "lib_idx.h").read_text(encoding="utf-8")
+            # Default `--lib` must remain hosted (not flipped to PROFILE_LIBRARY)
+            self.assertIn("#include <stdlib.h>", lib_c)
+            self.assertIn("#define FMX_TRAP(code)", lib_c)
+            # Portable C89/C99 guards must be emitted in `--lib` output even without `--profile=library`
+            self.assertIn(
+                "#ifndef FMX_INLINE\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n#define FMX_INLINE inline\n",
+                lib_c,
+            )
+            self.assertNotIn("#ifndef FMX_INLINE\n#define FMX_INLINE inline\n#endif\n", lib_c)
+            self.assertNotIn("#ifndef FMX_RESTRICT\n#define FMX_RESTRICT restrict\n#endif\n", lib_c)
+            self.assertNotIn("#ifndef FMX_MAYBE_UNUSED\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#endif\n", lib_c)
+            self.assertIn(
+                "#ifndef FMX_RESTRICT\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)\n",
+                lib_h,
+            )
+            self.assertIn(
+                "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n",
+                lib_h,
+            )
+            for std in ("-std=c89", "-std=c99", "-std=c23"):
+                subprocess.run(
+                    [
+                        CC,
+                        std,
+                        "-O2",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        "-c",
+                        str(tmp / "lib_idx.c"),
+                        "-o",
+                        str(tmp / f"lib_idx_{std[5:]}.o"),
+                    ],
+                    check=True,
+                )
 
 
 if __name__ == "__main__":
