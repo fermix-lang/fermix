@@ -745,7 +745,21 @@ fn emit_pruned_preamble_and_body(
     emit_portable_macros_pruned(out, ctx, rem_m, h, include_std_base);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
-    fmx_str_push_handle(out, body_buf);
+    if ctx_c_std(ctx) == C_STD_C11 {
+        let blen: i64 = fmx_str_len(body_buf);
+        var bi: i64 = 0;
+        while bi < blen {
+            if bi + 26 <= blen && prl_slice_eq_cstr(body_buf, bi, bi + 26, "FMX_MAYBE_UNUSED FMX_AUTO ") {
+                fmx_str_push_cstr(out, "FMX_AUTO FMX_MAYBE_UNUSED ");
+                bi += 26;
+            } else {
+                fmx_str_push_byte(out, fmx_str_byte_at(body_buf, bi));
+                bi += 1;
+            }
+        }
+    } else {
+        fmx_str_push_handle(out, body_buf);
+    }
     fmx_str_free(helpers_buf);
     fmx_str_free(closure_buf);
 }
