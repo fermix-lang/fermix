@@ -29,11 +29,40 @@ class TestNewSyntaxGate(unittest.TestCase):
     def test_repo_passes_exact_high_water_marks(self) -> None:
         errors, measured = gate.check_new_syntax_gate(ROOT)
         self.assertEqual(errors, [])
-        self.assertEqual(len(gate.HIGH_WATER_MARKS), 21)
+        self.assertEqual(len(gate.HIGH_WATER_MARKS), 28)
         for rel_path, limits in gate.HIGH_WATER_MARKS.items():
             self.assertIn(rel_path, measured)
             for helper, limit in limits.items():
                 self.assertLessEqual(measured[rel_path][helper], limit)
+
+    def test_downstream_files_locked_and_frontend_excluded(self) -> None:
+        discovered = set(gate.discover_gated_files(ROOT))
+        locked_downstream = (
+            "bootstrap/stage1/src/abi_ir.fmx",
+            "bootstrap/stage1/src/flatten_audit.fmx",
+            "bootstrap/stage1/src/ir_closures.fmx",
+            "bootstrap/stage1/src/ir_const.fmx",
+            "bootstrap/stage1/src/ir_facts.fmx",
+            "bootstrap/stage1/src/ir_intervals.fmx",
+            "bootstrap/stage1/src/lowering.fmx",
+        )
+        for rel_path in locked_downstream:
+            self.assertIn(rel_path, gate.HIGH_WATER_MARKS)
+            self.assertIn(rel_path, discovered)
+
+        excluded_frontend = (
+            "bootstrap/stage1/src/fcore_v2.fmx",
+            "bootstrap/stage1/src/hir_cfg.fmx",
+            "bootstrap/stage1/src/prescan.fmx",
+            "bootstrap/stage1/src/prescan_bounds.fmx",
+            "bootstrap/stage1/src/prescan_generics.fmx",
+            "bootstrap/stage1/src/prescan_types.fmx",
+            "bootstrap/stage1/src/lexer.fmx",
+            "bootstrap/stage1/src/cli.fmx",
+        )
+        for rel_path in excluded_frontend:
+            self.assertNotIn(rel_path, gate.HIGH_WATER_MARKS)
+            self.assertNotIn(rel_path, discovered)
 
     def test_ignores_comments_and_string_literals(self) -> None:
         sample = """
@@ -252,6 +281,45 @@ class TestNewSyntaxGate(unittest.TestCase):
         drop_errs = gate.check_watermark_ratchet(base, dropped_metric)
         self.assertEqual(len(drop_errs), 1)
         self.assertIn("tok_kind", drop_errs[0])
+
+        # Onboarding a pre-existing file at or below its base count passes.
+        onboarded = {
+            **base,
+            "bootstrap/stage1/src/lowering.fmx": {
+                "tok_is_kw": 7,
+                "skip_balanced": 4,
+                "tok_kind": 15,
+                "desugar_passes": 0,
+            },
+        }
+        base_counts = {
+            "bootstrap/stage1/src/lowering.fmx": {
+                "tok_is_kw": 7,
+                "skip_balanced": 4,
+                "tok_kind": 15,
+                "desugar_passes": 0,
+            },
+        }
+        self.assertEqual(
+            gate.check_watermark_ratchet(base, onboarded, base_file_counts=base_counts),
+            [],
+        )
+        # Onboarding a pre-existing file above its base count fails.
+        onboarded_too_high = {
+            **base,
+            "bootstrap/stage1/src/lowering.fmx": {
+                "tok_is_kw": 8,
+                "skip_balanced": 4,
+                "tok_kind": 15,
+                "desugar_passes": 0,
+            },
+        }
+        onboard_errs = gate.check_watermark_ratchet(
+            base, onboarded_too_high, base_file_counts=base_counts
+        )
+        self.assertEqual(len(onboard_errs), 1)
+        self.assertIn("lowering.fmx", onboard_errs[0])
+        self.assertIn("tok_is_kw", onboard_errs[0])
 
     def test_missing_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
