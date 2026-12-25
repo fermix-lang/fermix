@@ -28,7 +28,7 @@ fn is_if_expr_preceder(toks: i64, src: i64, prev_pos: i64) -> bool using (FFI) {
         return false;
     }
     let pk: i64 = tok_kind(toks, prev_pos);
-    if pk == TOK_EQ || pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_LPAREN || pk == TOK_COMMA || pk == TOK_LBRACKET {
+    if pk == TOK_EQ || pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_STAR_EQ || pk == TOK_SLASH_EQ || pk == TOK_PERCENT_EQ || pk == TOK_LPAREN || pk == TOK_COMMA || pk == TOK_LBRACKET {
         return true;
     }
     if pk == TOK_PLUS || pk == TOK_MINUS || pk == TOK_STAR || pk == TOK_SLASH || pk == TOK_PERCENT {
@@ -1754,7 +1754,8 @@ fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using 
                         || prev_k == TOK_SHL || prev_k == TOK_SHR || prev_k == TOK_LT
                         || prev_k == TOK_LE || prev_k == TOK_GT || prev_k == TOK_GE
                         || prev_k == TOK_EQEQ || prev_k == TOK_NE || prev_k == TOK_PLUS_EQ
-                        || prev_k == TOK_MINUS_EQ || prev_k == TOK_AMP_EQ || prev_k == TOK_PIPE_EQ
+                        || prev_k == TOK_MINUS_EQ || prev_k == TOK_STAR_EQ || prev_k == TOK_SLASH_EQ
+                        || prev_k == TOK_PERCENT_EQ || prev_k == TOK_AMP_EQ || prev_k == TOK_PIPE_EQ
                         || prev_k == TOK_CARET_EQ || prev_k == TOK_SHL_EQ || prev_k == TOK_SHR_EQ;
                     if !prev_continues && (
                         tok_is_kw(toks, src, q, "let")

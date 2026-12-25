@@ -2253,6 +2253,7 @@ fn anf_binop_find_split(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> 
         if depth == 0 {
             if k == TOK_ANDAND || k == TOK_OROR || k == TOK_QUESTION || k == TOK_ARROW
                 || k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ
+                || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ
                 || tok_is_kw(stream, src, p, "if") || tok_is_kw(stream, src, p, "match")
                 || tok_is_kw(stream, src, p, "catch") || tok_is_kw(stream, src, p, "orelse")
                 || tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "raw")

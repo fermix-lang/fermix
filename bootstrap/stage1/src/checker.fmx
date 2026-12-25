@@ -417,6 +417,7 @@ fn ghost_is_assign_op(k: i64) -> bool {
     while true {
 
         return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ
+            || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ
             || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
             || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
     }
