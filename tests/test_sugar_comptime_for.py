@@ -81,7 +81,7 @@ class SugarComptimeForTests(Stage1TestCase):
         source = """\
 module ct_for_excl;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var acc: i64 = 0;
     comptime for i in 0..4 {
         acc += i * 10 + 1;
@@ -102,7 +102,7 @@ fn main() -> i32 {
         source = """\
 module ct_for_incl;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var acc: i64 = 0;
     comptime for i in 0..=3 {
         acc += (i + 1) * (i + 1);
@@ -126,7 +126,7 @@ module ct_for_const;
 const N: i64 = 4;
 const BASE: i64 = 1;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var acc: i64 = 0;
     comptime for i in 0..N {
         acc += i;
@@ -152,7 +152,7 @@ module ct_for_arr;
 
 const BONUS: i64 = 5;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var acc: i64 = 0;
     comptime for v in [10, 20, 30] {
         acc += v;
@@ -179,7 +179,7 @@ fn main() -> i32 {
         source = """\
 module ct_for_nested;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var acc: i64 = 0;
     comptime for i in 0..3 {
         comptime for j in 0..2 {
@@ -216,7 +216,7 @@ fn main() -> i32 {
         source = """\
 module ct_for_idx_defer;
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var arr: [i64; 4] = [0, 0, 0, 0];
     var order: i64 = 0;
     comptime for i in 0..4 {
