@@ -822,6 +822,29 @@ fn lex_all(inout c: Compiler) {
             continue;
         }
         if is_digit(ch) {
+            if ch == 48 && p + 1 < n {
+                let pfx: i64 = c.src[p + 1] as i64;
+                if pfx == 120 || pfx == 88 || pfx == 98 || pfx == 66 || pfx == 111 || pfx == 79 {
+                    var base: i64 = 16;
+                    if pfx == 98 || pfx == 66 { base = 2; }
+                    else if pfx == 111 || pfx == 79 { base = 8; }
+                    p += 2;
+                    var val_b: u64 = 0;
+                    while p < n {
+                        let dch: i64 = c.src[p] as i64;
+                        if dch == 95 { p += 1; continue; }
+                        var dig: i64 = -1;
+                        if dch >= 48 && dch <= 57 { dig = dch - 48; }
+                        else if dch >= 97 && dch <= 102 { dig = dch - 87; }
+                        else if dch >= 65 && dch <= 70 { dig = dch - 55; }
+                        if dig < 0 || dig >= base { break; }
+                        val_b = val_b * (base as u64) + (dig as u64);
+                        p += 1;
+                    }
+                    push_tok(inout c, TOK_INT, val_b as i64);
+                    continue;
+                }
+            }
             let start: i64 = p;
             var is_f: bool = false;
             while p < n && is_digit(c.src[p] as i64) {
@@ -3259,8 +3282,22 @@ fn parse_primary(inout c: Compiler) -> i64 {
     if k == TOK_INT {
         let v: i64 = cur_v(inout c);
         adv(inout c);
+        var lit_ty: i64 = TY_I64;
+        if cur_k(inout c) == TOK_IDENT {
+            let sid: i64 = cur_v(inout c);
+            if str_matches_id(inout c, sid, "i8") { lit_ty = TY_I8; adv(inout c); }
+            else if str_matches_id(inout c, sid, "i16") { lit_ty = TY_I16; adv(inout c); }
+            else if str_matches_id(inout c, sid, "i32") { lit_ty = TY_I32; adv(inout c); }
+            else if str_matches_id(inout c, sid, "i64") { lit_ty = TY_I64; adv(inout c); }
+            else if str_matches_id(inout c, sid, "u8") { lit_ty = TY_U8; adv(inout c); }
+            else if str_matches_id(inout c, sid, "u16") { lit_ty = TY_U16; adv(inout c); }
+            else if str_matches_id(inout c, sid, "u32") { lit_ty = TY_U32; adv(inout c); }
+            else if str_matches_id(inout c, sid, "u64") { lit_ty = TY_U64; adv(inout c); }
+            else if str_matches_id(inout c, sid, "isize") { lit_ty = TY_ISIZE; adv(inout c); }
+            else if str_matches_id(inout c, sid, "usize") { lit_ty = TY_USIZE; adv(inout c); }
+        }
         emit_mov_ri(inout c, REG_RAX, v);
-        return TY_I64;
+        return lit_ty;
     }
     if k == TOK_FLOAT {
         let bi: i64 = cur_v(inout c);
