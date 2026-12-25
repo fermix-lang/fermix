@@ -6,6 +6,9 @@ module stdlib_generic;
 //     `Hash` / `Eq` constraints with tombstone reuse, automatic 2x rehashing at
 //     70% load, and `Drop`
 //   - `RingBuf[T]`: fixed-capacity heap-backed circular ring buffer with `Drop`
+//   - `Arena[T]`: generational arena allocator with `ArenaHandle` (index, gen),
+//     odd=live/even=free/0=invalid parity, free-list recycling, ABA safety,
+//     explicit `arena_free`, and deterministic `Drop`
 //
 // Zero `raw(FFI)` and zero `extern "C"`: all dynamic memory management flows
 // exclusively through scoped `raw(Mem)` blocks (`@heap_alloc`, `@heap_realloc`,
@@ -733,4 +736,305 @@ pub fn ringbuf_clear[T](inout rb: RingBuf[T]) using (Mem) {
     }
     rb.head = 0;
     rb.len = 0;
+}
+
+// =========================================================================
+// 4. Arena[T] — Generational Generic Arena
+// =========================================================================
+//
+// Generation parity invariant:
+//   - `0`: invalid / never allocated
+//   - odd (`(gen & 1) == 1`): live slot
+//   - even (`gen != 0 && (gen & 1) == 0`): free slot on free list
+// On removal, `gen` increments (odd -> even); if it wraps to `0` from
+// `0xFFFFFFFF`, it advances to `2` so invalid `0` is never reused for a
+// free slot and reused slots always receive an odd non-zero generation.
+//
+// Note on `subscript` / `yield` projection:
+//   Stage-1 `find_subscript_decl_for_type` (`prescan_types.fmx`) currently
+//   gates `subscript`/`yield` dispatch to concrete non-generic types
+//   (`recv_tp + 1 == TOK_LBRACKET` returns `-1`). Callers use `arena_get`,
+//   `arena_set`, and `arena_remove` directly on `Arena[T]`, or wrap a
+//   concrete specialization with `impl <ConcreteArena> { subscript ... }`.
+
+pub struct ArenaHandle {
+    pub index: u32,
+    pub gen: u32,
+}
+
+pub fn arena_handle_invalid() -> ArenaHandle {
+    return ArenaHandle.{
+        index: 0,
+        gen: 0,
+    };
+}
+
+pub fn arena_handle_is_valid(h: ArenaHandle) -> bool {
+    return h.gen != 0 && (h.gen & 1) == 1;
+}
+
+pub struct Arena[T] {
+    data: *var T,
+    gens: *var u32,
+    next_free: *var i64,
+    len: i64,
+    live_count: i64,
+    cap: i64,
+    free_head: i64,
+}
+
+impl[T] Drop for Arena[T] {
+    fn drop(sink self: Arena[T]) using (Mem) {
+        if self.cap > 0 {
+            var i: i64 = 0;
+            raw(Mem) {
+                while i < self.len {
+                    if (self.gens[i] & 1) == 1 {
+                        release_value.[T](@ptr_of(self.data[i]));
+                    }
+                    i += 1;
+                }
+            }
+            raw(Mem) {
+                @heap_free(self.data);
+                @heap_free(self.gens);
+                @heap_free(self.next_free);
+            }
+        }
+    }
+}
+
+pub fn arena_new[T]() -> Arena[T] {
+    return Arena.[T].{
+        data: @null_ptr.[T](),
+        gens: @null_ptr.[u32](),
+        next_free: @null_ptr.[i64](),
+        len: 0,
+        live_count: 0,
+        cap: 0,
+        free_head: -1,
+    };
+}
+
+pub fn arena_with_cap[T](cap: i64) -> Arena[T] using (Mem) {
+    if cap <= 0 {
+        return Arena.[T].{
+            data: @null_ptr.[T](),
+            gens: @null_ptr.[u32](),
+            next_free: @null_ptr.[i64](),
+            len: 0,
+            live_count: 0,
+            cap: 0,
+            free_head: -1,
+        };
+    }
+    var data_ptr: *var T = @null_ptr.[T]();
+    var gens_ptr: *var u32 = @null_ptr.[u32]();
+    var free_ptr: *var i64 = @null_ptr.[i64]();
+    raw(Mem) {
+        data_ptr = @heap_alloc.[T](cap);
+        gens_ptr = @heap_alloc.[u32](cap);
+        free_ptr = @heap_alloc.[i64](cap);
+    }
+    return Arena.[T].{
+        data: data_ptr,
+        gens: gens_ptr,
+        next_free: free_ptr,
+        len: 0,
+        live_count: 0,
+        cap: cap,
+        free_head: -1,
+    };
+}
+
+pub fn arena_len[T](a: Arena[T]) -> i64 {
+    return a.len;
+}
+
+pub fn arena_live_count[T](a: Arena[T]) -> i64 {
+    return a.live_count;
+}
+
+pub fn arena_cap[T](a: Arena[T]) -> i64 {
+    return a.cap;
+}
+
+pub fn arena_is_empty[T](a: Arena[T]) -> bool {
+    return a.live_count == 0;
+}
+
+pub fn arena_is_live[T](a: Arena[T], h: ArenaHandle) -> bool using (Mem) {
+    if h.gen == 0 || (h.gen & 1) == 0 {
+        return false;
+    }
+    let idx: i64 = h.index as i64;
+    if idx < 0 || idx >= a.len {
+        return false;
+    }
+    var cur_gen: u32 = 0;
+    raw(Mem) {
+        cur_gen = a.gens[idx];
+    }
+    return cur_gen == h.gen;
+}
+
+pub fn arena_alloc[T](inout a: Arena[T], item: T) -> ArenaHandle using (Mem) {
+    if a.free_head >= 0 {
+        let idx: i64 = a.free_head;
+        var next_idx: i64 = -1;
+        var gen: u32 = 1;
+        raw(Mem) {
+            next_idx = a.next_free[idx];
+            gen = a.gens[idx] + 1;
+            if gen == 0 {
+                gen = 1;
+            }
+            a.gens[idx] = gen;
+            a.next_free[idx] = -1;
+            write_value.[T](@ptr_of(a.data[idx]), item);
+        }
+        a.free_head = next_idx;
+        a.live_count += 1;
+        return ArenaHandle.{
+            index: idx as u32,
+            gen: gen,
+        };
+    }
+
+    if a.len >= a.cap {
+        var new_cap: i64 = 8;
+        if a.cap > 0 {
+            new_cap = a.cap * 2;
+        }
+        var new_data: *var T = @null_ptr.[T]();
+        var new_gens: *var u32 = @null_ptr.[u32]();
+        var new_free: *var i64 = @null_ptr.[i64]();
+        if a.cap == 0 {
+            raw(Mem) {
+                new_data = @heap_alloc.[T](new_cap);
+                new_gens = @heap_alloc.[u32](new_cap);
+                new_free = @heap_alloc.[i64](new_cap);
+            }
+        } else {
+            raw(Mem) {
+                new_data = @heap_realloc.[T](a.data, new_cap);
+                new_gens = @heap_realloc.[u32](a.gens, new_cap);
+                new_free = @heap_realloc.[i64](a.next_free, new_cap);
+            }
+        }
+        a.data = new_data;
+        a.gens = new_gens;
+        a.next_free = new_free;
+        a.cap = new_cap;
+    }
+
+    let idx: i64 = a.len;
+    raw(Mem) {
+        a.gens[idx] = 1;
+        a.next_free[idx] = -1;
+        write_value.[T](@ptr_of(a.data[idx]), item);
+    }
+    a.len += 1;
+    a.live_count += 1;
+    return ArenaHandle.{
+        index: idx as u32,
+        gen: 1,
+    };
+}
+
+pub fn arena_get[T](a: Arena[T], h: ArenaHandle) -> T ! GenericStdErr using (Mem) {
+    if h.gen == 0 || (h.gen & 1) == 0 {
+        fail GenericStdErr.NotFound;
+    }
+    let idx: i64 = h.index as i64;
+    if idx < 0 || idx >= a.len {
+        fail GenericStdErr.OutOfBounds;
+    }
+    var cur_gen: u32 = 0;
+    raw(Mem) {
+        cur_gen = a.gens[idx];
+    }
+    if cur_gen != h.gen {
+        fail GenericStdErr.NotFound;
+    }
+    raw(Mem) {
+        return copy_value.[T](@ptr_of(a.data[idx]));
+    }
+}
+
+pub fn arena_set[T](inout a: Arena[T], h: ArenaHandle, item: T) -> i64 ! GenericStdErr using (Mem) {
+    if h.gen == 0 || (h.gen & 1) == 0 {
+        fail GenericStdErr.NotFound;
+    }
+    let idx: i64 = h.index as i64;
+    if idx < 0 || idx >= a.len {
+        fail GenericStdErr.OutOfBounds;
+    }
+    var cur_gen: u32 = 0;
+    raw(Mem) {
+        cur_gen = a.gens[idx];
+    }
+    if cur_gen != h.gen {
+        fail GenericStdErr.NotFound;
+    }
+    raw(Mem) {
+        release_value.[T](@ptr_of(a.data[idx]));
+        write_value.[T](@ptr_of(a.data[idx]), item);
+    }
+    return 0;
+}
+
+pub fn arena_remove[T](inout a: Arena[T], h: ArenaHandle) -> T ! GenericStdErr using (Mem) {
+    if h.gen == 0 || (h.gen & 1) == 0 {
+        fail GenericStdErr.NotFound;
+    }
+    let idx: i64 = h.index as i64;
+    if idx < 0 || idx >= a.len {
+        fail GenericStdErr.OutOfBounds;
+    }
+    var cur_gen: u32 = 0;
+    raw(Mem) {
+        cur_gen = a.gens[idx];
+    }
+    if cur_gen != h.gen {
+        fail GenericStdErr.NotFound;
+    }
+    var next_gen: u32 = cur_gen + 1;
+    if next_gen == 0 {
+        next_gen = 2;
+    }
+    raw(Mem) {
+        let item: T = take_value.[T](@ptr_of(a.data[idx]));
+        a.gens[idx] = next_gen;
+        a.next_free[idx] = a.free_head;
+        a.free_head = idx;
+        a.live_count -= 1;
+        return sink item;
+    }
+}
+
+pub fn arena_free[T](inout a: Arena[T]) using (Mem) {
+    if a.cap > 0 {
+        var i: i64 = 0;
+        raw(Mem) {
+            while i < a.len {
+                if (a.gens[i] & 1) == 1 {
+                    release_value.[T](@ptr_of(a.data[i]));
+                }
+                i += 1;
+            }
+        }
+        raw(Mem) {
+            @heap_free(a.data);
+            @heap_free(a.gens);
+            @heap_free(a.next_free);
+        }
+    }
+    a.data = @null_ptr.[T]();
+    a.gens = @null_ptr.[u32]();
+    a.next_free = @null_ptr.[i64]();
+    a.len = 0;
+    a.live_count = 0;
+    a.cap = 0;
+    a.free_head = -1;
 }
