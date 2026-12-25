@@ -928,7 +928,22 @@ fn core_validate_module_exprs(toks: i64, src: i64, errs_out: i64) -> i64 using (
                     let prev_k: i64 = tok_kind(toks, bp - 1);
                     let prev_ret: bool = tok_is_kw(toks, src, bp - 1, "return");
                     let is_range_eq: bool = prev_k == TOK_EQ && bp >= q + 3 && tok_kind(toks, bp - 2) == TOK_DOT && tok_kind(toks, bp - 3) == TOK_DOT;
-                    if (!is_range_eq && prev_k == TOK_EQ) || prev_k == TOK_LPAREN || prev_k == TOK_COMMA || prev_ret {
+                    var is_pat_bind_eq: bool = false;
+                    if prev_k == TOK_EQ {
+                        var back: i64 = bp - 2;
+                        while back >= q + 1 {
+                            let bk: i64 = tok_kind(toks, back);
+                            if bk == TOK_SEMI || bk == TOK_LBRACE || bk == TOK_RBRACE {
+                                break;
+                            }
+                            if tok_is_kw(toks, src, back, "let") && back > q + 1 && (tok_is_kw(toks, src, back - 1, "if") || tok_is_kw(toks, src, back - 1, "while")) {
+                                is_pat_bind_eq = true;
+                                break;
+                            }
+                            back -= 1;
+                        }
+                    }
+                    if (!is_range_eq && !is_pat_bind_eq && prev_k == TOK_EQ) || prev_k == TOK_LPAREN || prev_k == TOK_COMMA || prev_ret {
                         let bad_f: i64 = core_validate_struct_lit_fields(toks, bp + 1);
                         if bad_f >= 0 {
                             fmx_ast_push(errs_out, CORE_ERR_MALFORMED_STRUCT_LIT, bad_f, fn_name_pos, 0);
