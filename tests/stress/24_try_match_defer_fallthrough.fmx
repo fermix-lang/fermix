@@ -150,7 +150,7 @@ fn assign_try_forms(inout k: KernelState, v0: i64, v1: i64, v2: i64) -> AppSpine
     return AppSpine.{ head: spine.head, argc: spine.argc, args: spine.args };
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var k: KernelState = KernelState.{ depth: 0, defer_log: 0, errdefer_log: 0, last_val: 0 as u32 };
 
     // 1. Bug 1: Ok path for `return expr?;` and `@assert(expr?);`

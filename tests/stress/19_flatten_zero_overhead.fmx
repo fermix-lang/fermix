@@ -68,7 +68,7 @@ export "C" fn flatten_generic_fold(buf: [u8], base: i64, n: i64) -> i64 {
     return acc;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var data: [u8; 16] = [0; 16];
     for i in 0..16 {
         data[i] = (i + 1) as u8;

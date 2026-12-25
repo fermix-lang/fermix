@@ -967,8 +967,15 @@ fn ctx_find_fn_param_const_ptr(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, 
     var i: i64 = 0;
     while i < n {
         if fmx_ast_tag(arr, i) == param_idx && tok_eq_tok(toks, src, fmx_ast_a(arr, i), fn_name_pos) {
-            if (fmx_ast_c(arr, i) & 1) != 0 {
-                let tp: i64 = fmx_ast_b(arr, i);
+            let pflags: i64 = fmx_ast_c(arr, i);
+            let tp: i64 = fmx_ast_b(arr, i);
+            if (pflags & 8) != 0 {
+                if tp >= 0 && !is_slice_type(toks, src, tp) && !core_is_fixed_array_type(toks, src, tp) {
+                    return tp;
+                }
+                return -1;
+            }
+            if (pflags & 1) != 0 {
                 if tp >= 0 && ctx_is_large_struct(ctx, toks, src, tp) {
                     return tp;
                 }

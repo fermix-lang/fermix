@@ -75,7 +75,7 @@ export "C" fn lz4_control_unguarded(inout dst: [u8], src: [u8], ip: usize, op: u
     return (b as u64) + (w as u64);
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var src: [u8; 32] = [0; 32];
     var dst: [u8; 64] = [0; 64];
     for i in 0..32 {

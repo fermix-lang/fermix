@@ -12,7 +12,7 @@ fn dot_scaled(a: Vec2, b: Vec2, scale: i64) -> i64
     return prod * scale;
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let p: Vec2 = Vec2.{ x: 3, y: 4 };
     let q: Vec2 = Vec2.{ x: 10, y: 20 };
     let res: i64 = dot_scaled(p, q, 2);

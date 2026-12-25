@@ -93,7 +93,7 @@ export "C" fn dns_header_early_exit_id(in pkt: [u8]) -> u64 {
     return @wrap_add.[u64](@wrap_add.[u64](txid, flags), arcount);
 }
 
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     var wire: [u8; 32] = [0; 32];
     for i in 0..32 {
         wire[i] = (i + 1) as u8;

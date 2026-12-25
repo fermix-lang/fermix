@@ -72,7 +72,7 @@ fn atomic_bump_ticks() -> u64 using (Mem) {
     return prev + cur;
 }
 
-fn main() -> i32 using (Mem) {
+fn main() -> i32 using (Mem, IO) {
     if @sizeof.[PackedHeader]() != 7 { return 1; }
     if @sizeof(PackedHeader) != 7 { return 2; }
     if @sizeof.[IdtEntry]() != 16 { return 3; }

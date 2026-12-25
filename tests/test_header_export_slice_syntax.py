@@ -30,7 +30,7 @@ def _resolve_stage1(work: Path) -> Path:
 
     seed_bin = work / "seed_fermix1"
     subprocess.run(
-        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), "-o", str(seed_bin)],
+        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(seed_bin)],
         cwd=ROOT,
         check=True,
     )
@@ -209,6 +209,7 @@ class TestHeaderExportSliceSyntax(unittest.TestCase):
                 str(consumer_c),
                 str(c_lib_path),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(consumer_bin),
             ],

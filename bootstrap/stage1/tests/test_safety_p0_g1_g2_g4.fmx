@@ -190,7 +190,7 @@ fn test_g4_caps_and_send() -> i64 using (Mem, Asm, Spawn) {
     return 0;
 }
 
-fn main() -> i32 using (FFI, Mem, Asm, Spawn) {
+fn main() -> i32 using (FFI, Mem, Asm, Spawn, IO) {
     if test_g1_disjoint_mvs() != 0 {
         return 1;
     }

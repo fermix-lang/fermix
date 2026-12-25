@@ -220,7 +220,9 @@ fn emit_direct_method_call_ctx(
                 lp_m = skip_balanced(stream, lp_m, TOK_LBRACKET, TOK_RBRACKET);
             }
             if tok_kind(stream, lp_m) == TOK_LPAREN {
-                if tok_is_kw(stream, src, lp_m + 1, "inout") && tok_is_kw(stream, src, lp_m + 2, "self") {
+                // `impl` methods compile with `allow_const_ptr = false`, so only explicit
+                // `inout self` / `in self` receivers take a pointer.
+                if (tok_is_kw(stream, src, lp_m + 1, "inout") || tok_is_kw(stream, src, lp_m + 1, "in")) && tok_is_kw(stream, src, lp_m + 2, "self") {
                     wants_inout_self = true;
                 }
                 let after_mp: i64 = skip_balanced(stream, lp_m, TOK_LPAREN, TOK_RPAREN);

@@ -24,7 +24,7 @@ def _resolve_stage1(work: Path) -> Path:
 
     seed_bin = work / "seed_fermix1"
     subprocess.run(
-        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), "-o", str(seed_bin)],
+        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(SEED_C), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(seed_bin)],
         cwd=ROOT,
         check=True,
     )
@@ -36,7 +36,7 @@ def _resolve_stage1(work: Path) -> Path:
     )
     stage1_bin = work / "stage1_cur"
     subprocess.run(
-        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(stage1_c), str(RUNTIME_C), "-o", str(stage1_bin)],
+        [CC, "-std=c23", "-O2", f"-I{RUNTIME_INC}", str(stage1_c), str(RUNTIME_C), *([] if os.name == "nt" else ["-pthread"]), "-o", str(stage1_bin)],
         cwd=ROOT,
         check=True,
     )
@@ -84,6 +84,7 @@ class TestStage1ZeroLenFixedArray(unittest.TestCase):
                 f"-I{RUNTIME_INC}",
                 str(c_path),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ],
@@ -113,7 +114,7 @@ class TestStage1ZeroLenFixedArray(unittest.TestCase):
     }
     return s.len + (s[0] as usize) - (s[0] as usize);
 }
-fn main() -> i32 {
+fn main() -> i32 using (IO) {
     let a: [u8; 0] = [];
     let v: [u8] = a;
     var count: i32 = 0;

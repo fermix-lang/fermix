@@ -6,7 +6,7 @@
   "lean_schema": "fmx-lean-v2",
   "tv_schema": "fmx-tv-v3",
   "pins": {
-    "fermix_formal_sha": "432453fec6dc157a663e160fb431ecc024f38946",
+    "fermix_formal_sha": "9a63179071a83fc222fa2a61ace46711234f721e",
     "org_github_workflow_sha": "b41794bdbac10d37a4fc28d200c69f903de43499"
   },
   "ecosystem": {
@@ -14,6 +14,8 @@
   },
   "lean_obligation_schema": "fmx-lean-v1",
   "lean_bridge_schema": "fmx-lean-v2",
-  "supported_editions": ["2026"],
+  "supported_editions": [
+    "2026"
+  ],
   "default_edition": "2026"
 }

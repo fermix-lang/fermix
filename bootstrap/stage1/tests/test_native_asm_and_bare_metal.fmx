@@ -82,7 +82,7 @@ fn test_atomics() -> u64 using (Mem) {
     return cur + (fval as u64);
 }
 
-fn main() -> i32 using (Asm, Mem) {
+fn main() -> i32 using (Asm, Mem, IO) {
     let cl: CacheLine = CacheLine.{ head: 10, tail: 32 };
     let ab: AlignedBlock = AlignedBlock.{ tag: 1, payload: 2 };
     if @sizeof.[CacheLine]() < 64 {

@@ -56,7 +56,7 @@ fn run_atomic_demo() -> i64 using (Spawn, FFI, Mem, Alloc) {
     thread_scope_spawn(inout scope, sink w_a3, 0);
 
     thread_scope_join(inout scope);
-    return arc_atomic_load(inout counter);
+    return arc_atomic_load(in counter);
 }
 
 fn run_mutex_demo() -> i64 using (Spawn, FFI, Mem, Alloc) {

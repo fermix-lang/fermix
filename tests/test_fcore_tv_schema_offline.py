@@ -82,6 +82,7 @@ def _build_stage1(work: Path) -> Path:
         str(SEED_C),
         str(RUNTIME_C),
         f"-I{RUNTIME_DIR}",
+        *([] if os.name == "nt" else ["-pthread"]),
         "-o",
         str(out),
     ]

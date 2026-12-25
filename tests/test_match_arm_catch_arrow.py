@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -54,6 +55,7 @@ class MatchArmCatchArrowTests(Stage1TestCase):
             "-I", str(REPO_ROOT / "runtime"),
             str(c_path),
             str(REPO_ROOT / "runtime" / "fermix_std.c"),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o", str(bin_path),
         ])
         self.assertEqual(comp.returncode, 0, f"{name} gcc failed:\n{comp.stdout}\n{comp.stderr}")

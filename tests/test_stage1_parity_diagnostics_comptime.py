@@ -69,6 +69,7 @@ class Stage1ParityDiagnosticsComptimeTests(Stage1TestCase):
                 f"-I{RUNTIME_DIR}",
                 str(stage2_c),
                 str(RUNTIME_C),
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(stage2_bin),
             ]
