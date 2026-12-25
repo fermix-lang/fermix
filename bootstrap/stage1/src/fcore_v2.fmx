@@ -1777,13 +1777,12 @@ fn fc2_emit_pure_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, ou
         if aux == -9223372036854775807 - 1 {
             fmx_str_push_cstr(out, "INT64_MIN");
         } else if aux >= -2147483647 && aux <= 2147483647 {
-            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_cstr(out, "(int64_t)");
             fmx_str_push_i64(out, aux);
-            fmx_str_push_cstr(out, ")");
         } else {
-            fmx_str_push_cstr(out, "((int64_t)");
+            fmx_str_push_cstr(out, "(int64_t)");
             fmx_str_push_i64(out, aux);
-            fmx_str_push_cstr(out, "LL)");
+            fmx_str_push_cstr(out, "LL");
         }
         return true;
     }
@@ -1828,20 +1827,20 @@ fn fc2_emit_pure_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, ou
             fmx_str_push_cstr(out, ")");
             return ok_l && ok_r;
         }
-        fmx_str_push_cstr(out, "((");
+        if depth > 0 { fmx_str_push_cstr(out, "("); }
         let ok_l: bool = fc2_emit_pure_expr_c23(m, toks, src, expr_id_new(lhs), out, depth + 1);
-        if aux == TOK_AMP { fmx_str_push_cstr(out, ") & ("); }
-        else if aux == TOK_PIPE { fmx_str_push_cstr(out, ") | ("); }
-        else if aux == TOK_CARET { fmx_str_push_cstr(out, ") ^ ("); }
-        else if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") == ("); }
-        else if aux == TOK_NE { fmx_str_push_cstr(out, ") != ("); }
-        else if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
-        else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
-        else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
-        else if aux == TOK_GE { fmx_str_push_cstr(out, ") >= ("); }
+        if aux == TOK_AMP { fmx_str_push_cstr(out, " & "); }
+        else if aux == TOK_PIPE { fmx_str_push_cstr(out, " | "); }
+        else if aux == TOK_CARET { fmx_str_push_cstr(out, " ^ "); }
+        else if aux == TOK_EQEQ { fmx_str_push_cstr(out, " == "); }
+        else if aux == TOK_NE { fmx_str_push_cstr(out, " != "); }
+        else if aux == TOK_LT { fmx_str_push_cstr(out, " < "); }
+        else if aux == TOK_LE { fmx_str_push_cstr(out, " <= "); }
+        else if aux == TOK_GT { fmx_str_push_cstr(out, " > "); }
+        else if aux == TOK_GE { fmx_str_push_cstr(out, " >= "); }
         else { return false; }
         let ok_r: bool = fc2_emit_pure_expr_c23(m, toks, src, expr_id_new(rhs), out, depth + 1);
-        fmx_str_push_cstr(out, "))");
+        if depth > 0 { fmx_str_push_cstr(out, ")"); }
         return ok_l && ok_r;
     }
     return false;
@@ -2205,20 +2204,20 @@ fn fc2_emit_anf_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, out
             fmx_str_push_cstr(out, "))))");
             return ok_l && ok_r;
         }
-        fmx_str_push_cstr(out, "((");
+        if depth > 0 { fmx_str_push_cstr(out, "("); }
         let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(lhs), out, depth + 1);
-        if aux == TOK_AMP { fmx_str_push_cstr(out, ") & ("); }
-        else if aux == TOK_PIPE { fmx_str_push_cstr(out, ") | ("); }
-        else if aux == TOK_CARET { fmx_str_push_cstr(out, ") ^ ("); }
-        else if aux == TOK_EQEQ { fmx_str_push_cstr(out, ") == ("); }
-        else if aux == TOK_NE { fmx_str_push_cstr(out, ") != ("); }
-        else if aux == TOK_LT { fmx_str_push_cstr(out, ") < ("); }
-        else if aux == TOK_LE { fmx_str_push_cstr(out, ") <= ("); }
-        else if aux == TOK_GT { fmx_str_push_cstr(out, ") > ("); }
-        else if aux == TOK_GE { fmx_str_push_cstr(out, ") >= ("); }
+        if aux == TOK_AMP { fmx_str_push_cstr(out, " & "); }
+        else if aux == TOK_PIPE { fmx_str_push_cstr(out, " | "); }
+        else if aux == TOK_CARET { fmx_str_push_cstr(out, " ^ "); }
+        else if aux == TOK_EQEQ { fmx_str_push_cstr(out, " == "); }
+        else if aux == TOK_NE { fmx_str_push_cstr(out, " != "); }
+        else if aux == TOK_LT { fmx_str_push_cstr(out, " < "); }
+        else if aux == TOK_LE { fmx_str_push_cstr(out, " <= "); }
+        else if aux == TOK_GT { fmx_str_push_cstr(out, " > "); }
+        else if aux == TOK_GE { fmx_str_push_cstr(out, " >= "); }
         else { return false; }
         let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(rhs), out, depth + 1);
-        fmx_str_push_cstr(out, "))");
+        if depth > 0 { fmx_str_push_cstr(out, ")"); }
         return ok_l && ok_r;
     }
     return false;

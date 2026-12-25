@@ -135,7 +135,7 @@ fn f_trapping_fallback(a: i64, b: i64) -> i64 {
 
         # Confirm the wired FC2_EXPR bridge actually fired for pure i64/bool expressions.
         self.assertIn("fmx_wrap_add_i64(a, fmx_wrap_mul_i64(b, c))", emitted_c)
-        self.assertIn("((((a) & (((int64_t)1)))) == (((int64_t)0)))", emitted_c)
+        self.assertIn("(a & (int64_t)1) == (int64_t)0", emitted_c)
 
         harness_c = self.work / "pure_bridge_harness.c"
         harness_c.write_text(
