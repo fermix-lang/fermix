@@ -737,29 +737,11 @@ fn emit_pruned_preamble_and_body(
             fmx_str_push_cstr(out, "#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
             rem_m = rem_m - (rem_m & PRL_M_NORETURN);
         }
-        if (rem_m & PRL_M_AUTO) != 0 {
-            fmx_str_push_cstr(out, "#ifndef FMX_AUTO\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_AUTO __extension__ __auto_type\n#else\n#define FMX_AUTO int64_t\n#endif\n#endif\n");
-            rem_m = rem_m - (rem_m & PRL_M_AUTO);
-        }
     }
     emit_portable_macros_pruned(out, ctx, rem_m, h, include_std_base);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
-    if ctx_c_std(ctx) == C_STD_C11 {
-        let blen: i64 = fmx_str_len(body_buf);
-        var bi: i64 = 0;
-        while bi < blen {
-            if bi + 26 <= blen && prl_slice_eq_cstr(body_buf, bi, bi + 26, "FMX_MAYBE_UNUSED FMX_AUTO ") {
-                fmx_str_push_cstr(out, "FMX_AUTO FMX_MAYBE_UNUSED ");
-                bi += 26;
-            } else {
-                fmx_str_push_byte(out, fmx_str_byte_at(body_buf, bi));
-                bi += 1;
-            }
-        }
-    } else {
-        fmx_str_push_handle(out, body_buf);
-    }
+    fmx_str_push_handle(out, body_buf);
     fmx_str_free(helpers_buf);
     fmx_str_free(closure_buf);
 }

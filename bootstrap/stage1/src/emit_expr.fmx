@@ -2443,6 +2443,33 @@ fn anf_binop_find_split(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> 
     return best_pos;
 }
 
+fn c11_temp_type_ok(tp: i64) -> bool {
+    if tp >= INFER_TY_BASE {
+        return tp == INFER_TY_I8 || tp == INFER_TY_I16 || tp == INFER_TY_I32 || tp == INFER_TY_I64
+            || tp == INFER_TY_U8 || tp == INFER_TY_U16 || tp == INFER_TY_U32 || tp == INFER_TY_U64
+            || tp == INFER_TY_F64 || tp == INFER_TY_BOOL || tp == INFER_TY_STR || tp == INFER_TY_USIZE;
+    }
+    if tp <= -100 {
+        return true;
+    }
+    return tp >= 0;
+}
+
+fn emit_c11_temp_type(stream: i64, src: i64, out: i64, tp: i64, ctx: i64, fc: i64) -> bool using (FFI) {
+    if tp >= INFER_TY_BASE {
+        return emit_inferred_c_type(out, tp);
+    }
+    if tp <= -100 && ctx >= 0 {
+        emit_drop_type_name(ctx, stream, src, out, tp, fc);
+        return true;
+    }
+    if tp >= 0 {
+        emit_c_type_subst(stream, src, out, tp, fc);
+        return true;
+    }
+    return false;
+}
+
 fn anf_binop_types_supported(stream: i64, src: i64, s: i64, op_pos: i64, e: i64, ctx: i64, fc: i64, locals_head: i64) -> bool using (FFI) {
     let op_dir: i64 = emit_cc_rel_dir(stream, op_pos);
     if op_dir != 0 {
@@ -2480,6 +2507,12 @@ fn anf_binop_types_supported(stream: i64, src: i64, s: i64, op_pos: i64, e: i64,
             return false;
         }
     }
+    if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+        let full_tp: i64 = infer_expr_type_range(stream, src, s, e, ctx, fc, locals_head);
+        if !c11_temp_type_ok(full_tp) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -2494,11 +2527,19 @@ fn anf_binop_tree_supported(stream: i64, src: i64, s: i64, e: i64, ctx: i64, fc:
             cs += 1;
             ce -= 1;
         } else {
+            if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+                let leaf_tp: i64 = infer_expr_type_range(stream, src, cs, ce, ctx, fc, locals_head);
+                return c11_temp_type_ok(leaf_tp);
+            }
             return true;
         }
     }
     let op_pos: i64 = anf_binop_find_split(stream, src, cs, ce);
     if op_pos < 0 {
+        if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+            let leaf_tp: i64 = infer_expr_type_range(stream, src, cs, ce, ctx, fc, locals_head);
+            return c11_temp_type_ok(leaf_tp);
+        }
         return true;
     }
     if !anf_binop_types_supported(stream, src, cs, op_pos, ce, ctx, fc, locals_head) {
@@ -2616,7 +2657,14 @@ fn emit_anf_binop_hoist(
         emit_anf_binop_hoist(stream, src, out, cs, op_pos, ctx, fc, locals_head, cur_top, depth, lhs_var, rec_depth + 1);
         emit_anf_binop_hoist(stream, src, out, op_pos + 1, ce, ctx, fc, locals_head, cur_top, depth, rhs_var, rec_depth + 1);
         emit_indent(out, depth);
-        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_b_");
+        if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+            let b_tp: i64 = infer_expr_type_range(stream, src, cs, ce, ctx, fc, locals_head);
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            emit_c11_temp_type(stream, src, out, b_tp, ctx, fc);
+            fmx_str_push_cstr(out, " __fmx_b_");
+        } else {
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_b_");
+        }
         fmx_str_push_i64(out, op_pos);
         fmx_str_push_cstr(out, " = ");
         anf_emit_combined_binop(stream, src, out, op_pos, cs, ce, lhs_var, rhs_var, ctx, fc, locals_head);
@@ -2632,7 +2680,14 @@ fn emit_anf_binop_hoist(
         return;
     }
     emit_indent(out, depth);
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_v_");
+    if ctx >= 0 && ctx_c_std(ctx) == C_STD_C11 {
+        let v_tp: i64 = infer_expr_type_range(stream, src, cs, ce, ctx, fc, locals_head);
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+        emit_c11_temp_type(stream, src, out, v_tp, ctx, fc);
+        fmx_str_push_cstr(out, " __fmx_v_");
+    } else {
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_v_");
+    }
     fmx_str_push_i64(out, cs);
     fmx_str_push_cstr(out, " = ");
     emit_cast_ctx(stream, src, out, cs, ctx, fc, locals_head, cur_top);
