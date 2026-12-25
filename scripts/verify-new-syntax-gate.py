@@ -30,9 +30,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "skip_balanced": 91,
     },
     "bootstrap/stage1/src/loader.fmx": {
-        "tok_is_kw": 191,
-        "skip_balanced": 93,
-        "desugar_passes": 10,
+        "tok_is_kw": 8,
+        "skip_balanced": 0,
+        "desugar_passes": 0,
     },
 }
 
