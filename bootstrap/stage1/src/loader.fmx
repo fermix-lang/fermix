@@ -3443,6 +3443,7 @@ fn desugar_for_inclusive_once(src: i64, inout tmp_id: i64, inout rewrote: bool) 
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if tok_is_kw(toks, src, p, "for")
+            && (p == 0 || !tok_is_kw(toks, src, p - 1, "comptime"))
             && tok_kind(toks, p + 1) == TOK_IDENT
             && tok_is_kw(toks, src, p + 2, "in") {
             let var_tok: i64 = p + 1;
@@ -3462,7 +3463,28 @@ fn desugar_for_inclusive_once(src: i64, inout tmp_id: i64, inout rewrote: bool) 
                     q += 1;
                 }
             }
-            if dd > start_p && q > dd + 3 && tok_kind(toks, q) == TOK_LBRACE {
+            var has_narrow_bound: bool = false;
+            var bi: i64 = start_p;
+            while bi < q {
+                if tok_kind(toks, bi) == TOK_LPAREN {
+                    has_narrow_bound = true;
+                    break;
+                } else if tok_kind(toks, bi) == TOK_INT {
+                    let tb: i64 = fmx_ast_b(toks, bi);
+                    if tb > fmx_ast_a(toks, bi) + 1 {
+                        let lc: i64 = fmx_str_byte_at(src, tb - 1);
+                        if lc == 56 || lc == 54 || lc == 50 {
+                            let pc: i64 = fmx_str_byte_at(src, tb - 2);
+                            if pc == 117 || pc == 105 || pc == 49 || pc == 51 {
+                                has_narrow_bound = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                bi += 1;
+            }
+            if has_narrow_bound && dd > start_p && q > dd + 3 && tok_kind(toks, q) == TOK_LBRACE {
                 let lbrace: i64 = q;
                 let rb: i64 = pb_skip_balanced(toks, lbrace, TOK_LBRACE, TOK_RBRACE);
                 let tid: i64 = tmp_id;
