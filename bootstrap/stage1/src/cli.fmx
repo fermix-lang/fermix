@@ -465,8 +465,10 @@ fn enforce_all_checker_passes_or_stderr(toks: i64, src: i64, base_path: str, fue
 
 fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_limit: i64) -> i64 using (FFI) {
     while true {
-    var src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    var src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return -1;
     }
 
@@ -477,6 +479,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
 
     if tok_count >= 0 {
         var ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         var rw_errs: i64 = 0;
         let rw_src: i64 = rewrite_dot_enum_selectors(toks, src, ctx, -1, inout rw_errs);
         if rw_src != src {
@@ -487,6 +490,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
             toks = fmx_ast_new();
             tok_count = lex_source(src, toks);
             ctx = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+            ctx_set_entry_module(ctx, entry_mod_h);
         }
         let mdiag: i64 = fmx_str_new();
         if check_owned_closure_alloc_contract(toks, src, mdiag, ctx) > 0 {
@@ -495,6 +499,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
             free_ctx(ctx);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
             return -2;
         }
         fmx_str_free(mdiag);
@@ -502,6 +507,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
             free_ctx(ctx);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
             return -2;
         }
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
@@ -513,6 +519,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
 
     fmx_ast_free(toks);
     fmx_str_free(src);
+    fmx_str_free(entry_mod_h);
     return out;
     }
     return -1;
@@ -586,8 +593,10 @@ fn compile_file_to_lib_with_fuel(in_path: str, out_prefix: str, profile: i64, c_
 
 fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i64, c_std: i64, fuel_limit: i64, with_provenance: bool) -> i32 using (FFI) {
     while true {
-    let src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    let src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return 3;
     }
 
@@ -603,6 +612,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
 
     if tok_count >= 0 {
         let ctx: i64 = prescan_module_with_path(toks, src, true, profile, c_std, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         let cdiag: i64 = fmx_str_new();
         if check_owned_closure_alloc_contract(toks, src, cdiag, ctx) > 0 {
             eprint_str_handle(cdiag);
@@ -612,6 +622,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
             fmx_str_free(c_out);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
             return 1;
         }
         fmx_str_free(cdiag);
@@ -621,6 +632,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
             fmx_str_free(c_out);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
             return 1;
         }
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
@@ -679,6 +691,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
     fmx_str_free(h_out);
     fmx_ast_free(toks);
     fmx_str_free(src);
+    fmx_str_free(entry_mod_h);
     if wr_h != 0 || wr_c != 0 {
         return 4;
     }
@@ -2924,8 +2937,10 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
         return 2;
     }
 
-    let src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    let src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return 3;
     }
 
@@ -2939,6 +2954,7 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
 
     if tok_count >= 0 {
         let ctx: i64 = prescan_module_with_path(toks, src, true, profile, c_std, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         if !explain_abi || has_out {
             abi_emit_c_header(amod, toks, src, h_out, ctx, false);
@@ -2949,6 +2965,7 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
         free_abi_module(amod);
         free_ctx(ctx);
     }
+    fmx_str_free(entry_mod_h);
 
     var wr: i64 = 0;
     if has_out {
@@ -3021,8 +3038,10 @@ fn run_explain_abi_cmd(argc: i64) -> i32 using (FFI) {
         return 2;
     }
 
-    let src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    let src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return 3;
     }
 
@@ -3032,11 +3051,13 @@ fn run_explain_abi_cmd(argc: i64) -> i32 using (FFI) {
 
     if tok_count >= 0 {
         let ctx: i64 = prescan_module_with_path(toks, src, true, PROFILE_HOSTED, C_STD_C23, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         abi_emit_explain_report(amod, toks, src, ctx, report_out);
         free_abi_module(amod);
         free_ctx(ctx);
     }
+    fmx_str_free(entry_mod_h);
 
     var wr: i64 = 0;
     if has_out {
@@ -3113,8 +3134,10 @@ fn run_bindgen_rust_cmd(argc: i64) -> i32 using (FFI) {
         return 2;
     }
 
-    let src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    let src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return 3;
     }
 
@@ -3127,11 +3150,13 @@ fn run_bindgen_rust_cmd(argc: i64) -> i32 using (FFI) {
 
     if tok_count >= 0 {
         let ctx: i64 = prescan_module_with_path(toks, src, true, PROFILE_HOSTED, C_STD_C23, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         abi_emit_rust_bindings(amod, toks, src, ctx, rs_out);
         free_abi_module(amod);
         free_ctx(ctx);
     }
+    fmx_str_free(entry_mod_h);
 
     var wr: i64 = 0;
     if has_out {
@@ -3206,8 +3231,10 @@ fn run_emit_fmxi_cmd(argc: i64) -> i32 using (FFI) {
         return 2;
     }
 
-    let src: i64 = load_source_with_imports(in_path);
+    let entry_mod_h: i64 = fmx_str_new();
+    let src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
     if src < 0 {
+        fmx_str_free(entry_mod_h);
         return 3;
     }
 
@@ -3217,11 +3244,13 @@ fn run_emit_fmxi_cmd(argc: i64) -> i32 using (FFI) {
 
     if tok_count >= 0 {
         let ctx: i64 = prescan_module_with_path(toks, src, true, PROFILE_HOSTED, C_STD_C23, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         abi_emit_fmxi(amod, toks, src, ctx, fmxi_out);
         free_abi_module(amod);
         free_ctx(ctx);
     }
+    fmx_str_free(entry_mod_h);
 
     var wr: i64 = 0;
     if has_out {

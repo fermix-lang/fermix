@@ -1232,49 +1232,13 @@ fn abi_emit_module_ident(toks: i64, src: i64, ctx: i64, out: i64) using (FFI) {
             abi_emit_sanitized_mod_span(src, fmx_ast_a(toks, mp), fmx_ast_b(toks, mp), out);
         }
     } else if ctx >= 0 {
-        let bp: i64 = fmx_ast_tag(ctx, CTX_BASE_PATH);
-        let blen: i64 = fmx_str_len(bp);
-        var found_raw_mod: bool = false;
-        if blen > 0 {
-            let raw_src: i64 = fmx_file_read(fmx_str_as_cstr(bp));
-            if raw_src >= 0 {
-                let raw_toks: i64 = fmx_ast_new();
-                let rcnt: i64 = lex_source(raw_src, raw_toks);
-                if rcnt >= 0 {
-                    var rp: i64 = 0;
-                    var rmod: i64 = -1;
-                    while tok_kind(raw_toks, rp) != TOK_EOF {
-                        if tok_is_kw(raw_toks, raw_src, rp, "module") && tok_kind(raw_toks, rp + 1) == TOK_IDENT {
-                            rmod = rp + 1;
-                            break;
-                        }
-                        if tok_is_kw(raw_toks, raw_src, rp, "export") && tok_is_kw(raw_toks, raw_src, rp + 1, "module") && tok_kind(raw_toks, rp + 2) == TOK_IDENT {
-                            rmod = rp + 2;
-                            break;
-                        }
-                        if tok_is_kw(raw_toks, raw_src, rp, "fn") || tok_is_kw(raw_toks, raw_src, rp, "struct") || tok_is_kw(raw_toks, raw_src, rp, "enum") {
-                            break;
-                        }
-                        rp += 1;
-                    }
-                    if rmod >= 0 {
-                        abi_emit_sanitized_mod_span(raw_src, fmx_ast_a(raw_toks, rmod), fmx_ast_b(raw_toks, rmod), out);
-                        var rmp: i64 = rmod;
-                        while tok_kind(raw_toks, rmp + 1) == TOK_DOT && tok_kind(raw_toks, rmp + 2) == TOK_IDENT {
-                            fmx_str_push_cstr(out, "_");
-                            rmp += 2;
-                            abi_emit_sanitized_mod_span(raw_src, fmx_ast_a(raw_toks, rmp), fmx_ast_b(raw_toks, rmp), out);
-                        }
-                        found_raw_mod = true;
-                    }
-                }
-                fmx_ast_free(raw_toks);
-                fmx_str_free(raw_src);
-            }
-        }
-        if found_raw_mod {
+        let em: i64 = ctx_entry_module(ctx);
+        if em >= 0 && fmx_str_len(em) > 0 {
+            abi_emit_sanitized_mod_span(em, 0, fmx_str_len(em), out);
             return;
         }
+        let bp: i64 = fmx_ast_tag(ctx, CTX_BASE_PATH);
+        let blen: i64 = fmx_str_len(bp);
         var sstart: i64 = 0;
         var i: i64 = 0;
         while i < blen {

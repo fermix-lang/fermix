@@ -35,6 +35,7 @@ const CTX_CLOSURES: i64 = 14;
 const CTX_EMBED_SLICES: i64 = 15;
 const CTX_BASE_PATH: i64 = 16;
 const CTX_TUPLE_TYPES: i64 = 17;
+const CTX_ENTRY_MODULE: i64 = 18;
 
 const PROFILE_HOSTED: i64 = 0;
 const PROFILE_FREESTANDING: i64 = 1;
@@ -1323,6 +1324,7 @@ fn free_ctx(ctx: i64) using (FFI) {
     fmx_ast_free(fmx_ast_tag(ctx, CTX_EMBED_SLICES));
     fmx_str_free(fmx_ast_tag(ctx, CTX_BASE_PATH));
     fmx_ast_free(fmx_ast_tag(ctx, CTX_TUPLE_TYPES));
+    fmx_str_free(fmx_ast_tag(ctx, CTX_ENTRY_MODULE));
     fmx_ast_free(ctx);
 }
 
@@ -1331,6 +1333,23 @@ fn ctx_base_path(ctx: i64) -> i64 using (FFI) {
         return -1;
     }
     return fmx_ast_tag(ctx, CTX_BASE_PATH);
+}
+
+fn ctx_entry_module(ctx: i64) -> i64 using (FFI) {
+    if ctx < 0 {
+        return -1;
+    }
+    return fmx_ast_tag(ctx, CTX_ENTRY_MODULE);
+}
+
+fn ctx_set_entry_module(ctx: i64, entry_mod_h: i64) using (FFI) {
+    if ctx < 0 || entry_mod_h < 0 {
+        return;
+    }
+    let dst: i64 = fmx_ast_tag(ctx, CTX_ENTRY_MODULE);
+    if dst >= 0 && fmx_str_len(dst) == 0 && fmx_str_len(entry_mod_h) > 0 {
+        fmx_str_push_handle(dst, entry_mod_h);
+    }
 }
 
 // ---- Target profile & C-standard configuration getters ----
