@@ -4,6 +4,7 @@ intrinsics and read-only `in` borrow mode for `atomic_load` / `arc_atomic_load`.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -126,6 +127,7 @@ fn main() -> i32 using (IO) {
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]
@@ -182,6 +184,7 @@ fn main() -> i32 using (Mem, FFI, Alloc) {{
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]

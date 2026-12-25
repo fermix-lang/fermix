@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,7 +86,7 @@ class UfcsInBorrowReceiverTests(unittest.TestCase):
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
-                "-pthread",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]

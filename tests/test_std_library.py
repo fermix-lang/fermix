@@ -83,6 +83,7 @@ class StdLibraryTests(unittest.TestCase):
                     f"-I{RUNTIME_DIR}",
                     str(SEED_C),
                     str(RUNTIME_C),
+                    *([] if os.name == "nt" else ["-pthread"]),
                     "-o",
                     str(out),
                 ]
@@ -132,7 +133,7 @@ class StdLibraryTests(unittest.TestCase):
                 str(c_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
-                "-pthread",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(bin_path),
             ]

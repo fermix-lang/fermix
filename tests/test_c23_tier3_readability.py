@@ -132,6 +132,7 @@ class TestC23Tier3Readability(unittest.TestCase):
             f"-I{RUNTIME_DIR}",
             str(c_path),
             str(RUNTIME_C),
+            *([] if os.name == "nt" else ["-pthread"]),
             "-o",
             str(bin_path),
         ]
