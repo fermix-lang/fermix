@@ -39,6 +39,7 @@ const FC2_FN_FLAG_EXPORT_C: i64 = 1;
 const FC2_FN_FLAG_PUB: i64 = 2;
 const FC2_FN_FLAG_EXTERN_C: i64 = 4;
 const FC2_FN_FLAG_RESILIENT_VWT: i64 = 8;
+const FC2_FN_FLAG_VARIADIC: i64 = 16;
 
 const FC2_PM_LET: i64 = 0;
 const FC2_PM_INOUT: i64 = 1;
@@ -1161,6 +1162,11 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 var pcount: i64 = 0;
                 var cur: i64 = lp + 1;
                 while cur < rp - 1 && tok_kind(toks, cur) != TOK_EOF {
+                    if tok_kind(toks, cur) == TOK_DOT && tok_kind(toks, cur + 1) == TOK_DOT && tok_kind(toks, cur + 2) == TOK_DOT {
+                        abi_flags = abi_flags | FC2_FN_FLAG_VARIADIC;
+                        cur += 3;
+                        break;
+                    }
                     var pmode: i64 = FC2_PM_LET;
                     if tok_is_kw(toks, src, cur, "inout") { pmode = FC2_PM_INOUT; cur += 1; }
                     else if tok_is_kw(toks, src, cur, "in") { pmode = FC2_PM_IN; cur += 1; }
@@ -3592,7 +3598,8 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             if (aflags & FC2_FN_FLAG_EXPORT_C) != 0 { fmx_str_push_cstr(out, "EXPORT_C"); asep = true; }
             if (aflags & FC2_FN_FLAG_PUB) != 0 { if asep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "PUB"); asep = true; }
             if (aflags & FC2_FN_FLAG_EXTERN_C) != 0 { if asep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "EXTERN_C"); asep = true; }
-            if (aflags & FC2_FN_FLAG_RESILIENT_VWT) != 0 { if asep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "RESILIENT_VWT"); }
+            if (aflags & FC2_FN_FLAG_RESILIENT_VWT) != 0 { if asep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "RESILIENT_VWT"); asep = true; }
+            if (aflags & FC2_FN_FLAG_VARIADIC) != 0 { if asep { fmx_str_push_cstr(out, "|"); } fmx_str_push_cstr(out, "VARIADIC"); }
         }
         fmx_str_push_cstr(out, "\n");
         i += 1;
