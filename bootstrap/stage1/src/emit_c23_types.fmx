@@ -28,7 +28,10 @@ fn emit_inout_param_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc
     var is_inout: bool = false;
     var is_in: bool = false;
     var is_mut_or_sink: bool = false;
-    if tok_is_kw(stream, src, p, "inout") {
+    if is_byref_param_attr(stream, src, p) {
+        is_in = true;
+        p += 2;
+    } else if tok_is_kw(stream, src, p, "inout") {
         is_inout = true;
         is_mut_or_sink = true;
         p += 1;
@@ -153,7 +156,10 @@ fn emit_export_c_audit_checks(
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
         var is_inout: bool = false;
         var is_in: bool = false;
-        if tok_is_kw(stream, src, p, "inout") {
+        if is_byref_param_attr(stream, src, p) {
+            is_in = true;
+            p += 2;
+        } else if tok_is_kw(stream, src, p, "inout") {
             is_inout = true;
             p += 1;
         } else if tok_is_kw(stream, src, p, "in") {
@@ -245,6 +251,7 @@ fn emit_fn_prologue(
     }
     while tok_kind(stream, p) != TOK_RPAREN && tok_kind(stream, p) != TOK_EOF {
         var is_sink: bool = false;
+        p = skip_byref_param_attr(stream, src, p);
         if tok_is_kw(stream, src, p, "sink") {
             is_sink = true;
             p += 1;
@@ -309,7 +316,10 @@ fn register_param_locals_self(stream: i64, src: i64, params_lparen: i64, ctx: i6
         var is_inout: bool = false;
         var is_in: bool = false;
         var is_mut_or_sink: bool = false;
-        if tok_is_kw(stream, src, p, "inout") {
+        if is_byref_param_attr(stream, src, p) {
+            is_in = true;
+            p += 2;
+        } else if tok_is_kw(stream, src, p, "inout") {
             is_inout = true;
             is_mut_or_sink = true;
             p += 1;
@@ -578,7 +588,10 @@ fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, 
         }
         var zp: i64 = p;
         var z_mut: bool = false;
-        if tok_is_kw(stream, src, zp, "inout") || tok_is_kw(stream, src, zp, "in") {
+        if is_byref_param_attr(stream, src, zp) {
+            z_mut = true;
+            zp += 2;
+        } else if tok_is_kw(stream, src, zp, "inout") || tok_is_kw(stream, src, zp, "in") {
             z_mut = true;
             zp += 1;
         } else if tok_is_kw(stream, src, zp, "sink") || tok_is_kw(stream, src, zp, "let") || tok_is_kw(stream, src, zp, "var") {
