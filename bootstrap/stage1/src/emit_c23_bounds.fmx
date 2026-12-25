@@ -1538,6 +1538,18 @@ fn collect_slice_bounds(stream: i64, src: i64, raw_start: i64, raw_end: i64, fc:
                 || bounds_is_nonneg(locals, src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p)) {
                 env_head = fmx_ast_push(env, p, 0, 6, env_head);
             }
+            let ml: i64 = bounds_lookup_min_len(locals, src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
+            if ml > 0 {
+                env_head = fmx_ast_push(env, p, ml, 3, env_head);
+            } else {
+                let p_ltag: i64 = locals_lookup(locals, src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
+                if p_ltag <= -10 && p_ltag > BOUND_MIN_LEN_BASE {
+                    let arr_len: i64 = -10 - p_ltag;
+                    if arr_len > 0 {
+                        env_head = fmx_ast_push(env, p, arr_len, 3, env_head);
+                    }
+                }
+            }
             var q: i64 = raw_start;
             while q < raw_end {
                 if q != p && tok_kind(stream, q) == TOK_IDENT {

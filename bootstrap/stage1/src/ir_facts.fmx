@@ -555,6 +555,39 @@ fn core_push_window_for_limit(env: i64, head: i64, toks: i64, src: i64, pos_tok:
     return new_head;
 }
 
+fn core_match_slice_sub_const_tok(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    if e - s < 5 || tok_kind(toks, e - 2) != TOK_MINUS || tok_kind(toks, e - 1) != TOK_INT {
+        return -1;
+    }
+    if fmx_ast_c(toks, e - 1) <= 0 {
+        return -1;
+    }
+    return core_match_slice_len_tok(toks, src, s, e - 2);
+}
+
+fn core_match_slice_sub_const_val(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
+    var s: i64 = raw_s;
+    var e: i64 = raw_e;
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+        s += 1;
+        e -= 1;
+    }
+    if e - s < 5 || tok_kind(toks, e - 2) != TOK_MINUS || tok_kind(toks, e - 1) != TOK_INT {
+        return -1;
+    }
+    let kv: i64 = fmx_ast_c(toks, e - 1);
+    if kv <= 0 || core_match_slice_len_tok(toks, src, s, e - 2) < 0 {
+        return -1;
+    }
+    return kv;
+}
+
 fn core_collect_sub_window(env: i64, head: i64, toks: i64, src: i64, sub_s: i64, sub_e: i64, win_n: i64) -> i64 using (FFI) {
     if win_n <= 0 || win_n >= 1024 {
         return head;
@@ -773,6 +806,18 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                         var win_n: i64 = kv_l;
                                         if wop == TOK_LT { win_n += 1; }
                                         head = core_collect_sub_window(env, head, toks, src, wcmp + 1, ce, win_n);
+                                    } else {
+                                        let sub_sl_r: i64 = core_match_slice_sub_const_tok(toks, src, wcmp + 1, ce);
+                                        if sub_sl_r >= 0 {
+                                            let idx_l: i64 = core_match_var_or_cast_tok(toks, src, cs, wcmp);
+                                            var win_n: i64 = core_match_slice_sub_const_val(toks, src, wcmp + 1, ce);
+                                            if wop == TOK_LT { win_n += 1; }
+                                            if idx_l >= 0 && win_n > 0 && win_n < 1024
+                                                && core_env_is_nonneg(env, head, toks, src, idx_l)
+                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_r) >= win_n {
+                                                head = fmx_ast_push(env, idx_l, sub_sl_r * 1024 + win_n, 12, head);
+                                            }
+                                        }
                                     }
                                 }
                             } else if wop == TOK_GE || wop == TOK_GT {
@@ -789,6 +834,18 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                         var win_n: i64 = kv_r;
                                         if wop == TOK_GT { win_n += 1; }
                                         head = core_collect_sub_window(env, head, toks, src, cs, wcmp, win_n);
+                                    } else {
+                                        let sub_sl_l: i64 = core_match_slice_sub_const_tok(toks, src, cs, wcmp);
+                                        if sub_sl_l >= 0 {
+                                            let idx_r: i64 = core_match_var_or_cast_tok(toks, src, wcmp + 1, ce);
+                                            var win_n: i64 = core_match_slice_sub_const_val(toks, src, cs, wcmp);
+                                            if wop == TOK_GT { win_n += 1; }
+                                            if idx_r >= 0 && win_n > 0 && win_n < 1024
+                                                && core_env_is_nonneg(env, head, toks, src, idx_r)
+                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_l) >= win_n {
+                                                head = fmx_ast_push(env, idx_r, sub_sl_l * 1024 + win_n, 12, head);
+                                            }
+                                        }
                                     }
                                 }
                             }
