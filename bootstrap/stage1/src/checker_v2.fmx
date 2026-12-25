@@ -924,6 +924,436 @@ fn check_v2_single_fn_or_sub_projection(
     return errs;
 }
 
+fn si_extract_root_tok(toks: i64, src: i64, rhs_s: i64, rhs_e: i64) -> i64 using (FFI) {
+    var p: i64 = rhs_s;
+    while p < rhs_e {
+        if tok_kind(toks, p) == TOK_LPAREN || tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "in") {
+            p += 1;
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_IDENT {
+            return p;
+        }
+        break;
+    }
+    return -1;
+}
+
+fn si_lookup_mut(mut_pool: i64, mut_head: i64, toks: i64, src: i64, tok_pos: i64) -> i64 using (FFI) {
+    if tok_pos < 0 || tok_kind(toks, tok_pos) != TOK_IDENT {
+        return -1;
+    }
+    var cur: i64 = mut_head;
+    while cur >= 0 {
+        let m_tok: i64 = fmx_ast_a(mut_pool, cur);
+        if m_tok >= 0 && tok_eq_tok(toks, src, m_tok, tok_pos) {
+            return fmx_ast_tag(mut_pool, cur);
+        }
+        cur = fmx_ast_c(mut_pool, cur);
+    }
+    return -1;
+}
+
+fn si_find_borrow_by_root(borrow_pool: i64, borrow_head: i64, toks: i64, src: i64, root_tok: i64) -> i64 using (FFI) {
+    if root_tok < 0 || tok_kind(toks, root_tok) != TOK_IDENT {
+        return -1;
+    }
+    var cur: i64 = borrow_head;
+    while cur >= 0 {
+        let r_tok: i64 = fmx_ast_b(borrow_pool, cur);
+        if r_tok >= 0 && tok_eq_tok(toks, src, r_tok, root_tok) {
+            return cur;
+        }
+        cur = fmx_ast_c(borrow_pool, cur);
+    }
+    return -1;
+}
+
+fn si_find_borrow_by_slot(borrow_pool: i64, borrow_head: i64, toks: i64, src: i64, slot_tok: i64) -> i64 using (FFI) {
+    if slot_tok < 0 || tok_kind(toks, slot_tok) != TOK_IDENT {
+        return -1;
+    }
+    var cur: i64 = borrow_head;
+    while cur >= 0 {
+        let s_tok: i64 = fmx_ast_a(borrow_pool, cur);
+        if s_tok >= 0 && tok_eq_tok(toks, src, s_tok, slot_tok) {
+            return cur;
+        }
+        cur = fmx_ast_c(borrow_pool, cur);
+    }
+    return -1;
+}
+
+fn si_bind_fn_params_mut(toks: i64, src: i64, lparen_pos: i64, mut_pool: i64) -> i64 using (FFI) {
+    var head: i64 = -1;
+    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
+        return head;
+    }
+    let rp_end: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    var p: i64 = lparen_pos + 1;
+    while p < rp_end - 1 && tok_kind(toks, p) != TOK_EOF {
+        var is_mut: i64 = 0;
+        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") || tok_is_kw(toks, src, p, "sink") {
+            is_mut = 1;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "in") || tok_is_kw(toks, src, p, "let") {
+            is_mut = 0;
+            p += 1;
+        }
+        if tok_kind(toks, p) == TOK_IDENT {
+            head = fmx_ast_push(mut_pool, is_mut, p, 0, head);
+            p += 1;
+        }
+        while p < rp_end - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+            let pk: i64 = tok_kind(toks, p);
+            if pk == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            } else if pk == TOK_LBRACKET {
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                p += 1;
+            }
+        }
+        if tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return head;
+}
+
+fn si_check_sink_closure_capture(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_name: i64,
+    c_start: i64,
+    c_end: i64,
+    borrow_pool: i64,
+    borrow_head: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var q: i64 = c_start;
+    while q < c_end && tok_kind(toks, q) != TOK_EOF {
+        if tok_kind(toks, q) == TOK_IDENT && (q == c_start || (tok_kind(toks, q - 1) != TOK_DOT && tok_kind(toks, q - 1) != TOK_AT && tok_kind(toks, q - 1) != TOK_COLON)) {
+            let bi: i64 = si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, q);
+            if bi >= 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, q, "E1004", fn_name,
+                    "scoped `inout` binding `", q, "` cannot escape into `sink fn` closure",
+                    "copy the projected value into a `let` local before capturing it"
+                );
+                errs += 1;
+            }
+        }
+        q += 1;
+    }
+    return errs;
+}
+
+fn check_v2_scoped_inout_block(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    block_start: i64,
+    block_end: i64,
+    fn_name: i64,
+    mut_pool: i64,
+    parent_mut: i64,
+    borrow_pool: i64,
+    parent_borrow: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var mut_head: i64 = parent_mut;
+    var borrow_head: i64 = parent_borrow;
+    var p: i64 = block_start + 1;
+    while p < block_end - 1 && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT && (tok_is_kw(toks, src, p + 1, "asm") || tok_is_kw(toks, src, p + 1, "global_asm")) {
+            p += 2;
+            if tok_kind(toks, p) == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            }
+            continue;
+        }
+        // Check @ptr_of(slot) / @ptr_mut(slot) escaping a scoped `inout` binding
+        if tok_kind(toks, p) == TOK_AT
+            && (tok_is_kw(toks, src, p + 1, "ptr_of") || tok_is_kw(toks, src, p + 1, "ptr_mut"))
+            && tok_kind(toks, p + 2) == TOK_LPAREN {
+            let rp_end: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+            var ap: i64 = p + 3;
+            if tok_is_kw(toks, src, ap, "inout") {
+                ap += 1;
+            }
+            if ap < rp_end - 1 && tok_kind(toks, ap) == TOK_IDENT && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, ap) >= 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, ap, "E1004", fn_name,
+                    "cannot take escaping pointer to scoped `inout` binding `", ap, "`",
+                    "keep the scoped `inout` binding within its lexical block"
+                );
+                errs += 1;
+            }
+            p = rp_end;
+            continue;
+        }
+        // Check `sink fn(...) { ... }` closure capturing a scoped `inout` binding
+        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+            let cl_rp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+            var cl_b: i64 = skip_fn_ret(toks, src, cl_rp);
+            cl_b = skip_using_clause(toks, src, cl_b);
+            if tok_kind(toks, cl_b) == TOK_LBRACE {
+                let cl_end: i64 = skip_balanced(toks, cl_b, TOK_LBRACE, TOK_RBRACE);
+                if borrow_head >= 0 {
+                    errs += si_check_sink_closure_capture(toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
+                }
+                p = cl_end;
+                continue;
+            }
+        }
+        // Check `sink <slot>` moving a scoped `inout` binding
+        if tok_is_kw(toks, src, p, "sink") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) != TOK_COLON {
+            if si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, p + 1) >= 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, p, "E1004", fn_name,
+                    "cannot move scoped `inout` binding `", p + 1, "` via `sink`",
+                    "a scoped `inout` binding is borrowed and cannot escape via `sink`"
+                );
+                errs += 1;
+            }
+        }
+        // Scoped `inout <slot> (: <Type>)? = <rhs>;`
+        if tok_is_kw(toks, src, p, "inout")
+            && tok_kind(toks, p + 1) == TOK_IDENT
+            && (tok_kind(toks, p + 2) == TOK_COLON || tok_kind(toks, p + 2) == TOK_EQ) {
+            let slot_tok: i64 = p + 1;
+            var scan_p: i64 = p + 2;
+            if tok_kind(toks, scan_p) == TOK_COLON {
+                scan_p += 1;
+                while scan_p < block_end - 1 && tok_kind(toks, scan_p) != TOK_EQ && tok_kind(toks, scan_p) != TOK_SEMI && tok_kind(toks, scan_p) != TOK_EOF {
+                    let sk: i64 = tok_kind(toks, scan_p);
+                    if sk == TOK_LPAREN {
+                        scan_p = skip_balanced(toks, scan_p, TOK_LPAREN, TOK_RPAREN);
+                    } else if sk == TOK_LBRACKET {
+                        scan_p = skip_balanced(toks, scan_p, TOK_LBRACKET, TOK_RBRACKET);
+                    } else {
+                        scan_p += 1;
+                    }
+                }
+            }
+            if tok_kind(toks, scan_p) == TOK_EQ {
+                let rhs_s: i64 = scan_p + 1;
+                var rhs_e: i64 = rhs_s;
+                while rhs_e < block_end - 1 && tok_kind(toks, rhs_e) != TOK_SEMI && tok_kind(toks, rhs_e) != TOK_RBRACE && tok_kind(toks, rhs_e) != TOK_EOF {
+                    let rk: i64 = tok_kind(toks, rhs_e);
+                    if rk == TOK_LPAREN {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LPAREN, TOK_RPAREN);
+                    } else if rk == TOK_LBRACKET {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LBRACKET, TOK_RBRACKET);
+                    } else if rk == TOK_LBRACE {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LBRACE, TOK_RBRACE);
+                    } else {
+                        rhs_e += 1;
+                    }
+                }
+                let root_tok: i64 = si_extract_root_tok(toks, src, rhs_s, rhs_e);
+                if root_tok >= 0 {
+                    let m_state: i64 = si_lookup_mut(mut_pool, mut_head, toks, src, root_tok);
+                    if m_state == 0 {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, root_tok, "E1008", fn_name,
+                            "cannot create `inout` projection binding from immutable binding `", root_tok, "`",
+                            "declare the root binding as `var` or pass it as `inout`"
+                        );
+                        errs += 1;
+                    }
+                    let existing_b: i64 = si_find_borrow_by_root(borrow_pool, borrow_head, toks, src, root_tok);
+                    if existing_b >= 0 {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, root_tok, "E1003", fn_name,
+                            "overlapping `inout` borrow of `", root_tok, "` while exclusive `inout` binding is live",
+                            "end the previous scoped `inout` block before borrowing again"
+                        );
+                        errs += 1;
+                    }
+                }
+                // Check for any other active borrowed roots inside rhs_s..rhs_e
+                if borrow_head >= 0 {
+                    var rq: i64 = rhs_s;
+                    while rq < rhs_e {
+                        if tok_kind(toks, rq) == TOK_IDENT && (rq == rhs_s || (tok_kind(toks, rq - 1) != TOK_DOT && tok_kind(toks, rq - 1) != TOK_AT && tok_kind(toks, rq - 1) != TOK_COLON)) {
+                            if root_tok < 0 || rq != root_tok {
+                                let rb: i64 = si_find_borrow_by_root(borrow_pool, borrow_head, toks, src, rq);
+                                if rb >= 0 {
+                                    emit_diag_ident_with_hint(
+                                        diag_out, src, toks, rq, "E1003", fn_name,
+                                        "cannot access `", rq, "` while exclusive `inout` borrow is live",
+                                        "use the active `inout` binding instead until its block ends"
+                                    );
+                                    errs += 1;
+                                }
+                            }
+                        }
+                        rq += 1;
+                    }
+                }
+                borrow_head = fmx_ast_push(borrow_pool, 1, slot_tok, root_tok, borrow_head);
+                mut_head = fmx_ast_push(mut_pool, 1, slot_tok, 0, mut_head);
+                p = rhs_e;
+                if tok_kind(toks, p) == TOK_SEMI {
+                    p += 1;
+                }
+                continue;
+            }
+        }
+        // Track `let` / `var` mutability for subsequent `inout slot = ...;` checks
+        if (tok_is_kw(toks, src, p, "let") || (tok_is_kw(toks, src, p, "var") && tok_kind(toks, p - 1) != TOK_STAR))
+            && tok_kind(toks, p + 1) == TOK_IDENT
+            && (tok_kind(toks, p + 2) == TOK_COLON || tok_kind(toks, p + 2) == TOK_EQ) {
+            let is_mut: i64 = if tok_is_kw(toks, src, p, "var") { 1 } else { 0 };
+            let name_tok: i64 = p + 1;
+            var scan_p: i64 = p + 2;
+            if tok_kind(toks, scan_p) == TOK_COLON {
+                scan_p += 1;
+                while scan_p < block_end - 1 && tok_kind(toks, scan_p) != TOK_EQ && tok_kind(toks, scan_p) != TOK_SEMI && tok_kind(toks, scan_p) != TOK_EOF {
+                    let sk: i64 = tok_kind(toks, scan_p);
+                    if sk == TOK_LPAREN {
+                        scan_p = skip_balanced(toks, scan_p, TOK_LPAREN, TOK_RPAREN);
+                    } else if sk == TOK_LBRACKET {
+                        scan_p = skip_balanced(toks, scan_p, TOK_LBRACKET, TOK_RBRACKET);
+                    } else {
+                        scan_p += 1;
+                    }
+                }
+            }
+            if tok_kind(toks, scan_p) == TOK_EQ {
+                let rhs_s: i64 = scan_p + 1;
+                var rhs_e: i64 = rhs_s;
+                while rhs_e < block_end - 1 && tok_kind(toks, rhs_e) != TOK_SEMI && tok_kind(toks, rhs_e) != TOK_RBRACE && tok_kind(toks, rhs_e) != TOK_EOF {
+                    let rk: i64 = tok_kind(toks, rhs_e);
+                    if rk == TOK_LPAREN {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LPAREN, TOK_RPAREN);
+                    } else if rk == TOK_LBRACKET {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LBRACKET, TOK_RBRACKET);
+                    } else if rk == TOK_LBRACE {
+                        rhs_e = skip_balanced(toks, rhs_e, TOK_LBRACE, TOK_RBRACE);
+                    } else {
+                        rhs_e += 1;
+                    }
+                }
+                if borrow_head >= 0 {
+                    var rq: i64 = rhs_s;
+                    while rq < rhs_e {
+                        if tok_kind(toks, rq) == TOK_AT
+                            && (tok_is_kw(toks, src, rq + 1, "ptr_of") || tok_is_kw(toks, src, rq + 1, "ptr_mut"))
+                            && tok_kind(toks, rq + 2) == TOK_LPAREN {
+                            let rp_end: i64 = skip_balanced(toks, rq + 2, TOK_LPAREN, TOK_RPAREN);
+                            var ap: i64 = rq + 3;
+                            if tok_is_kw(toks, src, ap, "inout") {
+                                ap += 1;
+                            }
+                            if ap < rp_end - 1 && tok_kind(toks, ap) == TOK_IDENT && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, ap) >= 0 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, ap, "E1004", fn_name,
+                                    "cannot take escaping pointer to scoped `inout` binding `", ap, "`",
+                                    "keep the scoped `inout` binding within its lexical block"
+                                );
+                                errs += 1;
+                            }
+                            rq = rp_end;
+                            continue;
+                        }
+                        if tok_is_kw(toks, src, rq, "sink") && tok_is_kw(toks, src, rq + 1, "fn") && tok_kind(toks, rq + 2) == TOK_LPAREN {
+                            let cl_rp: i64 = skip_balanced(toks, rq + 2, TOK_LPAREN, TOK_RPAREN);
+                            var cl_b: i64 = skip_fn_ret(toks, src, cl_rp);
+                            cl_b = skip_using_clause(toks, src, cl_b);
+                            if tok_kind(toks, cl_b) == TOK_LBRACE {
+                                let cl_end: i64 = skip_balanced(toks, cl_b, TOK_LBRACE, TOK_RBRACE);
+                                errs += si_check_sink_closure_capture(toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
+                                rq = cl_end;
+                                continue;
+                            }
+                        }
+                        if tok_kind(toks, rq) == TOK_IDENT && (rq == rhs_s || (tok_kind(toks, rq - 1) != TOK_DOT && tok_kind(toks, rq - 1) != TOK_AT && tok_kind(toks, rq - 1) != TOK_COLON)) {
+                            let rb: i64 = si_find_borrow_by_root(borrow_pool, borrow_head, toks, src, rq);
+                            if rb >= 0 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, rq, "E1003", fn_name,
+                                    "cannot access `", rq, "` while exclusive `inout` borrow is live",
+                                    "use the active `inout` binding instead until its block ends"
+                                );
+                                errs += 1;
+                            }
+                        }
+                        rq += 1;
+                    }
+                }
+                mut_head = fmx_ast_push(mut_pool, is_mut, name_tok, 0, mut_head);
+                p = rhs_e;
+                if tok_kind(toks, p) == TOK_SEMI {
+                    p += 1;
+                }
+                continue;
+            }
+            mut_head = fmx_ast_push(mut_pool, is_mut, name_tok, 0, mut_head);
+            p = scan_p;
+            continue;
+        }
+        // Nested lexical block `{ ... }` pops any inner scoped `inout` borrows on exit
+        if tok_kind(toks, p) == TOK_LBRACE {
+            let sub_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            errs += check_v2_scoped_inout_block(toks, src, diag_out, p, sub_end, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+            p = sub_end;
+            continue;
+        }
+        // Enforce exclusivity (`E1003`): accessing an active borrowed root fails
+        if borrow_head >= 0 && tok_kind(toks, p) == TOK_IDENT {
+            let prev_k: i64 = tok_kind(toks, p - 1);
+            if prev_k != TOK_DOT && prev_k != TOK_AT && prev_k != TOK_COLON && !tok_is_kw(toks, src, p - 1, "fn") && !tok_is_kw(toks, src, p - 1, "struct") && !tok_is_kw(toks, src, p - 1, "enum") {
+                let rb: i64 = si_find_borrow_by_root(borrow_pool, borrow_head, toks, src, p);
+                if rb >= 0 {
+                    emit_diag_ident_with_hint(
+                        diag_out, src, toks, p, "E1003", fn_name,
+                        "cannot access `", p, "` while exclusive `inout` borrow is live",
+                        "use the active `inout` binding instead until its block ends"
+                    );
+                    errs += 1;
+                }
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
+fn check_v2_scoped_inout_for_decl(toks: i64, src: i64, diag_out: i64, decl_kw_pos: i64) -> i64 using (FFI) {
+    let is_fn: bool = tok_is_kw(toks, src, decl_kw_pos, "fn") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
+    let is_sub: bool = tok_is_kw(toks, src, decl_kw_pos, "subscript") && tok_kind(toks, decl_kw_pos + 1) == TOK_IDENT;
+    if !is_fn && !is_sub {
+        return 0;
+    }
+    let fn_name: i64 = decl_kw_pos + 1;
+    var lp: i64 = fn_name + 1;
+    if tok_kind(toks, lp) == TOK_LBRACKET {
+        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, lp) != TOK_LPAREN {
+        return 0;
+    }
+    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    var cur: i64 = skip_fn_ret(toks, src, rp_end);
+    cur = skip_using_clause(toks, src, cur);
+    cur = skip_where_clause(toks, src, cur);
+    if tok_kind(toks, cur) != TOK_LBRACE {
+        return 0;
+    }
+    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+    let mut_pool: i64 = fmx_ast_new();
+    let borrow_pool: i64 = fmx_ast_new();
+    let mut_head: i64 = si_bind_fn_params_mut(toks, src, lp, mut_pool);
+    let errs: i64 = check_v2_scoped_inout_block(toks, src, diag_out, cur, body_end, fn_name, mut_pool, mut_head, borrow_pool, -1);
+    fmx_ast_free(mut_pool);
+    fmx_ast_free(borrow_pool);
+    return errs;
+}
+
 fn check_v2_inout_and_projection_safety(
     v2: FcoreV2Module,
     toks: i64,
@@ -982,6 +1412,7 @@ fn check_v2_inout_and_projection_safety(
             let dflags: i64 = fmx_ast_c(v2.decls, di);
             let is_non_generic_fn: bool = (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_GENERIC) == 0;
             errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, decl_kw_pos, mut_subs, ms_n, is_non_generic_fn);
+            errs += check_v2_scoped_inout_for_decl(toks, src, diag_out, decl_kw_pos);
         } else if dk == FC2_DECL_IMPL {
             var ip: i64 = fmx_ast_a(v2.decls, di);
             while tok_kind(toks, ip) != TOK_LBRACE && tok_kind(toks, ip) != TOK_EOF {
@@ -993,6 +1424,7 @@ fn check_v2_inout_and_projection_safety(
                 while mp < impl_end - 1 && tok_kind(toks, mp) != TOK_EOF {
                     if (tok_is_kw(toks, src, mp, "fn") || tok_is_kw(toks, src, mp, "subscript")) && tok_kind(toks, mp + 1) == TOK_IDENT {
                         errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, mp, mut_subs, ms_n, false);
+                        errs += check_v2_scoped_inout_for_decl(toks, src, diag_out, mp);
                         var lp: i64 = mp + 2;
                         if tok_kind(toks, lp) == TOK_LBRACKET {
                             lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
