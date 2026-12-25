@@ -738,7 +738,7 @@ fn is_var_monotonic_nonneg_in_block(stream: i64, src: i64, lb: i64, rb: i64, var
                     || (tok_kind(stream, q + 2) == TOK_INT && fmx_ast_c(stream, q + 2) >= 0 && tok_kind(stream, q + 3) == TOK_PLUS && tok_kind(stream, q + 4) == TOK_IDENT && tok_eq_tok(stream, src, q + 4, var_tok) && tok_kind(stream, q + 5) == TOK_SEMI)) {
                     return false;
                 }
-            } else if nk == TOK_MINUS_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ {
+            } else if nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ {
                 return false;
             }
         } else if tok_is_kw(stream, src, q, "inout") && q + 1 < rb - 1 && tok_kind(stream, q + 1) == TOK_IDENT && tok_eq_tok(stream, src, q + 1, var_tok) {
@@ -863,7 +863,8 @@ fn invalidate_mutated_vars_in_block(stream: i64, src: i64, lb: i64, rb: i64, loc
     while q < rb - 1 && tok_kind(stream, q) != TOK_EOF {
         if tok_kind(stream, q) == TOK_IDENT {
             let nk: i64 = tok_kind(stream, q + 1);
-            if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_AMP_EQ
+            if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ
+                || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ || nk == TOK_AMP_EQ
                 || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ {
                 out_head = push_bound_invalidate(locals, out_head, fmx_ast_a(stream, q), fmx_ast_b(stream, q));
             }
@@ -1107,6 +1108,9 @@ fn emit_assign_op_str(out: i64, assign_op: i64) using (FFI) {
     if assign_op == TOK_EQ { fmx_str_push_cstr(out, " = "); }
     else if assign_op == TOK_PLUS_EQ { fmx_str_push_cstr(out, " += "); }
     else if assign_op == TOK_MINUS_EQ { fmx_str_push_cstr(out, " -= "); }
+    else if assign_op == TOK_STAR_EQ { fmx_str_push_cstr(out, " *= "); }
+    else if assign_op == TOK_SLASH_EQ { fmx_str_push_cstr(out, " /= "); }
+    else if assign_op == TOK_PERCENT_EQ { fmx_str_push_cstr(out, " %= "); }
     else if assign_op == TOK_AMP_EQ { fmx_str_push_cstr(out, " &= "); }
     else if assign_op == TOK_PIPE_EQ { fmx_str_push_cstr(out, " |= "); }
     else if assign_op == TOK_CARET_EQ { fmx_str_push_cstr(out, " ^= "); }

@@ -889,7 +889,9 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
             m.scan_flags = m.scan_flags | FC2_SCAN_IDX_CHECK;
         } else if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_SLASH
             || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR
-            || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
+            || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_STAR_EQ || k == TOK_SLASH_EQ
+            || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
+            || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
             m.scan_flags = m.scan_flags | FC2_SCAN_ARITH;
         } else if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
             m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
@@ -2717,7 +2719,7 @@ fn fc2_body_lower_val(inout b: Fc2Body, toks: i64, src: i64, raw_s: i64, raw_e: 
 
 fn fc2_body_is_assign_op(k: i64) -> i64 {
     if k == TOK_EQ { return CORE_INOUT_ASSIGN; }
-    if k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
+    if k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
         return CORE_INOUT_COMPOUND;
     }
     return -1;

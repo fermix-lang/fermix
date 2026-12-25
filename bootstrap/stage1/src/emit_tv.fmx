@@ -482,7 +482,7 @@ fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos:
     // 9. Assignment `<ident> = <rhs>;` or `<ident> += <rhs>;`
     if tok_kind(stream, p) == TOK_IDENT && p + 1 < end_pos {
         let nk: i64 = tok_kind(stream, p + 1);
-        if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ {
+        if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ {
             let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
             let vid: i64 = tv_ident_id(stream, src, p);
             let val: i64 = tv_eval_int(stream, src, p + 2, semi);
@@ -1656,7 +1656,7 @@ fn tvcb_scan_block(
             if lv > first_len { first_len = lv; }
         }
         // Track cursor advancement `ip += K;` or reassignment
-        if tok_kind(stream, p) == TOK_IDENT && (tok_kind(stream, p + 1) == TOK_PLUS_EQ || tok_kind(stream, p + 1) == TOK_EQ || tok_kind(stream, p + 1) == TOK_MINUS_EQ) {
+        if tok_kind(stream, p) == TOK_IDENT && (tok_kind(stream, p + 1) == TOK_PLUS_EQ || tok_kind(stream, p + 1) == TOK_EQ || tok_kind(stream, p + 1) == TOK_MINUS_EQ || tok_kind(stream, p + 1) == TOK_STAR_EQ || tok_kind(stream, p + 1) == TOK_SLASH_EQ || tok_kind(stream, p + 1) == TOK_PERCENT_EQ) {
             if tok_kind(stream, p + 1) == TOK_PLUS_EQ && tok_kind(stream, p + 2) == TOK_INT && tok_kind(stream, p + 3) == TOK_SEMI {
                 let delta: i64 = fmx_ast_c(stream, p + 2);
                 let old_m: i64 = tvcb_lookup_margin(guards, g_head, stream, src, p, first_sl);
@@ -2532,7 +2532,7 @@ fn tv_c23_emit_fn_ops(
         }
 
         // 2. Signed wrapping arithmetic (lowered to `fmx_wrap_*` inline helpers or guarded by `-fwrapv`)
-        if (tk == TOK_PLUS || tk == TOK_MINUS || tk == TOK_STAR || tk == TOK_SLASH || tk == TOK_PERCENT || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ)
+        if (tk == TOK_PLUS || tk == TOK_MINUS || tk == TOK_STAR || tk == TOK_SLASH || tk == TOK_PERCENT || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ || tk == TOK_STAR_EQ || tk == TOK_SLASH_EQ || tk == TOK_PERCENT_EQ)
             && p > body_start && p + 1 < body_end
         {
             let ptk: i64 = tok_kind(stream, p - 1);
@@ -2552,9 +2552,9 @@ fn tv_c23_emit_fn_ops(
                     fmx_str_push_cstr(out, "add_i64");
                 } else if tk == TOK_MINUS || tk == TOK_MINUS_EQ {
                     fmx_str_push_cstr(out, "sub_i64");
-                } else if tk == TOK_STAR {
+                } else if tk == TOK_STAR || tk == TOK_STAR_EQ {
                     fmx_str_push_cstr(out, "mul_i64");
-                } else if tk == TOK_SLASH {
+                } else if tk == TOK_SLASH || tk == TOK_SLASH_EQ {
                     fmx_str_push_cstr(out, "div_i64");
                 } else {
                     fmx_str_push_cstr(out, "mod_i64");
@@ -2565,9 +2565,9 @@ fn tv_c23_emit_fn_ops(
                         fmx_str_push_cstr(out, "fmx_wrap_add_i64(");
                     } else if tk == TOK_MINUS || tk == TOK_MINUS_EQ {
                         fmx_str_push_cstr(out, "fmx_wrap_sub_i64(");
-                    } else if tk == TOK_STAR {
+                    } else if tk == TOK_STAR || tk == TOK_STAR_EQ {
                         fmx_str_push_cstr(out, "fmx_wrap_mul_i64(");
-                    } else if tk == TOK_SLASH {
+                    } else if tk == TOK_SLASH || tk == TOK_SLASH_EQ {
                         fmx_str_push_cstr(out, "fmx_wrap_div_i64(");
                     } else {
                         fmx_str_push_cstr(out, "fmx_wrap_mod_i64(");
@@ -2595,9 +2595,9 @@ fn tv_c23_emit_fn_ops(
                         fmx_str_push_cstr(out, " + ");
                     } else if tk == TOK_MINUS || tk == TOK_MINUS_EQ {
                         fmx_str_push_cstr(out, " - ");
-                    } else if tk == TOK_STAR {
+                    } else if tk == TOK_STAR || tk == TOK_STAR_EQ {
                         fmx_str_push_cstr(out, " * ");
-                    } else if tk == TOK_SLASH {
+                    } else if tk == TOK_SLASH || tk == TOK_SLASH_EQ {
                         fmx_str_push_cstr(out, " / ");
                     } else {
                         fmx_str_push_cstr(out, " % ");

@@ -723,7 +723,7 @@ fn check_mvs_block(
                 }
             }
             let op: i64 = tok_kind(toks, after_lhs);
-            if (op == TOK_EQ && tok_kind(toks, after_lhs + 1) != TOK_GT) || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_AMP_EQ || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ {
+            if (op == TOK_EQ && tok_kind(toks, after_lhs + 1) != TOK_GT) || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_STAR_EQ || op == TOK_SLASH_EQ || op == TOK_PERCENT_EQ || op == TOK_AMP_EQ || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ {
                 let mut_state: i64 = env_lookup(env, src, cur_head, fmx_ast_a(toks, lhs_pos), fmx_ast_b(toks, lhs_pos));
                 if mut_state == 0 {
                     emit_diag_ident_with_hint(diag_out, src, toks, lhs_pos, "E1008", fn_pos, "cannot assign to immutable `let` binding `", lhs_pos, "`", "declare this binding with `var` instead of `let` if it needs to be mutated");
@@ -977,7 +977,8 @@ fn check_subscript_borrow_block(
                         let is_inout_arg: bool = p > block_start + 1 && tok_is_kw(toks, src, p - 1, "inout");
                         let op: i64 = tok_kind(toks, after_lb);
                         let is_assign: bool = (op == TOK_EQ && tok_kind(toks, after_lb + 1) != TOK_GT)
-                            || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_AMP_EQ
+                            || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_STAR_EQ || op == TOK_SLASH_EQ
+                            || op == TOK_PERCENT_EQ || op == TOK_AMP_EQ
                             || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ;
                         if is_inout_arg {
                             if is_mut == 1 && mut_sub < 0 && ro_sub >= 0 {
@@ -1752,7 +1753,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
 }
 
 fn is_assign_op_tok(k: i64) -> bool {
-    return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
+    return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
 }
 
 fn is_known_top_or_local_ident(
