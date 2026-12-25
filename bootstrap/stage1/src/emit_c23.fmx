@@ -698,7 +698,7 @@ fn emit_pruned_preamble_and_body(
         macro_m = m - (m & hdr_m);
     }
     fmx_str_push_cstr(out, "\n");
-    emit_portable_macros_pruned(out, ctx, macro_m, h);
+    emit_portable_macros_pruned(out, ctx, macro_m, h, include_std_base);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
     fmx_str_push_handle(out, body_buf);
