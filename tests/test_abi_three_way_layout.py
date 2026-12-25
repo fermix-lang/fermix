@@ -419,6 +419,14 @@ fn main() {{
             self.assertNotIn(".seh_proc", sysv_asm)
             self.assertIn(".note.GNU-stack", sysv_asm)
             self.assertIn("call c_mix6@PLT", sysv_asm)
+            # SysV AMD64 MEMORY class: >16B extern "C" struct arg passed by value on stack.
+            mk24_end = sysv_asm.index("call c_mk24@PLT") + len("call c_mk24@PLT")
+            sum24_call_idx = sysv_asm.index("call c_sum24@PLT")
+            sum24_window = sysv_asm[mk24_end:sum24_call_idx]
+            self.assertIn("0(%rsp)", sum24_window, sum24_window)
+            self.assertIn("8(%rsp)", sum24_window, sum24_window)
+            self.assertIn("16(%rsp)", sum24_window, sum24_window)
+            self.assertNotIn("%rdi", sum24_window, sum24_window)
             if os.name == "posix":
                 sysv_s = self.write_file("sysv_ext.s", sysv_asm)
                 sysv_exe = self.work / "sysv_ext"
