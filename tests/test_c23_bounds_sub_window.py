@@ -1,0 +1,236 @@
+"""Contract tests for C23 subtraction-form window bounds (`idx <= slice.len - K`)."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_stage1_bin() -> Path:
+    for env_key in ("FERMIX1_BIN", "FERMIX_STAGE1_BIN"):
+        val = os.environ.get(env_key, "").strip()
+        if val and Path(val).is_file():
+            return Path(val)
+    candidate = ROOT / "target/fermix1"
+    if candidate.is_file():
+        return candidate
+    raise unittest.SkipTest("FERMIX1_BIN / FERMIX_STAGE1_BIN not set")
+
+
+def _extract_fn_body(c_src: str, fn_name: str) -> str:
+    m = re.search(rf"\b{re.escape(fn_name)}\s*\([^)]*\)\s*\{{", c_src)
+    if not m:
+        raise AssertionError(f"function {fn_name!r} not found in emitted C")
+    depth = 0
+    i = m.end() - 1
+    while i < len(c_src):
+        ch = c_src[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return c_src[m.start() : i + 1]
+        i += 1
+    raise AssertionError(f"unterminated body for {fn_name!r}")
+
+
+class TestC23BoundsSubWindow(unittest.TestCase):
+    detect_c_std = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fermix = _resolve_stage1_bin()
+        cls.cc = os.environ.get("CC", "gcc")
+
+    def _emit_c(self, fmx_path: Path, out_c: Path) -> str:
+        res = subprocess.run(
+            [str(self.fermix), "emit", str(fmx_path), str(out_c)],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"emit failed:\n{res.stderr}\n{res.stdout}")
+        return out_c.read_text(encoding="utf-8")
+
+    def _compile_and_run(self, c_path: Path, bin_path: Path, opt: str = "-O3") -> subprocess.CompletedProcess[str]:
+        comp = subprocess.run(
+            [
+                self.cc,
+                "-pipe",
+                "-std=c23",
+                opt,
+                "-Wall",
+                "-Wextra",
+                "-Wno-sign-compare",
+                "-Werror",
+                "-I",
+                str(ROOT / "runtime"),
+                str(c_path),
+                str(ROOT / "runtime/fermix_std.c"),
+                *([] if os.name == "nt" else ["-pthread"]),
+                "-lm",
+                "-o",
+                str(bin_path),
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(comp.returncode, 0, f"C compile failed:\n{comp.stderr}\n{comp.stdout}")
+        return subprocess.run([str(bin_path)], cwd=ROOT, check=False, capture_output=True, text=True)
+
+    def test_sub_window_contract_and_guard_eliminate_idx_checks(self) -> None:
+        src = """module c23_bounds_sub_window_pos;
+
+export fn packet_batch_validate_req(in buf: Slice[u8]) -> u64
+    where requires buf.len >= 16
+{
+    var acc: u64 = 0;
+    var off: usize = 0;
+    while off <= buf.len - 16 {
+        let b0: u32 = buf[off] as u32;
+        let b1: u32 = buf[off + 1] as u32;
+        let b2: u32 = buf[off + 2] as u32;
+        let b3: u32 = buf[off + 3] as u32;
+        let word: u32 = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        acc += word as u64;
+        off += 16;
+    }
+    return acc;
+}
+
+export fn packet_batch_validate_guard(in buf: Slice[u8]) -> u64 {
+    if buf.len < 16 {
+        return 0;
+    }
+    var acc: u64 = 0;
+    var off: usize = 0;
+    while off <= buf.len - 16 {
+        let b0: u32 = buf[off] as u32;
+        let b1: u32 = buf[off + 1] as u32;
+        let b2: u32 = buf[off + 2] as u32;
+        let b3: u32 = buf[off + 3] as u32;
+        let word: u32 = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        acc += word as u64;
+        off += 16;
+    }
+    return acc;
+}
+
+export fn packet_batch_validate_lt(in buf: Slice[u8]) -> u64
+    where requires buf.len >= 16
+{
+    var acc: u64 = 0;
+    var off: usize = 0;
+    while off < buf.len - 15 {
+        let b0: u32 = buf[off] as u32;
+        let b1: u32 = buf[off + 1] as u32;
+        let b2: u32 = buf[off + 2] as u32;
+        let b3: u32 = buf[off + 3] as u32;
+        let word: u32 = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        acc += word as u64;
+        off += 16;
+    }
+    return acc;
+}
+
+fn main() -> i32 {
+    var data: [u8; 32] = [0; 32];
+    data[0] = 1;
+    data[1] = 2;
+    data[2] = 3;
+    data[3] = 4;
+    data[16] = 0;
+    data[17] = 0;
+    data[18] = 1;
+    data[19] = 0;
+    let expected: u64 = 16909060 + 256;
+    let r1: u64 = packet_batch_validate_req(in data);
+    let r2: u64 = packet_batch_validate_guard(in data);
+    let r3: u64 = packet_batch_validate_lt(in data);
+    if r1 == expected && r2 == expected && r3 == expected {
+        return 0;
+    }
+    return 1;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="fmx_sub_win_pos_") as td:
+            fmx_path = Path(td) / "pos.fmx"
+            c_path = Path(td) / "pos.c"
+            bin_path = Path(td) / "pos_bin"
+            fmx_path.write_text(src, encoding="utf-8")
+
+            c_src = self._emit_c(fmx_path, c_path)
+            for fn_name in (
+                "packet_batch_validate_req",
+                "packet_batch_validate_guard",
+                "packet_batch_validate_lt",
+            ):
+                body = _extract_fn_body(c_src, fn_name)
+                self.assertNotIn("fmx_idx_check", body, f"unexpected fmx_idx_check in {fn_name}:\n{body}")
+
+            run = self._compile_and_run(c_path, bin_path, opt="-O3")
+            self.assertEqual(run.returncode, 0, f"unexpected rc={run.returncode}: {run.stderr}")
+
+    def test_sub_window_soundness_negative_retains_idx_checks_and_traps(self) -> None:
+        src = """module c23_bounds_sub_window_neg;
+
+export fn unguarded_sub_window(in buf: Slice[u8]) -> u32 {
+    var acc: u32 = 0;
+    var off: usize = 0;
+    while off <= buf.len - 16 {
+        let b0: u32 = buf[off] as u32;
+        let b1: u32 = buf[off + 1] as u32;
+        let b2: u32 = buf[off + 2] as u32;
+        let b3: u32 = buf[off + 3] as u32;
+        acc += (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        off += 16;
+    }
+    return acc;
+}
+
+export fn past_window_oob(in buf: Slice[u8]) -> u8
+    where requires buf.len >= 16
+{
+    var acc: u8 = 0;
+    var off: usize = 0;
+    while off <= buf.len - 16 {
+        acc += buf[off + 16];
+        off += 16;
+    }
+    return acc;
+}
+
+fn main() -> i32 {
+    var short_buf: [u8; 4] = [1, 2, 3, 4];
+    let _v: u32 = unguarded_sub_window(in short_buf);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="fmx_sub_win_neg_") as td:
+            fmx_path = Path(td) / "neg.fmx"
+            c_path = Path(td) / "neg.c"
+            bin_path = Path(td) / "neg_bin"
+            fmx_path.write_text(src, encoding="utf-8")
+
+            c_src = self._emit_c(fmx_path, c_path)
+            unguarded = _extract_fn_body(c_src, "unguarded_sub_window")
+            self.assertIn("fmx_idx_check", unguarded)
+
+            past = _extract_fn_body(c_src, "past_window_oob")
+            self.assertIn("fmx_idx_check", past)
+
+            run = self._compile_and_run(c_path, bin_path, opt="-O3")
+            self.assertNotEqual(run.returncode, 0, "expected OOB trap when buf.len < 16 wraps")
+
+
+if __name__ == "__main__":
+    unittest.main()
