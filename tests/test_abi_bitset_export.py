@@ -9,9 +9,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
 import shutil
 import unittest
+from pathlib import Path
 
 try:
     from tests._stage1_harness import Stage1TestCase
@@ -36,7 +37,20 @@ pub enum WideFlag {
     High,
 }
 
+pub enum NarrowFlag {
+    Alpha = 0,
+    Gamma = 2,
+    Omega = 5,
+}
+
+pub enum MidFlag {
+    First = 1,
+    Second = 9,
+}
+
 pub frozen struct AccessPolicy {
+    pub narrow: BitSet[NarrowFlag, u8],
+    pub mid: BitSet[MidFlag, u16],
     pub perms: BitSet[Perm, u32],
     pub flags: BitSet[WideFlag, u64],
 }
@@ -71,12 +85,19 @@ class AbiBitSetExportTests(Stage1TestCase):
         r_h = self.run_fmx("export-h", str(fmx), "-o", str(h_path))
         self.assertEqual(r_h.returncode, 0, r_h.stdout + r_h.stderr)
         h_text = h_path.read_text(encoding="utf-8")
+        self.assertIn("#define NarrowFlag_BIT_Alpha ((uint8_t)1u << 0)", h_text)
+        self.assertIn("#define NarrowFlag_BIT_Gamma ((uint8_t)1u << 2)", h_text)
+        self.assertIn("#define NarrowFlag_BIT_Omega ((uint8_t)1u << 5)", h_text)
+        self.assertIn("#define MidFlag_BIT_First ((uint16_t)1u << 1)", h_text)
+        self.assertIn("#define MidFlag_BIT_Second ((uint16_t)1u << 9)", h_text)
         self.assertIn("#define Perm_BIT_Read ((uint32_t)1u << 0)", h_text)
         self.assertIn("#define Perm_BIT_Write ((uint32_t)1u << 1)", h_text)
         self.assertIn("#define Perm_BIT_Exec ((uint32_t)1u << 2)", h_text)
         self.assertEqual(h_text.count("#define Perm_BIT_Read"), 1, "bit-flag constants must be deduplicated")
         self.assertIn("#define WideFlag_BIT_Low ((uint64_t)1ULL << 0)", h_text)
         self.assertIn("#define WideFlag_BIT_High ((uint64_t)1ULL << 2)", h_text)
+        self.assertIn("uint8_t narrow;", h_text)
+        self.assertIn("uint16_t mid;", h_text)
         self.assertIn("uint32_t perms;", h_text)
         self.assertIn("uint64_t flags;", h_text)
         self.assertIn("uint32_t policy_add_exec(uint32_t perms);", h_text)
@@ -86,11 +107,17 @@ class AbiBitSetExportTests(Stage1TestCase):
         r_rs = self.run_fmx("bindgen-rust", str(fmx), "-o", str(rs_path))
         self.assertEqual(r_rs.returncode, 0, r_rs.stdout + r_rs.stderr)
         rs_text = rs_path.read_text(encoding="utf-8")
+        self.assertIn("pub const NarrowFlag_BIT_Alpha: u8 = 1u8 << 0;", rs_text)
+        self.assertIn("pub const NarrowFlag_BIT_Gamma: u8 = 1u8 << 2;", rs_text)
+        self.assertIn("pub const NarrowFlag_BIT_Omega: u8 = 1u8 << 5;", rs_text)
+        self.assertIn("pub const MidFlag_BIT_Second: u16 = 1u16 << 9;", rs_text)
         self.assertIn("pub const Perm_BIT_Read: u32 = 1u32 << 0;", rs_text)
         self.assertIn("pub const Perm_BIT_Write: u32 = 1u32 << 1;", rs_text)
         self.assertIn("pub const Perm_BIT_Exec: u32 = 1u32 << 2;", rs_text)
         self.assertEqual(rs_text.count("pub const Perm_BIT_Read:"), 1, "Rust bit-flag constants must be deduplicated")
         self.assertIn("pub const WideFlag_BIT_High: u64 = 1u64 << 2;", rs_text)
+        self.assertIn("pub narrow: u8,", rs_text)
+        self.assertIn("pub mid: u16,", rs_text)
         self.assertIn("pub perms: u32,", rs_text)
         self.assertIn("pub flags: u64,", rs_text)
         self.assertIn("pub fn policy_add_exec(perms: u32) -> u32", rs_text)
@@ -105,6 +132,8 @@ class AbiBitSetExportTests(Stage1TestCase):
         r_fmxi = self.run_fmx("emit-fmxi", str(fmx), "-o", str(fmxi_path))
         self.assertEqual(r_fmxi.returncode, 0, r_fmxi.stdout + r_fmxi.stderr)
         fmxi_text = fmxi_path.read_text(encoding="utf-8")
+        self.assertIn("BitSet[NarrowFlag, u8]", fmxi_text)
+        self.assertIn("BitSet[MidFlag, u16]", fmxi_text)
         self.assertIn("BitSet[Perm, u32]", fmxi_text)
         self.assertIn("BitSet[WideFlag, u64]", fmxi_text)
 
@@ -113,6 +142,11 @@ class AbiBitSetExportTests(Stage1TestCase):
         self.assertEqual(r_exp.returncode, 0, r_exp.stdout + r_exp.stderr)
         exp_text = explain_path.read_text(encoding="utf-8")
         self.assertIn("[BitSets]", exp_text)
+        self.assertIn("BitSet[NarrowFlag, u8]: backing u8 (size 1, align 1) -> C: uint8_t, Rust: u8", exp_text)
+        self.assertIn("bit 2: Gamma (1 << 2)", exp_text)
+        self.assertIn("bit 5: Omega (1 << 5)", exp_text)
+        self.assertIn("BitSet[MidFlag, u16]: backing u16 (size 2, align 2) -> C: uint16_t, Rust: u16", exp_text)
+        self.assertIn("bit 9: Second (1 << 9)", exp_text)
         self.assertIn("BitSet[Perm, u32]: backing u32 (size 4, align 4) -> C: uint32_t, Rust: u32", exp_text)
         self.assertIn("bit 0: Read (1 << 0)", exp_text)
         self.assertIn("bit 1: Write (1 << 1)", exp_text)
@@ -137,6 +171,8 @@ class AbiBitSetExportTests(Stage1TestCase):
 
 int main(void) {
     AccessPolicy pol = {
+        .narrow = (uint8_t)(NarrowFlag_BIT_Alpha | NarrowFlag_BIT_Omega),
+        .mid = (uint16_t)(MidFlag_BIT_First | MidFlag_BIT_Second),
         .perms = (uint32_t)(Perm_BIT_Read | Perm_BIT_Write),
         .flags = (uint64_t)(WideFlag_BIT_Low | WideFlag_BIT_High),
     };
@@ -147,31 +183,30 @@ int main(void) {
     if (next != (uint32_t)(Perm_BIT_Read | Perm_BIT_Exec)) return 3;
     uint64_t combined = wide_mask_or(WideFlag_BIT_Low, WideFlag_BIT_Mid);
     if (combined != (uint64_t)(WideFlag_BIT_Low | WideFlag_BIT_Mid)) return 4;
-    if (sizeof(pol.perms) != 4 || sizeof(pol.flags) != 8) return 5;
+    if (sizeof(pol.narrow) != 1 || sizeof(pol.mid) != 2 || sizeof(pol.perms) != 4 || sizeof(pol.flags) != 8) return 5;
+    if (pol.narrow != 33u || pol.mid != 514u) return 6;
     return 0;
 }
 """,
         )
-        cc_res = _run(
-            [
-                self.cc,
-                getattr(self, "c_std", "-std=c23"),
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-I",
-                str(self.work),
-                "-I",
-                str(Path(__file__).resolve().parent.parent / "runtime"),
-                str(c_path),
-                str(c_host),
-                str(Path(__file__).resolve().parent.parent / "runtime" / "fermix_std.c"),
-                "-pthread",
-                "-o",
-                str(self.work / "bitset_host"),
-            ]
-        )
+        cc_flags = [
+            getattr(self, "c_std", "-std=c23"),
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *(["-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else ["-pthread"]),
+            "-I",
+            str(self.work),
+            "-I",
+            str(Path(__file__).resolve().parent.parent / "runtime"),
+            str(c_path),
+            str(c_host),
+            str(Path(__file__).resolve().parent.parent / "runtime" / "fermix_std.c"),
+            "-o",
+            str(self.work / "bitset_host"),
+        ]
+        cc_res = _run([self.cc, *cc_flags])
         self.assertEqual(cc_res.returncode, 0, cc_res.stdout + cc_res.stderr)
         run_res = _run([str(self.work / "bitset_host")])
         self.assertEqual(run_res.returncode, 0, run_res.stdout + run_res.stderr)

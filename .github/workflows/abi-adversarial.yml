@@ -39,10 +39,19 @@ jobs:
 
       - name: Build Stage-1 compiler once
         run: |
-          gcc -std=c23 -O2 -Wall -Wextra -Werror \
+          set -euo pipefail
+          gcc -std=c23 -O2 -fwrapv -Wall -Wextra -Werror \
             -Iruntime \
             bootstrap/seed/fermix1.c \
             runtime/fermix_std.c \
+            -pthread \
+            -o /tmp/fermix0_abi
+          /tmp/fermix0_abi emit bootstrap/stage1/fermix1.fmx /tmp/fermix1_abi.c
+          gcc -std=c23 -O2 -fwrapv \
+            -Iruntime \
+            /tmp/fermix1_abi.c \
+            runtime/fermix_std.c \
+            -pthread \
             -o /tmp/fermix1_abi
 
       - name: Run C/C++ & Rust adversarial ABI stress gate
