@@ -3171,160 +3171,8 @@ fn desugar_struct_update_and_defaults_src(src: i64, inout had_error: bool) -> i6
 }
 
 // ---- Wave 4B Pure-Frontend Desugars ----
-// 1. Inclusive `for` range loops: `for i in start..=end { body }`
-// 2. Boolean pattern predicate: `@matches(expr, pat)`
-// 3. Slice omitted bounds: `x[..end]`, `x[start..]`, `x[..]`
-// (Single-expression function bodies `fn ... => expr;` are handled natively in Stage-1.)
-
-fn desugar_for_inclusive_once(src: i64, inout tmp_id: i64, inout rewrote: bool) -> i64 using (FFI) {
-    let toks: i64 = fmx_ast_new();
-    let lrc: i64 = lex_source(src, toks);
-    if lrc < 0 {
-        fmx_ast_free(toks);
-        rewrote = false;
-        return src;
-    }
-
-    var has_ddeq: bool = false;
-    var s: i64 = 0;
-    while tok_kind(toks, s) != TOK_EOF {
-        if tok_kind(toks, s) == TOK_DOT && tok_kind(toks, s + 1) == TOK_DOT && tok_kind(toks, s + 2) == TOK_EQ {
-            has_ddeq = true;
-            break;
-        }
-        s += 1;
-    }
-    if !has_ddeq {
-        fmx_ast_free(toks);
-        rewrote = false;
-        return src;
-    }
-
-    let out: i64 = fmx_str_new();
-    var cursor: i64 = 0;
-    var did_rewrite: bool = false;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "for")
-            && (p == 0 || !tok_is_kw(toks, src, p - 1, "comptime"))
-            && tok_kind(toks, p + 1) == TOK_IDENT
-            && tok_is_kw(toks, src, p + 2, "in") {
-            let var_tok: i64 = p + 1;
-            let start_p: i64 = p + 3;
-            var q: i64 = start_p;
-            var dd: i64 = -1;
-            while tok_kind(toks, q) != TOK_EOF && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_LPAREN {
-                    q = pb_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                } else if qk == TOK_LBRACKET {
-                    q = pb_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                } else if dd < 0 && qk == TOK_DOT && tok_kind(toks, q + 1) == TOK_DOT && tok_kind(toks, q + 2) == TOK_EQ {
-                    dd = q;
-                    q += 3;
-                } else {
-                    q += 1;
-                }
-            }
-            var has_narrow_bound: bool = false;
-            var bi: i64 = start_p;
-            while bi < q {
-                if tok_kind(toks, bi) == TOK_LPAREN {
-                    has_narrow_bound = true;
-                    break;
-                } else if tok_kind(toks, bi) == TOK_INT {
-                    let tb: i64 = fmx_ast_b(toks, bi);
-                    if tb > fmx_ast_a(toks, bi) + 1 {
-                        let lc: i64 = fmx_str_byte_at(src, tb - 1);
-                        if lc == 56 || lc == 54 || lc == 50 {
-                            let pc: i64 = fmx_str_byte_at(src, tb - 2);
-                            if pc == 117 || pc == 105 || pc == 49 || pc == 51 {
-                                has_narrow_bound = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                bi += 1;
-            }
-            if has_narrow_bound && dd > start_p && q > dd + 3 && tok_kind(toks, q) == TOK_LBRACE {
-                let lbrace: i64 = q;
-                let rb: i64 = pb_skip_balanced(toks, lbrace, TOK_LBRACE, TOK_RBRACE);
-                let tid: i64 = tmp_id;
-                tmp_id += 1;
-
-                ca_push_slice(out, src, cursor, fmx_ast_a(toks, p));
-                fmx_str_push_cstr(out, "{ var __fmx_for_cur_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " = ");
-                ca_push_slice(out, src, fmx_ast_a(toks, start_p), fmx_ast_b(toks, dd - 1));
-                fmx_str_push_cstr(out, "; let __fmx_for_end_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " = ");
-                ca_push_slice(out, src, fmx_ast_a(toks, dd + 3), fmx_ast_b(toks, lbrace - 1));
-                fmx_str_push_cstr(out, "; if __fmx_for_cur_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " <= __fmx_for_end_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " { var __fmx_for_started_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, ": bool = false; while true { if __fmx_for_started_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " { if __fmx_for_cur_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " == __fmx_for_end_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " { break; } __fmx_for_cur_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " += 1; } __fmx_for_started_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, " = true; let ");
-                ca_push_slice(out, src, fmx_ast_a(toks, var_tok), fmx_ast_b(toks, var_tok));
-                fmx_str_push_cstr(out, " = __fmx_for_cur_");
-                fmx_str_push_i64(out, tid);
-                fmx_str_push_cstr(out, "; ");
-                if rb - 1 > lbrace + 1 {
-                    ca_push_slice(out, src, fmx_ast_a(toks, lbrace + 1), fmx_ast_b(toks, rb - 2));
-                }
-                fmx_str_push_cstr(out, " } } }");
-                cursor = fmx_ast_b(toks, rb - 1);
-                did_rewrite = true;
-                p = rb;
-                continue;
-            }
-        }
-        p += 1;
-    }
-
-    fmx_ast_free(toks);
-    if !did_rewrite {
-        fmx_str_free(out);
-        rewrote = false;
-        return src;
-    }
-    ca_push_slice(out, src, cursor, fmx_str_len(src));
-    rewrote = true;
-    return out;
-}
-
-fn desugar_for_inclusive_src(src: i64) -> i64 using (FFI) {
-    var cur: i64 = src;
-    var tmp_id: i64 = 0;
-    var pass: i64 = 0;
-    while pass < 16 {
-        var rewrote: bool = false;
-        let next: i64 = desugar_for_inclusive_once(cur, inout tmp_id, inout rewrote);
-        if !rewrote {
-            return cur;
-        }
-        if cur != src {
-            fmx_str_free(cur);
-        }
-        cur = next;
-        pass += 1;
-    }
-    return cur;
-}
+// (Single-expression function bodies `fn ... => expr;`, `@matches(expr, pat)`,
+//  and inclusive `for i in start..=end { body }` are handled natively in Stage-1.)
 
 fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
     let path_h: i64 = fmx_str_from_cstr(in_path);
@@ -3364,13 +3212,9 @@ fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
     if sd_src != pb_src {
         fmx_str_free(pb_src);
     }
-    let fi_src: i64 = desugar_for_inclusive_src(sd_src);
-    if fi_src != sd_src {
+    let ca_src: i64 = desugar_compound_assign_src(sd_src);
+    if ca_src != sd_src {
         fmx_str_free(sd_src);
-    }
-    let ca_src: i64 = desugar_compound_assign_src(fi_src);
-    if ca_src != fi_src {
-        fmx_str_free(fi_src);
     }
     return ca_src;
 }
