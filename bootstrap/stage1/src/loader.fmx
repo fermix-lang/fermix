@@ -1561,7 +1561,7 @@ fn nu_emit_fn_body(
             return;
         }
         // Check `with(...) { ... }` scoped capability provider
-        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        if tok_is_kw(toks, src, p, "with") && tok_kind(toks, p + 1) == TOK_LPAREN && (p == 0 || tok_kind(toks, p - 1) != TOK_DOT) {
             let after_wp: i64 = pb_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             let wp_rp: i64 = after_wp - 1;
             if tok_kind(toks, after_wp) != TOK_LBRACE {

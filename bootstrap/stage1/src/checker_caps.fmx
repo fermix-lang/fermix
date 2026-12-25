@@ -805,7 +805,7 @@ fn check_scoped_raw(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
                 var q: i64 = p + 1;
                 while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
-                    if tok_is_kw(toks, src, q, "raw") {
+                    if tok_is_kw(toks, src, q, "raw") && tok_kind(toks, q - 1) != TOK_DOT {
                         let u_pos: i64 = q;
                         q += 1;
                         if tok_kind(toks, q) == TOK_LBRACE {

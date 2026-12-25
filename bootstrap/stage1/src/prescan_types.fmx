@@ -346,6 +346,74 @@ fn ctx_enum_variant_count(ctx: i64, toks: i64, src: i64, name_pos: i64) -> i64 u
     return 0;
 }
 
+fn bitset_lbracket_pos(toks: i64, src: i64, tp: i64) -> i64 using (FFI) {
+    if tp < 0 || tp >= 1000000 || !tok_is_kw(toks, src, tp, "BitSet") {
+        return -1;
+    }
+    if tok_kind(toks, tp + 1) == TOK_LBRACKET {
+        return tp + 1;
+    }
+    if tok_kind(toks, tp + 1) == TOK_DOT && tok_kind(toks, tp + 2) == TOK_LBRACKET {
+        return tp + 2;
+    }
+    return -1;
+}
+
+fn is_bitset_type_tok(toks: i64, src: i64, tp: i64) -> bool using (FFI) {
+    return bitset_lbracket_pos(toks, src, tp) >= 0;
+}
+
+fn bitset_backing_tok_pos(toks: i64, src: i64, tp: i64) -> i64 using (FFI) {
+    let lb: i64 = bitset_lbracket_pos(toks, src, tp);
+    if lb < 0 {
+        return -1;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACKET, TOK_RBRACKET);
+    if lb + 4 == rb - 1 && tok_kind(toks, lb + 2) == TOK_COMMA {
+        return lb + 3;
+    }
+    return -1;
+}
+
+fn bitset_backing_bits(toks: i64, src: i64, u_pos: i64) -> i64 using (FFI) {
+    if u_pos < 0 || u_pos >= 1000000 {
+        return -1;
+    }
+    if tok_is_kw(toks, src, u_pos, "u8") { return 8; }
+    if tok_is_kw(toks, src, u_pos, "u16") { return 16; }
+    if tok_is_kw(toks, src, u_pos, "u32") { return 32; }
+    if tok_is_kw(toks, src, u_pos, "u64") { return 64; }
+    return -1;
+}
+
+fn bitset_emit_backing_c_type(toks: i64, src: i64, out: i64, u_pos: i64) using (FFI) {
+    if tok_is_kw(toks, src, u_pos, "u8") {
+        fmx_str_push_cstr(out, "uint8_t");
+    } else if tok_is_kw(toks, src, u_pos, "u16") {
+        fmx_str_push_cstr(out, "uint16_t");
+    } else if tok_is_kw(toks, src, u_pos, "u64") {
+        fmx_str_push_cstr(out, "uint64_t");
+    } else {
+        fmx_str_push_cstr(out, "uint32_t");
+    }
+}
+
+fn bitset_emit_mask_c_type(toks: i64, src: i64, out: i64, u_pos: i64) using (FFI) {
+    if tok_is_kw(toks, src, u_pos, "u64") {
+        fmx_str_push_cstr(out, "uint64_t");
+    } else {
+        fmx_str_push_cstr(out, "uint32_t");
+    }
+}
+
+fn bitset_emit_one_lit(toks: i64, src: i64, out: i64, u_pos: i64) using (FFI) {
+    if tok_is_kw(toks, src, u_pos, "u64") {
+        fmx_str_push_cstr(out, "((uint64_t)1ull)");
+    } else {
+        fmx_str_push_cstr(out, "((uint32_t)1u)");
+    }
+}
+
 fn skip_type_simple(toks: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_kind(toks, p) == TOK_STAR {
@@ -1368,23 +1436,24 @@ fn find_subscript_decl_for_type(
         if (want_mut == 1 && pass == 1) || (want_mut == -1 && pass == 1) {
             break;
         }
-        // 1. Prefer inherent `impl <TypeName> { subscript ... }` accessors.
+        // 1. Prefer inherent `impl <TypeName> { subscript ... }` and `impl <Iface> for <TypeName> { subscript ... }` accessors.
         var p: i64 = 0;
         while tok_kind(toks, p) != TOK_EOF {
-            if tok_is_kw(toks, src, p, "impl")
-                && tok_kind(toks, p + 1) == TOK_IDENT
-                && tok_eq_tok(toks, src, p + 1, recv_tp)
-                && !tok_is_kw(toks, src, p + 2, "for") {
-                var lb: i64 = skip_where_clause(toks, src, p + 2);
-                if tok_kind(toks, lb) == TOK_LBRACE {
+            if tok_is_kw(toks, src, p, "impl") {
+                var trait_p: i64 = -1;
+                var type_p: i64 = -1;
+                var lb: i64 = -1;
+                if impl_parse_header(toks, src, p, inout trait_p, inout type_p, inout lb)
+                    && type_p >= 0
+                    && tok_eq_tok(toks, src, type_p, recv_tp) {
                     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
                     var cur: i64 = lb + 1;
                     while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
                         if tok_is_kw(toks, src, cur, "subscript")
-                            && tok_kind(toks, cur + 1) == TOK_IDENT
-                            && tok_kind(toks, cur + 2) == TOK_LPAREN {
+                            && (tok_kind(toks, cur + 1) == TOK_LPAREN
+                                || (tok_kind(toks, cur + 1) == TOK_IDENT && tok_kind(toks, cur + 2) == TOK_LPAREN)) {
                             let sname: i64 = cur + 1;
-                            let lp: i64 = cur + 2;
+                            let lp: i64 = if tok_kind(toks, cur + 1) == TOK_LPAREN { cur + 1 } else { cur + 2 };
                             let after_p: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                             if tok_kind(toks, after_p) == TOK_ARROW {
                                 let sub_is_mut: bool = tok_is_kw(toks, src, after_p + 1, "inout");

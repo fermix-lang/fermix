@@ -403,13 +403,24 @@ fn infer_method_call_type_end(
     if !find_method_suffix_simple(stream, src, start, inout recv_end, inout mode, inout method_pos, inout lparen) {
         return -1;
     }
-    if recv_end <= start || recv_end >= end || lparen >= end {
+    let rp_end: i64 = skip_balanced(stream, lparen, TOK_LPAREN, TOK_RPAREN);
+    if recv_end <= start || recv_end >= end || lparen >= end || rp_end != end {
         return -1;
     }
     let recv_tp: i64 = infer_expr_type_range(stream, src, start, recv_end, ctx, fc, locals_head);
     if is_simd_type_tok_ss(stream, src, recv_tp) {
         if tok_is_kw(stream, src, method_pos, "reduce_add") { return recv_tp + 2; }
         if tok_is_kw(stream, src, method_pos, "splat") { return recv_tp; }
+    }
+    if is_bitset_type_tok(stream, src, recv_tp) {
+        if tok_is_kw(stream, src, method_pos, "contains") || tok_is_kw(stream, src, method_pos, "is_empty") { return INFER_TY_BOOL; }
+        if tok_is_kw(stream, src, method_pos, "raw") {
+            let up: i64 = bitset_backing_tok_pos(stream, src, recv_tp);
+            if up >= 0 { return resolve_type_pos(stream, src, fc, up); }
+        }
+        if tok_is_kw(stream, src, method_pos, "with") || tok_is_kw(stream, src, method_pos, "without") || tok_is_kw(stream, src, method_pos, "union") || tok_is_kw(stream, src, method_pos, "intersect") || tok_is_kw(stream, src, method_pos, "diff") {
+            return recv_tp;
+        }
     }
     let free_fn: i64 = prescan_find_method_free_fn(ctx, stream, src, recv_tp, method_pos);
     if free_fn < 0 {
@@ -636,7 +647,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
     }
     if k == TOK_LPAREN {
         let rp: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-        if rp <= end {
+        if rp == end {
             return infer_expr_type_range(stream, src, p + 1, rp - 1, ctx, fc, locals_head);
         }
         return -1;
@@ -808,6 +819,12 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
                 return p;
             }
         }
+        if tok_is_kw(stream, src, p, "BitSet") && p + 2 < end && tok_kind(stream, p + 1) == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACKET {
+            let brb: i64 = skip_balanced(stream, p + 2, TOK_LBRACKET, TOK_RBRACKET);
+            if brb + 1 < end && tok_kind(stream, brb) == TOK_DOT && (tok_is_kw(stream, src, brb + 1, "empty") || tok_is_kw(stream, src, brb + 1, "from_raw") || tok_is_kw(stream, src, brb + 1, "singleton")) {
+                return p;
+            }
+        }
         if core_struct_lit_lbrace(stream, src, p, -1) >= 0 {
             return p;
         }
@@ -866,16 +883,18 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
         // Direct function call: `foo(...)`
         if p + 1 < end && tok_kind(stream, p + 1) == TOK_LPAREN {
             let after_call: i64 = skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
-            let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, p);
-            if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
-                var ret_tp: i64 = rtp;
-                if tok_kind(stream, rtp + 1) != TOK_LBRACKET {
-                    ret_tp = resolve_type_pos(stream, src, fc, rtp);
+            if after_call == end || (after_call < end && (tok_kind(stream, after_call) == TOK_DOT || tok_kind(stream, after_call) == TOK_LBRACKET)) {
+                let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, p);
+                if rtp >= 0 && tok_kind(stream, rtp) == TOK_IDENT {
+                    var ret_tp: i64 = rtp;
+                    if tok_kind(stream, rtp + 1) != TOK_LBRACKET {
+                        ret_tp = resolve_type_pos(stream, src, fc, rtp);
+                    }
+                    if after_call < end {
+                        return infer_postfix_chain_type(stream, src, after_call, end, ret_tp, false, ctx, fc);
+                    }
+                    return ret_tp;
                 }
-                if after_call < end && (tok_kind(stream, after_call) == TOK_DOT || tok_kind(stream, after_call) == TOK_LBRACKET) {
-                    return infer_postfix_chain_type(stream, src, after_call, end, ret_tp, false, ctx, fc);
-                }
-                return ret_tp;
             }
             return -1;
         }

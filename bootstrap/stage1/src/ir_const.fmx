@@ -466,6 +466,56 @@ fn core_env_lookup(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i64)
     return -1;
 }
 
+fn core_find_enum_variant_count(toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_LBRACE {
+            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "enum") && tok_kind(toks, p + 1) == TOK_IDENT {
+            var q: i64 = p + 2;
+            if tok_kind(toks, q) == TOK_LBRACKET {
+                q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
+            }
+            if tok_kind(toks, q) == TOK_LBRACE {
+                let rb: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                if tok_eq_tok(toks, src, p + 1, name_pos) {
+                    var vp: i64 = q + 1;
+                    var cnt: i64 = 0;
+                    while vp < rb - 1 && tok_kind(toks, vp) != TOK_EOF {
+                        if tok_kind(toks, vp) == TOK_IDENT {
+                            cnt += 1;
+                            vp += 1;
+                            if tok_kind(toks, vp) == TOK_LPAREN {
+                                vp = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                            } else if tok_kind(toks, vp) == TOK_LBRACE {
+                                vp = core_skip_balanced(toks, vp, TOK_LBRACE, TOK_RBRACE);
+                            }
+                            if tok_kind(toks, vp) == TOK_EQ {
+                                vp += 1;
+                                while vp < rb - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_EOF {
+                                    vp += 1;
+                                }
+                            }
+                            if tok_kind(toks, vp) == TOK_COMMA {
+                                vp += 1;
+                            }
+                        } else {
+                            vp += 1;
+                        }
+                    }
+                    return cnt;
+                }
+                p = rb;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    return -1;
+}
+
 // Constant integer atom evaluator: returns scratch id with (tag=ok(0/1), a=val, b=next_pos, c=0)
 fn core_eval_const_atom(
     toks: i64,
@@ -487,6 +537,18 @@ fn core_eval_const_atom(
             p += 1;
         }
         if p >= end_pos {
+            return fmx_ast_push(scratch, 0, 0, pos, 0);
+        }
+        if tok_kind(toks, p) == TOK_AT && p + 4 < end_pos
+            && tok_kind(toks, p + 1) == TOK_IDENT
+            && fmx_str_slice_eq_cstr(src, fmx_ast_a(toks, p + 1), fmx_ast_b(toks, p + 1) - fmx_ast_a(toks, p + 1), "enum_count") != 0
+            && tok_kind(toks, p + 2) == TOK_LPAREN
+            && tok_kind(toks, p + 3) == TOK_IDENT
+            && tok_kind(toks, p + 4) == TOK_RPAREN {
+            let vcnt: i64 = core_find_enum_variant_count(toks, src, p + 3);
+            if vcnt >= 0 {
+                return fmx_ast_push(scratch, 1, sign * vcnt, p + 5, 0);
+            }
             return fmx_ast_push(scratch, 0, 0, pos, 0);
         }
         if tok_kind(toks, p) == TOK_LPAREN {
