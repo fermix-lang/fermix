@@ -564,7 +564,19 @@ fn core_eval_const_atom(
         }
         if tok_kind(toks, p) == TOK_INT {
             let v: i64 = sign * fmx_ast_c(toks, p);
-            return fmx_ast_push(scratch, 1, v, p + 1, 0);
+            var np: i64 = p + 1;
+            if np < end_pos && fmx_ast_tag(toks, np) == TOK_IDENT {
+                let st: i64 = fmx_ast_a(toks, np);
+                let slen: i64 = fmx_ast_b(toks, np) - st;
+                if fmx_str_slice_eq_cstr(src, st, slen, "i8") != 0
+                    || fmx_str_slice_eq_cstr(src, st, slen, "i16") != 0
+                    || fmx_str_slice_eq_cstr(src, st, slen, "i32") != 0
+                    || fmx_str_slice_eq_cstr(src, st, slen, "i64") != 0
+                    || fmx_str_slice_eq_cstr(src, st, slen, "isize") != 0 {
+                    np += 1;
+                }
+            }
+            return fmx_ast_push(scratch, 1, v, np, 0);
         }
         if tok_kind(toks, p) == TOK_IDENT {
             let entry: i64 = core_env_lookup(env, env_head, toks, src, p);
