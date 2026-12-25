@@ -2,7 +2,13 @@
 """New Syntax Gate: enforce strict non-increasing high-water marks on flat
 token-stream scans (`tok_is_kw`, `skip_balanced`/`pb_skip_balanced`, `tok_kind`)
 and source-to-source desugar passes (`desugar_*_src`) across all Stage-1
-emitters (`emit_*.fmx`), checkers (`checker*.fmx`), and `loader.fmx`.
+emitters (`emit_*.fmx`), checkers (`checker*.fmx`), `loader.fmx`, and the
+7 downstream IR/lowering/audit modules (`abi_ir.fmx`, `flatten_audit.fmx`,
+`ir_closures.fmx`, `ir_const.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`,
+`lowering.fmx`).
+
+Frontend/IR builders and entrypoints (`fcore_v2.fmx`, `hir_cfg.fmx`,
+`prescan*.fmx`, `lexer.fmx`, `cli.fmx`) are intentionally excluded.
 
 New language features and analysis checks must consume structured Core IR
 (`FcoreV2 -> HirCfg` / `FcoreV2Module`) rather than adding new ad-hoc
@@ -22,11 +28,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE1_SRC_REL = Path("bootstrap/stage1/src")
-GATED_GLOB_PATTERNS: tuple[str, ...] = ("emit_*.fmx", "checker*.fmx", "loader.fmx")
+GATED_GLOB_PATTERNS: tuple[str, ...] = (
+    "emit_*.fmx",
+    "checker*.fmx",
+    "loader.fmx",
+    "abi_ir.fmx",
+    "flatten_audit.fmx",
+    "ir_closures.fmx",
+    "ir_const.fmx",
+    "ir_facts.fmx",
+    "ir_intervals.fmx",
+    "lowering.fmx",
+)
 
 # Exact post-refactor high-water marks (future PRs may only decrease, never increase).
 # Any file matching GATED_GLOB_PATTERNS not listed here defaults to all-zero quotas.
 HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
+    "bootstrap/stage1/src/abi_ir.fmx": {
+        "tok_is_kw": 196,
+        "skip_balanced": 57,
+        "tok_kind": 320,
+        "desugar_passes": 0,
+    },
     "bootstrap/stage1/src/checker.fmx": {
         "tok_is_kw": 44,
         "skip_balanced": 38,
@@ -147,10 +170,46 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "tok_kind": 213,
         "desugar_passes": 0,
     },
+    "bootstrap/stage1/src/flatten_audit.fmx": {
+        "tok_is_kw": 131,
+        "skip_balanced": 58,
+        "tok_kind": 333,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/ir_closures.fmx": {
+        "tok_is_kw": 97,
+        "skip_balanced": 0,
+        "tok_kind": 131,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/ir_const.fmx": {
+        "tok_is_kw": 46,
+        "skip_balanced": 0,
+        "tok_kind": 107,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/ir_facts.fmx": {
+        "tok_is_kw": 34,
+        "skip_balanced": 0,
+        "tok_kind": 138,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/ir_intervals.fmx": {
+        "tok_is_kw": 74,
+        "skip_balanced": 0,
+        "tok_kind": 224,
+        "desugar_passes": 0,
+    },
     "bootstrap/stage1/src/loader.fmx": {
         "tok_is_kw": 8,
         "skip_balanced": 0,
         "tok_kind": 28,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/lowering.fmx": {
+        "tok_is_kw": 7,
+        "skip_balanced": 4,
+        "tok_kind": 15,
         "desugar_passes": 0,
     },
 }
@@ -271,10 +330,31 @@ def load_high_water_marks_from_git(git_ref: str, root: Path = ROOT) -> dict[str,
     return _extract_high_water_marks(proc.stdout)
 
 
+def load_file_counts_from_git(
+    git_ref: str,
+    rel_paths: list[str],
+    root: Path = ROOT,
+) -> dict[str, dict[str, int]]:
+    """Measure token-scan counts for files that already existed at `git_ref`."""
+    counts_by_path: dict[str, dict[str, int]] = {}
+    for rel_path in rel_paths:
+        proc = subprocess.run(
+            ["git", "show", f"{git_ref}:{rel_path}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            counts_by_path[rel_path] = count_token_scan_calls(proc.stdout)
+    return counts_by_path
+
+
 def check_watermark_ratchet(
     base_limits: dict[str, dict[str, int]],
     head_limits: dict[str, dict[str, int]],
     allow_gate_edit: bool = False,
+    base_file_counts: dict[str, dict[str, int]] | None = None,
 ) -> list[str]:
     """Fail if any high-water mark increases, any tracked metric is removed, or a new file has non-zero limits."""
     if allow_gate_edit:
@@ -309,12 +389,25 @@ def check_watermark_ratchet(
     for rel_path, head_metrics in sorted(head_limits.items()):
         if rel_path in base_limits:
             continue
+        existing_counts = (
+            base_file_counts.get(rel_path) if base_file_counts is not None else None
+        )
         for metric, head_val in sorted(head_metrics.items()):
-            if head_val > 0:
+            if head_val <= 0:
+                continue
+            if existing_counts is None:
                 errors.append(
                     f"RATCHET VIOLATION: new file {rel_path} added to HIGH_WATER_MARKS "
                     f"with non-zero `{metric}` limit {head_val}. New files must start at 0."
                 )
+            else:
+                base_actual = existing_counts.get(metric, 0)
+                if head_val > base_actual:
+                    delta = head_val - base_actual
+                    errors.append(
+                        f"RATCHET VIOLATION: newly gated file {rel_path} set `{metric}` "
+                        f"limit {head_val} above base count {base_actual} (+{delta})."
+                    )
 
     return errors
 
@@ -357,10 +450,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.ratchet_base:
         try:
             base_limits = load_high_water_marks_from_git(args.ratchet_base, root=args.root)
+            newly_added = [p for p in HIGH_WATER_MARKS if p not in base_limits]
+            base_file_counts = (
+                load_file_counts_from_git(args.ratchet_base, newly_added, root=args.root)
+                if newly_added
+                else {}
+            )
             ratchet_errors = check_watermark_ratchet(
                 base_limits,
                 HIGH_WATER_MARKS,
                 allow_gate_edit=allow_edit,
+                base_file_counts=base_file_counts,
             )
         except (RuntimeError, ValueError, SyntaxError) as exc:
             ratchet_errors = [str(exc)]

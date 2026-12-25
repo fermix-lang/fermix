@@ -60,6 +60,12 @@ TOKVIEW_CEILINGS: dict[str, tuple[str, int]] = {
 }
 _ANY_TOKVIEW_RE = re.compile(r"\b\w*TokView\b")
 
+# Downstream Stage-1 `raw_toks` ceilings (prevents new raw-token re-lex bypasses).
+_RAW_TOKS_WORD_RE = re.compile(r"\braw_toks\b")
+DOWNSTREAM_RAW_TOKS_CEILINGS: dict[str, int] = {
+    "abi_ir.fmx": 18,
+}
+
 # Non-v1 modules in bootstrap/stage1/src/ allowed to reference F-Core v1.
 # Permanently empty after F-Core v1 retirement (#447).
 ALLOWED_FCORE_V1_CALLERS: frozenset[str] = frozenset()
@@ -198,6 +204,22 @@ class TestIrNonBypassRatchet(unittest.TestCase):
             {},
             f"Unexpected `*TokView` reference(s) remain in bootstrap/stage1/src/: {remaining}",
         )
+
+
+    def test_downstream_raw_toks_do_not_increase(self) -> None:
+        for filename, ceiling in DOWNSTREAM_RAW_TOKS_CEILINGS.items():
+            path = SRC_DIR / filename
+            self.assertTrue(path.is_file(), f"Missing downstream Stage-1 file: {path}")
+            count = len(_RAW_TOKS_WORD_RE.findall(path.read_text(encoding="utf-8")))
+            self.assertLessEqual(
+                count,
+                ceiling,
+                (
+                    f"Raw `raw_toks` bypass increased in {filename}: "
+                    f"{count} > ceiling {ceiling}. "
+                    "Route new analysis/lowering through FcoreV2Module instead of re-lexing raw tokens (#447)."
+                ),
+            )
 
 
 if __name__ == "__main__":
