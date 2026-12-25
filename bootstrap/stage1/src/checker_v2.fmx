@@ -866,6 +866,10 @@ fn check_v2_single_fn_or_sub_projection(
                     }
                 }
             }
+            if tok_is_kw(toks, src, q, "with") && tok_kind(toks, q + 1) == TOK_LPAREN && (q == 0 || tok_kind(toks, q - 1) != TOK_DOT) {
+                q = skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
+                continue;
+            }
             if tok_kind(toks, q) == TOK_EQ && tok_is_kw(toks, src, q + 1, "inout") {
                 emit_diag_with_hint(
                     diag_out, src, toks, q + 1, "E1004", fn_name,

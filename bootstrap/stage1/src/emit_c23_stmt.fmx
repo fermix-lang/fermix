@@ -4651,8 +4651,26 @@ fn emit_stmt(stream: i64, src: i64,
         while bp < rp - 1 && tok_kind(stream, bp) != TOK_EOF {
             if tok_kind(stream, bp) == TOK_IDENT && tok_kind(stream, bp + 1) == TOK_EQ {
                 let bname: i64 = bp;
-                let rhs_s: i64 = bp + 2;
+                var rhs_s: i64 = bp + 2;
                 let rhs_e: i64 = find_expr_arg_end(stream, rhs_s, rp - 1);
+                var is_inout_bind: bool = false;
+                if rhs_s < rhs_e && tok_is_kw(stream, src, rhs_s, "inout") {
+                    is_inout_bind = true;
+                    rhs_s += 1;
+                }
+                if !is_inout_bind {
+                    // Legacy postfix compatibility: `using(name: inout T)` with `with(name = place)`
+                    var lp_scan: i64 = 0;
+                    while tok_kind(stream, lp_scan) != TOK_EOF {
+                        if tok_kind(stream, lp_scan) == TOK_COLON && tok_is_kw(stream, src, lp_scan + 1, "inout") {
+                            if lp_scan > 0 && tok_eq_tok(stream, src, lp_scan - 1, bname) {
+                                is_inout_bind = true;
+                                break;
+                            }
+                        }
+                        lp_scan += 1;
+                    }
+                }
                 var rhs_tp: i64 = -1;
                 var rhs_kind: i64 = PARAM_VAL;
                 var is_ident_rhs: bool = false;
@@ -4668,21 +4686,38 @@ fn emit_stmt(stream: i64, src: i64,
                 emit_indent(out, depth + 1);
                 if rhs_tp >= 0 {
                     emit_c_type_subst(stream, src, out, rhs_tp, fc);
-                    fmx_str_push_cstr(out, " *");
-                    emit_c_ident(stream, src, out, bname);
-                    fmx_str_push_cstr(out, " = ");
-                    if is_ident_rhs && (rhs_kind == PARAM_INOUT || rhs_kind == PARAM_CONST_PTR) {
-                        emit_c_ident(stream, src, out, rhs_s);
-                    } else if is_ident_rhs {
-                        fmx_str_push_cstr(out, "&");
-                        emit_c_ident(stream, src, out, rhs_s);
+                    if is_inout_bind {
+                        fmx_str_push_cstr(out, " *");
+                        emit_c_ident(stream, src, out, bname);
+                        fmx_str_push_cstr(out, " = ");
+                        if is_ident_rhs && (rhs_kind == PARAM_INOUT || rhs_kind == PARAM_CONST_PTR) {
+                            emit_c_ident(stream, src, out, rhs_s);
+                        } else if is_ident_rhs {
+                            fmx_str_push_cstr(out, "&");
+                            emit_c_ident(stream, src, out, rhs_s);
+                        } else {
+                            fmx_str_push_cstr(out, "&(");
+                            emit_expr_ctx(stream, src, out, rhs_s, ctx, fc, w_locals, cur_top);
+                            fmx_str_push_cstr(out, ")");
+                        }
+                        fmx_str_push_cstr(out, ";\n");
+                        w_locals = fmx_ast_push(locals, encode_local_tag(rhs_tp, PARAM_INOUT), fmx_ast_a(stream, bname), fmx_ast_b(stream, bname), w_locals);
                     } else {
-                        fmx_str_push_cstr(out, "&(");
-                        emit_expr_ctx(stream, src, out, rhs_s, ctx, fc, w_locals, cur_top);
-                        fmx_str_push_cstr(out, ")");
+                        fmx_str_push_cstr(out, " ");
+                        emit_c_ident(stream, src, out, bname);
+                        fmx_str_push_cstr(out, " = ");
+                        if is_ident_rhs && (rhs_kind == PARAM_INOUT || rhs_kind == PARAM_CONST_PTR) {
+                            fmx_str_push_cstr(out, "(*");
+                            emit_c_ident(stream, src, out, rhs_s);
+                            fmx_str_push_cstr(out, ")");
+                        } else if is_ident_rhs {
+                            emit_c_ident(stream, src, out, rhs_s);
+                        } else {
+                            emit_expr_ctx(stream, src, out, rhs_s, ctx, fc, w_locals, cur_top);
+                        }
+                        fmx_str_push_cstr(out, ";\n");
+                        w_locals = fmx_ast_push(locals, encode_local_tag(rhs_tp, PARAM_VAL), fmx_ast_a(stream, bname), fmx_ast_b(stream, bname), w_locals);
                     }
-                    fmx_str_push_cstr(out, ";\n");
-                    w_locals = fmx_ast_push(locals, encode_local_tag(rhs_tp, PARAM_INOUT), fmx_ast_a(stream, bname), fmx_ast_b(stream, bname), w_locals);
                 } else {
                     fmx_str_push_cstr(out, "#error \"fermix: unable to resolve type for with(...) capability binding\"\n");
                 }

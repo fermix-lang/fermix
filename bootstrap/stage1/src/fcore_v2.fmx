@@ -807,16 +807,35 @@ fn fc2_parse_using_mask(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     var mask: i64 = CORE_EFF_NONE;
     if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
         let rp: i64 = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+        let items_end: i64 = rp - 1;
         var q: i64 = p + 2;
-        while q < rp - 1 && tok_kind(toks, q) != TOK_EOF {
-            if tok_is_kw(toks, src, q, "Mem") { mask = mask | CORE_EFF_MEM; }
-            else if tok_is_kw(toks, src, q, "Asm") { mask = mask | CORE_EFF_ASM; }
-            else if tok_is_kw(toks, src, q, "FFI") { mask = mask | CORE_EFF_FFI; }
-            else if tok_is_kw(toks, src, q, "IO") { mask = mask | CORE_EFF_IO; }
-            else if tok_is_kw(toks, src, q, "Alloc") { mask = mask | CORE_EFF_ALLOC; }
-            else if tok_is_kw(toks, src, q, "Spawn") { mask = mask | CORE_EFF_SPAWN; }
-            else if tok_is_kw(toks, src, q, "Avx2") { mask = mask | CORE_EFF_AVX2; }
-            q += 1;
+        while q < items_end && tok_kind(toks, q) != TOK_EOF {
+            let is_named: bool = (
+                (tok_is_kw(toks, src, q, "inout") || tok_is_kw(toks, src, q, "in"))
+                && q + 3 < items_end
+                && tok_kind(toks, q + 1) == TOK_IDENT
+                && tok_kind(toks, q + 2) == TOK_COLON
+            ) || (
+                q + 2 < items_end
+                && tok_kind(toks, q) == TOK_IDENT
+                && tok_kind(toks, q + 1) == TOK_COLON
+            );
+            if !is_named {
+                if tok_is_kw(toks, src, q, "Mem") { mask = mask | CORE_EFF_MEM; }
+                else if tok_is_kw(toks, src, q, "Asm") { mask = mask | CORE_EFF_ASM; }
+                else if tok_is_kw(toks, src, q, "FFI") { mask = mask | CORE_EFF_FFI; }
+                else if tok_is_kw(toks, src, q, "IO") { mask = mask | CORE_EFF_IO; }
+                else if tok_is_kw(toks, src, q, "Alloc") { mask = mask | CORE_EFF_ALLOC; }
+                else if tok_is_kw(toks, src, q, "Spawn") { mask = mask | CORE_EFF_SPAWN; }
+                else if tok_is_kw(toks, src, q, "Avx2") { mask = mask | CORE_EFF_AVX2; }
+            }
+            while q < items_end && tok_kind(toks, q) != TOK_COMMA && tok_kind(toks, q) != TOK_EOF {
+                if tok_kind(toks, q) == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
+                else if tok_kind(toks, q) == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
+                else if tok_kind(toks, q) == TOK_LBRACE { q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE); }
+                else { q += 1; }
+            }
+            if q < items_end && tok_kind(toks, q) == TOK_COMMA { q += 1; }
         }
     }
     return mask;
