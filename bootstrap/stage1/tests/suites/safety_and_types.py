@@ -312,7 +312,7 @@ def verify_safety_p0_g1_g2_g4(
         (
             "g2_drop_by_value_twice",
             "E1002",
-            "module g2_f; struct G { id: i64 } impl Drop for G { fn drop(sink self: G) {} } fn take_val(g: G) {} fn bad() { let x: G = G.{ id: 1 }; take_val(x); take_val(x); }\n",
+            "module g2_f; struct G { id: i64 } impl Drop for G { fn drop(sink self: G) {} } fn take_val(sink g: G) {} fn bad() { let x: G = G.{ id: 1 }; take_val(x); take_val(x); }\n",
         ),
         # G4: Complete capability propagation + enum/inferred-type Send check
         (

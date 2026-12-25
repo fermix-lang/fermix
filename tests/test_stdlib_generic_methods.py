@@ -254,10 +254,10 @@ fn main() -> i32 using (Mem, FFI, IO) {
     // 1. AtomicI64 inherent impl + UFCS + legacy flat aliases
     var counter: AtomicI64 = atomic_new(10);
     let p1: i64 = counter.inout.fetch_add(5);
-    let p2: i64 = counter.fetch_sub(2);
+    let p2: i64 = counter.inout.fetch_sub(2);
     if p1 != 10 || p2 != 15 { return 1; }
-    if !counter.compare_exchange(13, 42) { return 2; }
-    if counter.compare_exchange(13, 99) { return 3; }
+    if !counter.inout.compare_exchange(13, 42) { return 2; }
+    if counter.inout.compare_exchange(13, 99) { return 3; }
     if counter.load() != 42 { return 4; }
     counter.inout.store(7);
     if !counter.inout.cas(7, 9) || counter.load() != 9 { return 5; }
@@ -281,7 +281,7 @@ fn main() -> i32 using (Mem, FFI, IO) {
 
     // 3. MutexI64 inherent impl + UFCS + Arc[MutexI64] + legacy flat aliases
     var m: MutexI64 = mutex_new(10);
-    let m1: i64 = m.with_lock(fn(v: i64) -> i64 => v + 5);
+    let m1: i64 = m.inout.with_lock(fn(v: i64) -> i64 => v + 5);
     let m2: i64 = m.inout.with_add(2);
     let m3: i64 = mutex_with(inout m, fn(v: i64) -> i64 => v * 2);
     let m4: i64 = mutex_with_add(inout m, 1);
@@ -390,8 +390,8 @@ import "__IO_PATH__";
 
 fn main() -> i32 using (IO, FFI) {
     var b: FmtBuf = fmt_new();
-    b.push_str("hi:");
-    b.push_i64(42);
+    b.inout.push_str("hi:");
+    b.inout.push_i64(42);
     b.inout.nl();
     b.inout.kv_str("k", "v");
     b.inout.kv_i64("n", 7);

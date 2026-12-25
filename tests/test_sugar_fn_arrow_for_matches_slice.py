@@ -55,7 +55,7 @@ fn main() -> i32 {
     if p.sum() != 7 { return 3; }
     let q = p.scale(2);
     if q.x != 6 || q.y != 8 { return 4; }
-    p.bump(10);
+    p.inout.bump(10);
     if p.x != 13 { return 5; }
 
     var v: i64 = 0;
