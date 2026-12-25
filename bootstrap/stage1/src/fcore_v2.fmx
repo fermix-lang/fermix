@@ -1715,6 +1715,15 @@ fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, l
     return fc2_parse_expr_primary(inout m, toks, src, pos, lim, fn_idx, inout out_id, depth + 1);
 }
 
+fn fc2_rel_dir(toks: i64, p: i64, lim: i64) -> i64 using (FFI) {
+    if p >= lim { return 0; }
+    let k: i64 = tok_kind(toks, p);
+    if k == TOK_LT || k == TOK_LE { return 1; }
+    if k == TOK_GE { return -1; }
+    if k == TOK_GT && !(p > 0 && tok_kind(toks, p - 1) == TOK_EQ) { return -1; }
+    return 0;
+}
+
 fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim: i64, fn_idx: i64, inout out_id: i64, min_prec: i64, depth: i64) -> i64 using (FFI) {
     var p: i64 = fc2_parse_expr_unary(inout m, toks, src, pos, lim, fn_idx, inout out_id, depth + 1);
     while p < lim && depth < 24 {
@@ -1723,8 +1732,27 @@ fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim
         if prec == 0 || prec < min_prec {
             break;
         }
+        let op_pos: i64 = p;
         var rhs_id: i64 = -1;
         p = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout rhs_id, prec + 1, depth + 1);
+        let dir0: i64 = if prec == 4 { fc2_rel_dir(toks, op_pos, lim) } else { 0 };
+        if dir0 != 0 && fc2_rel_dir(toks, p, lim) == dir0 {
+            let bool_tid: TypeId = m.default_bool_tid;
+            let first_cmp: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(out_id), rhs_id, k, 0, fn_idx);
+            var acc_id: i64 = first_cmp.idx;
+            var prev_rhs_id: i64 = rhs_id;
+            while fc2_rel_dir(toks, p, lim) == dir0 {
+                let nk: i64 = tok_kind(toks, p);
+                var nrhs_id: i64 = -1;
+                p = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout nrhs_id, prec + 1, depth + 1);
+                let next_cmp: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(prev_rhs_id), nrhs_id, nk, 0, fn_idx);
+                let conj: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(acc_id), next_cmp.idx, TOK_ANDAND, 0, fn_idx);
+                acc_id = conj.idx;
+                prev_rhs_id = nrhs_id;
+            }
+            out_id = acc_id;
+            continue;
+        }
         var tid: TypeId = m.default_i64_tid;
         if prec == 1 || prec == 2 || prec == 3 || prec == 4 {
             tid = m.default_bool_tid;
