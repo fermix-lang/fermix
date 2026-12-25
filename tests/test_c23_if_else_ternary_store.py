@@ -156,8 +156,11 @@ fn main() -> i32 {
             self.assertIn("?", sat_loop)
             self.assertIn(":", sat_loop)
             self.assertNotIn("if (", sat_loop)
-            # Single conditional store assignment to dst element.
+            # Single conditional store assignment to dst element via narrow u8 wrap-check.
             self.assertEqual(len(re.findall(r"dst\[i\]\s*=\s*\(\(.*\)\s*\?\s*\(.*\)\s*:\s*\(", sat_loop)), 1)
+            self.assertIn("uint8_t __fmx_sat_a_", sat_loop)
+            self.assertIn("uint8_t __fmx_sat_s_", sat_loop)
+            self.assertNotIn("uint32_t sum", sat_loop)
 
             scalar_body = _extract_fn_body(c_src, "scalar_fold")
             self.assertIn("?", scalar_body)
@@ -254,6 +257,111 @@ fn main() -> i32 {
                 body = _extract_fn_body(c_src, fn_name)
                 self.assertIn("if (", body, f"{fn_name} should NOT be folded")
                 self.assertNotIn("?", body, f"{fn_name} should NOT emit ternary")
+
+            run = self._compile_and_run(c_path, bin_path)
+            self.assertEqual(run.returncode, 0, f"unexpected rc={run.returncode}: {run.stderr}")
+
+    def test_sat_add_u8_variants_and_live_sum_fallback(self) -> None:
+        src = """module ternary_store_sat_variants;
+
+fn sat_add_u8_le(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize)
+    where requires(n <= a.len && n <= b.len && n <= dst.len)
+{
+    for i in 0..n {
+        let sum: u32 = (a[i] as u32) + (b[i] as u32);
+        if sum <= 255 {
+            dst[i] = sum as u8;
+        } else {
+            dst[i] = 255;
+        }
+    }
+}
+
+fn sat_add_u8_inplace(inout a: Slice[u8], in b: Slice[u8], n: usize)
+    where requires(n <= a.len && n <= b.len)
+{
+    for i in 0..n {
+        let sum: u32 = (a[i] as u32) + (b[i] as u32);
+        if sum > 255 {
+            a[i] = 255;
+        } else {
+            a[i] = sum as u8;
+        }
+    }
+}
+
+fn sat_add_u8_live_sum(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize) -> i32
+    where requires(n <= a.len && n <= b.len && n <= dst.len)
+{
+    var hi: i32 = 0;
+    for i in 0..n {
+        let sum: u32 = (a[i] as u32) + (b[i] as u32);
+        if sum > 255 {
+            dst[i] = 255;
+        } else {
+            dst[i] = sum as u8;
+        }
+        if sum > 300 {
+            hi += 1;
+        }
+    }
+    return hi;
+}
+
+fn main() -> i32 {
+    var a: [u8; 9] = [0, 0, 255, 255, 255, 127, 128, 200, 200];
+    var b: [u8; 9] = [0, 255, 0, 1, 255, 128, 128, 55, 56];
+    let expected: [u8; 9] = [0, 255, 255, 255, 255, 255, 255, 255, 255];
+    var dst: [u8; 9] = [0; 9];
+
+    sat_add_u8_le(in a, in b, inout dst, 9);
+    for i in 0..9 {
+        if dst[i] != expected[i] {
+            return 1;
+        }
+    }
+
+    let hi: i32 = sat_add_u8_live_sum(in a, in b, inout dst, 9);
+    if hi != 1 {
+        return 2;
+    }
+    for i in 0..9 {
+        if dst[i] != expected[i] {
+            return 3;
+        }
+    }
+
+    sat_add_u8_inplace(inout a, in b, 9);
+    for i in 0..9 {
+        if a[i] != expected[i] {
+            return 4;
+        }
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="fmx_ternary_sat_var_") as td:
+            fmx_path = Path(td) / "var.fmx"
+            c_path = Path(td) / "var.c"
+            bin_path = Path(td) / "var_bin"
+            fmx_path.write_text(src, encoding="utf-8")
+
+            c_src = self._emit_c(fmx_path, c_path)
+
+            le_body = _extract_fn_body(c_src, "sat_add_u8_le")
+            self.assertIn("uint8_t __fmx_sat_a_", le_body)
+            self.assertNotIn("uint32_t sum", le_body)
+            self.assertNotIn("if (", le_body[le_body.find("for (") :])
+
+            ip_body = _extract_fn_body(c_src, "sat_add_u8_inplace")
+            self.assertIn("uint8_t __fmx_sat_a_", ip_body)
+            self.assertNotIn("uint32_t sum", ip_body)
+            self.assertNotIn("if (", ip_body[ip_body.find("for (") :])
+
+            live_body = _extract_fn_body(c_src, "sat_add_u8_live_sum")
+            self.assertIn("uint32_t sum", live_body)
+            self.assertNotIn("__fmx_sat_a_", live_body)
+            self.assertIn("?", live_body)
 
             run = self._compile_and_run(c_path, bin_path)
             self.assertEqual(run.returncode, 0, f"unexpected rc={run.returncode}: {run.stderr}")
