@@ -1055,9 +1055,29 @@ fn emit_primary_ctx(
     }
     if k == TOK_INT {
         let iv: i64 = fmx_ast_c(stream, p);
-        fmx_str_push_i64(out, iv);
-        if ctx >= 0 && ctx_is_c89(ctx) && iv > 2147483647 && iv <= 4294967295 {
-            fmx_str_push_cstr(out, "UL");
+        if iv < 0 {
+            let m: i64 = iv & 9223372036854775807;
+            var q: i64 = 922337203685477580 + (m / 10);
+            var r: i64 = 8 + (m % 10);
+            if r >= 10 {
+                q += 1;
+                r -= 10;
+            }
+            if ctx >= 0 && ctx_is_c89(ctx) {
+                fmx_str_push_i64(out, q);
+                fmx_str_push_i64(out, r);
+                fmx_str_push_cstr(out, "UL");
+            } else {
+                fmx_str_push_cstr(out, "UINT64_C(");
+                fmx_str_push_i64(out, q);
+                fmx_str_push_i64(out, r);
+                fmx_str_push_cstr(out, ")");
+            }
+        } else {
+            fmx_str_push_i64(out, iv);
+            if ctx >= 0 && ctx_is_c89(ctx) && iv > 2147483647 && iv <= 4294967295 {
+                fmx_str_push_cstr(out, "UL");
+            }
         }
         if tok_num_suffix_pos(stream, src, p) >= 0 {
             return p + 2;
