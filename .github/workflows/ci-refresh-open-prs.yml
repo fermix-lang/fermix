@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: ci-refresh-open-prs
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   refresh-open-prs:
