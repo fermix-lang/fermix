@@ -156,6 +156,56 @@ fn emit_simd_constructor_ctx(
     return -1;
 }
 
+fn emit_bitset_constructor_ctx(
+    stream: i64, src: i64,
+    out: i64,
+    p: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64
+) -> i64 using (FFI) {
+    if !tok_is_kw(stream, src, p, "BitSet") || tok_kind(stream, p + 1) != TOK_DOT || tok_kind(stream, p + 2) != TOK_LBRACKET {
+        return -1;
+    }
+    let brb: i64 = skip_balanced(stream, p + 2, TOK_LBRACKET, TOK_RBRACKET);
+    if tok_kind(stream, brb) != TOK_DOT {
+        return -1;
+    }
+    let mpos: i64 = brb + 1;
+    let lp: i64 = brb + 2;
+    if tok_kind(stream, lp) != TOK_LPAREN {
+        return -1;
+    }
+    let u_pos: i64 = bitset_backing_tok_pos(stream, src, p);
+    let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+    if tok_is_kw(stream, src, mpos, "empty") {
+        fmx_str_push_cstr(out, "((");
+        bitset_emit_backing_c_type(stream, src, out, u_pos);
+        fmx_str_push_cstr(out, ")0)");
+        return rp;
+    }
+    if tok_is_kw(stream, src, mpos, "from_raw") {
+        fmx_str_push_cstr(out, "((");
+        bitset_emit_backing_c_type(stream, src, out, u_pos);
+        fmx_str_push_cstr(out, ")(");
+        let _ep: i64 = emit_expr_ctx(stream, src, out, lp + 1, ctx, fc, locals_head, cur_top);
+        fmx_str_push_cstr(out, "))");
+        return rp;
+    }
+    if tok_is_kw(stream, src, mpos, "singleton") {
+        fmx_str_push_cstr(out, "((");
+        bitset_emit_backing_c_type(stream, src, out, u_pos);
+        fmx_str_push_cstr(out, ")(");
+        bitset_emit_one_lit(stream, src, out, u_pos);
+        fmx_str_push_cstr(out, " << (uint32_t)(");
+        let _ep: i64 = emit_expr_ctx(stream, src, out, lp + 1, ctx, fc, locals_head, cur_top);
+        fmx_str_push_cstr(out, ")))");
+        return rp;
+    }
+    return -1;
+}
+
 fn find_impl_method_def_name_pos(stream: i64, src: i64, type_pos: i64, method_pos: i64) -> i64 using (FFI) {
     var p: i64 = 0;
     while tok_kind(stream, p) != TOK_EOF {
@@ -512,6 +562,10 @@ fn emit_ident_primary_ctx(
         if sm_next >= 0 {
             return sm_next;
         }
+        let bs_next: i64 = emit_bitset_method_sugar(stream, src, out, p, ms_recv_end, ms_mode, ms_method, ms_lparen, ctx, fc, locals_head, cur_top);
+        if bs_next >= 0 {
+            return bs_next;
+        }
         let ms_next: i64 = emit_method_sugar(stream, src, out, p, ms_recv_end, ms_mode, ms_method, ms_lparen, ctx, fc, locals_head, cur_top);
         if ms_next >= 0 {
             return ms_next;
@@ -568,6 +622,10 @@ fn emit_ident_primary_ctx(
     let simd_next: i64 = emit_simd_constructor_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
     if simd_next >= 0 {
         return simd_next;
+    }
+    let bitset_next: i64 = emit_bitset_constructor_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+    if bitset_next >= 0 {
+        return bitset_next;
     }
     let mcall_next: i64 = emit_direct_method_call_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
     if mcall_next >= 0 {
@@ -1029,6 +1087,170 @@ fn emit_simd_method_sugar(
         fmx_str_free(sp);
         fmx_str_free(arg_buf);
         fmx_str_free(recv_buf);
+        return rp;
+    }
+    return -1;
+}
+
+fn emit_bitset_method_sugar(
+    stream: i64, src: i64,
+    out: i64,
+    start: i64,
+    recv_end: i64,
+    mode: i64,
+    method_pos: i64,
+    lparen_pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64
+) -> i64 using (FFI) {
+    if ctx < 0 {
+        return -1;
+    }
+    let recv_tp: i64 = infer_expr_type_range(stream, src, start, recv_end, ctx, fc, locals_head);
+    if !is_bitset_type_tok(stream, src, recv_tp) {
+        return -1;
+    }
+    let u_pos: i64 = bitset_backing_tok_pos(stream, src, recv_tp);
+    let rp: i64 = skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    var recv_buf: i64 = fmx_str_new();
+    let okp: bool = emit_simple_receiver(stream, src, recv_buf, start, recv_end, ctx, fc, locals_head, cur_top, false);
+    if !okp {
+        fmx_str_free(recv_buf);
+        recv_buf = fmx_str_new();
+        let _ep: i64 = emit_expr_ctx(stream, src, recv_buf, start, ctx, fc, locals_head, cur_top);
+    }
+    var arg_buf: i64 = fmx_str_new();
+    if lparen_pos + 1 < rp - 1 {
+        let _ap: i64 = emit_expr_ctx(stream, src, arg_buf, lparen_pos + 1, ctx, fc, locals_head, cur_top);
+    }
+    var matched: bool = false;
+    if mode == 1 {
+        if tok_is_kw(stream, src, method_pos, "insert") {
+            fmx_str_push_cstr(out, "((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") |= (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, ")))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "remove") {
+            fmx_str_push_cstr(out, "((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") &= (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(~(");
+            bitset_emit_mask_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, "))))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "toggle") {
+            fmx_str_push_cstr(out, "((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") ^= (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, ")))");
+            matched = true;
+        }
+    } else if mode == 0 {
+        if tok_is_kw(stream, src, method_pos, "contains") {
+            fmx_str_push_cstr(out, "(((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") & (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, "))) != 0)");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "is_empty") {
+            fmx_str_push_cstr(out, "((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") == 0)");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "raw") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, "))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "with") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") | (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, "))))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "without") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") & (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(~(");
+            bitset_emit_mask_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            bitset_emit_one_lit(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, " << (uint32_t)(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, ")))))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "union") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") | (");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, ")))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "intersect") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") & (");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, ")))");
+            matched = true;
+        } else if tok_is_kw(stream, src, method_pos, "diff") {
+            fmx_str_push_cstr(out, "((");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")((");
+            fmx_str_push_handle(out, recv_buf);
+            fmx_str_push_cstr(out, ") & (");
+            bitset_emit_backing_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(~(");
+            bitset_emit_mask_c_type(stream, src, out, u_pos);
+            fmx_str_push_cstr(out, ")(");
+            fmx_str_push_handle(out, arg_buf);
+            fmx_str_push_cstr(out, "))))");
+            matched = true;
+        }
+    }
+    fmx_str_free(arg_buf);
+    fmx_str_free(recv_buf);
+    if matched {
         return rp;
     }
     return -1;
