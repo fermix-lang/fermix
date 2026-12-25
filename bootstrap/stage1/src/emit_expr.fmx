@@ -770,6 +770,10 @@ fn emit_primary_ctx(
         emit_str_lit_c23(src, out, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
         return p + 1;
     }
+    if k == TOK_BYTE_STR {
+        emit_byte_str_lit_c23(src, out, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
+        return p + 1;
+    }
     if k == TOK_ML_STR {
         let start_p: i64 = p;
         while tok_kind(stream, p) == TOK_ML_STR {
@@ -1881,7 +1885,7 @@ fn anf_is_value_end_tok(stream: i64, src: i64, p: i64) -> bool using (FFI) {
         }
         return true;
     }
-    return k == TOK_INT || k == TOK_FLOAT || k == TOK_STR
+    return k == TOK_INT || k == TOK_FLOAT || k == TOK_STR || k == TOK_BYTE_STR
         || k == TOK_RPAREN || k == TOK_RBRACKET;
 }
 

@@ -9,6 +9,7 @@ const TOK_INT: i64 = 2;
 const TOK_STR: i64 = 3;
 const TOK_FLOAT: i64 = 4;
 const TOK_ML_STR: i64 = 5;
+const TOK_BYTE_STR: i64 = 6;
 
 const TOK_LPAREN: i64 = 10;
 const TOK_RPAREN: i64 = 11;
@@ -273,6 +274,45 @@ fn emit_str_lit_c23(src: i64, out: i64, a: i64, b: i64) using (FFI) {
     fmx_str_free(s);
 }
 
+fn emit_byte_str_lit_c23(src: i64, out: i64, a: i64, b: i64) using (FFI) {
+    fmx_str_push_cstr(out, "{ ");
+    if b - a >= 3 && fmx_str_byte_at(src, a) == 98 && fmx_str_byte_at(src, a + 1) == 34 {
+        var k: i64 = a + 2;
+        let end: i64 = b - 1;
+        var first: bool = true;
+        while k < end {
+            var bv: i64 = fmx_str_byte_at(src, k);
+            if bv == 92 && k + 1 < end {
+                let esc: i64 = fmx_str_byte_at(src, k + 1);
+                if esc == 110 { bv = 10; k += 2; }
+                else if esc == 114 { bv = 13; k += 2; }
+                else if esc == 116 { bv = 9; k += 2; }
+                else if esc == 48 { bv = 0; k += 2; }
+                else if esc == 92 { bv = 92; k += 2; }
+                else if esc == 34 { bv = 34; k += 2; }
+                else if esc == 39 { bv = 39; k += 2; }
+                else if esc == 120 && k + 3 < end {
+                    let h1: i64 = hex_digit_val(fmx_str_byte_at(src, k + 2));
+                    let h2: i64 = hex_digit_val(fmx_str_byte_at(src, k + 3));
+                    bv = h1 * 16 + h2;
+                    k += 4;
+                } else {
+                    bv = esc;
+                    k += 2;
+                }
+            } else {
+                k += 1;
+            }
+            if !first {
+                fmx_str_push_cstr(out, ", ");
+            }
+            first = false;
+            fmx_str_push_i64(out, bv);
+        }
+    }
+    fmx_str_push_cstr(out, " }");
+}
+
 // ---- Lexer: tokenizes `src` into 4-word records in `toks` AST Arena ----
 fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
     let n: i64 = fmx_str_len(src);
@@ -392,7 +432,7 @@ fn lex_source(src: i64, toks: i64) -> i64 using (FFI) {
                 }
             }
             if closed && !bad {
-                fmx_ast_push(toks, TOK_STR, start, j, 0);
+                fmx_ast_push(toks, TOK_BYTE_STR, start, j, 0);
             } else {
                 fmx_ast_push(toks, TOK_BAD_LIT, start, j, 0);
             }

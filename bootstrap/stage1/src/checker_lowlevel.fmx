@@ -665,7 +665,7 @@ fn tok_can_end_expr_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
         return false;
     }
     let k: i64 = tok_kind(toks, pos);
-    if k == TOK_INT || k == TOK_FLOAT || k == TOK_STR || k == TOK_ML_STR || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_QUESTION {
+    if k == TOK_INT || k == TOK_FLOAT || k == TOK_STR || k == TOK_ML_STR || k == TOK_BYTE_STR || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_QUESTION {
         return true;
     }
     if k == TOK_IDENT {

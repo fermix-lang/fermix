@@ -133,7 +133,7 @@ fn emit_struct_lit_split_array_copies(
             has_colon = true;
             p += 1;
         }
-        let is_arr_var: bool = is_farr && (!has_colon || (tok_kind(stream, p) != TOK_LBRACKET && tok_kind(stream, p) != TOK_AT));
+        let is_arr_var: bool = is_farr && (!has_colon || (tok_kind(stream, p) != TOK_LBRACKET && tok_kind(stream, p) != TOK_BYTE_STR && tok_kind(stream, p) != TOK_AT));
         if is_arr_var {
             emit_indent(copies_out, depth);
             fmx_str_push_cstr(copies_out, "fmx_copy_raw(&");
