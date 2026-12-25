@@ -1031,12 +1031,12 @@ fn check_subscript_borrow_safety(toks: i64, src: i64, diag_out: i64, ctx: i64) -
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
-        if tok_is_kw(toks, src, p, "impl")
-            && tok_kind(toks, p + 1) == TOK_IDENT
-            && !tok_is_kw(toks, src, p + 2, "for") {
-            let lb: i64 = skip_where_clause(toks, src, p + 2);
-            if tok_kind(toks, lb) == TOK_LBRACE {
-                cur_impl_tp = p + 1;
+        if tok_is_kw(toks, src, p, "impl") {
+            var trait_p: i64 = -1;
+            var type_p: i64 = -1;
+            var lb: i64 = -1;
+            if impl_parse_header(toks, src, p, inout trait_p, inout type_p, inout lb) {
+                cur_impl_tp = type_p;
                 cur_impl_rb = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
                 p = lb + 1;
                 continue;

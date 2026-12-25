@@ -1936,6 +1936,116 @@ fn check_impl_interface_conformance(toks: i64, src: i64, diag_out: i64, ctx: i64
                         }
                         continue;
                     }
+                    if tok_is_kw(toks, src, ip, "subscript")
+                        && (tok_kind(toks, ip + 1) == TOK_LPAREN
+                            || (tok_kind(toks, ip + 1) == TOK_IDENT && tok_kind(toks, ip + 2) == TOK_LPAREN)) {
+                        let req_is_named: bool = tok_kind(toks, ip + 1) == TOK_IDENT;
+                        let req_sub_name: i64 = ip + 1;
+                        let req_lp: i64 = if req_is_named { ip + 2 } else { ip + 1 };
+                        let req_rp: i64 = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
+                        let req_arity: i64 = count_fn_sig_params(toks, req_lp, req_rp);
+                        let req_p0_inout: bool = tok_is_kw(toks, src, req_lp + 1, "inout");
+                        let req_p0_in: bool = tok_is_kw(toks, src, req_lp + 1, "in");
+                        let req_ret_is_arrow: bool = tok_kind(toks, req_rp) == TOK_ARROW;
+                        let req_ret_is_inout: bool = req_ret_is_arrow && tok_is_kw(toks, src, req_rp + 1, "inout");
+                        let req_ret_pos: i64 = if req_ret_is_inout { req_rp + 2 } else if req_ret_is_arrow { req_rp + 1 } else { -1 };
+                        var cur_after: i64 = skip_fn_ret(toks, src, req_rp);
+                        cur_after = skip_using_clause(toks, src, cur_after);
+                        cur_after = skip_where_clause(toks, src, cur_after);
+                        if tok_kind(toks, cur_after) == TOK_LBRACE {
+                            ip = skip_balanced(toks, cur_after, TOK_LBRACE, TOK_RBRACE);
+                            continue;
+                        }
+                        // Search impl body for matching subscript
+                        var found_sub: i64 = -1;
+                        var sp: i64 = impl_lb + 1;
+                        while sp < impl_rb - 1 && tok_kind(toks, sp) != TOK_EOF {
+                            if tok_is_kw(toks, src, sp, "subscript")
+                                && (tok_kind(toks, sp + 1) == TOK_LPAREN
+                                    || (tok_kind(toks, sp + 1) == TOK_IDENT && tok_kind(toks, sp + 2) == TOK_LPAREN)) {
+                                let imp_is_named: bool = tok_kind(toks, sp + 1) == TOK_IDENT;
+                                if imp_is_named == req_is_named {
+                                    if !req_is_named || tok_eq_tok(toks, src, sp + 1, req_sub_name) {
+                                        found_sub = sp;
+                                        break;
+                                    }
+                                }
+                            }
+                            if tok_kind(toks, sp) == TOK_LBRACE {
+                                sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
+                            } else {
+                                sp += 1;
+                            }
+                        }
+                        if found_sub < 0 {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, itype, "E3006", trait_pos,
+                                "`impl` is missing required interface `subscript` for `", itype, "`",
+                                "implement the required `subscript` declared by the interface"
+                            );
+                            errs += 1;
+                        } else {
+                            let imp_lp: i64 = if req_is_named { found_sub + 2 } else { found_sub + 1 };
+                            let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
+                            let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
+                            let imp_p0_inout: bool = tok_is_kw(toks, src, imp_lp + 1, "inout");
+                            let imp_p0_in: bool = tok_is_kw(toks, src, imp_lp + 1, "in");
+                            let imp_ret_is_arrow: bool = tok_kind(toks, imp_rp) == TOK_ARROW;
+                            let imp_ret_is_inout: bool = imp_ret_is_arrow && tok_is_kw(toks, src, imp_rp + 1, "inout");
+                            let imp_ret_pos: i64 = if imp_ret_is_inout { imp_rp + 2 } else if imp_ret_is_arrow { imp_rp + 1 } else { -1 };
+                            if imp_arity != req_arity {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, found_sub, "E3006", trait_pos,
+                                    "`subscript` in `impl` has mismatched parameter count for `", itype, "`",
+                                    "match the parameter list of the interface `subscript` declaration"
+                                );
+                                errs += 1;
+                            }
+                            if req_p0_inout != imp_p0_inout || (req_p0_in && !imp_p0_in) {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, found_sub, "E3006", trait_pos,
+                                    "`subscript` in `impl` has mismatched `in`/`inout` receiver mode for `", itype, "`",
+                                    "match the `in` or `inout` receiver mode declared by the interface"
+                                );
+                                errs += 1;
+                            }
+                            if req_ret_is_arrow != imp_ret_is_arrow || req_ret_is_inout != imp_ret_is_inout {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, found_sub, "E3006", trait_pos,
+                                    "`subscript` in `impl` has mismatched `in`/`inout` return mode for `", itype, "`",
+                                    "match the `-> T` or `-> inout T` return mode declared by the interface"
+                                );
+                                errs += 1;
+                            } else if req_ret_pos >= 0 && imp_ret_pos >= 0
+                                && tok_kind(toks, req_ret_pos) == TOK_IDENT
+                                && tok_kind(toks, imp_ret_pos) == TOK_IDENT {
+                                let req_is_self: bool = tok_is_kw(toks, src, req_ret_pos, "Self");
+                                if req_is_self {
+                                    if !tok_eq_tok(toks, src, imp_ret_pos, itype) && !tok_is_kw(toks, src, imp_ret_pos, "Self") {
+                                        emit_diag_ident_with_hint(
+                                            diag_out, src, toks, imp_ret_pos, "E3006", trait_pos,
+                                            "`subscript` return type does not match implementing type for `", itype, "`",
+                                            "return the implementing type or `Self`"
+                                        );
+                                        errs += 1;
+                                    }
+                                } else if !tok_eq_tok(toks, src, req_ret_pos, imp_ret_pos) {
+                                    emit_diag_ident_with_hint(
+                                        diag_out, src, toks, imp_ret_pos, "E3006", trait_pos,
+                                        "`subscript` in `impl` has mismatched return type for `", itype, "`",
+                                        "match the return type declared by the interface"
+                                    );
+                                    errs += 1;
+                                }
+                            }
+                        }
+                        if tok_kind(toks, cur_after) == TOK_SEMI {
+                            ip = cur_after + 1;
+                        } else {
+                            ip = cur_after;
+                        }
+                        continue;
+                    }
                     ip += 1;
                 }
             }
