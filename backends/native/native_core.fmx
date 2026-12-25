@@ -447,25 +447,27 @@ fn emit_cstr(s: str) using (FFI) {
 }
 
 fn emit_i64(val: i64) using (FFI) {
-    var v: i64 = val;
-    if v < 0 {
+    var u: u64 = 0u64;
+    if val < 0 {
         emit_ch(45);
-        v = 0 - v;
+        u = 0u64 - (val as u64);
+    } else {
+        u = val as u64;
     }
-    if v == 0 {
+    if u == 0u64 {
         emit_ch(48);
         return;
     }
-    var digits: [i64; 24] = @zeroed();
+    var digits: [u64; 24] = @zeroed();
     var nd: i64 = 0;
-    while v > 0 {
-        digits[nd] = v % 10;
-        v = v / 10;
+    while u > 0u64 {
+        digits[nd] = u % 10u64;
+        u = u / 10u64;
         nd += 1;
     }
     var i: i64 = nd - 1;
     while i >= 0 {
-        emit_ch(48 + digits[i]);
+        emit_ch(48 + (digits[i] as i64));
         i -= 1;
     }
 }
