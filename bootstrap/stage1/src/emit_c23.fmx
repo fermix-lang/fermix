@@ -144,10 +144,22 @@ fn emit_fcore_lifted_closure(
 
     // Emit lifted static closure function
     fmx_str_push_cstr(out, "static ");
+    var cl_res_ok: i64 = -1;
+    var cl_res_err: i64 = -1;
     var is_void_ret: bool = true;
-    if ret_pos >= 0 && !core_is_unit_type_tok(stream, src, ret_pos) {
-        emit_c_type(stream, src, out, ret_pos);
-        is_void_ret = false;
+    if ret_pos >= 0 {
+        let err_pos: i64 = prescan_ret_err_pos(stream, ret_pos);
+        if err_pos >= 0 {
+            cl_res_ok = ret_pos;
+            cl_res_err = err_pos;
+            emit_res_type_name(stream, src, out, cl_res_ok, cl_res_err);
+            is_void_ret = false;
+        } else if !core_is_unit_type_tok(stream, src, ret_pos) {
+            emit_c_type(stream, src, out, ret_pos);
+            is_void_ret = false;
+        } else {
+            fmx_str_push_cstr(out, "void");
+        }
     } else {
         fmx_str_push_cstr(out, "void");
     }
@@ -170,7 +182,7 @@ fn emit_fcore_lifted_closure(
 
     let cl_locals: i64 = fmx_ast_new();
     let cl_cleanups: i64 = fmx_ast_new();
-    let cl_fc: i64 = make_fn_ctx_core(-1, -1, -1, -1, -1, -1, cl_locals, cl_cleanups, -1, core_matches, core_n_matches);
+    let cl_fc: i64 = make_fn_ctx_core(-1, -1, -1, -1, cl_res_ok, cl_res_err, cl_locals, cl_cleanups, -1, core_matches, core_n_matches);
     var cl_lhead: i64 = -1;
     pi = 0;
     while pi < cp_n {
@@ -218,7 +230,9 @@ fn emit_fcore_lifted_closure(
 
     if cap_n == 0 {
         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
-        if !is_void_ret {
+        if cl_res_ok >= 0 {
+            emit_res_type_name(stream, src, out, cl_res_ok, cl_res_err);
+        } else if !is_void_ret {
             emit_c_type(stream, src, out, ret_pos);
         } else {
             fmx_str_push_cstr(out, "void");

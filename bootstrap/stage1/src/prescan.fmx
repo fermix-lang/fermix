@@ -1123,6 +1123,23 @@ fn prescan_propagate_auto_drop(
     }
 }
 
+fn prescan_collect_closure_res_types(toks: i64, src: i64, res_types: i64, inout rt_count: i64) using (FFI) {
+    var p: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            let after_par: i64 = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if tok_kind(toks, after_par) == TOK_ARROW {
+                let ok_p: i64 = after_par + 1;
+                let after_ok: i64 = skip_type_simple(toks, ok_p);
+                if tok_kind(toks, after_ok) == TOK_BANG {
+                    rt_count = record_res_type_entry(res_types, rt_count, toks, src, ok_p, after_ok + 1);
+                }
+            }
+        }
+        p += 1;
+    }
+}
+
 // ---- Public module prescan entrypoints ----
 fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c_std: i64, base_path: str) -> i64 using (FFI) {
     let payload_enums: i64 = fmx_ast_new();
@@ -1227,6 +1244,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
     }
 
     prescan_propagate_auto_drop(toks, src, struct_defs, sd_count, drop_types, inout dt_count, generic_drops, gd_count);
+    prescan_collect_closure_res_types(toks, src, res_types, inout rt_count);
 
     let ctx: i64 = fmx_ast_new();
     fmx_ast_push(ctx, payload_enums, pe_count, 0, 0);
@@ -1257,4 +1275,15 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
 
 fn prescan_module(toks: i64, src: i64, lib_mode: bool) -> i64 using (FFI) {
     return prescan_module_with_path(toks, src, lib_mode, PROFILE_HOSTED, C_STD_C23, "");
+}
+
+fn prescan_ret_err_pos(stream: i64, ret_pos: i64) -> i64 using (FFI) {
+    if ret_pos < 0 {
+        return -1;
+    }
+    let after_ok: i64 = skip_type_simple(stream, ret_pos);
+    if tok_kind(stream, after_ok) == TOK_BANG {
+        return after_ok + 1;
+    }
+    return -1;
 }
