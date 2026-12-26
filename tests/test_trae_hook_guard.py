@@ -38,9 +38,8 @@ class TraeHookContractTests(unittest.TestCase):
             tuple(g.label for g in policy.local_gate_commands),
             (
                 "verify-governance",
-                "verify-abi-v1",
-                "unittest",
-                "verify-bootstrap",
+                "verify-new-syntax-gate",
+                "verify-sealed-redlines",
             ),
         )
 
