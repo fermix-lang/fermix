@@ -9,19 +9,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._stage1_harness import ensure_stage1_compiler
+from tests._stage1_harness import resolve_stage1_compiler
 
 ROOT = Path(__file__).resolve().parent.parent
+_FALLBACK_TMP: tempfile.TemporaryDirectory[str] | None = None
 
 
-def _find_stage1() -> Path:
-    for env_name in ("FERMIX_STAGE1_BIN", "FERMIX_TEST_COMPILER", "FERMIX_COMPILER"):
+def _find_stage1(cc: str | None = None) -> Path:
+    global _FALLBACK_TMP
+    for env_name in ("FERMIX_STAGE1_BIN", "FERMIX1_BIN", "FERMIX_TEST_COMPILER", "FERMIX_COMPILER"):
         val = os.environ.get(env_name)
         if val:
             cand = Path(val)
             if cand.is_file() and os.access(cand, os.X_OK):
                 return cand
-    return Path(ensure_stage1_compiler())
+    if _FALLBACK_TMP is None:
+        _FALLBACK_TMP = tempfile.TemporaryDirectory(prefix="fmx_byref_stage1_")
+    return resolve_stage1_compiler(Path(_FALLBACK_TMP.name), cc=cc)
 
 
 def _find_cc() -> str:
@@ -86,8 +90,8 @@ export "C" fn first_byte_byref(@byref buf: [u8; 4096]) -> u8 {
 
 class AbiByrefFfiProjectionTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.fermix = _find_stage1()
         self.cc = _find_cc()
+        self.fermix = _find_stage1(self.cc)
         self.rustc = _find_rustc()
 
     def _run(self, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
