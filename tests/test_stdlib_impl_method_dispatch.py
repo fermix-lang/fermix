@@ -242,10 +242,7 @@ import "./collections.fmx";
 import "./io.fmx";
 
 fn push_bytes_via_method(inout b: FmtBuf, data: [u8]) using (IO, Mem, FFI) {{
-    // Note: Stage-1 void statement lowering currently drops slice len for `b.inout.push_bytes(data)`
-    // and splits `inout` for `b.inout.push_safe_str(inout tag)`; non-void methods like
-    // `w.inout.write_bytes(data)?` and `w.inout.write_fmt(inout extra)?` lower cleanly below.
-    fmt_bytes(inout b, data);
+    b.inout.push_bytes(data);
 }}
 
 fn write_bytes_via_method(inout w: FileWriter, data: [u8]) -> usize ! IoErr using (IO, Mem, FFI) {{
@@ -255,7 +252,7 @@ fn write_bytes_via_method(inout w: FileWriter, data: [u8]) -> usize ! IoErr usin
 fn run_io() -> i64 ! IoErr using (IO, Mem, FFI) {{
     var b: FmtBuf = fmt_new();
     var tag: SafeString = string_from_cstr("ok:");
-    fmt_safe_str(inout b, inout tag);
+    b.inout.push_safe_str(inout tag);
     var bytes: [u8; 2] = [65, 66];
     push_bytes_via_method(inout b, bytes[0..2]);
     b.inout.push_char(58);
@@ -263,11 +260,13 @@ fn run_io() -> i64 ! IoErr using (IO, Mem, FFI) {{
     b.inout.push_char(58);
     b.inout.push_f64_fixed(3.25, 2);
     b.inout.push_char(58);
+    b.inout.push_f64(2.5);
+    b.inout.push_char(58);
     b.inout.push_bool(true);
     b.inout.nl();
 
     var s: SafeString = b.inout.to_string();
-    if !s.inout.contains("ok:AB:99:3.25:true") {{
+    if !s.inout.contains("ok:AB:99:3.25:2.5") || !s.inout.contains(":true") {{
         return 1;
     }}
 
@@ -285,6 +284,8 @@ fn run_io() -> i64 ! IoErr using (IO, Mem, FFI) {{
     let _w4: usize = w.inout.write_u64(42)?;
     let _w5: usize = w.inout.write_str(" ")?;
     let _w6: usize = w.inout.write_f64_fixed(1.5, 1)?;
+    let _w6b: usize = w.inout.write_str(" ")?;
+    let _w6c: usize = w.inout.write_f64(2.5)?;
     let _w7: usize = w.inout.write_str(" ")?;
     var wb: [u8; 2] = [88, 89];
     let _w8: usize = write_bytes_via_method(inout w, wb[0..2])?;
@@ -298,10 +299,10 @@ fn run_io() -> i64 ! IoErr using (IO, Mem, FFI) {{
     if !ok_read {{
         return 2;
     }}
-    if !content.inout.contains("ok:AB:99:3.25:true") {{
+    if !content.inout.contains("ok:AB:99:3.25:2.5") {{
         return 3;
     }}
-    if !content.inout.contains("line") || !content.inout.contains("-7 42 1.5 XY append") {{
+    if !content.inout.contains("line") || !content.inout.contains("-7 42 1.5 2.5") || !content.inout.contains("XY append") {{
         return 4;
     }}
     return 0;
