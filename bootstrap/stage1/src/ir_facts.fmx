@@ -810,11 +810,12 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                         let sub_sl_r: i64 = core_match_slice_sub_const_tok(toks, src, wcmp + 1, ce);
                                         if sub_sl_r >= 0 {
                                             let idx_l: i64 = core_match_var_or_cast_tok(toks, src, cs, wcmp);
-                                            var win_n: i64 = core_match_slice_sub_const_val(toks, src, wcmp + 1, ce);
+                                            let sub_k_r: i64 = core_match_slice_sub_const_val(toks, src, wcmp + 1, ce);
+                                            var win_n: i64 = sub_k_r;
                                             if wop == TOK_LT { win_n += 1; }
                                             if idx_l >= 0 && win_n > 0 && win_n < 1024
                                                 && core_env_is_nonneg(env, head, toks, src, idx_l)
-                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_r) >= win_n {
+                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_r) >= sub_k_r {
                                                 head = fmx_ast_push(env, idx_l, sub_sl_r * 1024 + win_n, 12, head);
                                             }
                                         }
@@ -838,11 +839,12 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                         let sub_sl_l: i64 = core_match_slice_sub_const_tok(toks, src, cs, wcmp);
                                         if sub_sl_l >= 0 {
                                             let idx_r: i64 = core_match_var_or_cast_tok(toks, src, wcmp + 1, ce);
-                                            var win_n: i64 = core_match_slice_sub_const_val(toks, src, cs, wcmp);
+                                            let sub_k_l: i64 = core_match_slice_sub_const_val(toks, src, cs, wcmp);
+                                            var win_n: i64 = sub_k_l;
                                             if wop == TOK_GT { win_n += 1; }
                                             if idx_r >= 0 && win_n > 0 && win_n < 1024
                                                 && core_env_is_nonneg(env, head, toks, src, idx_r)
-                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_l) >= win_n {
+                                                && core_env_lookup_arr_bound(env, head, toks, src, sub_sl_l) >= sub_k_l {
                                                 head = fmx_ast_push(env, idx_r, sub_sl_l * 1024 + win_n, 12, head);
                                             }
                                         }
