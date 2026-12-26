@@ -443,6 +443,10 @@ fn translate_nir_to_asm(inout c: Compiler, fn_idx: i64) using (FFI) {
             asm_cstr("    idivq ");
             emit_reg64(av);
             asm_cstr("\n");
+        } else if op == N_DIV_R {
+            asm_cstr("    divq ");
+            emit_reg64(av);
+            asm_cstr("\n");
         } else if op == N_SETCC {
             asm_cstr("    set");
             emit_cc(bv);

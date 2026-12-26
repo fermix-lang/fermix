@@ -147,6 +147,7 @@ const N_ZEXT8: i64 = 54;
 const N_ZEXT16: i64 = 55;
 const N_TRAP: i64 = 56;
 const N_SHIFT_RI: i64 = 57;
+const N_DIV_R: i64 = 58;
 
 // Operand location kinds
 const LK_NONE: i64 = 0;
@@ -1164,6 +1165,21 @@ fn ty_kind_of(inout c: Compiler, t: i64) -> i64 {
 fn ty_is_float(inout c: Compiler, t: i64) -> bool {
     let k: i64 = ty_kind_of(inout c, t);
     return k == TY_F64 || k == TY_F32;
+}
+
+fn ty_is_unsigned(inout c: Compiler, t: i64) -> bool {
+    let k: i64 = ty_kind_of(inout c, t);
+    return k == TY_U8 || k == TY_U16 || k == TY_U32 || k == TY_U64 || k == TY_USIZE;
+}
+
+fn unsigned_result_ty(inout c: Compiler, lty: i64, rty: i64) -> i64 {
+    let lu: bool = ty_is_unsigned(inout c, lty);
+    let ru: bool = ty_is_unsigned(inout c, rty);
+    if !lu && !ru { return TY_I64; }
+    if lu && !ru { return lty; }
+    if !lu && ru { return rty; }
+    if ty_size_of(inout c, lty) >= ty_size_of(inout c, rty) { return lty; }
+    return rty;
 }
 
 fn ty_is_agg(inout c: Compiler, t: i64) -> bool {
@@ -3674,17 +3690,28 @@ fn parse_multiplicative(inout c: Compiler) -> i64 {
         } else {
             emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
             emit_load_slot(inout c, REG_RCX, rslot, 8, 0);
+            let is_uns: bool = ty_is_unsigned(inout c, lty) || ty_is_unsigned(inout c, rty);
             if op == TOK_STAR {
                 emit_alu_rr(inout c, ALU_IMUL, REG_RAX, REG_RCX);
             } else if op == TOK_SLASH {
-                n0(inout c, N_CQO);
-                n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+                if is_uns {
+                    n1(inout c, N_ZERO_R, LK_REG, REG_RDX);
+                    n1(inout c, N_DIV_R, LK_REG, REG_RCX);
+                } else {
+                    n0(inout c, N_CQO);
+                    n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+                }
             } else {
-                n0(inout c, N_CQO);
-                n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+                if is_uns {
+                    n1(inout c, N_ZERO_R, LK_REG, REG_RDX);
+                    n1(inout c, N_DIV_R, LK_REG, REG_RCX);
+                } else {
+                    n0(inout c, N_CQO);
+                    n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+                }
                 emit_mov_rr(inout c, REG_RAX, REG_RDX);
             }
-            lty = TY_I64;
+            lty = unsigned_result_ty(inout c, lty, rty);
             c.temp_bytes = mark;
         }
     }
@@ -3734,7 +3761,7 @@ fn parse_additive(inout c: Compiler) -> i64 {
             var subop: i64 = ALU_ADD;
             if op == TOK_MINUS { subop = ALU_SUB; }
             emit_alu_rr(inout c, subop, REG_RAX, REG_RCX);
-            lty = TY_I64;
+            lty = unsigned_result_ty(inout c, lty, rty);
             c.temp_bytes = mark;
         }
     }
@@ -3753,9 +3780,12 @@ fn parse_shift(inout c: Compiler) -> i64 {
         emit_mov_rr(inout c, REG_RCX, REG_RAX);
         emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
         var subop: i64 = SH_SHL;
-        if op == TOK_SHR { subop = SH_SAR; }
+        if op == TOK_SHR {
+            if ty_is_unsigned(inout c, lty) { subop = SH_SHR; }
+            else { subop = SH_SAR; }
+        }
         n3(inout c, N_SHIFT_RC, LK_IMM, subop, LK_REG, REG_RAX, LK_REG, REG_RCX);
-        lty = TY_I64;
+        if !ty_is_unsigned(inout c, lty) { lty = TY_I64; }
         c.temp_bytes = mark;
     }
     return lty;
@@ -3812,11 +3842,19 @@ fn parse_relational(inout c: Compiler) -> i64 {
             emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
             emit_load_slot(inout c, REG_RCX, rslot, 8, 0);
             emit_alu_rr(inout c, ALU_CMP, REG_RAX, REG_RCX);
+            let is_uns: bool = ty_is_unsigned(inout c, lty) || ty_is_unsigned(inout c, rty);
             var cc: i64 = CC_E;
-            if op == TOK_LT { cc = CC_L; }
-            else if op == TOK_LE { cc = CC_LE; }
-            else if op == TOK_GT { cc = CC_G; }
-            else if op == TOK_GE { cc = CC_GE; }
+            if is_uns {
+                if op == TOK_LT { cc = CC_B; }
+                else if op == TOK_LE { cc = CC_BE; }
+                else if op == TOK_GT { cc = CC_A; }
+                else if op == TOK_GE { cc = CC_AE; }
+            } else {
+                if op == TOK_LT { cc = CC_L; }
+                else if op == TOK_LE { cc = CC_LE; }
+                else if op == TOK_GT { cc = CC_G; }
+                else if op == TOK_GE { cc = CC_GE; }
+            }
             n2(inout c, N_SETCC, LK_REG, REG_RAX, LK_IMM, cc);
             n1(inout c, N_ZEXT8, LK_REG, REG_RAX);
             lty = TY_BOOL;
@@ -3887,11 +3925,11 @@ fn parse_bitand(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         emit_store_slot(inout c, lslot, REG_RAX, 8);
-        let _rty: i64 = parse_equality(inout c);
+        let rty: i64 = parse_equality(inout c);
         emit_mov_rr(inout c, REG_RCX, REG_RAX);
         emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
         emit_alu_rr(inout c, ALU_AND, REG_RAX, REG_RCX);
-        lty = TY_I64;
+        lty = unsigned_result_ty(inout c, lty, rty);
         c.temp_bytes = mark;
     }
     return lty;
@@ -3904,11 +3942,11 @@ fn parse_bitxor(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         emit_store_slot(inout c, lslot, REG_RAX, 8);
-        let _rty: i64 = parse_bitand(inout c);
+        let rty: i64 = parse_bitand(inout c);
         emit_mov_rr(inout c, REG_RCX, REG_RAX);
         emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
         emit_alu_rr(inout c, ALU_XOR, REG_RAX, REG_RCX);
-        lty = TY_I64;
+        lty = unsigned_result_ty(inout c, lty, rty);
         c.temp_bytes = mark;
     }
     return lty;
@@ -3921,11 +3959,11 @@ fn parse_bitor(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         emit_store_slot(inout c, lslot, REG_RAX, 8);
-        let _rty: i64 = parse_bitxor(inout c);
+        let rty: i64 = parse_bitxor(inout c);
         emit_mov_rr(inout c, REG_RCX, REG_RAX);
         emit_load_slot(inout c, REG_RAX, lslot, 8, 0);
         emit_alu_rr(inout c, ALU_OR, REG_RAX, REG_RCX);
-        lty = TY_I64;
+        lty = unsigned_result_ty(inout c, lty, rty);
         c.temp_bytes = mark;
     }
     return lty;
@@ -3973,7 +4011,7 @@ fn parse_logical_or(inout c: Compiler) -> i64 {
     return lty;
 }
 
-fn emit_compound_op(inout c: Compiler, op: i64, is_float: bool) {
+fn emit_compound_op(inout c: Compiler, op: i64, is_float: bool, is_unsigned: bool) {
     if is_float {
         var subop: i64 = SSE_ADD;
         if op == 45 { subop = SSE_SUB; }
@@ -3985,10 +4023,17 @@ fn emit_compound_op(inout c: Compiler, op: i64, is_float: bool) {
     if op == 59 {
         n3(inout c, N_SHIFT_RC, LK_IMM, SH_SHL, LK_REG, REG_RAX, LK_REG, REG_RCX);
     } else if op == 60 {
-        n3(inout c, N_SHIFT_RC, LK_IMM, SH_SAR, LK_REG, REG_RAX, LK_REG, REG_RCX);
+        var sh_op: i64 = SH_SAR;
+        if is_unsigned { sh_op = SH_SHR; }
+        n3(inout c, N_SHIFT_RC, LK_IMM, sh_op, LK_REG, REG_RAX, LK_REG, REG_RCX);
     } else if op == 47 || op == 37 {
-        n0(inout c, N_CQO);
-        n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+        if is_unsigned {
+            n1(inout c, N_ZERO_R, LK_REG, REG_RDX);
+            n1(inout c, N_DIV_R, LK_REG, REG_RCX);
+        } else {
+            n0(inout c, N_CQO);
+            n1(inout c, N_IDIV_R, LK_REG, REG_RCX);
+        }
         if op == 37 {
             emit_mov_rr(inout c, REG_RAX, REG_RDX);
         }
@@ -4053,7 +4098,7 @@ fn parse_assign(inout c: Compiler) -> i64 {
                 // old value in memory; rhs in slot
                 n3(inout c, N_MOVSD_MEM, LK_XMM, 0, LK_REG, REG_R10, LK_IMM, 0);
                 n2(inout c, N_MOVSD_SLOT, LK_XMM, 1, LK_SLOT, rslot);
-                emit_compound_op(inout c, op, true);
+                emit_compound_op(inout c, op, true, false);
                 emit_load_slot(inout c, REG_R10, aslot, 8, 0);
                 emit_store_value_at(inout c, old_ty, REG_R10, 0);
             } else {
@@ -4061,7 +4106,8 @@ fn parse_assign(inout c: Compiler) -> i64 {
                 emit_load_slot(inout c, REG_R10, aslot, 8, 0);
                 emit_load_mem(inout c, REG_RAX, REG_R10, 0, 8, 0);
                 emit_load_slot(inout c, REG_RCX, rslot, 8, 0);
-                emit_compound_op(inout c, op, false);
+                let is_uns: bool = ty_is_unsigned(inout c, old_ty) || ty_is_unsigned(inout c, rty);
+                emit_compound_op(inout c, op, false, is_uns);
                 emit_load_slot(inout c, REG_R10, aslot, 8, 0);
                 emit_store_value_at(inout c, lty, REG_R10, 0);
             }
@@ -4309,10 +4355,11 @@ fn parse_inout_stmt(inout c: Compiler) {
         emit_load_from_symbol(inout c, si);
         if ty_is_float(inout c, s_ty) {
             n2(inout c, N_MOVSD_SLOT, LK_XMM, 1, LK_SLOT, rslot);
-            emit_compound_op(inout c, compound_op, true);
+            emit_compound_op(inout c, compound_op, true, false);
         } else {
             emit_load_slot(inout c, REG_RCX, rslot, 8, 0);
-            emit_compound_op(inout c, compound_op, false);
+            let is_uns: bool = ty_is_unsigned(inout c, s_ty) || ty_is_unsigned(inout c, rhs_ty);
+            emit_compound_op(inout c, compound_op, false, is_uns);
         }
         emit_store_to_symbol(inout c, si, rhs_ty);
         return;
@@ -5328,7 +5375,7 @@ fn opt_bb_const_and_alg(inout c: Compiler) {
             }
         } else if op == N_CQO {
             rk[REG_RDX] = VK_NONE;
-        } else if op == N_IDIV_R {
+        } else if op == N_IDIV_R || op == N_DIV_R {
             rk[REG_RAX] = VK_NONE;
             rk[REG_RDX] = VK_NONE;
         } else if op == N_MOV_MEMR || op == N_MOVSD_MEM_ST || op == N_MOVSS_MEM_ST {
@@ -5495,7 +5542,7 @@ fn opt_instr_reads_reg(inout c: Compiler, i: i64, r: i64) -> bool {
     if op == N_CQO {
         return r == REG_RAX;
     }
-    if op == N_IDIV_R {
+    if op == N_IDIV_R || op == N_DIV_R {
         return av == r || r == REG_RAX || r == REG_RDX;
     }
     if op == N_CVT_I64_F {
