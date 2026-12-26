@@ -915,3 +915,162 @@ fn bounds_lookup_arr_elem(locals: i64, src: i64, head: i64, start: i64, end: i64
     }
     return -1;
 }
+
+// ---- Anonymous type-based `with(...)` capability helpers (#615) ----
+const ANON_WITH_CAP_BASE: i64 = -120000000;
+
+fn anon_with_cap_push(locals: i64, rhs_tp: i64, is_inout: bool, head: i64) -> i64 using (FFI) {
+    var tag: i64 = ANON_WITH_CAP_BASE;
+    if is_inout {
+        tag = ANON_WITH_CAP_BASE - 1;
+    }
+    return fmx_ast_push(locals, tag, rhs_tp, 0, head);
+}
+
+fn anon_with_cap_is_inout(locals: i64, node: i64) -> bool using (FFI) {
+    return fmx_ast_tag(locals, node) == ANON_WITH_CAP_BASE - 1;
+}
+
+fn nu_type_tok_eq(toks: i64, src: i64, tp1: i64, tp2: i64) -> bool using (FFI) {
+    if tp1 >= INFER_TY_BASE || tp2 >= INFER_TY_BASE {
+        return tp1 == tp2;
+    }
+    if tp1 < 0 || tp2 < 0 {
+        return false;
+    }
+    if tok_is_kw(toks, src, tp1, "dyn") && tok_is_kw(toks, src, tp2, "dyn") {
+        return tok_eq_tok(toks, src, tp1 + 1, tp2 + 1);
+    }
+    return tok_eq_tok(toks, src, tp1, tp2);
+}
+
+fn anon_with_cap_find_type_tok(toks: i64, src: i64, up: i64, u_mode: i64) -> i64 {
+    let _t: i64 = toks;
+    let _s: i64 = src;
+    if u_mode == 1 || u_mode == 2 {
+        return up + 3;
+    }
+    if u_mode == 4 || u_mode == 5 {
+        return up + 3;
+    }
+    return up + 2;
+}
+
+fn anon_with_cap_resolve_innermost(
+    locals: i64,
+    stream: i64,
+    src: i64,
+    fc: i64,
+    head: i64,
+    uname_a: i64,
+    uname_b: i64,
+    cap_type_tok: i64
+) -> i64 using (FFI) {
+    let want_tp: i64 = resolve_type_pos(stream, src, fc, cap_type_tok);
+    var cur: i64 = head;
+    while cur >= 0 {
+        let tag: i64 = fmx_ast_tag(locals, cur);
+        if tag > BOUND_MIN_LEN_BASE {
+            if str_eq_range(src, fmx_ast_a(locals, cur), fmx_ast_b(locals, cur), uname_a, uname_b) {
+                return -1;
+            }
+        } else if tag == ANON_WITH_CAP_BASE || tag == ANON_WITH_CAP_BASE - 1 {
+            let have_tp: i64 = fmx_ast_a(locals, cur);
+            if nu_type_tok_eq(stream, src, have_tp, want_tp) {
+                return cur;
+            }
+        }
+        cur = fmx_ast_c(locals, cur);
+    }
+    return -1;
+}
+
+fn anon_with_strip_inout(stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if s < e && tok_is_kw(stream, src, s, "inout") {
+        return s + 1;
+    }
+    return s;
+}
+
+fn anon_with_is_ident_rhs(stream: i64, rhs_s: i64, rhs_e: i64) -> bool using (FFI) {
+    return rhs_e == rhs_s + 1 && tok_kind(stream, rhs_s) == TOK_IDENT;
+}
+
+fn nu_chk_is_named_with_item(toks: i64, it: i64, it_end: i64) -> bool using (FFI) {
+    return tok_kind(toks, it) == TOK_IDENT && it + 1 < it_end && tok_kind(toks, it + 1) == TOK_EQ;
+}
+
+fn nu_chk_find_var_type(vt_pool: i64, vt_head: i64, toks: i64, src: i64, var_tok: i64) -> i64 using (FFI) {
+    if var_tok < 0 {
+        return -1;
+    }
+    var cur: i64 = vt_head;
+    while cur >= 0 {
+        if tok_eq_tok(toks, src, fmx_ast_a(vt_pool, cur), var_tok) {
+            return fmx_ast_b(vt_pool, cur);
+        }
+        cur = fmx_ast_c(vt_pool, cur);
+    }
+    return -1;
+}
+
+fn nu_chk_env_lookup_by_type(env_pool: i64, env_top: i64, toks: i64, src: i64, req_type_tok: i64) -> i64 using (FFI) {
+    if req_type_tok < 0 {
+        return -1;
+    }
+    var cur: i64 = env_top;
+    while cur >= 0 {
+        let flags: i64 = fmx_ast_tag(env_pool, cur);
+        if (flags / 4) == 1 {
+            if nu_type_tok_eq(toks, src, fmx_ast_a(env_pool, cur), req_type_tok) {
+                return cur;
+            }
+        }
+        cur = fmx_ast_c(env_pool, cur);
+    }
+    return -1;
+}
+
+fn nu_chk_collect_fn_param_types(toks: i64, src: i64, fn_tok: i64, vt_pool: i64, vt_head: i64) -> i64 using (FFI) {
+    var head: i64 = vt_head;
+    var lp: i64 = fn_tok + 1;
+    if tok_kind(toks, lp) == TOK_LBRACKET {
+        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, lp) != TOK_LPAREN {
+        return head;
+    }
+    let after_lp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    var p: i64 = lp + 1;
+    while p < after_lp - 1 && tok_kind(toks, p) != TOK_EOF {
+        var ps: i64 = p;
+        if tok_is_kw(toks, src, ps, "inout") || tok_is_kw(toks, src, ps, "in") || tok_is_kw(toks, src, ps, "sink") {
+            ps += 1;
+        }
+        if tok_kind(toks, ps) == TOK_IDENT && tok_kind(toks, ps + 1) == TOK_COLON {
+            head = fmx_ast_push(vt_pool, 0, ps, ps + 2, head);
+        }
+        while p < after_lp - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+            let pk: i64 = tok_kind(toks, p);
+            if pk == TOK_LPAREN { p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); continue; }
+            if pk == TOK_LBRACKET { p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET); continue; }
+            if pk == TOK_LBRACE { p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE); continue; }
+            p += 1;
+        }
+        if tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+    }
+    return head;
+}
+
+fn nu_chk_maybe_push_let_type(toks: i64, src: i64, p: i64, end_tok: i64, vt_pool: i64, vt_head: i64) -> i64 using (FFI) {
+    if !(tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var")) {
+        return vt_head;
+    }
+    if p + 3 < end_tok && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_COLON {
+        return fmx_ast_push(vt_pool, 0, p + 1, p + 3, vt_head);
+    }
+    return vt_head;
+}
+
