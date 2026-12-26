@@ -69,6 +69,7 @@ class TestAbiBindgenRustExportH142(unittest.TestCase):
                 str(seed),
                 str(std_c),
                 f"-I{std_inc}",
+                *(["-pthread"] if os.name != "nt" else []),
                 "-o",
                 str(cls.stage1),
             ],

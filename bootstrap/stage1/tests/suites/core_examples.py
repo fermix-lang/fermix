@@ -137,6 +137,8 @@ def verify_emit_compile_run(
         cc_cmd: list[str] = [cc, *C23_FLAGS, str(out_c)]
         if spec.link_std:
             cc_cmd.extend([str(std_c), f"-I{std_dir}"])
+            if os.name != "nt":
+                cc_cmd.append("-pthread")
         cc_cmd.extend(["-o", str(out_bin)])
         if spec.link_math:
             cc_cmd.append("-lm")
