@@ -942,7 +942,7 @@ fn check_cap_body_range(
                 errs += 1;
             }
             var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
-            if cf <= 0 && is_dot_member_at(toks, q) {
+            if cf <= 0 && is_generic_call && is_dot_member_at(toks, q) {
                 var mcur: i64 = cap_head;
                 var mflags: i64 = 0;
                 while mcur >= 0 {
