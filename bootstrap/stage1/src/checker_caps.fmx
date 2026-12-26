@@ -1290,12 +1290,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                     df = df | 64;
                 } else if tok_is_kw(toks, src, q + 1, "cpu_has") {
                     if tok_kind(toks, q + 3) == TOK_IDENT
-                        && (tok_is_kw(toks, src, q + 3, "Avx2")
-                            || tok_is_kw(toks, src, q + 3, "Avx")
-                            || tok_is_kw(toks, src, q + 3, "Sse2")
-                            || tok_is_kw(toks, src, q + 3, "Avx512f")
-                            || tok_is_kw(toks, src, q + 3, "Neon")
-                            || tok_is_kw(toks, src, q + 3, "Rvv")) {
+                        && prescan_is_simd_cpu_has_feat(toks, src, q + 3) {
                         df = df | 16;
                     }
                 }

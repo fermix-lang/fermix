@@ -46,10 +46,6 @@ class MethodTurbofishCapsTests(Stage1TestCase):
         self.assertNotIn("E2008", combined)
 
         cflags = [self.cc, self.c_std, "-O2", "-Wall", "-Wextra", "-Werror"]
-        # Pre-existing `emit_c23.fmx` preamble emits `__fmx_cpu_has_*` and `__fmx_vsetvl`
-        # without `FMX_MAYBE_UNUSED`, which Clang flags under `-Wunused-function`.
-        if "clang" in Path(self.cc).name.lower():
-            cflags.append("-Wno-unused-function")
         cc_res = self._run([*cflags, str(c_path), "-o", str(exe_path)])
         self.assertEqual(
             cc_res.returncode,

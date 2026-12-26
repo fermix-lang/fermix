@@ -549,7 +549,7 @@ fn emit_vla_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     // Tier 1 ISO C23 portable fallback for `vsetvl(rem)` active-lane slice binding (#639, ADR-16).
     // Guarantees 0 when rem <= 0 (or 0u) and 1 <= vl <= rem when rem > 0 for zero-tail FMX_RESTRICT slice loops.
     fmx_str_push_cstr(out, "#ifndef FMX_VLA_HELPERS\n#define FMX_VLA_HELPERS\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE size_t __fmx_vsetvl_u(uint64_t r) {\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE size_t __fmx_vsetvl_u(uint64_t r) {\n");
     fmx_str_push_cstr(out, "    if (r == 0u) { return 0u; }\n");
     fmx_str_push_cstr(out, "#if defined(__riscv_vector)\n");
     fmx_str_push_cstr(out, "    size_t vl = 0u;\n");
@@ -565,7 +565,7 @@ fn emit_vla_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     fmx_str_push_cstr(out, "#else\n");
     fmx_str_push_cstr(out, "    return r < 4u ? (size_t)r : 4u;\n");
     fmx_str_push_cstr(out, "#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE size_t __fmx_vsetvl(int64_t rem) {\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE size_t __fmx_vsetvl(int64_t rem) {\n");
     fmx_str_push_cstr(out, "    return (rem <= 0) ? 0u : __fmx_vsetvl_u((uint64_t)rem);\n");
     fmx_str_push_cstr(out, "}\n#endif\n\n");
 }

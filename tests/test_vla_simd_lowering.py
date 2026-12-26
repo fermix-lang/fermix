@@ -100,6 +100,8 @@ fn main() -> i32 using (Simd) {
         )
         self.assertIn("FMX_RESTRICT", c_text)
         self.assertIn("__fmx_vsetvl(", c_text)
+        self.assertIn("FMX_MAYBE_UNUSED static FMX_INLINE size_t __fmx_vsetvl_u(uint64_t r)", c_text)
+        self.assertIn("FMX_MAYBE_UNUSED static FMX_INLINE size_t __fmx_vsetvl(int64_t rem)", c_text)
         self.assertIn("#ifndef FMX_VLA_HELPERS", c_text)
 
     def test_simd_capability_decoupling_and_cpu_has_specialization(self) -> None:
