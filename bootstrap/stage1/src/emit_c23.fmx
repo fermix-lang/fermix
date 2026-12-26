@@ -519,12 +519,15 @@ fn emit_cpu_has_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     if (v2.scan_flags & FC2_SCAN_CPU_HAS) == 0 { return; }
     fmx_str_push_cstr(out, "#ifndef FMX_CPU_HAS_HELPERS\n#define FMX_CPU_HAS_HELPERS\n");
     fmx_str_push_cstr(out, "#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))\n#define FMX_X86_CPU_HAS(f) (__builtin_cpu_init(), __builtin_cpu_supports(f) != 0)\n#else\n#define FMX_X86_CPU_HAS(f) false\n#endif\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_avx2(void) {\n#if defined(__AVX2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx2\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_avx(void) {\n#if defined(__AVX__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_sse2(void) {\n#if defined(__SSE2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"sse2\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_avx512f(void) {\n#if defined(__AVX512F__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx512f\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_neon(void) {\n#if defined(__ARM_NEON) || defined(__aarch64__)\n    return true;\n#else\n    return false;\n#endif\n}\n");
-    fmx_str_push_cstr(out, "static FMX_INLINE bool __fmx_cpu_has_rvv(void) {\n#if defined(__riscv_vector)\n    return true;\n#else\n    return false;\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx2(void) {\n#if defined(__AVX2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx2\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx(void) {\n#if defined(__AVX__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sse2(void) {\n#if defined(__SSE2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"sse2\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx512f(void) {\n#if defined(__AVX512F__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx512f\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_neon(void) {\n#if defined(__ARM_NEON) || defined(__aarch64__)\n    return true;\n#else\n    return false;\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_rvv(void) {\n#if defined(__riscv_vector)\n    return true;\n#else\n    return false;\n#endif\n}\n");
+    fmx_str_push_cstr(out, "#if defined(__aarch64__) && defined(__linux__) && (!defined(__STDC_HOSTED__) || __STDC_HOSTED__ == 1)\n#include <sys/auxv.h>\n#if defined(__has_include)\n#if __has_include(<asm/hwcap.h>)\n#include <asm/hwcap.h>\n#endif\n#endif\n#ifndef AT_HWCAP\n#define AT_HWCAP 16\n#endif\n#ifndef AT_HWCAP2\n#define AT_HWCAP2 26\n#endif\n#ifndef HWCAP_SVE\n#define HWCAP_SVE (1UL << 22)\n#endif\n#ifndef HWCAP2_SVE2\n#define HWCAP2_SVE2 (1UL << 1)\n#endif\n#define FMX_AARCH64_HWCAP_HAS(cap, bit) ((getauxval((unsigned long)(cap)) & (unsigned long)(bit)) != 0UL)\n#else\n#define FMX_AARCH64_HWCAP_HAS(cap, bit) false\n#endif\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve(void) {\n#if defined(__ARM_FEATURE_SVE)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP, HWCAP_SVE);\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve2(void) {\n#if defined(__ARM_FEATURE_SVE2)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP2, HWCAP2_SVE2);\n#endif\n}\n");
     fmx_str_push_cstr(out, "#endif\n\n");
 }
 
