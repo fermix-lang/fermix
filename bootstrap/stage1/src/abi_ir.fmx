@@ -221,7 +221,7 @@ fn abi_classify_prim(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if cty == C23_TY_USIZE { return ABI_PRIM_USIZE; }
     if cty == C23_TY_F32 { return ABI_PRIM_F32; }
     if cty == C23_TY_F64 { return ABI_PRIM_F64; }
-    if abi_is_kw(toks, src, pos, "unit") || abi_is_kw(toks, src, pos, "void") { return ABI_PRIM_VOID; }
+    if tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void") { return ABI_PRIM_VOID; }
     if abi_is_kw(toks, src, pos, "str") || abi_is_kw(toks, src, pos, "CStr") { return ABI_PRIM_STR; }
     return -1;
 }
