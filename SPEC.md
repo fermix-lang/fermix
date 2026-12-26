@@ -1,6 +1,6 @@
 # Fermix Language Specification (`1.0.0-beta.2`)
 
-> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `666e763` / 最后同步基线：`666e763`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 **Status:** Active Specification (`1.0.0-beta.2` — Supersedes v0.1/v0.2 Drafts; see [docs/DECISIONS.md](docs/DECISIONS.md))  
@@ -163,7 +163,7 @@ fn submit_read(
 - Capability parameters support default read-only (canonical form omits any `in` or `let` modifier) and `inout` modes, and may be named (`ring: IoRing`) or anonymous (`Allocator`, `FFI`).
 - **Named Value Capabilities (in scope for 1.0, `#615`):** Named value capabilities such as `using(inout c: Counter)` paired with explicit caller bindings `with(c = ctr)` (or anonymous `with(inout x)`) are explicitly in scope for 1.0 alongside type-indexed ambient capabilities (`Allocator`, `FFI`).
 - Callers provide capabilities either implicitly from an enclosing `using(...)` scope or explicitly via a `with(...)` block.
-- **Root Capability Injection (`main`):** Capabilities declared on `fn main(...) using(...)` (including ambient runtime capabilities such as `FFI` for calling `extern "C"` functions) are supplied via **Root Capability Injection** by the host/runtime—not as an ad-hoc special-case bypass. Callees receive only attenuated or delegated subsets via `using(...)` / `with(...)`.
+- **Root Capability Injection (`main`):** Runtime capabilities declared on the host entrypoint `fn main(...) using(...)` (`IO`, `Alloc`, and `FFI`) are supplied via **Root Capability Injection** by the host/runtime—not as an ad-hoc entrypoint special case or implicit bypass. Callees receive only attenuated or delegated subsets via `using(...)` / `with(...)`. High-risk capabilities (`Mem`, `Asm`, `Spawn`) remain strictly explicit and are never injected implicitly, even into `main`.
 - Low-level escape hatches are capability-scoped rather than monolithic (ADR-09, ADR-11): bare `raw { ... }` is forbidden (`E2006`); callers must name explicit raw capabilities (`raw(Mem)`, `raw(Asm)`, `raw(FFI)`, or comma-separated combinations such as `raw(Mem, Asm)`) and declare all matching `using(Mem)` / `using(Asm)` / `using(FFI)` capabilities on the enclosing function (`E2007`). `Mem` and `Asm` are never injected implicitly by the runtime, even into `main`.
 - Thread spawning requires the explicit `Spawn` capability (`using(Spawn)`, ADR-12): spawning threads without `using(Spawn)` emits `E5002`. Alongside `Mem` and `Asm`, `Spawn` is never injected implicitly, even into `main`.
 - **Architecture-Agnostic SIMD Capability (`using(Simd)`, `#639`, ADR-16):** The portable capability lattice decouples SIMD authorization from x86-specific `Avx2` to the architecture-agnostic `Simd` capability. `@cpu_has(...)` is retained strictly for target microarchitecture specialization with an always-correct scalar fallback; see Section 3.14.
