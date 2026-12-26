@@ -318,6 +318,9 @@ class TraeNightRelayRedPrPreemptionTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=False):
                 os.environ.pop("FERMIX_HOOK_LANE", None)
                 for idx, sha in enumerate(("sha-a", "sha-b"), start=1):
+                    def _head_getter(_r: Path, current_sha: str = sha) -> str:
+                        return current_sha
+
                     res = guard.handle_night_relay(
                         ROOT,
                         current_pr_fetcher=lambda _r: None,
@@ -328,7 +331,7 @@ class TraeNightRelayRedPrPreemptionTests(unittest.TestCase):
                             {"number": 301, "title": "fallback issue", "body": "", "labels": []}
                         ],
                         git_clean_checker=lambda _r: True,
-                        git_head_getter=lambda _r, s=sha: s,
+                        git_head_getter=_head_getter,
                     )
                     self.assertEqual((res.get("relay") or {}).get("slot_action"), "fix-failing-pr")
                     self.assertEqual((res.get("relay") or {}).get("attempt"), idx)
