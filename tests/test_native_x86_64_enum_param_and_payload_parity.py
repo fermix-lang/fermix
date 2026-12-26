@@ -343,9 +343,9 @@ class TestNativeX8664EnumParamAndPayloadParity(Stage1TestCase):
         self.assertIn("movslq 0(%rax), %rax", asm_proc.stdout)
 
     def test_fcore_v2_enum_variant_and_payload_gaps_documented(self) -> None:
-        # Wave 6 IR gap check: emit-fcore-v2 currently emits Enum(Dir) without
-        # variant discriminants and emits Shape constructors/match as opaque
-        # MethodCall/MatchExpr nodes.
+        # Wave 6 IR gap check: emit-fcore-v2 emits Enum(Dir) without variant
+        # discriminants and emits Shape constructors as MethodCall nodes,
+        # while match expressions now lower to CORE_LET[mut] + CORE_BRANCH chains.
         unit_src = self.write_file("unit_enum_variant_ir.fmx", UNIT_ENUM_VARIANT_IR_SRC)
         unit_fcore = self.work / "unit_enum_variant_ir.fcore"
         res = run_cmd([str(self.stage1), "emit-fcore-v2", str(unit_src), str(unit_fcore)])
@@ -360,7 +360,8 @@ class TestNativeX8664EnumParamAndPayloadParity(Stage1TestCase):
         self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
         pay_ir = pay_fcore.read_text(encoding="utf-8")
         self.assertIn("Enum(Shape)", pay_ir)
-        self.assertIn("MatchExpr(", pay_ir)
+        self.assertIn("CORE_BRANCH", pay_ir)
+        self.assertNotIn("MatchExpr(", pay_ir)
         self.assertIn("MethodCall(", pay_ir)
 
 
