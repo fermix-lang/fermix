@@ -167,6 +167,22 @@ fn emit_c_simd_type(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI
 }
 
 fn emit_c_prim_or_ident(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
+    if pos >= INFER_TY_BASE {
+        if pos == INFER_TY_I8 { fmx_str_push_cstr(out, "int8_t"); return pos + 1; }
+        if pos == INFER_TY_I16 { fmx_str_push_cstr(out, "int16_t"); return pos + 1; }
+        if pos == INFER_TY_I32 { fmx_str_push_cstr(out, "int32_t"); return pos + 1; }
+        if pos == INFER_TY_I64 { fmx_str_push_cstr(out, "int64_t"); return pos + 1; }
+        if pos == INFER_TY_U8 { fmx_str_push_cstr(out, "uint8_t"); return pos + 1; }
+        if pos == INFER_TY_U16 { fmx_str_push_cstr(out, "uint16_t"); return pos + 1; }
+        if pos == INFER_TY_U32 { fmx_str_push_cstr(out, "uint32_t"); return pos + 1; }
+        if pos == INFER_TY_U64 { fmx_str_push_cstr(out, "uint64_t"); return pos + 1; }
+        if pos == INFER_TY_F64 { fmx_str_push_cstr(out, "double"); return pos + 1; }
+        if pos == INFER_TY_BOOL { fmx_str_push_cstr(out, "bool"); return pos + 1; }
+        if pos == INFER_TY_STR { fmx_str_push_cstr(out, "const char *"); return pos + 1; }
+        if pos == INFER_TY_USIZE { fmx_str_push_cstr(out, "size_t"); return pos + 1; }
+        fmx_str_push_cstr(out, "int64_t");
+        return pos + 1;
+    }
     if tok_is_kw(stream, src, pos, "unit") || tok_is_kw(stream, src, pos, "void") {
         fmx_str_push_cstr(out, "void");
         return pos + 1;
@@ -294,6 +310,9 @@ fn emit_c_extern_fn_ptr_type(stream: i64, src: i64, out: i64, pos: i64, fc: i64)
 }
 
 fn emit_c_type_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
+    if pos >= INFER_TY_BASE {
+        return emit_c_prim_or_ident(stream, src, out, pos);
+    }
     if is_tuple_type_pos(stream, pos) {
         return emit_tuple_type_name_subst(stream, src, out, pos, fc);
     }
@@ -374,6 +393,10 @@ fn emit_c_bitset_type(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (F
 }
 
 fn emit_mangled_type_tok(stream: i64, src: i64, out: i64, pos: i64) using (FFI) {
+    if pos >= INFER_TY_BASE {
+        emit_inferred_type_suffix(stream, src, out, pos, -1);
+        return;
+    }
     emit_tok_text(stream, src, out, pos);
     if tok_kind(stream, pos + 1) == TOK_LBRACKET {
         let end_b: i64 = skip_balanced(stream, pos + 1, TOK_LBRACKET, TOK_RBRACKET) - 1;

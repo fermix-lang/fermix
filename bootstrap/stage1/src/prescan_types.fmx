@@ -522,7 +522,44 @@ fn ctx_find_generic_drop(ctx: i64, toks: i64, src: i64, name_pos: i64) -> i64 us
     return -1;
 }
 
+fn infer_ty_is_prim(tp: i64) -> bool {
+    return tp == INFER_TY_I8 || tp == INFER_TY_I16 || tp == INFER_TY_I32 || tp == INFER_TY_I64
+        || tp == INFER_TY_U8 || tp == INFER_TY_U16 || tp == INFER_TY_U32 || tp == INFER_TY_U64
+        || tp == INFER_TY_F64 || tp == INFER_TY_BOOL || tp == INFER_TY_STR || tp == INFER_TY_USIZE;
+}
+
+fn infer_ty_eq_tok(toks: i64, src: i64, infer_tp: i64, tok_p: i64) -> bool using (FFI) {
+    if tok_p < 0 || tok_p >= INFER_TY_BASE || tok_kind(toks, tok_p) != TOK_IDENT {
+        return false;
+    }
+    if tok_kind(toks, tok_p + 1) == TOK_LBRACKET {
+        return false;
+    }
+    if infer_tp == INFER_TY_I8 { return tok_is_kw(toks, src, tok_p, "i8"); }
+    if infer_tp == INFER_TY_I16 { return tok_is_kw(toks, src, tok_p, "i16"); }
+    if infer_tp == INFER_TY_I32 { return tok_is_kw(toks, src, tok_p, "i32"); }
+    if infer_tp == INFER_TY_I64 { return tok_is_kw(toks, src, tok_p, "i64"); }
+    if infer_tp == INFER_TY_U8 { return tok_is_kw(toks, src, tok_p, "u8"); }
+    if infer_tp == INFER_TY_U16 { return tok_is_kw(toks, src, tok_p, "u16"); }
+    if infer_tp == INFER_TY_U32 { return tok_is_kw(toks, src, tok_p, "u32"); }
+    if infer_tp == INFER_TY_U64 { return tok_is_kw(toks, src, tok_p, "u64"); }
+    if infer_tp == INFER_TY_F64 { return tok_is_kw(toks, src, tok_p, "f64"); }
+    if infer_tp == INFER_TY_BOOL { return tok_is_kw(toks, src, tok_p, "bool"); }
+    if infer_tp == INFER_TY_STR { return tok_is_kw(toks, src, tok_p, "str"); }
+    if infer_tp == INFER_TY_USIZE { return tok_is_kw(toks, src, tok_p, "usize"); }
+    return false;
+}
+
 fn type_tok_eq(toks: i64, src: i64, a: i64, b: i64) -> bool using (FFI) {
+    if a >= INFER_TY_BASE && b >= INFER_TY_BASE {
+        return a == b;
+    }
+    if a >= INFER_TY_BASE {
+        return infer_ty_eq_tok(toks, src, a, b);
+    }
+    if b >= INFER_TY_BASE {
+        return infer_ty_eq_tok(toks, src, b, a);
+    }
     if !tok_eq_tok(toks, src, a, b) {
         return false;
     }
