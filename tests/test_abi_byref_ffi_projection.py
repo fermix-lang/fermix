@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._stage1_harness import ensure_stage1_compiler
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -19,17 +21,14 @@ def _find_stage1() -> Path:
             cand = Path(val)
             if cand.is_file() and os.access(cand, os.X_OK):
                 return cand
-    fallback = Path("/home/spark/tools/bin/fermix1")
-    if fallback.is_file() and os.access(fallback, os.X_OK):
-        return fallback
-    raise unittest.SkipTest("No Stage-1 fermix1 binary available")
+    return Path(ensure_stage1_compiler())
 
 
 def _find_cc() -> str:
     for cand in (
         os.environ.get("CC"),
-        "/home/spark/tools/gcc16/bin/gcc",
         shutil.which("gcc"),
+        shutil.which("clang"),
         shutil.which("cc"),
     ):
         if cand and Path(cand).is_file():
@@ -38,7 +37,7 @@ def _find_cc() -> str:
 
 
 def _find_rustc() -> str | None:
-    for cand in ("/usr/local/cargo/bin/rustc", shutil.which("rustc")):
+    for cand in (os.environ.get("RUSTC"), shutil.which("rustc")):
         if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return None
