@@ -7,6 +7,16 @@ emitters (`emit_*.fmx`), checkers (`checker*.fmx`), `loader.fmx`, and the
 `ir_closures.fmx`, `ir_const.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`,
 `lowering.fmx`).
 
+Anti-laundering enforcement (fail-closed):
+- Blocks new raw token-stream `fmx_ast_tag(...)` calls beyond frozen legacy
+  limits (`RAW_TOK_TAG_LIMITS`).
+- Blocks raising call-site counts of legacy token-scan wrappers
+  (`core_skip_balanced`, `cap_is_kw`, `cty_tok_is`, `cty_skip_group`,
+  `ecb_is_kw`, `ec_tok_eq_cstr`) beyond frozen `LEGACY_WRAPPER_CALL_LIMITS`.
+- Blocks defining any new local token-scan wrapper/alias (`fmx_ast_tag`
+  passthrough, `tok_is_kw` re-implementation, `skip_balanced` loop clone, or
+  direct single-call alias of a gated helper).
+
 Frontend/IR builders and entrypoints (`fcore_v2.fmx`, `hir_cfg.fmx`,
 `prescan*.fmx`, `lexer.fmx`, `cli.fmx`) are intentionally excluded.
 
@@ -214,6 +224,81 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     },
 }
 
+# Frozen anti-laundering limits for raw token-stream `fmx_ast_tag(...)` bypasses.
+# Any gated file not listed here has a strict limit of 0.
+RAW_TOK_TAG_LIMITS: dict[str, int] = {
+    "bootstrap/stage1/src/checker_syntax.fmx": 1,
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": 9,
+    "bootstrap/stage1/src/ir_const.fmx": 1,
+}
+
+# Frozen anti-laundering call-site limits for legacy token-scan wrapper helpers.
+# Any (file, wrapper) pair not listed here has a strict limit of 0.
+LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
+    "core_skip_balanced",
+    "cap_is_kw",
+    "cty_tok_is",
+    "cty_skip_group",
+    "ecb_is_kw",
+    "ec_tok_eq_cstr",
+)
+
+LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
+    "bootstrap/stage1/src/checker_caps.fmx": {
+        "core_skip_balanced": 35,
+        "cap_is_kw": 12,
+    },
+    "bootstrap/stage1/src/checker_types.fmx": {
+        "cty_tok_is": 12,
+        "cty_skip_group": 3,
+    },
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": {
+        "core_skip_balanced": 32,
+        "ecb_is_kw": 34,
+    },
+    "bootstrap/stage1/src/emit_c23_types.fmx": {
+        "core_skip_balanced": 39,
+    },
+    "bootstrap/stage1/src/emit_expr.fmx": {
+        "core_skip_balanced": 18,
+    },
+    "bootstrap/stage1/src/emit_expr_calls.fmx": {
+        "core_skip_balanced": 42,
+        "ec_tok_eq_cstr": 21,
+    },
+    "bootstrap/stage1/src/emit_expr_infer.fmx": {
+        "core_skip_balanced": 27,
+    },
+    "bootstrap/stage1/src/emit_expr_types.fmx": {
+        "core_skip_balanced": 19,
+    },
+    "bootstrap/stage1/src/emit_lean.fmx": {
+        "core_skip_balanced": 29,
+    },
+    "bootstrap/stage1/src/ir_closures.fmx": {
+        "core_skip_balanced": 25,
+    },
+    "bootstrap/stage1/src/ir_const.fmx": {
+        "core_skip_balanced": 23,
+    },
+    "bootstrap/stage1/src/ir_facts.fmx": {
+        "core_skip_balanced": 30,
+    },
+    "bootstrap/stage1/src/ir_intervals.fmx": {
+        "core_skip_balanced": 32,
+    },
+}
+
+# Exact grandfathered legacy wrapper function definitions (no new ones permitted).
+LEGACY_TOKEN_SCAN_WRAPPER_DEFS: dict[str, tuple[str, ...]] = {
+    "bootstrap/stage1/src/checker_caps.fmx": ("cap_is_kw",),
+    "bootstrap/stage1/src/checker_types.fmx": ("cty_tok_is", "cty_skip_group"),
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": ("ecb_is_kw",),
+    "bootstrap/stage1/src/emit_expr_calls.fmx": ("ec_tok_eq_cstr",),
+    "bootstrap/stage1/src/emit_tv.fmx": ("tv_find_top_tok",),
+    "bootstrap/stage1/src/ir_const.fmx": ("core_skip_balanced",),
+}
+
 _COMMENT_OR_STRING_RE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
 _HELPER_PATTERNS: dict[str, re.Pattern[str]] = {
     "tok_is_kw": re.compile(r"\btok_is_kw\s*\("),
@@ -222,6 +307,24 @@ _HELPER_PATTERNS: dict[str, re.Pattern[str]] = {
     "desugar_passes": re.compile(r"\bfn\s+desugar_\w+_src\s*\("),
 }
 ZERO_QUOTA_DEFAULTS: dict[str, int] = {name: 0 for name in _HELPER_PATTERNS}
+
+_RAW_TOK_TAG_RE = re.compile(
+    r"\bfmx_ast_tag\s*\(\s*(?:toks|stream|ts|tokens|tok_stream)\b"
+    r"|\bfmx_ast_tag\s*\([^)]*\)\s*[!=]=\s*TOK_\w+"
+    r"|\bTOK_\w+\s*[!=]=\s*fmx_ast_tag\s*\("
+)
+_LEGACY_WRAPPER_CALL_PATTERNS: dict[str, re.Pattern[str]] = {
+    name: re.compile(rf"(?<!fn\s)\b{name}\s*\(")
+    for name in LEGACY_TOKEN_SCAN_WRAPPER_NAMES
+}
+_FN_HEADER_RE = re.compile(r"\bfn\s+([A-Za-z_]\w*)\s*\(([^)]*)\)[^{;]*\{")
+_TOKEN_STREAM_PARAM_NAMES = frozenset({"toks", "stream", "ts", "tokens", "tok_stream"})
+_DIRECT_ALIAS_RETURN_RE = re.compile(
+    r"return\s+(?:tok_kind|tok_is_kw|(?:pb_|core_)?skip_balanced)\s*\([^()]*\)\s*;"
+)
+_FMX_AST_TAG_PASSTHROUGH_RE = re.compile(
+    r"return\s+fmx_ast_tag\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)\s*;"
+)
 
 
 def strip_comments_and_strings(source_text: str) -> str:
@@ -233,6 +336,159 @@ def count_token_scan_calls(source_text: str) -> dict[str, int]:
     """Count token-stream scan calls and `desugar_*_src` passes in Fermix code."""
     code = strip_comments_and_strings(source_text)
     return {name: len(pattern.findall(code)) for name, pattern in _HELPER_PATTERNS.items()}
+
+
+def count_raw_tok_tag_calls(source_text: str) -> int:
+    """Count direct `fmx_ast_tag(...)` reads on token streams or compared with `TOK_*`."""
+    code = strip_comments_and_strings(source_text)
+    return len(_RAW_TOK_TAG_RE.findall(code))
+
+
+def count_legacy_wrapper_calls(source_text: str) -> dict[str, int]:
+    """Count call sites (excluding definitions) of legacy token-scan wrappers."""
+    code = strip_comments_and_strings(source_text)
+    return {
+        name: len(pattern.findall(code))
+        for name, pattern in _LEGACY_WRAPPER_CALL_PATTERNS.items()
+    }
+
+
+def _iter_functions(code: str) -> list[tuple[str, str, str]]:
+    """Extract `(name, params_raw, body)` for every `fn` definition in stripped code."""
+    functions: list[tuple[str, str, str]] = []
+    n = len(code)
+    for match in _FN_HEADER_RE.finditer(code):
+        name = match.group(1)
+        params = match.group(2)
+        start = match.end()
+        depth = 1
+        idx = start
+        while idx < n and depth > 0:
+            ch = code[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            idx += 1
+        functions.append((name, params, code[start : idx - 1]))
+    return functions
+
+
+def _extract_param_names(params_raw: str) -> list[str]:
+    names: list[str] = []
+    for part in params_raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        ident = cleaned.split(":", 1)[0].strip().split()[-1]
+        names.append(ident)
+    return names
+
+
+def detect_token_scan_wrappers(source_text: str, rel_path: str = "") -> list[str]:
+    """Detect newly introduced local token-scan wrapper/alias definitions (fail-closed)."""
+    code = strip_comments_and_strings(source_text)
+    allowed = set(LEGACY_TOKEN_SCAN_WRAPPER_DEFS.get(rel_path, ()))
+    violations: list[str] = []
+
+    for name, params_raw, body in _iter_functions(code):
+        if name in allowed:
+            continue
+        compact = " ".join(body.split())
+        param_names = _extract_param_names(params_raw)
+
+        # 1. Thin `fmx_ast_tag(p0, p1)` passthrough wrapper (e.g. `ct_tk`, `flatten_tok_kind`).
+        tag_match = _FMX_AST_TAG_PASSTHROUGH_RE.fullmatch(compact)
+        if tag_match is not None:
+            arg0 = tag_match.group(1)
+            compared_to_tok = bool(
+                re.search(
+                    rf"\b{re.escape(name)}\s*\([^)]*\)\s*[!=]=\s*TOK_\w+"
+                    rf"|\bTOK_\w+\s*[!=]=\s*{re.escape(name)}\s*\(",
+                    code,
+                )
+            )
+            if arg0 in _TOKEN_STREAM_PARAM_NAMES or compared_to_tok:
+                violations.append(
+                    f"{rel_path}: anti-laundering violation: `{name}` is a thin "
+                    "`fmx_ast_tag` token-kind wrapper/alias. Do not alias `tok_kind` "
+                    "to bypass the syntax gate; consume Core IR (`FcoreV2 -> HirCfg`) instead."
+                )
+                continue
+
+        # 2. Direct single-call passthrough alias of a gated helper.
+        if _DIRECT_ALIAS_RETURN_RE.fullmatch(compact):
+            violations.append(
+                f"{rel_path}: anti-laundering violation: `{name}` is a direct "
+                "passthrough alias of a gated token-scan helper. Do not wrap "
+                "`tok_kind`/`tok_is_kw`/`skip_balanced` to hide call counts."
+            )
+            continue
+
+        # 3. Re-implemented `tok_is_kw` clone using `fmx_ast_a`/`fmx_ast_b` + `fmx_str_slice_eq_cstr`.
+        has_str_param = bool(re.search(r":\s*str\b", params_raw))
+        if (
+            has_str_param
+            and len(compact) <= 450
+            and "fmx_str_slice_eq_cstr(" in compact
+            and "fmx_ast_a(" in compact
+            and "fmx_ast_b(" in compact
+            and "TOK_IDENT" in compact
+        ):
+            violations.append(
+                f"{rel_path}: anti-laundering violation: `{name}` re-implements "
+                "`tok_is_kw` via `fmx_ast_a`/`fmx_ast_b`/`fmx_str_slice_eq_cstr`. "
+                "Route keyword checks through Core IR instead of cloning `tok_is_kw`."
+            )
+            continue
+
+        # 4. Re-implemented `skip_balanced` depth-counting loop clone (e.g. `ct_skip_bal`).
+        if (
+            len(param_names) == 4
+            and len(compact) <= 600
+            and "while " in compact
+            and "TOK_EOF" in compact
+            and "+= 1" in compact
+            and "-= 1" in compact
+        ):
+            violations.append(
+                f"{rel_path}: anti-laundering violation: `{name}` re-implements "
+                "`skip_balanced` via a manual `TOK_EOF` depth loop. "
+                "Consume structured Core IR instead of cloning `skip_balanced`."
+            )
+
+    return violations
+
+
+def check_anti_laundering_for_file(rel_path: str, source_text: str) -> list[str]:
+    """Run all anti-laundering checks on a single gated Stage-1 source file."""
+    errors: list[str] = []
+
+    raw_tag_actual = count_raw_tok_tag_calls(source_text)
+    raw_tag_limit = RAW_TOK_TAG_LIMITS.get(rel_path, 0)
+    if raw_tag_actual > raw_tag_limit:
+        delta = raw_tag_actual - raw_tag_limit
+        errors.append(
+            f"{rel_path}: anti-laundering violation: raw token-stream `fmx_ast_tag` "
+            f"count {raw_tag_actual} exceeds frozen limit {raw_tag_limit} (+{delta}). "
+            "Do not replace `tok_kind` with raw `fmx_ast_tag` calls; route through Core IR."
+        )
+
+    wrapper_counts = count_legacy_wrapper_calls(source_text)
+    wrapper_limits = LEGACY_WRAPPER_CALL_LIMITS.get(rel_path, {})
+    for wrapper_name in LEGACY_TOKEN_SCAN_WRAPPER_NAMES:
+        actual = wrapper_counts.get(wrapper_name, 0)
+        max_allowed = wrapper_limits.get(wrapper_name, 0)
+        if actual > max_allowed:
+            delta = actual - max_allowed
+            errors.append(
+                f"{rel_path}: anti-laundering violation: legacy wrapper `{wrapper_name}` "
+                f"call count {actual} exceeds frozen limit {max_allowed} (+{delta}). "
+                "Do not swap gated token scans to legacy wrapper helpers."
+            )
+
+    errors.extend(detect_token_scan_wrappers(source_text, rel_path=rel_path))
+    return errors
 
 
 def discover_gated_files(root: Path = ROOT) -> list[str]:
@@ -262,7 +518,8 @@ def check_new_syntax_gate(
         if not full_path.is_file():
             errors.append(f"{rel_path}: missing gated Stage-1 source file")
             continue
-        counts = count_token_scan_calls(full_path.read_text(encoding="utf-8"))
+        source_text = full_path.read_text(encoding="utf-8")
+        counts = count_token_scan_calls(source_text)
         measured[rel_path] = counts
         for helper, max_allowed in file_limits.items():
             actual = counts.get(helper, 0)
@@ -273,12 +530,14 @@ def check_new_syntax_gate(
                     f"{max_allowed} (+{delta}). Route new analysis/lowering through Core IR "
                     "(`FcoreV2 -> HirCfg` / `FcoreV2Module`) instead of scanning flat token streams."
                 )
+        errors.extend(check_anti_laundering_for_file(rel_path, source_text))
 
     for rel_path in discover_gated_files(root):
         if rel_path in active_limits:
             continue
         full_path = root / rel_path
-        counts = count_token_scan_calls(full_path.read_text(encoding="utf-8"))
+        source_text = full_path.read_text(encoding="utf-8")
+        counts = count_token_scan_calls(source_text)
         measured[rel_path] = counts
         for helper, max_allowed in ZERO_QUOTA_DEFAULTS.items():
             actual = counts.get(helper, 0)
@@ -289,12 +548,13 @@ def check_new_syntax_gate(
                     "`loader.fmx` files must consume Core IR (`FcoreV2 -> HirCfg` / "
                     "`FcoreV2Module`) with zero flat token-stream scans."
                 )
+        errors.extend(check_anti_laundering_for_file(rel_path, source_text))
 
     return errors, measured
 
 
-def _extract_high_water_marks(source_text: str) -> dict[str, dict[str, int]]:
-    """Safely extract HIGH_WATER_MARKS dict literal from a gate script via ast.literal_eval."""
+def _extract_dict_literal(source_text: str, name: str) -> dict | None:
+    """Safely extract a top-level dict literal assignment by name via ast.literal_eval."""
     tree = ast.parse(source_text)
     for node in tree.body:
         target_name: str | None = None
@@ -307,16 +567,23 @@ def _extract_high_water_marks(source_text: str) -> dict[str, dict[str, int]]:
         ):
             target_name = node.targets[0].id
             value_node = node.value
-        if target_name == "HIGH_WATER_MARKS" and value_node is not None:
+        if target_name == name and value_node is not None:
             data = ast.literal_eval(value_node)
             if not isinstance(data, dict):
-                raise ValueError("HIGH_WATER_MARKS must be a dict literal")
+                raise ValueError(f"{name} must be a dict literal")
             return data
-    raise ValueError("HIGH_WATER_MARKS assignment not found in gate script")
+    return None
 
 
-def load_high_water_marks_from_git(git_ref: str, root: Path = ROOT) -> dict[str, dict[str, int]]:
-    """Load HIGH_WATER_MARKS from a git ref using `git show` and `ast.literal_eval`."""
+def _extract_high_water_marks(source_text: str) -> dict[str, dict[str, int]]:
+    """Safely extract HIGH_WATER_MARKS dict literal from a gate script via ast.literal_eval."""
+    data = _extract_dict_literal(source_text, "HIGH_WATER_MARKS")
+    if data is None:
+        raise ValueError("HIGH_WATER_MARKS assignment not found in gate script")
+    return data
+
+
+def _load_gate_source_from_git(git_ref: str, root: Path = ROOT) -> str:
     proc = subprocess.run(
         ["git", "show", f"{git_ref}:scripts/verify-new-syntax-gate.py"],
         cwd=root,
@@ -327,7 +594,12 @@ def load_high_water_marks_from_git(git_ref: str, root: Path = ROOT) -> dict[str,
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or "unknown git error"
         raise RuntimeError(f"Failed to load gate script from git ref '{git_ref}': {detail}")
-    return _extract_high_water_marks(proc.stdout)
+    return proc.stdout
+
+
+def load_high_water_marks_from_git(git_ref: str, root: Path = ROOT) -> dict[str, dict[str, int]]:
+    """Load HIGH_WATER_MARKS from a git ref using `git show` and `ast.literal_eval`."""
+    return _extract_high_water_marks(_load_gate_source_from_git(git_ref, root=root))
 
 
 def load_file_counts_from_git(
@@ -412,11 +684,58 @@ def check_watermark_ratchet(
     return errors
 
 
+def check_anti_laundering_ratchet(
+    base_source: str,
+    allow_gate_edit: bool = False,
+) -> list[str]:
+    """Fail if any anti-laundering limit or grandfathered wrapper list is loosened."""
+    if allow_gate_edit:
+        return []
+
+    errors: list[str] = []
+
+    base_raw = _extract_dict_literal(base_source, "RAW_TOK_TAG_LIMITS")
+    if base_raw is not None:
+        for rel_path, head_val in sorted(RAW_TOK_TAG_LIMITS.items()):
+            base_val = int(base_raw.get(rel_path, 0))
+            if head_val > base_val:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised RAW_TOK_TAG_LIMITS "
+                    f"from {base_val} to {head_val} (+{head_val - base_val})."
+                )
+
+    base_legacy = _extract_dict_literal(base_source, "LEGACY_WRAPPER_CALL_LIMITS")
+    if base_legacy is not None:
+        for rel_path, head_map in sorted(LEGACY_WRAPPER_CALL_LIMITS.items()):
+            base_map = base_legacy.get(rel_path, {})
+            for wrapper_name, head_val in sorted(head_map.items()):
+                base_val = int(base_map.get(wrapper_name, 0))
+                if head_val > base_val:
+                    errors.append(
+                        f"RATCHET VIOLATION: {rel_path} raised LEGACY_WRAPPER_CALL_LIMITS"
+                        f"[{wrapper_name}] from {base_val} to {head_val} (+{head_val - base_val})."
+                    )
+
+    base_defs = _extract_dict_literal(base_source, "LEGACY_TOKEN_SCAN_WRAPPER_DEFS")
+    if base_defs is not None:
+        for rel_path, head_names in sorted(LEGACY_TOKEN_SCAN_WRAPPER_DEFS.items()):
+            base_set = set(base_defs.get(rel_path, ()))
+            added = sorted(set(head_names) - base_set)
+            if added:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} added grandfathered wrapper(s) "
+                    f"{added} to LEGACY_TOKEN_SCAN_WRAPPER_DEFS."
+                )
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Enforce non-increasing high-water marks on tok_is_kw, skip_balanced, "
-            "tok_kind, and desugar_*_src across Stage-1 emitters, checkers, and loader."
+            "tok_kind, and desugar_*_src across Stage-1 emitters, checkers, and loader, "
+            "plus fail-closed anti-laundering checks."
         )
     )
     parser.add_argument(
@@ -449,7 +768,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.ratchet_base:
         try:
-            base_limits = load_high_water_marks_from_git(args.ratchet_base, root=args.root)
+            base_source = _load_gate_source_from_git(args.ratchet_base, root=args.root)
+            base_limits = _extract_high_water_marks(base_source)
             newly_added = [p for p in HIGH_WATER_MARKS if p not in base_limits]
             base_file_counts = (
                 load_file_counts_from_git(args.ratchet_base, newly_added, root=args.root)
@@ -461,6 +781,9 @@ def main(argv: list[str] | None = None) -> int:
                 HIGH_WATER_MARKS,
                 allow_gate_edit=allow_edit,
                 base_file_counts=base_file_counts,
+            )
+            ratchet_errors.extend(
+                check_anti_laundering_ratchet(base_source, allow_gate_edit=allow_edit)
             )
         except (RuntimeError, ValueError, SyntaxError) as exc:
             ratchet_errors = [str(exc)]

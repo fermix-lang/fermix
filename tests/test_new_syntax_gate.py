@@ -208,6 +208,86 @@ class TestNewSyntaxGate(unittest.TestCase):
             self.assertTrue(any("loader.fmx" in e and "skip_balanced" in e for e in errors))
             self.assertTrue(any("loader.fmx" in e and "desugar_passes" in e for e in errors))
 
+    def test_anti_laundering_blocks_wrapper_aliases_and_raw_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            # Reproduces #749-style ct_tk / ct_kw / ct_skip_bal laundering + obfuscated params
+            (src_dir / "flatten_audit.fmx").write_text(
+                """
+                fn ct_tk(toks: i64, pos: i64) -> i64 using (FFI) {
+                    return fmx_ast_tag(toks, pos);
+                }
+                fn obf_tk(a: i64, b: i64) -> i64 using (FFI) {
+                    return fmx_ast_tag(a, b);
+                }
+                fn ct_kw(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
+                    if ct_tk(toks, pos) != TOK_IDENT { return false; }
+                    let s: i64 = fmx_ast_a(toks, pos);
+                    let e: i64 = fmx_ast_b(toks, pos);
+                    return fmx_str_slice_eq_cstr(src, s, e - s, kw) != 0;
+                }
+                fn ct_skip_bal(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64 using (FFI) {
+                    var p: i64 = pos;
+                    var depth: i64 = 0;
+                    while ct_tk(toks, p) != TOK_EOF {
+                        let k: i64 = ct_tk(toks, p);
+                        if k == open_tok { depth += 1; }
+                        else if k == close_tok { depth -= 1; if depth == 0 { return p + 1; } }
+                        p += 1;
+                    }
+                    return p;
+                }
+                fn direct_alias(t: i64, p: i64) -> i64 using (FFI) {
+                    return tok_kind(t, p);
+                }
+                fn caller(a: i64, b: i64) -> bool using (FFI) {
+                    let x: i64 = core_skip_balanced(a, b, TOK_LPAREN, TOK_RPAREN);
+                    return obf_tk(a, x) == TOK_IDENT;
+                }
+                """,
+                encoding="utf-8",
+            )
+            limits = {
+                "bootstrap/stage1/src/flatten_audit.fmx": {
+                    "tok_is_kw": 10,
+                    "skip_balanced": 10,
+                    "tok_kind": 10,
+                    "desugar_passes": 0,
+                },
+            }
+            errors, _ = gate.check_new_syntax_gate(root=root, limits=limits)
+            self.assertTrue(any("`ct_tk`" in e for e in errors), errors)
+            self.assertTrue(any("`obf_tk`" in e for e in errors), errors)
+            self.assertTrue(any("`ct_kw`" in e for e in errors), errors)
+            self.assertTrue(any("`ct_skip_bal`" in e for e in errors), errors)
+            self.assertTrue(any("`direct_alias`" in e for e in errors), errors)
+            self.assertTrue(any("`core_skip_balanced`" in e for e in errors), errors)
+            self.assertTrue(any("raw token-stream `fmx_ast_tag`" in e for e in errors), errors)
+
+    def test_anti_laundering_allows_legitimate_ir_ast_tag_getter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "emit_c23_ir_clean.fmx").write_text(
+                """
+                fn ir_node_tag(ir: i64, idx: i64) -> i64 using (FFI) {
+                    return fmx_ast_tag(ir, idx);
+                }
+                fn emit_ir(ir: i64, idx: i64) -> i64 using (FFI) {
+                    if ir_node_tag(ir, idx) == IR_STMT_RET {
+                        return 1;
+                    }
+                    return 0;
+                }
+                """,
+                encoding="utf-8",
+            )
+            errors, _ = gate.check_new_syntax_gate(root=root, limits={})
+            self.assertEqual(errors, [])
+
     def test_watermark_ratchet_rules(self) -> None:
         base = {
             "bootstrap/stage1/src/checker.fmx": {
