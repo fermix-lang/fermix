@@ -1286,7 +1286,65 @@ fn warn_export_c_oversized_byval_params(toks: i64, src: i64, ctx: i64, fn_name_p
     }
 }
 
+fn find_impl_param_info(toks: i64, src: i64, lp_m: i64, target_idx: i64, inout pflags_out: i64) -> i64 using (FFI) {
+    pflags_out = 0;
+    if lp_m < 0 || tok_kind(toks, lp_m) != TOK_LPAREN {
+        return -1;
+    }
+    let rp_m: i64 = skip_balanced(toks, lp_m, TOK_LPAREN, TOK_RPAREN);
+    var p: i64 = lp_m + 1;
+    var idx: i64 = 0;
+    while p < rp_m - 1 && tok_kind(toks, p) != TOK_EOF {
+        var pflags: i64 = 1;
+        if tok_is_kw(toks, src, p, "inout") {
+            pflags = 2;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "var") {
+            pflags = 4;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "in") {
+            pflags = 8;
+            p += 1;
+        } else if tok_is_kw(toks, src, p, "let") {
+            p += 1;
+        }
+        if p < rp_m - 1 && tok_kind(toks, p) == TOK_IDENT {
+            p += 1;
+        }
+        if p < rp_m - 1 && tok_kind(toks, p) == TOK_COLON {
+            p += 1;
+            if idx == target_idx {
+                pflags_out = pflags;
+                return p;
+            }
+        }
+        while p < rp_m - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+            let k: i64 = tok_kind(toks, p);
+            if k == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            } else if k == TOK_LBRACKET {
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                p += 1;
+            }
+        }
+        if p < rp_m - 1 && tok_kind(toks, p) == TOK_COMMA {
+            p += 1;
+        }
+        idx += 1;
+    }
+    return -1;
+}
+
 fn ctx_find_fn_param_type(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> i64 using (FFI) {
+    if fn_name_pos <= -2 {
+        var pf: i64 = 0;
+        let tp: i64 = find_impl_param_info(toks, src, -(fn_name_pos + 2), param_idx, inout pf);
+        if tp >= 0 && tok_kind(toks, tp) == TOK_IDENT {
+            return tp;
+        }
+        return -1;
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
     var i: i64 = 0;
@@ -1304,6 +1362,14 @@ fn ctx_find_fn_param_type(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param
 }
 
 fn ctx_find_fn_param_array_elem_type(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> i64 using (FFI) {
+    if fn_name_pos <= -2 {
+        var pf: i64 = 0;
+        let tp: i64 = find_impl_param_info(toks, src, -(fn_name_pos + 2), param_idx, inout pf);
+        if tp >= 0 && tok_kind(toks, tp) == TOK_LBRACKET && tok_kind(toks, tp + 1) != TOK_RBRACKET {
+            return tp + 1;
+        }
+        return -1;
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
     var i: i64 = 0;
@@ -1321,6 +1387,25 @@ fn ctx_find_fn_param_array_elem_type(ctx: i64, toks: i64, src: i64, fn_name_pos:
 }
 
 fn ctx_find_fn_param_const_ptr(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> i64 using (FFI) {
+    if fn_name_pos <= -2 {
+        var pflags: i64 = 0;
+        let tp: i64 = find_impl_param_info(toks, src, -(fn_name_pos + 2), param_idx, inout pflags);
+        if tp < 0 {
+            return -1;
+        }
+        if (pflags & 8) != 0 {
+            if !is_slice_type(toks, src, tp) && !core_is_fixed_array_type(toks, src, tp) {
+                return tp;
+            }
+            return -1;
+        }
+        if (pflags & 1) != 0 && !is_slice_type(toks, src, tp) && !core_is_fixed_array_type(toks, src, tp) {
+            if tok_kind(toks, tp) == TOK_IDENT && !(tok_is_kw(toks, src, tp, "fn") && tok_kind(toks, tp + 1) == TOK_LPAREN) && ctx_is_large_struct(ctx, toks, src, tp) {
+                return tp;
+            }
+        }
+        return -1;
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
     var i: i64 = 0;

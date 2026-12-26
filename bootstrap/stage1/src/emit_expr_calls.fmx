@@ -677,8 +677,8 @@ fn emit_call_args_from(
             fmx_str_push_cstr(out, ", ");
         }
         first = false;
-        let expects_slice: bool = ctx >= 0 && fn_name_pos >= 0 && ctx_find_fn_param_is_slice(ctx, stream, src, fn_name_pos, arg_idx);
-        let expects_fixed_arr: bool = ctx >= 0 && fn_name_pos >= 0 && ctx_find_fn_param_is_fixed_array(ctx, stream, src, fn_name_pos, arg_idx);
+        let expects_slice: bool = ctx >= 0 && fn_name_pos != -1 && ctx_find_fn_param_is_slice(ctx, stream, src, fn_name_pos, arg_idx);
+        let expects_fixed_arr: bool = ctx >= 0 && fn_name_pos != -1 && ctx_find_fn_param_is_fixed_array(ctx, stream, src, fn_name_pos, arg_idx);
         if tok_is_kw(stream, src, p, "inout") || tok_is_kw(stream, src, p, "in") {
             let is_in: bool = tok_is_kw(stream, src, p, "in");
             let arg_p: i64 = p + 1;
@@ -724,7 +724,7 @@ fn emit_call_args_from(
                             fmx_str_push_cstr(out, ")");
                         } else {
                             var in_tp: i64 = -1;
-                            if ctx >= 0 && fn_name_pos >= 0 {
+                            if ctx >= 0 && fn_name_pos != -1 {
                                 in_tp = ctx_find_fn_param_type(ctx, stream, src, fn_name_pos, arg_idx);
                             }
                             if in_tp >= 0 {
@@ -773,7 +773,7 @@ fn emit_call_args_from(
             var is_extern_cfn_param: bool = false;
             var arr_lit_elem_tp: i64 = -1;
             var const_ptr_tp: i64 = -1;
-            if ctx >= 0 && fn_name_pos >= 0 {
+            if ctx >= 0 && fn_name_pos != -1 {
                 let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, fn_name_pos, arg_idx);
                 if exp_tp >= 0 && is_extern_c_fn_ptr_type(stream, src, exp_tp) {
                     is_extern_cfn_param = true;
