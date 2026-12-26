@@ -337,6 +337,23 @@ fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64)
         if buf_range_starts_with_cstr(buf, msg_s, msg_e, "`mut` parameter") {
             return "replace_mut_param_with_inout";
         }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "Rust-style turbofish") {
+            return "use_dot_bracket_generics";
+        }
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1007") {
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "missing `inout`") {
+            return "add_call_site_inout";
+        }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "missing `in`") {
+            return "add_call_site_in";
+        }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call mutates") {
+            return "add_method_receiver_inout";
+        }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call consumes") {
+            return "add_method_receiver_sink";
+        }
     }
     if buf_range_eq_cstr(buf, code_s, code_e, "E1008") {
         return "declare_var_for_mutation";
