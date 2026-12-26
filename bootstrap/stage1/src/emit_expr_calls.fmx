@@ -934,22 +934,46 @@ fn emit_call_args_from(
                                 fmx_str_push_cstr(out, ", ");
                             }
                             first = false;
-                            let utag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, uname), fmx_ast_b(stream, uname));
-                            let ukind: i64 = local_tag_kind(utag);
-                            if u_is_inout || u_is_in {
-                                if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
-                                    emit_c_ident(stream, src, out, uname);
+                            let cap_type_tok: i64 = anon_with_cap_find_type_tok(stream, src, up, u_mode);
+                            let anon_node: i64 = anon_with_cap_resolve_innermost(fc_locals(fc), stream, src, fc, locals_head, fmx_ast_a(stream, uname), fmx_ast_b(stream, uname), cap_type_tok);
+                            if anon_node >= 0 {
+                                let a_is_inout: bool = anon_with_cap_is_inout(fc_locals(fc), anon_node);
+                                if u_is_inout || u_is_in {
+                                    if a_is_inout {
+                                        fmx_str_push_cstr(out, "__fmx_wcap_");
+                                        fmx_str_push_i64(out, anon_node);
+                                    } else {
+                                        fmx_str_push_cstr(out, "&__fmx_wcap_");
+                                        fmx_str_push_i64(out, anon_node);
+                                    }
                                 } else {
-                                    fmx_str_push_cstr(out, "&");
-                                    emit_c_ident(stream, src, out, uname);
+                                    if a_is_inout {
+                                        fmx_str_push_cstr(out, "(*__fmx_wcap_");
+                                        fmx_str_push_i64(out, anon_node);
+                                        fmx_str_push_cstr(out, ")");
+                                    } else {
+                                        fmx_str_push_cstr(out, "__fmx_wcap_");
+                                        fmx_str_push_i64(out, anon_node);
+                                    }
                                 }
                             } else {
-                                if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
-                                    fmx_str_push_cstr(out, "(*");
-                                    emit_c_ident(stream, src, out, uname);
-                                    fmx_str_push_cstr(out, ")");
+                                let utag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, uname), fmx_ast_b(stream, uname));
+                                let ukind: i64 = local_tag_kind(utag);
+                                if u_is_inout || u_is_in {
+                                    if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
+                                        emit_c_ident(stream, src, out, uname);
+                                    } else {
+                                        fmx_str_push_cstr(out, "&");
+                                        emit_c_ident(stream, src, out, uname);
+                                    }
                                 } else {
-                                    emit_c_ident(stream, src, out, uname);
+                                    if ukind == PARAM_INOUT || ukind == PARAM_CONST_PTR {
+                                        fmx_str_push_cstr(out, "(*");
+                                        emit_c_ident(stream, src, out, uname);
+                                        fmx_str_push_cstr(out, ")");
+                                    } else {
+                                        emit_c_ident(stream, src, out, uname);
+                                    }
                                 }
                             }
                             while up < urp - 1 && tok_kind(stream, up) != TOK_COMMA && tok_kind(stream, up) != TOK_EOF {
