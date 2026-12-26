@@ -4989,7 +4989,7 @@ fn abi_emit_explain_report(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: 
                 if pmode == 1 {
                     fmx_str_push_cstr(out, " [mode: inout (mutable borrow)] -> C: ");
                 } else if pmode == 2 {
-                    fmx_str_push_cstr(out, " [mode: in (immutable borrow)] -> C: ");
+                    fmx_str_push_cstr(out, " [mode: in (immutable borrow)] [legacy: deprecated; canonicalize to @byref or bare read-only] [pass: const ptr] -> C: ");
                 } else if pmode == 3 {
                     fmx_str_push_cstr(out, " [mode: sink (move/consume)] -> C: ");
                 } else if pmode == 4 {
