@@ -7,13 +7,9 @@ Verifies:
 2. `emit-fcore-v2` preserves `Prim(u64)`, `Prim(u32)`, `Prim(u16)`, `Prim(u8)`,
    and `Prim(usize)` in Table 1 and Table 3 for suffixed literals, typed locals,
    casts, and `>>` shift expressions instead of erasing them to `Prim(i64)`.
-3. C23 execution of `0x8000000000000000u64 > 0u64`,
-   `0xFFFFFFFFFFFFFFFFu64 > 1u64`, and `(0x8000000000000000u64 >> 63) == 1u64`.
-
-Note: `backends/native/native_core.fmx` (reserved for a sibling Wave 5 change)
-still hardcodes `SH_SAR` for `>>` (line 3702) and signed `CC_G` for `>`
-(lines 3761-3765). Native execution parity for those two ops is tracked as an
-explicit expected failure until that sibling change lands.
+3. C23 and native x86-64 (`--O0`/`--O2`) execution parity for unsigned
+   comparisons (`<`, `<=`, `>`, `>=`), logical right shift (`>>`), and
+   unsigned division/modulo (`/`, `%`) on `u64` values with the high bit set.
 """
 
 from __future__ import annotations
@@ -73,6 +69,12 @@ fn main() -> i32 {
     if !(all1 > 1u64) { return 2; }
     if (hi >> 63) != 1u64 { return 3; }
     if (u32_v as i32) + (u16_v as i32) + (u8_v as i32) + (usz_v as i32) != 10 { return 4; }
+    if !(0u64 < hi) { return 5; }
+    if !(hi <= all1) { return 6; }
+    if !(all1 >= hi) { return 7; }
+    if (hi / 2u64) != 0x4000000000000000u64 { return 8; }
+    if (all1 % 10u64) != 5u64 { return 9; }
+    if (all1 / 10u64) != 1844674407370955161u64 { return 10; }
     return 0;
 }
 """
@@ -165,15 +167,15 @@ class TestFcoreV2U64AndI64MinParity(Stage1TestCase):
         self.assertIn(f": type[{u64_tid}] = Ident(all1)", fcore_text)
         self.assertRegex(fcore_text, rf"expr\[\d+\] : type\[{u64_tid}\] = BinOp\(op=44,")
 
-    @unittest.expectedFailure
     def test_native_u64_unsigned_cmp_and_shr_parity(self) -> None:
         if not IS_LINUX_X86_64:
             self.skipTest("Native x86-64 SysV execution requires Linux x86_64")
         fcore_text, c_rc = self._emit_fcore_and_run_c23("u64_native", U64_SIGNEDNESS_SRC)
         self.assertEqual(c_rc, 0)
         for opt_flag in ("--O0", "--O2"):
-            nat_rc = self._run_native("u64_native", fcore_text, opt_flag)
-            self.assertEqual(nat_rc, c_rc, f"native {opt_flag} rc={nat_rc} != C23 rc={c_rc}")
+            with self.subTest(opt=opt_flag):
+                nat_rc = self._run_native("u64_native", fcore_text, opt_flag)
+                self.assertEqual(nat_rc, c_rc, f"native {opt_flag} rc={nat_rc} != C23 rc={c_rc}")
 
 
 if __name__ == "__main__":

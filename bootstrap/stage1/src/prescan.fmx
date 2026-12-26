@@ -73,7 +73,7 @@ fn record_mono_struct_entry(
     ta1: i64,
     ta2: i64
 ) -> i64 using (FFI) {
-    if gs_idx < 0 || ta1 < 0 || tok_kind(toks, ta1) != TOK_IDENT {
+    if gs_idx < 0 || ta1 < 0 || (!infer_ty_is_prim(ta1) && (ta1 >= INFER_TY_BASE || tok_kind(toks, ta1) != TOK_IDENT)) {
         return ms_count;
     }
     var i: i64 = 0;
@@ -107,7 +107,7 @@ fn record_mono_fn_entry(
     ta1: i64,
     ta2: i64
 ) -> i64 using (FFI) {
-    if gi < 0 || ta1 < 0 || tok_kind(toks, ta1) != TOK_IDENT {
+    if gi < 0 || ta1 < 0 || (!infer_ty_is_prim(ta1) && (ta1 >= INFER_TY_BASE || tok_kind(toks, ta1) != TOK_IDENT)) {
         return mi_count;
     }
     var i: i64 = 0;

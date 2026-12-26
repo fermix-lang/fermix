@@ -653,10 +653,9 @@ fn abi_extract_fn_sig(
         if is_inout != 0 || is_in != 0 {
             let pkind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, ptid));
             var is_slice: bool = false;
-            var is_farr: bool = false;
             match pkind {
                 AbiTypeKind.Slice => { is_slice = true; }
-                AbiTypeKind.FixedArray => { is_farr = true; }
+                AbiTypeKind.FixedArray => {}
                 AbiTypeKind.Prim => {}
                 AbiTypeKind.Inout => {}
                 AbiTypeKind.Enum => {}
@@ -672,7 +671,7 @@ fn abi_extract_fn_sig(
                 } else {
                     ptid = abi_push_type(inout amod, AbiTypeKind.Inout, ptid, 0, 0);
                 }
-            } else if !is_slice && !is_farr {
+            } else if !is_slice {
                 ptid = abi_push_type(inout amod, AbiTypeKind.Inout, ptid, 1, 0);
             }
         }
@@ -875,6 +874,9 @@ fn abi_project_c_param(amod: AbiModule, toks: i64, src: i64, out: i64, pname_pos
                 let fa_elem: i64 = fmx_ast_a(amod.types, a);
                 let fa_len: i64 = fmx_ast_b(amod.types, a);
                 let fa_lpos: i64 = fmx_ast_c(amod.types, a);
+                if b != 0 {
+                    fmx_str_push_cstr(out, "const ");
+                }
                 abi_project_c_type(amod, toks, src, out, fa_elem);
                 fmx_str_push_cstr(out, " ");
                 emit_tok_text(toks, src, out, pname_pos);
@@ -4991,7 +4993,7 @@ fn abi_emit_explain_report(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: 
                 } else if pmode == 3 {
                     fmx_str_push_cstr(out, " [mode: sink (move/consume)] -> C: ");
                 } else if pmode == 4 {
-                    fmx_str_push_cstr(out, " [mode: @byref (read-only borrow)] -> C: ");
+                    fmx_str_push_cstr(out, " [mode: @byref (read-only borrow)] [pass: const ptr] -> C: ");
                 } else {
                     fmx_str_push_cstr(out, " [mode: value] -> C: ");
                 }

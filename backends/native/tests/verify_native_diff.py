@@ -340,7 +340,7 @@ def main() -> int:
                 c23_bin = case_dir / f"{name}_c23"
                 build._run_cc(
                     cc,
-                    ["-O2", "-Wall", "-Wextra", "-Werror", str(c_path), str(ROOT / "runtime" / "fermix_std.c"), f"-I{ROOT / 'runtime'}", "-o", str(c23_bin)],
+                    ["-O2", "-Wall", "-Wextra", "-Werror", str(c_path), str(ROOT / "runtime" / "fermix_std.c"), f"-I{ROOT / 'runtime'}", *([] if os.name == "nt" else ["-pthread"]), "-o", str(c23_bin)],
                 )
                 c23_run = run([str(c23_bin)])
                 expected_rc = SMOKE_EXPECTED_RC.get(name, 0)

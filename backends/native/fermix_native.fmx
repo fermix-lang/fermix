@@ -470,6 +470,10 @@ fn emit_nir_to_elf(inout c: Compiler, name_id: i64) {
             emit_u8(inout c, rex_byte(1, 0, 0, av));
             emit_u8(inout c, 247);
             emit_u8(inout c, modrm_rr(7, av));
+        } else if op == N_DIV_R {
+            emit_u8(inout c, rex_byte(1, 0, 0, av));
+            emit_u8(inout c, 247);
+            emit_u8(inout c, modrm_rr(6, av));
         } else if op == N_SETCC {
             if av >= 8 {
                 emit_u8(inout c, 65);

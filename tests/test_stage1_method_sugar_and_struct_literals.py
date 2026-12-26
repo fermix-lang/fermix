@@ -112,11 +112,10 @@ fn main() -> i32 {
         fmx = self.write_file("struct_const_array_len.fmx", source)
         chk = self.run_fmx("check", str(fmx))
         self.assertEqual(chk.returncode, 0, f"check failed:\n{chk.stdout}\n{chk.stderr}")
-        bin_path = self.work / "struct_const_array_len_bin"
-        build = self.run_fmx("build", "--std", str(fmx), "-o", str(bin_path))
-        self.assertEqual(build.returncode, 0, f"build failed:\n{build.stdout}\n{build.stderr}")
-        run = _run([str(bin_path)])
-        self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
+        c_path = self.work / "struct_const_array_len.c"
+        build = self.run_fmx("build", "--emit-c", str(fmx), "-o", str(c_path))
+        self.assertEqual(build.returncode, 0, f"build --emit-c failed:\n{build.stdout}\n{build.stderr}")
+        self.compile_and_run_c("struct_const_array_len", c_path, link_runtime=True, expected_rc=0)
 
     def test_inout_method_sugar_fixed_array_to_inout_slice(self) -> None:
         """Issue #190 bug 2: exact repro — `.inout.` method sugar passing fixed array to `inout [T]`."""

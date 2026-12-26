@@ -463,16 +463,16 @@ fn deducer_bind_param(
     inout ta1: i64,
     inout ta2: i64
 ) using (FFI) {
-    let p: i64 = ctx_resolve_subst(toks, src, pat_tp, sf1, st1, sf2, st2);
+    let p: i64 = pat_tp;
     let a: i64 = ctx_resolve_subst(toks, src, arg_tp, sf1, st1, sf2, st2);
-    if p >= 0 && tp1 >= 0 && tok_eq_tok(toks, src, p, tp1) {
-        if ta1 < 0 && a >= 0 && tok_kind(toks, a) == TOK_IDENT {
+    if p >= 0 && p < INFER_TY_BASE && tp1 >= 0 && tok_eq_tok(toks, src, p, tp1) {
+        if ta1 < 0 && a >= 0 && (infer_ty_is_prim(a) || (a < INFER_TY_BASE && tok_kind(toks, a) == TOK_IDENT)) {
             ta1 = a;
         }
         return;
     }
-    if p >= 0 && tp2 >= 0 && tok_eq_tok(toks, src, p, tp2) {
-        if ta2 < 0 && a >= 0 && tok_kind(toks, a) == TOK_IDENT {
+    if p >= 0 && p < INFER_TY_BASE && tp2 >= 0 && tok_eq_tok(toks, src, p, tp2) {
+        if ta2 < 0 && a >= 0 && (infer_ty_is_prim(a) || (a < INFER_TY_BASE && tok_kind(toks, a) == TOK_IDENT)) {
             ta2 = a;
         }
         return;
