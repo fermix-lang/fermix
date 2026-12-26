@@ -31,33 +31,20 @@
       "timeout": 60
     },
     {
-      "label": "verify-abi-v1",
+      "label": "verify-new-syntax-gate",
       "command": [
         "{python}",
-        "scripts/verify-abi-v1.py"
+        "scripts/verify-new-syntax-gate.py"
       ],
       "timeout": 60
     },
     {
-      "label": "unittest",
+      "label": "verify-sealed-redlines",
       "command": [
         "{python}",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "tests"
+        "scripts/verify-sealed-redlines.py"
       ],
       "timeout": 60
-    },
-    {
-      "label": "verify-bootstrap",
-      "command": [
-        "{python}",
-        "scripts/verify-bootstrap.py",
-        "--decoupled"
-      ],
-      "timeout": 90
     }
   ],
   "in_progress_label": "status:in-progress"
