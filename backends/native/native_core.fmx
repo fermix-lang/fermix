@@ -2995,6 +2995,31 @@ fn parse_call(inout c: Compiler) -> i64 {
     adv(inout c); // ident
     if cur_k(inout c) == TOK_LPAREN { adv(inout c); }
     let mark: i64 = c.temp_bytes;
+    let si: i64 = find_sig(inout c, name_id);
+    var ret_ty: i64 = TY_I64;
+    var callee_is_c_abi: bool = false;
+    if si >= 0 {
+        ret_ty = c.sig_ret[si];
+        callee_is_c_abi = c.sig_abi[si] != 0;
+    }
+
+    // Allocate ret_slot before parsing args so restoring temp_bytes after the
+    // call frees arg temps without freeing or overlapping the returned aggregate
+    // slot whose address is still live in RAX.
+    var sret: bool = false;
+    var ret_slot: i64 = 0;
+    var ret_mark: i64 = mark;
+    if ty_needs_sret(inout c, ret_ty) {
+        sret = true;
+        let rsz0: i64 = ty_size_of(inout c, ret_ty) + 8;
+        ret_slot = alloc_temp_slot(inout c, rsz0);
+        ret_mark = c.temp_bytes;
+    } else if ty_is_agg(inout c, ret_ty) {
+        let rsz1: i64 = ty_size_of(inout c, ret_ty) + 8;
+        ret_slot = alloc_temp_slot(inout c, rsz1);
+        ret_mark = c.temp_bytes;
+    }
+
     var arg_ty: [i64; 32] = @zeroed();
     var arg_slot: [i64; 32] = @zeroed();
     var nargs: i64 = 0;
@@ -3040,26 +3065,6 @@ fn parse_call(inout c: Compiler) -> i64 {
         }
     }
     if cur_k(inout c) == TOK_RPAREN { adv(inout c); }
-
-    let si: i64 = find_sig(inout c, name_id);
-    var ret_ty: i64 = TY_I64;
-    var callee_is_c_abi: bool = false;
-    if si >= 0 {
-        ret_ty = c.sig_ret[si];
-        callee_is_c_abi = c.sig_abi[si] != 0;
-    }
-
-    // sret classification for aggregate return
-    var sret: bool = false;
-    var ret_slot: i64 = 0;
-    if ty_needs_sret(inout c, ret_ty) {
-        sret = true;
-        let rsz0: i64 = ty_size_of(inout c, ret_ty) + 8;
-        ret_slot = alloc_temp_slot(inout c, rsz0);
-    } else if ty_is_agg(inout c, ret_ty) {
-        let rsz1: i64 = ty_size_of(inout c, ret_ty) + 8;
-        ret_slot = alloc_temp_slot(inout c, rsz1);
-    }
 
     // Simulate register allocation for args
     var next_int: i64 = 0;
@@ -3277,7 +3282,7 @@ fn parse_call(inout c: Compiler) -> i64 {
             let rsz_w: i64 = ty_size_of(inout c, ret_ty);
             emit_store_slot(inout c, ret_slot, REG_RAX, rsz_w);
             emit_lea_slot(inout c, REG_RAX, ret_slot);
-            c.temp_bytes = mark;
+            c.temp_bytes = ret_mark;
             return ret_ty;
         }
         // SysV: store returned eightbytes into ret_slot
@@ -3302,12 +3307,12 @@ fn parse_call(inout c: Compiler) -> i64 {
             b += 1;
         }
         emit_lea_slot(inout c, REG_RAX, ret_slot);
-        c.temp_bytes = mark;
+        c.temp_bytes = ret_mark;
         return ret_ty;
     }
     if sret {
         emit_lea_slot(inout c, REG_RAX, ret_slot);
-        c.temp_bytes = mark;
+        c.temp_bytes = ret_mark;
         return ret_ty;
     }
     c.temp_bytes = mark;
