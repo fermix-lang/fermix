@@ -37,9 +37,18 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Build Stage-1 compiler once
+      - name: Cache Stage-2 bootstrap compiler
+        id: bootstrap-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fermix-bootstrap
+          key: fermix-bootstrap-${{ runner.os }}-${{ hashFiles('bootstrap/seed/fermix1.c', 'bootstrap/stage1/src/**', 'bootstrap/stage1/*.fmx', 'runtime/**', 'std/**') }}
+
+      - name: Build Stage-1 compiler once (on cache miss)
+        if: steps.bootstrap-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          mkdir -p "$HOME/.cache/fermix-bootstrap"
           gcc -std=c23 -O2 -fwrapv -Wall -Wextra -Werror \
             -Iruntime \
             bootstrap/seed/fermix1.c \
@@ -52,11 +61,11 @@ jobs:
             /tmp/fermix1_abi.c \
             runtime/fermix_std.c \
             -pthread \
-            -o /tmp/fermix1_abi
+            -o "$HOME/.cache/fermix-bootstrap/fermix1_stage2"
 
       - name: Run C/C++ & Rust adversarial ABI stress gate
         run: |
           python3 scripts/verify-abi-adversarial.py \
-            --stage1 /tmp/fermix1_abi \
+            --stage1 "$HOME/.cache/fermix-bootstrap/fermix1_stage2" \
             --require-cxx \
             --require-rust
