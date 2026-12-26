@@ -402,7 +402,7 @@ fn core_collect_closures_in_range(
                 var ret_pos: i64 = -1;
                 if tok_kind(toks, after_cl) == TOK_ARROW {
                     ret_pos = after_cl + 1;
-                    after_cl = core_skip_type(toks, src, ret_pos);
+                    after_cl = core_skip_ret_type_with_err(toks, src, ret_pos);
                 }
                 after_cl = core_skip_closure_using(toks, src, after_cl);
                 var is_block: i64 = 0;

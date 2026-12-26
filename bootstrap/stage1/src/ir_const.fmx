@@ -1279,3 +1279,12 @@ fn core_eval_bitmask_upper_bound(toks: i64, src: i64, bs: i64, be: i64) -> i64 u
     return -1;
 }
 
+fn core_skip_ret_type_with_err(toks: i64, src: i64, ret_pos: i64) -> i64 using (FFI) {
+    var p: i64 = core_skip_type(toks, src, ret_pos);
+    if tok_kind(toks, p) == TOK_BANG {
+        p = core_skip_type(toks, src, p + 1);
+    }
+    return p;
+}
+
+

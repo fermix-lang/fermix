@@ -1142,7 +1142,12 @@ fn emit_closure_fn_ptr_cast(stream: i64, src: i64, out: i64, fn_tp: i64, fc: i64
     let rp_end: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     fmx_str_push_cstr(out, "(");
     if tok_kind(stream, rp_end) == TOK_ARROW {
-        emit_c_type_subst(stream, src, out, rp_end + 1, fc);
+        let after_ok: i64 = skip_type_simple(stream, rp_end + 1);
+        if tok_kind(stream, after_ok) == TOK_BANG {
+            emit_res_type_name_subst(stream, src, out, rp_end + 1, after_ok + 1, fc);
+        } else {
+            emit_c_type_subst(stream, src, out, rp_end + 1, fc);
+        }
     } else {
         fmx_str_push_cstr(out, "void");
     }
