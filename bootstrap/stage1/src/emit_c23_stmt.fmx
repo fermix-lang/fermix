@@ -2739,18 +2739,18 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             fmx_str_push_cstr(out, ".u.ok;\n");
         } else {
             emit_indent(out, depth);
+            fmx_str_push_cstr(out, "auto __fmx_try_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth);
             fmx_str_push_handle(out, type_buf);
             fmx_str_push_cstr(out, " ");
             emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, ";\n");
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "{\n");
-            emit_indent(out, depth + 1);
-            fmx_str_push_cstr(out, "auto __fmx_try_");
-            fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, " = (");
-            fmx_str_push_handle(out, init_buf);
-            fmx_str_push_cstr(out, ");\n");
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
             fmx_str_push_i64(out, try_id);
@@ -2826,18 +2826,18 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             fmx_str_push_cstr(out, ".data.Some.f0;\n");
         } else {
             emit_indent(out, depth);
+            fmx_str_push_cstr(out, "auto __fmx_orelse_");
+            fmx_str_push_i64(out, try_id);
+            fmx_str_push_cstr(out, " = (");
+            fmx_str_push_handle(out, init_buf);
+            fmx_str_push_cstr(out, ");\n");
+            emit_indent(out, depth);
             fmx_str_push_handle(out, type_buf);
             fmx_str_push_cstr(out, " ");
             emit_c_ident(stream, src, out, name_pos);
             fmx_str_push_cstr(out, ";\n");
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "{\n");
-            emit_indent(out, depth + 1);
-            fmx_str_push_cstr(out, "auto __fmx_orelse_");
-            fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, " = (");
-            fmx_str_push_handle(out, init_buf);
-            fmx_str_push_cstr(out, ");\n");
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(__fmx_orelse_");
             fmx_str_push_i64(out, try_id);
@@ -2874,6 +2874,22 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "}\n");
         }
+    } else if ternary_ident_used_in_range(stream, src, eq_pos + 1, p, name_pos) {
+        let init_id: i64 = fc_next_try_id(fc);
+        emit_indent(out, depth);
+        fmx_str_push_handle(out, type_buf);
+        fmx_str_push_cstr(out, " __fmx_init_");
+        fmx_str_push_i64(out, init_id);
+        fmx_str_push_cstr(out, " = ");
+        fmx_str_push_handle(out, init_buf);
+        fmx_str_push_cstr(out, ";\n");
+        emit_indent(out, depth);
+        fmx_str_push_handle(out, type_buf);
+        fmx_str_push_cstr(out, " ");
+        emit_c_ident(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = __fmx_init_");
+        fmx_str_push_i64(out, init_id);
+        fmx_str_push_cstr(out, ";\n");
     } else {
         emit_indent(out, depth);
         fmx_str_push_handle(out, type_buf);
@@ -5009,10 +5025,18 @@ fn ternary_is_sum_as_u8(stream: i64, src: i64, s: i64, e: i64, sum_tok: i64) -> 
 
 fn ternary_ident_used_in_range(stream: i64, src: i64, start: i64, end: i64, ident_tok: i64) -> bool using (FFI) {
     var q: i64 = start;
-    while q < end && tok_kind(stream, q) != TOK_EOF {
-        if tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, ident_tok) {
+    var prev2_k: i64 = 0;
+    var prev_k: i64 = 0;
+    while q < end {
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_EOF {
+            break;
+        }
+        if k == TOK_IDENT && prev_k != TOK_DOT && !(prev_k == TOK_COLON && prev2_k == TOK_COLON) && tok_eq_tok(stream, src, q, ident_tok) {
             return true;
         }
+        prev2_k = prev_k;
+        prev_k = k;
         q += 1;
     }
     return false;
