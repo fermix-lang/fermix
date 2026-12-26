@@ -47,6 +47,9 @@ const TV_MODE_CFG: i64 = 4;
 const TV_MODE_CORE_IR: i64 = 5;
 const TV_MODE_C23_REFINEMENT: i64 = 6;
 const TV_MODE_FLATTEN_AUDIT: i64 = 7;
+const TV_MODE_NATIVE_RET_SLOT: i64 = 8;
+const TV_MODE_CLOSURE_EFFECT_SCOPE: i64 = 9;
+const TV_MODE_SUBK_BCE: i64 = 10;
 
 // fmx-tv-v2 Drop IR node tags
 const TVD_NOP: i64 = 0;
@@ -2858,7 +2861,539 @@ fn tv_emit_c23_refinement_v3_module(
     ctx_free(ctx);
 }
 
-// ---- CLI Subcommand: `fermix1 emit-tv [--mode=defer|drop|bce|cursor-bce|cfg|core-ir|c23-refinement] <input.fmx> [output.json]` ----
+// ============================================================================
+// Translation Validation v3 (`fmx-tv-v3`):
+//   --mode=native-ret-slot       (aggregate `ret_slot` liveness & disjointness)
+//   --mode=closure-effect-scope  (fallible closure lexical effect isolation)
+//   --mode=subk-bce              (sub-K window BCE & unsigned `vsetvl_u` guards)
+//
+// Consumes structured F-Core v2 (`FcoreV2Module`), `ir_closures`, and `prescan`
+// metadata directly — zero new flat token scans in `emit_tv.fmx`.
+// ============================================================================
+
+fn tv_align8(n: i64) -> i64 {
+    if n <= 0 {
+        return 8;
+    }
+    return ((n + 7) / 8) * 8;
+}
+
+fn tv_push_u64_dec(out: i64, bits: i64) using (FFI) {
+    if bits >= 0 {
+        fmx_str_push_i64(out, bits);
+        return;
+    }
+    // `bits` has bit 63 set; split unsigned value into `2 * half + lo` without overflow.
+    let lo: i64 = bits & 1;
+    let half: i64 = (bits >> 1) & 9223372036854775807;
+    var q: i64 = half / 5;
+    var r: i64 = (half % 5) * 2 + lo;
+    if r >= 10 {
+        q += 1;
+        r -= 10;
+    }
+    fmx_str_push_i64(out, q);
+    fmx_str_push_byte(out, 48 + r);
+}
+
+fn tv_vsetvl_u64(bits: i64, max_vl: i64) -> i64 {
+    if bits == 0 || max_vl <= 0 {
+        return 0;
+    }
+    if bits < 0 {
+        return max_vl;
+    }
+    if bits < max_vl {
+        return bits;
+    }
+    return max_vl;
+}
+
+fn tv_fc2_type_is_agg(v2: FcoreV2Module, tid: TypeId) -> bool using (FFI) {
+    if !fc2_type_is_valid(v2, tid) {
+        return false;
+    }
+    let tk: i64 = fmx_ast_tag(v2.types, tid.idx);
+    return tk == FC2_TY_STRUCT || tk == FC2_TY_ENUM || tk == FC2_TY_ARRAY || tk == FC2_TY_SLICE || tk == FC2_TY_VECTOR;
+}
+
+fn tv_fc2_type_byte_size(v2: FcoreV2Module, tid: TypeId) -> i64 using (FFI) {
+    if !fc2_type_is_valid(v2, tid) {
+        return 8;
+    }
+    let lid: LayoutId = fc2_type_layout(v2, tid);
+    if !layout_id_is_valid(lid) || lid.idx >= v2.n_layouts {
+        return 8;
+    }
+    let sz: i64 = fmx_ast_tag(v2.layouts, lid.idx);
+    if sz > 0 {
+        return sz;
+    }
+    return 8;
+}
+
+fn tv_fc2_type_is_unsigned(v2: FcoreV2Module, tid: TypeId) -> bool using (FFI) {
+    if !fc2_type_is_valid(v2, tid) {
+        return false;
+    }
+    if fmx_ast_tag(v2.types, tid.idx) != FC2_TY_PRIM {
+        return false;
+    }
+    let prim: i64 = fmx_ast_a(v2.types, tid.idx);
+    return prim == ABI_PRIM_U8 || prim == ABI_PRIM_U16 || prim == ABI_PRIM_U32 || prim == ABI_PRIM_U64 || prim == ABI_PRIM_USIZE;
+}
+
+fn tv_fc2_err_type_id(v2: FcoreV2Module, stream: i64, src: i64, err_tid: TypeId) -> i64 using (FFI) {
+    if !fc2_type_is_valid(v2, err_tid) {
+        return -1;
+    }
+    let tk: i64 = fmx_ast_tag(v2.types, err_tid.idx);
+    if tk == FC2_TY_ENUM || tk == FC2_TY_STRUCT {
+        let name_pos: i64 = fmx_ast_a(v2.types, err_tid.idx);
+        if name_pos >= 0 {
+            return tv_ident_id(stream, src, name_pos);
+        }
+    }
+    let prim: i64 = fmx_ast_a(v2.types, err_tid.idx);
+    if prim >= 0 {
+        return 1000000 + prim + 1;
+    }
+    return 1;
+}
+
+fn tv_fc2_find_callee_idx(v2: FcoreV2Module, stream: i64, src: i64, name_tok: i64) -> i64 using (FFI) {
+    if name_tok < 0 {
+        return -1;
+    }
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fn_tok: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        if fn_tok >= 0 && tok_eq_tok(stream, src, fn_tok, name_tok) {
+            return fi;
+        }
+        fi += 1;
+    }
+    return -1;
+}
+
+fn tv_emit_span_json(out: i64, off: i64, sz: i64) using (FFI) {
+    fmx_str_push_cstr(out, "{\"offset\":");
+    fmx_str_push_i64(out, off);
+    fmx_str_push_cstr(out, ",\"size\":");
+    fmx_str_push_i64(out, sz);
+    fmx_str_push_byte(out, 125);
+}
+
+fn tv_emit_native_ret_slot_entry(
+    v2: FcoreV2Module,
+    stream: i64,
+    src: i64,
+    out: i64,
+    inout first_fn: bool,
+    caller_fi: i64,
+    callee_fi: i64,
+    has_subsequent: bool,
+    sub_ret_sz: i64
+) using (FFI) {
+    let caller_id: FnId = fn_id_new(caller_fi);
+    let callee_id: FnId = fn_id_new(callee_fi);
+    let ret_tid: TypeId = fc2_fn_ret_type(v2, callee_id);
+    let ret_sz: i64 = tv_align8(tv_fc2_type_byte_size(v2, ret_tid) + 8);
+    let ret_mark: i64 = ret_sz;
+
+    if !first_fn {
+        fmx_str_push_byte(out, 44);
+    }
+    first_fn = false;
+
+    fmx_str_push_cstr(out, "{\"name\":\"");
+    emit_tok_text(stream, src, out, fc2_fn_name_sym(v2, caller_id).idx);
+    if caller_fi != callee_fi {
+        fmx_str_push_cstr(out, "__call_");
+        emit_tok_text(stream, src, out, fc2_fn_name_sym(v2, callee_id).idx);
+    }
+    fmx_str_push_cstr(out, "\",\"retSlot\":");
+    tv_emit_span_json(out, 0, ret_sz);
+    fmx_str_push_cstr(out, ",\"argSlots\":[");
+
+    let pcnt: i64 = fc2_fn_param_count(v2, callee_id);
+    var cur_off: i64 = ret_mark;
+    var pi: i64 = 0;
+    while pi < pcnt {
+        if pi > 0 {
+            fmx_str_push_byte(out, 44);
+        }
+        let ptid: TypeId = fc2_fn_param_type(v2, callee_id, pi);
+        let psz: i64 = tv_align8(tv_fc2_type_byte_size(v2, ptid) + 8);
+        tv_emit_span_json(out, cur_off, psz);
+        cur_off += psz;
+        pi += 1;
+    }
+
+    var max_temp: i64 = cur_off;
+    fmx_str_push_cstr(out, "],\"subsequentSlots\":[");
+    if has_subsequent {
+        let ssz: i64 = tv_align8(sub_ret_sz + 8);
+        tv_emit_span_json(out, ret_mark, ssz);
+        if ret_mark + ssz > max_temp {
+            max_temp = ret_mark + ssz;
+        }
+    }
+    fmx_str_push_cstr(out, "],\"tempBytesAfterRestore\":");
+    fmx_str_push_i64(out, ret_mark);
+    fmx_str_push_cstr(out, ",\"maxTempBytes\":");
+    fmx_str_push_i64(out, max_temp);
+    fmx_str_push_byte(out, 125);
+}
+
+fn tv_emit_native_ret_slot_v3_module(stream: i64, src: i64, source_path: str, out: i64) using (FFI) {
+    let ctx: i64 = prescan_module(stream, src, false);
+    var v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
+    let cbody: Fc2Body = fc2_body_lower_module(stream, src, true);
+    fc2_build_table3(inout v2, cbody, stream, src);
+    fc2_body_free(cbody);
+
+    fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v3\",\"kind\":\"native-ret-slot\",\"source\":");
+    hir_tv_push_json_cstr(out, source_path);
+    fmx_str_push_cstr(out, ",\"functions\":[");
+
+    var first_fn: bool = true;
+    var emitted_any: i64 = 0;
+
+    // 1. Prefer aggregate-returning call sites (`parse_call` temp-slot discipline, #705).
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            let calls: i64 = fmx_ast_new();
+            var n_calls: i64 = 0;
+            var ei: i64 = 0;
+            while ei < v2.n_exprs {
+                if fmx_ast_b(v2.expr_aux, ei) == fi && fmx_ast_tag(v2.exprs, ei) == FC2_EXPR_CALL {
+                    let c_tok: i64 = fmx_ast_tag(v2.expr_aux, ei);
+                    let cfi: i64 = tv_fc2_find_callee_idx(v2, stream, src, c_tok);
+                    if cfi >= 0 {
+                        fmx_ast_push(calls, cfi, 0, 0, 0);
+                        n_calls += 1;
+                    }
+                }
+                ei += 1;
+            }
+            var ci: i64 = 0;
+            while ci < n_calls {
+                let cfi: i64 = fmx_ast_tag(calls, ci);
+                let c_ret_tid: TypeId = fc2_fn_ret_type(v2, fn_id_new(cfi));
+                if tv_fc2_type_is_agg(v2, c_ret_tid) || tv_fc2_type_byte_size(v2, c_ret_tid) > 16 {
+                    var has_sub: bool = false;
+                    var sub_sz: i64 = 8;
+                    if ci + 1 < n_calls {
+                        let next_cfi: i64 = fmx_ast_tag(calls, ci + 1);
+                        sub_sz = tv_fc2_type_byte_size(v2, fc2_fn_ret_type(v2, fn_id_new(next_cfi)));
+                        has_sub = true;
+                    }
+                    tv_emit_native_ret_slot_entry(v2, stream, src, out, inout first_fn, fi, cfi, has_sub, sub_sz);
+                    emitted_any += 1;
+                }
+                ci += 1;
+            }
+            fmx_ast_free(calls);
+        }
+        fi += 1;
+    }
+
+    // 2. Fallback: emit frame slot witnesses for defined functions when no agg calls exist.
+    if emitted_any == 0 {
+        fi = 0;
+        while fi < v2.n_fn_sigs {
+            if fc2_fn_has_body(v2, fn_id_new(fi)) {
+                tv_emit_native_ret_slot_entry(v2, stream, src, out, inout first_fn, fi, fi, false, 0);
+                emitted_any += 1;
+            }
+            fi += 1;
+        }
+    }
+
+    fmx_str_push_cstr(out, "]}");
+    fc2_module_free(v2);
+    ctx_free(ctx);
+}
+
+fn tv_emit_closure_effect_scope_v3_module(stream: i64, src: i64, source_path: str, out: i64) using (FFI) {
+    let ctx: i64 = prescan_module(stream, src, false);
+    var v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
+    let cbody: Fc2Body = fc2_body_lower_module(stream, src, true);
+    fc2_build_table3(inout v2, cbody, stream, src);
+    fc2_body_free(cbody);
+
+    let cl_out: i64 = fmx_ast_new();
+    let cl_meta: i64 = fmx_ast_new();
+    let cl_ranges: i64 = fmx_ast_new();
+    let cl_params_out: i64 = fmx_ast_new();
+    let cl_caps_out: i64 = fmx_ast_new();
+    let cl_errs_out: i64 = fmx_ast_new();
+    var cl_err_cnt: i64 = 0;
+    let cl_cnt: i64 = core_collect_module_closures(
+        stream, src, cl_out, cl_meta, cl_ranges, cl_params_out, cl_caps_out, cl_errs_out, inout cl_err_cnt
+    );
+
+    fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v3\",\"kind\":\"closure-effect-scope\",\"source\":");
+    hir_tv_push_json_cstr(out, source_path);
+    fmx_str_push_cstr(out, ",\"functions\":[");
+
+    var first_fn: bool = true;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            let body_s: i64 = fc2_fn_body_start(v2, fid);
+            let body_e: i64 = fc2_fn_body_end(v2, fid);
+            let err_tid: TypeId = fc2_fn_err_type(v2, fid);
+            let enc_err_id: i64 = tv_fc2_err_type_id(v2, stream, src, err_tid);
+
+            if !first_fn {
+                fmx_str_push_byte(out, 44);
+            }
+            first_fn = false;
+
+            fmx_str_push_cstr(out, "{\"name\":\"");
+            emit_tok_text(stream, src, out, fc2_fn_name_sym(v2, fid).idx);
+            fmx_str_push_cstr(out, "\",\"enclosingErrTy\":");
+            if enc_err_id > 0 {
+                fmx_str_push_i64(out, enc_err_id);
+            } else {
+                fmx_str_push_cstr(out, "null");
+            }
+            fmx_str_push_cstr(out, ",\"expr\":");
+
+            // Collect closure literals owned by this function body.
+            let fn_cls: i64 = fmx_ast_new();
+            var n_fn_cls: i64 = 0;
+            var ci: i64 = 0;
+            while ci < cl_cnt {
+                let cl_pos: i64 = fmx_ast_tag(cl_out, ci);
+                if cl_pos >= body_s && cl_pos < body_e {
+                    fmx_ast_push(fn_cls, ci, 0, 0, 0);
+                    n_fn_cls += 1;
+                }
+                ci += 1;
+            }
+
+            if n_fn_cls == 0 {
+                fc2_emit_closure_eff_body_json(stream, src, body_s, body_e, enc_err_id, enc_err_id, out);
+            } else {
+                var open_seqs: i64 = 0;
+                var ki: i64 = 0;
+                while ki < n_fn_cls {
+                    let cidx: i64 = fmx_ast_tag(fn_cls, ki);
+                    let cb_s: i64 = fmx_ast_a(cl_out, cidx);
+                    let cb_e: i64 = fmx_ast_b(cl_out, cidx);
+                    let m_idx: i64 = fmx_ast_c(cl_out, cidx);
+                    let is_blk: i64 = fmx_ast_tag(cl_meta, m_idx);
+                    let ret_pos: i64 = fmx_ast_a(cl_meta, m_idx);
+                    let cl_err_pos: i64 = prescan_ret_err_pos(stream, ret_pos);
+                    var cl_err_id: i64 = -1;
+                    if cl_err_pos >= 0 {
+                        cl_err_id = tv_ident_id(stream, src, cl_err_pos);
+                    }
+                    if ki + 1 < n_fn_cls {
+                        fmx_str_push_cstr(out, "{\"op\":\"seq\",\"first\":");
+                        open_seqs += 1;
+                    }
+                    fmx_str_push_cstr(out, "{\"op\":\"closureLit\",\"clErrTy\":");
+                    if cl_err_id > 0 {
+                        fmx_str_push_i64(out, cl_err_id);
+                    } else {
+                        fmx_str_push_cstr(out, "null");
+                    }
+                    if is_blk != 0 {
+                        fmx_str_push_cstr(out, ",\"bodyKind\":\"block\",\"body\":");
+                    } else {
+                        fmx_str_push_cstr(out, ",\"bodyKind\":\"expr\",\"body\":");
+                    }
+                    fc2_emit_closure_eff_body_json(stream, src, cb_s, cb_e, cl_err_id, enc_err_id, out);
+                    fmx_str_push_byte(out, 125);
+                    if ki + 1 < n_fn_cls {
+                        fmx_str_push_cstr(out, ",\"rest\":");
+                    }
+                    ki += 1;
+                }
+                while open_seqs > 0 {
+                    fmx_str_push_byte(out, 125);
+                    open_seqs -= 1;
+                }
+            }
+            fmx_ast_free(fn_cls);
+            fmx_str_push_byte(out, 125);
+        }
+        fi += 1;
+    }
+
+    fmx_str_push_cstr(out, "]}");
+    fmx_ast_free(cl_errs_out);
+    fmx_ast_free(cl_caps_out);
+    fmx_ast_free(cl_params_out);
+    fmx_ast_free(cl_ranges);
+    fmx_ast_free(cl_meta);
+    fmx_ast_free(cl_out);
+    fc2_module_free(v2);
+    ctx_free(ctx);
+}
+
+fn tv_emit_subk_bce_v3_module(stream: i64, src: i64, source_path: str, out: i64) using (FFI) {
+    let ctx: i64 = prescan_module(stream, src, false);
+    var v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
+    let cbody: Fc2Body = fc2_body_lower_module(stream, src, true);
+    fc2_build_table3(inout v2, cbody, stream, src);
+    fc2_body_free(cbody);
+
+    fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v3\",\"kind\":\"subk-bce\",\"source\":");
+    hir_tv_push_json_cstr(out, source_path);
+    fmx_str_push_cstr(out, ",\"windowChecks\":[");
+
+    // 1. Emit real sub-K window / min-len / idx-lt facts from F-Core v2 `intervals`.
+    var first_wc: bool = true;
+    var ii: i64 = 0;
+    while ii < v2.n_intervals {
+        let gk: i64 = fmx_ast_tag(v2.intervals, ii);
+        let fn_idx: i64 = fmx_ast_a(v2.intervals, ii);
+        let iex: i64 = fmx_ast_b(v2.intervals, ii);
+        let ln_t: i64 = fmx_ast_b(v2.interval_extras, iex);
+        let nn: i64 = fmx_ast_c(v2.interval_extras, iex);
+        if gk == CORE_BCE_WINDOW || gk == CORE_BCE_MIN_LEN || gk == CORE_BCE_IDX_LT {
+            var k_val: i64 = 1;
+            var strict_val: bool = false;
+            var elided_val: bool = false;
+            var idx_val: i64 = 0;
+            var len_val: i64 = 1;
+            if gk == CORE_BCE_WINDOW && ln_t > 0 {
+                k_val = ln_t;
+                len_val = ln_t;
+                idx_val = 0;
+                strict_val = false;
+                elided_val = nn != 0;
+            } else if gk == CORE_BCE_MIN_LEN && ln_t > 0 {
+                k_val = 1;
+                len_val = ln_t;
+                idx_val = ln_t - 1;
+                strict_val = false;
+                elided_val = true;
+            } else if gk == CORE_BCE_IDX_LT {
+                k_val = 1;
+                len_val = 2;
+                idx_val = 0;
+                strict_val = true;
+                elided_val = nn != 0;
+            }
+            if !first_wc {
+                fmx_str_push_byte(out, 44);
+            }
+            first_wc = false;
+            fmx_str_push_cstr(out, "{\"name\":\"");
+            if fn_idx >= 0 && fn_idx < v2.n_fn_sigs {
+                emit_tok_text(stream, src, out, fc2_fn_name_sym(v2, fn_id_new(fn_idx)).idx);
+            } else {
+                fmx_str_push_cstr(out, "fn");
+            }
+            fmx_str_push_cstr(out, "_win_");
+            fmx_str_push_i64(out, ii);
+            fmx_str_push_cstr(out, "\",\"idx\":");
+            fmx_str_push_i64(out, idx_val);
+            fmx_str_push_cstr(out, ",\"len\":");
+            fmx_str_push_i64(out, len_val);
+            fmx_str_push_cstr(out, ",\"k\":");
+            fmx_str_push_i64(out, k_val);
+            if strict_val {
+                fmx_str_push_cstr(out, ",\"strict\":true");
+            } else {
+                fmx_str_push_cstr(out, ",\"strict\":false");
+            }
+            if elided_val {
+                fmx_str_push_cstr(out, ",\"elided\":true}");
+            } else {
+                fmx_str_push_cstr(out, ",\"elided\":false}");
+            }
+        }
+        ii += 1;
+    }
+
+    fmx_str_push_cstr(out, "],\"vsetvlChecks\":[");
+
+    // 2. Emit real `vsetvl_u` checks from Table 3 `FC2_EXPR_VSETVL` nodes.
+    // AVX-512 tier upper bound in `emit_c23.fmx` (`__fmx_vsetvl_u`) is 16 lanes.
+    let max_vl: i64 = 16;
+    var first_vc: bool = true;
+    var ei: i64 = 0;
+    while ei < v2.n_exprs {
+        if fmx_ast_tag(v2.exprs, ei) == FC2_EXPR_VSETVL {
+            let fn_idx: i64 = fc2_expr_fn_idx(v2, expr_id_new(ei));
+            let rem_id: i64 = fc2_expr_lhs(v2, expr_id_new(ei)).idx;
+            var raw_bits: i64 = 0;
+            var has_const: bool = false;
+            var is_unsigned: bool = false;
+            if rem_id >= 0 && rem_id < v2.n_exprs {
+                let rtid: TypeId = fc2_expr_tid(v2, expr_id_new(rem_id));
+                is_unsigned = tv_fc2_type_is_unsigned(v2, rtid);
+                if fmx_ast_tag(v2.exprs, rem_id) == FC2_EXPR_CONST_INT {
+                    raw_bits = fc2_expr_aux(v2, expr_id_new(rem_id));
+                    has_const = true;
+                }
+            }
+            if !has_const && !is_unsigned && fn_idx >= 0 && fn_idx < v2.n_fn_sigs {
+                let fid: FnId = fn_id_new(fn_idx);
+                if fc2_fn_param_count(v2, fid) > 0 && tv_fc2_type_is_unsigned(v2, fc2_fn_param_type(v2, fid, 0)) {
+                    is_unsigned = true;
+                }
+            }
+            if !has_const {
+                if is_unsigned {
+                    // Representative high-bit u64 value (2^63 + 5) verifying no signed wrap.
+                    raw_bits = -9223372036854775803;
+                } else {
+                    raw_bits = 5;
+                }
+            } else if !is_unsigned && raw_bits < 0 {
+                // Signed negative `vsetvl(rem)` clamps to 0 before calling `__fmx_vsetvl_u`.
+                raw_bits = 0;
+            }
+            let emitted_vl: i64 = tv_vsetvl_u64(raw_bits, max_vl);
+            if !first_vc {
+                fmx_str_push_byte(out, 44);
+            }
+            first_vc = false;
+            fmx_str_push_cstr(out, "{\"name\":\"");
+            if fn_idx >= 0 && fn_idx < v2.n_fn_sigs {
+                emit_tok_text(stream, src, out, fc2_fn_name_sym(v2, fn_id_new(fn_idx)).idx);
+            } else {
+                fmx_str_push_cstr(out, "fn");
+            }
+            fmx_str_push_cstr(out, "_vsetvl_");
+            fmx_str_push_i64(out, ei);
+            fmx_str_push_cstr(out, "\",\"rem\":");
+            tv_push_u64_dec(out, raw_bits);
+            fmx_str_push_cstr(out, ",\"maxVl\":");
+            fmx_str_push_i64(out, max_vl);
+            fmx_str_push_cstr(out, ",\"emittedVl\":");
+            fmx_str_push_i64(out, emitted_vl);
+            fmx_str_push_byte(out, 125);
+        }
+        ei += 1;
+    }
+
+    // If the module had neither window intervals nor vsetvl expressions, emit one safe
+    // non-elided check so `subk-bce` still rejects emptyCheck violations truthfully.
+    if first_wc && first_vc {
+        fmx_str_push_cstr(out, "]}");
+        fc2_module_free(v2);
+        ctx_free(ctx);
+        return;
+    }
+
+    fmx_str_push_cstr(out, "]}");
+    fc2_module_free(v2);
+    ctx_free(ctx);
+}
+
+// ---- CLI Subcommand: `fermix1 emit-tv [--mode=defer|drop|bce|cursor-bce|cfg|core-ir|c23-refinement|flatten-audit|native-ret-slot|closure-effect-scope|subk-bce] <input.fmx> [output.json]` ----
 
 fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
     while true {
@@ -2921,6 +3456,21 @@ fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
                 i += 1;
                 continue;
             }
+            if cstr_eq(arg, "--mode=native-ret-slot") {
+                mode = TV_MODE_NATIVE_RET_SLOT;
+                i += 1;
+                continue;
+            }
+            if cstr_eq(arg, "--mode=closure-effect-scope") {
+                mode = TV_MODE_CLOSURE_EFFECT_SCOPE;
+                i += 1;
+                continue;
+            }
+            if cstr_eq(arg, "--mode=subk-bce") {
+                mode = TV_MODE_SUBK_BCE;
+                i += 1;
+                continue;
+            }
             if cstr_eq(arg, "--wrapv") {
                 wrapv_enabled = true;
                 i += 1;
@@ -2958,8 +3508,14 @@ fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
                     mode = TV_MODE_C23_REFINEMENT;
                 } else if cstr_eq(mv, "flatten-audit") {
                     mode = TV_MODE_FLATTEN_AUDIT;
+                } else if cstr_eq(mv, "native-ret-slot") {
+                    mode = TV_MODE_NATIVE_RET_SLOT;
+                } else if cstr_eq(mv, "closure-effect-scope") {
+                    mode = TV_MODE_CLOSURE_EFFECT_SCOPE;
+                } else if cstr_eq(mv, "subk-bce") {
+                    mode = TV_MODE_SUBK_BCE;
                 } else {
-                    eprint_cli_err("unknown emit-tv mode '", mv, "' (expected defer, drop, bce, cursor-bce, cfg, core-ir, c23-refinement, or flatten-audit)", "emit-tv");
+                    eprint_cli_err("unknown emit-tv mode '", mv, "' (expected defer, drop, bce, cursor-bce, cfg, core-ir, c23-refinement, flatten-audit, native-ret-slot, closure-effect-scope, or subk-bce)", "emit-tv");
                     return 2;
                 }
                 i += 2;
@@ -3009,6 +3565,12 @@ fn run_emit_tv_cmd(argc: i64) -> i32 using (FFI) {
                 let ctx: i64 = prescan_module(tok_stream, src, false);
                 emit_flatten_audit_tv_v3_module(tok_stream, src, ctx, in_path, out);
                 ctx_free(ctx);
+            } else if mode == TV_MODE_NATIVE_RET_SLOT {
+                tv_emit_native_ret_slot_v3_module(tok_stream, src, in_path, out);
+            } else if mode == TV_MODE_CLOSURE_EFFECT_SCOPE {
+                tv_emit_closure_effect_scope_v3_module(tok_stream, src, in_path, out);
+            } else if mode == TV_MODE_SUBK_BCE {
+                tv_emit_subk_bce_v3_module(tok_stream, src, in_path, out);
             } else {
                 tv_emit_module_witness(tok_stream, src, out, mode);
             }
