@@ -84,6 +84,8 @@ class StdCollectionsImplContractTests(unittest.TestCase):
             "fn remove(inout self: HashMapI64, key: i64) -> bool using (FFI)",
             "fn len(inout self: HashMapI64) -> usize",
             "fn cap(inout self: HashMapI64) -> usize",
+            "impl FermixHandle {",
+            "fn eq(self: FermixHandle, other: FermixHandle) -> bool",
             "impl ArenaCompaction {",
             "fn count(inout self: ArenaCompaction) -> usize",
             "fn old_capacity(inout self: ArenaCompaction) -> usize",
@@ -400,7 +402,7 @@ fn test_arena_and_compaction_methods() -> i64 using (Mem, FFI) {
     if !comp.inout.remap(h1, inout rm) || !arena_compaction_remap(inout comp, h1, inout rf) {
         return 49;
     }
-    if !handle_eq(rm, rf) {
+    if !handle_eq(rm, rf) || !rm.eq(rf) {
         return 50;
     }
     if !a.inout.get(rm, inout val) || val != 222 {
