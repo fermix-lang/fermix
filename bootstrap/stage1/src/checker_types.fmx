@@ -248,18 +248,92 @@ fn check_call_inout_args(
             if is_direct_fn_call {
                 let expected_mode: i64 = ctx_find_fn_param_mode(ctx, toks, src, callee_pos, arg_idx);
                 if expected_mode == PARAM_INOUT && !has_inout {
-                    if has_in {
-                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `in` at call site for `inout` parameter of `", callee_pos, "`", "help: replace 'in <arg>' with 'inout <arg>' at the call site");
-                    } else {
-                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `inout` at call site for `inout` parameter of `", callee_pos, "`", "help: pass 'inout <arg>' explicitly at the call site");
+                    let help_buf: i64 = fmx_str_new();
+                    let a_s: i64 = if has_in && arg_start + 1 < arg_end { arg_start + 1 } else { arg_start };
+                    let a_off_s: i64 = fmx_ast_a(toks, a_s);
+                    let a_off_e: i64 = fmx_ast_b(toks, arg_end - 1);
+                    var can_inline: bool = a_off_e > a_off_s && a_off_e - a_off_s <= 40;
+                    if can_inline {
+                        var ai: i64 = a_off_s;
+                        while ai < a_off_e {
+                            if fmx_str_byte_at(src, ai) == 10 {
+                                can_inline = false;
+                            }
+                            ai += 1;
+                        }
                     }
+                    if has_in {
+                        fmx_str_push_cstr(help_buf, "help: replace 'in ");
+                    } else {
+                        fmx_str_push_cstr(help_buf, "help: add explicit 'inout' at call site: pass 'inout ");
+                    }
+                    if can_inline {
+                        let a_sl: i64 = fmx_str_slice(src, a_off_s, a_off_e);
+                        fmx_str_push_handle(help_buf, a_sl);
+                        fmx_str_free(a_sl);
+                    } else {
+                        fmx_str_push_cstr(help_buf, "<arg>");
+                    }
+                    if has_in {
+                        fmx_str_push_cstr(help_buf, "' with 'inout ");
+                        if can_inline {
+                            let a_sl2: i64 = fmx_str_slice(src, a_off_s, a_off_e);
+                            fmx_str_push_handle(help_buf, a_sl2);
+                            fmx_str_free(a_sl2);
+                        } else {
+                            fmx_str_push_cstr(help_buf, "<arg>");
+                        }
+                        fmx_str_push_cstr(help_buf, "' at the call site");
+                        emit_diag_core(diag_out, src, toks, arg_start, "error", "E1007", fn_pos, "unexpected `in` at call site for `inout` parameter of `", callee_pos, "`", "", help_buf);
+                    } else {
+                        fmx_str_push_cstr(help_buf, "'");
+                        emit_diag_core(diag_out, src, toks, arg_start, "error", "E1007", fn_pos, "missing `inout` at call site for `inout` parameter of `", callee_pos, "`", "", help_buf);
+                    }
+                    fmx_str_free(help_buf);
                     errs += 1;
                 } else if expected_mode == PARAM_IN && !has_in {
-                    if has_inout {
-                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for `in` parameter of `", callee_pos, "`", "help: replace 'inout <arg>' with 'in <arg>' at the call site");
-                    } else {
-                        emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "missing `in` at call site for `in` parameter of `", callee_pos, "`", "help: pass 'in <arg>' explicitly at the call site");
+                    let help_buf: i64 = fmx_str_new();
+                    let a_s: i64 = if has_inout && arg_start + 1 < arg_end { arg_start + 1 } else { arg_start };
+                    let a_off_s: i64 = fmx_ast_a(toks, a_s);
+                    let a_off_e: i64 = fmx_ast_b(toks, arg_end - 1);
+                    var can_inline: bool = a_off_e > a_off_s && a_off_e - a_off_s <= 40;
+                    if can_inline {
+                        var ai: i64 = a_off_s;
+                        while ai < a_off_e {
+                            if fmx_str_byte_at(src, ai) == 10 {
+                                can_inline = false;
+                            }
+                            ai += 1;
+                        }
                     }
+                    if has_inout {
+                        fmx_str_push_cstr(help_buf, "help: replace 'inout ");
+                    } else {
+                        fmx_str_push_cstr(help_buf, "help: add explicit 'in' at call site: pass 'in ");
+                    }
+                    if can_inline {
+                        let a_sl: i64 = fmx_str_slice(src, a_off_s, a_off_e);
+                        fmx_str_push_handle(help_buf, a_sl);
+                        fmx_str_free(a_sl);
+                    } else {
+                        fmx_str_push_cstr(help_buf, "<arg>");
+                    }
+                    if has_inout {
+                        fmx_str_push_cstr(help_buf, "' with 'in ");
+                        if can_inline {
+                            let a_sl2: i64 = fmx_str_slice(src, a_off_s, a_off_e);
+                            fmx_str_push_handle(help_buf, a_sl2);
+                            fmx_str_free(a_sl2);
+                        } else {
+                            fmx_str_push_cstr(help_buf, "<arg>");
+                        }
+                        fmx_str_push_cstr(help_buf, "' at the call site");
+                        emit_diag_core(diag_out, src, toks, arg_start, "error", "E1007", fn_pos, "unexpected `inout` at call site for `in` parameter of `", callee_pos, "`", "", help_buf);
+                    } else {
+                        fmx_str_push_cstr(help_buf, "'");
+                        emit_diag_core(diag_out, src, toks, arg_start, "error", "E1007", fn_pos, "missing `in` at call site for `in` parameter of `", callee_pos, "`", "", help_buf);
+                    }
+                    fmx_str_free(help_buf);
                     errs += 1;
                 } else if expected_mode == PARAM_VAL && has_inout {
                     emit_diag_ident_with_hint(diag_out, src, toks, arg_start, "E1007", fn_pos, "unexpected `inout` at call site for non-`inout` parameter of `", callee_pos, "`", "help: remove 'inout' at the call site for this by-value parameter");
