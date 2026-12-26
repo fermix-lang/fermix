@@ -320,9 +320,20 @@ jobs:
         if: needs.route.outputs.lean_formal == 'true'
         run: python3 scripts/verify-lean-triple-check.py --compiler /tmp/fermix1_lean --require-lean
 
-      - name: Run Lean 4.36.0 Translation Validation Gate (`fmx-tv-v1` & `fmx-tv-v2`, Issue #106)
+      - name: Build Stage-2 binary for Translation Validation Gate
         if: needs.route.outputs.lean_formal == 'true'
-        run: python3 scripts/verify-translation-validation.py --check-v2 --stage1 /tmp/fermix1_lean --formal-dir "$HOME/.cache/fermix-formal"
+        run: |
+          set -euo pipefail
+          /tmp/fermix1_lean bootstrap/stage1/fermix1.fmx /tmp/fermix2_lean.c
+          gcc -std=c23 -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror \
+            -Iruntime \
+            /tmp/fermix2_lean.c \
+            runtime/fermix_std.c \
+            -o /tmp/fermix2_lean
+
+      - name: Run Lean 4.36.0 Translation Validation Gate (`fmx-tv-v1`, `fmx-tv-v2`, & `fmx-tv-v3`, Issue #106)
+        if: needs.route.outputs.lean_formal == 'true'
+        run: python3 scripts/verify-translation-validation.py --check-v2 --stage1 /tmp/fermix2_lean --formal-dir "$HOME/.cache/fermix-formal"
 
   test-matrix-core:
     name: Test Core (${{ matrix.os }})

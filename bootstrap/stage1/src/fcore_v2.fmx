@@ -5706,3 +5706,143 @@ fn check_packed_atomic_ops(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
     fmx_ast_free(packed_structs);
     return errs;
 }
+
+// ============================================================================
+// Closure Lexical Effect-Scope Body Emitter (`fmx-tv-v3` `closure-effect-scope`)
+//
+// Walks `[body_s, body_e)` for a single closure body, skipping nested closure
+// literals so inner `?` / `fail` effects stay isolated inside their own scope.
+// Emits a valid `EffExpr` JSON object matching `fermix-formal`'s `TvCli.lean`.
+// ============================================================================
+fn fc2_emit_eff_op_item(out: i64, op_kind: i64, err_id: i64) using (FFI) {
+    if op_kind == 1 {
+        fmx_str_push_cstr(out, "{\"op\":\"tryProp\",\"errTy\":");
+        fmx_str_push_i64(out, err_id);
+        fmx_str_push_cstr(out, ",\"inner\":{\"op\":\"val\",\"val\":0}}");
+    } else if op_kind == 2 {
+        fmx_str_push_cstr(out, "{\"op\":\"retErr\",\"errTy\":");
+        fmx_str_push_i64(out, err_id);
+        fmx_str_push_cstr(out, ",\"inner\":{\"op\":\"val\",\"val\":0}}");
+    } else if op_kind == 3 {
+        fmx_str_push_cstr(out, "{\"op\":\"catchExpr\",\"handledErr\":");
+        fmx_str_push_i64(out, err_id);
+        fmx_str_push_cstr(out, ",\"body\":{\"op\":\"tryProp\",\"errTy\":");
+        fmx_str_push_i64(out, err_id);
+        fmx_str_push_cstr(out, ",\"inner\":{\"op\":\"val\",\"val\":0}},\"handler\":{\"op\":\"val\",\"val\":0}}");
+    } else {
+        fmx_str_push_cstr(out, "{\"op\":\"val\",\"val\":0}");
+    }
+}
+
+fn fc2_emit_closure_eff_body_json(
+    stream: i64,
+    src: i64,
+    body_s: i64,
+    body_e: i64,
+    eff_err_id: i64,
+    fallback_err_id: i64,
+    out: i64
+) using (FFI) {
+    let ops: i64 = fmx_ast_new();
+    var n_ops: i64 = 0;
+    var p: i64 = body_s;
+    let use_err: i64 = if eff_err_id > 0 { eff_err_id } else if fallback_err_id > 0 { fallback_err_id } else { 1 };
+    while p < body_e && tok_kind(stream, p) != TOK_EOF {
+        // Skip nested closure literals (`fn(...) ... { ... }` / `=> ...`) so their
+        // lexical effect scope is never conflated with the enclosing closure.
+        if tok_is_kw(stream, src, p, "fn") && p + 1 < body_e && tok_kind(stream, p + 1) == TOK_LPAREN {
+            var cp: i64 = skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if cp < body_e && tok_kind(stream, cp) == TOK_ARROW {
+                cp = skip_type_simple(stream, cp + 1);
+                if cp < body_e && tok_kind(stream, cp) == TOK_BANG {
+                    cp = skip_type_simple(stream, cp + 1);
+                }
+            }
+            cp = skip_using_clause(stream, src, cp);
+            cp = skip_where_clause(stream, src, cp);
+            if cp < body_e && tok_kind(stream, cp) == TOK_LBRACE {
+                p = skip_balanced(stream, cp, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
+            if cp + 1 < body_e && tok_kind(stream, cp) == TOK_EQ && tok_kind(stream, cp + 1) == TOK_GT {
+                p = cp + 2;
+                var depth: i64 = 0;
+                while p < body_e && tok_kind(stream, p) != TOK_EOF {
+                    let dk: i64 = tok_kind(stream, p);
+                    if dk == TOK_LPAREN || dk == TOK_LBRACE || dk == TOK_LBRACKET {
+                        depth += 1;
+                    } else if dk == TOK_RPAREN || dk == TOK_RBRACE || dk == TOK_RBRACKET {
+                        if depth == 0 { break; }
+                        depth -= 1;
+                    } else if depth == 0 && (dk == TOK_SEMI || dk == TOK_COMMA) {
+                        break;
+                    }
+                    p += 1;
+                }
+                continue;
+            }
+        }
+        let tk: i64 = tok_kind(stream, p);
+        if tk == TOK_QUESTION {
+            fmx_ast_push(ops, 1, use_err, 0, 0);
+            n_ops += 1;
+            p += 1;
+            continue;
+        }
+        if tok_is_kw(stream, src, p, "fail") {
+            let prev_k: i64 = if p > body_s { tok_kind(stream, p - 1) } else { TOK_EOF };
+            let next_k: i64 = if p + 1 < body_e { tok_kind(stream, p + 1) } else { TOK_EOF };
+            if prev_k != TOK_DOT && prev_k != TOK_AT && next_k != TOK_COLON && next_k != TOK_EQ {
+                fmx_ast_push(ops, 2, use_err, 0, 0);
+                n_ops += 1;
+            }
+            p += 1;
+            continue;
+        }
+        if tok_is_kw(stream, src, p, "catch") {
+            fmx_ast_push(ops, 3, use_err, 0, 0);
+            n_ops += 1;
+            // Skip the caught RHS expression up to `;` / `,` / `}` so inner `catch`
+            // is recorded as a single isolated `catchExpr`.
+            p += 1;
+            var cdepth: i64 = 0;
+            while p < body_e && tok_kind(stream, p) != TOK_EOF {
+                let ck: i64 = tok_kind(stream, p);
+                if ck == TOK_LPAREN || ck == TOK_LBRACE || ck == TOK_LBRACKET {
+                    cdepth += 1;
+                } else if ck == TOK_RPAREN || ck == TOK_RBRACE || ck == TOK_RBRACKET {
+                    if cdepth == 0 { break; }
+                    cdepth -= 1;
+                } else if cdepth == 0 && (ck == TOK_SEMI || ck == TOK_COMMA) {
+                    break;
+                }
+                p += 1;
+            }
+            continue;
+        }
+        p += 1;
+    }
+
+    if n_ops == 0 {
+        fmx_str_push_cstr(out, "{\"op\":\"val\",\"val\":0}");
+    } else {
+        var open_seqs: i64 = 0;
+        var oi: i64 = 0;
+        while oi < n_ops {
+            if oi + 1 < n_ops {
+                fmx_str_push_cstr(out, "{\"op\":\"seq\",\"first\":");
+                fc2_emit_eff_op_item(out, fmx_ast_tag(ops, oi), fmx_ast_a(ops, oi));
+                fmx_str_push_cstr(out, ",\"rest\":");
+                open_seqs += 1;
+            } else {
+                fc2_emit_eff_op_item(out, fmx_ast_tag(ops, oi), fmx_ast_a(ops, oi));
+            }
+            oi += 1;
+        }
+        while open_seqs > 0 {
+            fmx_str_push_byte(out, 125);
+            open_seqs -= 1;
+        }
+    }
+    fmx_ast_free(ops);
+}

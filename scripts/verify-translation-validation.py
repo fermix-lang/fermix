@@ -30,7 +30,7 @@ RUNTIME_DIR = REPO_ROOT / "runtime"
 RUNTIME_C = RUNTIME_DIR / "fermix_std.c"
 
 FERMIX_FORMAL_REPO = "https://github.com/fermix-lang/fermix-formal.git"
-FERMIX_FORMAL_SHA = "1f317e36dffbacb291126db657e65dd8ca16cb53"
+FERMIX_FORMAL_SHA = "2f49eba82828cc101e9294d5a4cc12eb6c9d097f"
 
 DISALLOWED_CORE_OPS = frozenset({"block", "defer", "errdefer"})
 
@@ -1065,6 +1065,220 @@ def mutate_v3_flatten_residual_assert(witness: dict[str, Any]) -> bool:
     return _mutate_first_flatten_fn(witness, "residualAssertCount", 1)
 
 
+def _is_nonneg_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def _spans_disjoint(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (a["offset"] + a["size"] <= b["offset"]) or (b["offset"] + b["size"] <= a["offset"])
+
+
+def validate_v3_native_ret_slot_witness(witness: dict[str, Any]) -> None:
+    """Validate `fmx-tv-v3` (`kind == 'native-ret-slot'`) schema, liveness, and disjointness."""
+    if witness.get("schema") != "fmx-tv-v3" or witness.get("kind") != "native-ret-slot":
+        raise RuntimeError(
+            f"v3 native-ret-slot header mismatch: {witness.get('schema')!r}/{witness.get('kind')!r}"
+        )
+    fns = witness.get("functions")
+    if not isinstance(fns, list) or not fns:
+        raise RuntimeError("v3 native-ret-slot witness missing non-empty functions list")
+    for fn in fns:
+        if not isinstance(fn, dict):
+            raise TypeError(f"v3 native-ret-slot function must be object: {fn!r}")
+        fname = fn.get("name")
+        if not isinstance(fname, str) or not fname:
+            raise RuntimeError(f"v3 native-ret-slot function missing name: {fn!r}")
+        ret_slot = fn.get("retSlot")
+        arg_slots = fn.get("argSlots")
+        sub_slots = fn.get("subsequentSlots")
+        temp_after = fn.get("tempBytesAfterRestore")
+        max_temp = fn.get("maxTempBytes")
+        if not isinstance(ret_slot, dict) or not _is_nonneg_int(ret_slot.get("offset")) or not _is_nonneg_int(ret_slot.get("size")):
+            raise RuntimeError(f"v3 native-ret-slot {fname}: invalid retSlot {ret_slot!r}")
+        if ret_slot["size"] == 0:
+            raise RuntimeError(f"v3 native-ret-slot {fname}: zero-size retSlot")
+        if not _is_nonneg_int(temp_after) or not _is_nonneg_int(max_temp):
+            raise RuntimeError(f"v3 native-ret-slot {fname}: invalid tempBytesAfterRestore/maxTempBytes")
+        ret_end = ret_slot["offset"] + ret_slot["size"]
+        if not (ret_end <= temp_after <= max_temp):
+            raise RuntimeError(
+                f"v3 native-ret-slot {fname}: ret_slot not live after restore "
+                f"(retEnd={ret_end}, tempBytesAfterRestore={temp_after}, maxTempBytes={max_temp})"
+            )
+        if not isinstance(arg_slots, list) or not isinstance(sub_slots, list):
+            raise TypeError(f"v3 native-ret-slot {fname}: argSlots/subsequentSlots must be lists")
+        for role, spans in (("argSlot", arg_slots), ("subsequentSlot", sub_slots)):
+            for sp in spans:
+                if not isinstance(sp, dict) or not _is_nonneg_int(sp.get("offset")) or not _is_nonneg_int(sp.get("size")):
+                    raise RuntimeError(f"v3 native-ret-slot {fname}: invalid {role} {sp!r}")
+                if sp["size"] == 0:
+                    raise RuntimeError(f"v3 native-ret-slot {fname}: zero-size {role}")
+                if sp["offset"] + sp["size"] > max_temp:
+                    raise RuntimeError(f"v3 native-ret-slot {fname}: {role} exceeds maxTempBytes={max_temp}")
+                if not _spans_disjoint(ret_slot, sp):
+                    raise RuntimeError(
+                        f"v3 native-ret-slot {fname}: retSlot {ret_slot} overlaps {role} {sp}"
+                    )
+
+
+def _check_eff_expr_scope(current_sig: int | None, expr: dict[str, Any]) -> bool:
+    if not isinstance(expr, dict):
+        return False
+    op = expr.get("op")
+    if op in ("unit", "val"):
+        return True
+    if op == "retOk":
+        return _check_eff_expr_scope(current_sig, expr["inner"])
+    if op in ("retErr", "tryProp"):
+        err_ty = expr.get("errTy")
+        return (
+            _is_nonneg_int(err_ty)
+            and current_sig == err_ty
+            and _check_eff_expr_scope(current_sig, expr["inner"])
+        )
+    if op == "catchExpr":
+        handled = expr.get("handledErr")
+        return (
+            _is_nonneg_int(handled)
+            and _check_eff_expr_scope(handled, expr["body"])
+            and _check_eff_expr_scope(current_sig, expr["handler"])
+        )
+    if op == "closureLit":
+        cl_sig = expr.get("clErrTy")
+        if cl_sig is not None and not _is_nonneg_int(cl_sig):
+            return False
+        if expr.get("bodyKind") not in ("block", "expr"):
+            return False
+        return _check_eff_expr_scope(cl_sig, expr["body"])
+    if op == "callClosure":
+        return (
+            _check_eff_expr_scope(current_sig, expr["callee"])
+            and _check_eff_expr_scope(current_sig, expr["arg"])
+        )
+    if op == "seq":
+        return (
+            _check_eff_expr_scope(current_sig, expr["first"])
+            and _check_eff_expr_scope(current_sig, expr["rest"])
+        )
+    return False
+
+
+def validate_v3_closure_effect_scope_witness(witness: dict[str, Any]) -> None:
+    """Validate `fmx-tv-v3` (`kind == 'closure-effect-scope'`) lexical effect-boundary isolation."""
+    if witness.get("schema") != "fmx-tv-v3" or witness.get("kind") != "closure-effect-scope":
+        raise RuntimeError(
+            f"v3 closure-effect-scope header mismatch: {witness.get('schema')!r}/{witness.get('kind')!r}"
+        )
+    fns = witness.get("functions")
+    if not isinstance(fns, list) or not fns:
+        raise RuntimeError("v3 closure-effect-scope witness missing non-empty functions list")
+    for fn in fns:
+        if not isinstance(fn, dict):
+            raise TypeError(f"v3 closure-effect-scope function must be object: {fn!r}")
+        fname = fn.get("name")
+        if not isinstance(fname, str) or not fname:
+            raise RuntimeError(f"v3 closure-effect-scope function missing name: {fn!r}")
+        enc_sig = fn.get("enclosingErrTy")
+        if enc_sig is not None and not _is_nonneg_int(enc_sig):
+            raise RuntimeError(f"v3 closure-effect-scope {fname}: invalid enclosingErrTy {enc_sig!r}")
+        expr = fn.get("expr")
+        if not isinstance(expr, dict) or not _check_eff_expr_scope(enc_sig, expr):
+            raise RuntimeError(
+                f"v3 closure-effect-scope {fname}: effect-scope violation under enclosingErrTy={enc_sig!r}"
+            )
+
+
+def _vsetvl_u64(rem: int, max_vl: int) -> int:
+    if rem == 0 or max_vl == 0:
+        return 0
+    return min(max_vl, rem)
+
+
+def validate_v3_subk_bce_witness(witness: dict[str, Any]) -> None:
+    """Validate `fmx-tv-v3` (`kind == 'subk-bce'`) window underflow guards and `vsetvlU64`."""
+    if witness.get("schema") != "fmx-tv-v3" or witness.get("kind") != "subk-bce":
+        raise RuntimeError(
+            f"v3 subk-bce header mismatch: {witness.get('schema')!r}/{witness.get('kind')!r}"
+        )
+    wchecks = witness.get("windowChecks", [])
+    vchecks = witness.get("vsetvlChecks", [])
+    if not isinstance(wchecks, list) or not isinstance(vchecks, list):
+        raise TypeError("v3 subk-bce windowChecks/vsetvlChecks must be lists")
+    if not wchecks and not vchecks:
+        raise RuntimeError("v3 subk-bce witness has no windowChecks or vsetvlChecks")
+    for wc in wchecks:
+        if not isinstance(wc, dict) or not isinstance(wc.get("name"), str) or not wc["name"]:
+            raise RuntimeError(f"v3 subk-bce malformed windowCheck: {wc!r}")
+        for key in ("idx", "len", "k"):
+            if not _is_nonneg_int(wc.get(key)):
+                raise RuntimeError(f"v3 subk-bce {wc['name']}: invalid {key}")
+        if not isinstance(wc.get("strict"), bool) or not isinstance(wc.get("elided"), bool):
+            raise TypeError(f"v3 subk-bce {wc['name']}: strict/elided must be bool")
+        if wc["elided"]:
+            if wc["len"] < wc["k"]:
+                raise RuntimeError(
+                    f"v3 subk-bce {wc['name']}: unsigned underflow len({wc['len']}) < k({wc['k']})"
+                )
+            bound_ok = wc["idx"] < (wc["len"] - wc["k"]) if wc["strict"] else wc["idx"] <= (wc["len"] - wc["k"])
+            if not bound_ok:
+                raise RuntimeError(
+                    f"v3 subk-bce {wc['name']}: out-of-bounds window access "
+                    f"(idx={wc['idx']}, len={wc['len']}, k={wc['k']}, strict={wc['strict']})"
+                )
+    for vc in vchecks:
+        if not isinstance(vc, dict) or not isinstance(vc.get("name"), str) or not vc["name"]:
+            raise RuntimeError(f"v3 subk-bce malformed vsetvlCheck: {vc!r}")
+        for key in ("rem", "maxVl", "emittedVl"):
+            if not _is_nonneg_int(vc.get(key)):
+                raise RuntimeError(f"v3 subk-bce {vc['name']}: invalid {key}")
+        expected = _vsetvl_u64(vc["rem"], vc["maxVl"])
+        if vc["emittedVl"] != expected:
+            raise RuntimeError(
+                f"v3 subk-bce {vc['name']}: vsetvlU64 mismatch expected={expected}, got={vc['emittedVl']}"
+            )
+
+
+def mutate_v3_native_ret_slot_restore_overlap(witness: dict[str, Any]) -> bool:
+    """Negative mutation: shrink tempBytesAfterRestore to 0 and overlap subsequent slot with retSlot."""
+    for fn in witness.get("functions", []):
+        ret_slot = fn.get("retSlot")
+        if isinstance(ret_slot, dict):
+            fn["tempBytesAfterRestore"] = 0
+            fn["subsequentSlots"] = [{"offset": ret_slot["offset"], "size": ret_slot["size"]}]
+            return True
+    return False
+
+
+def mutate_v3_closure_effect_boundary(witness: dict[str, Any]) -> bool:
+    """Negative mutation: clear clErrTy on the first fallible closureLit containing a `?` effect."""
+    def _walk(node: dict[str, Any]) -> bool:
+        if node.get("op") == "closureLit" and node.get("clErrTy") is not None:
+            node["clErrTy"] = None
+            return True
+        for key in ("inner", "body", "handler", "callee", "arg", "first", "rest"):
+            child = node.get(key)
+            if isinstance(child, dict) and _walk(child):
+                return True
+        return False
+
+    for fn in witness.get("functions", []):
+        expr = fn.get("expr")
+        if isinstance(expr, dict) and _walk(expr):
+            return True
+    return False
+
+
+def mutate_v3_subk_underflow_guard(witness: dict[str, Any]) -> bool:
+    """Negative mutation: force an elided sub-K window check with len < k (unsigned underflow)."""
+    for wc in witness.get("windowChecks", []):
+        wc["k"] = max(wc.get("k", 1), 1)
+        wc["len"] = 0
+        wc["idx"] = 0
+        wc["elided"] = True
+        return True
+    return False
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Verify Fermix Stage-1 `emit-tv` JSON witnesses with Lean 4 `lake exe fmx-tv --check`."
@@ -1456,6 +1670,120 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("[PASS] 19_flatten_zero_overhead (fmx-tv-v3/flatten-audit) -> structural validation PASS")
 
+        # 10. Live fmx-tv-v3 backend witnesses (`native-ret-slot`, `closure-effect-scope`, `subk-bce`)
+        backend_v3_cases: tuple[tuple[str, str, str, Any, str], ...] = (
+            (
+                "v3_native_ret_slot_chained",
+                "native-ret-slot",
+                (
+                    "struct Triple { a: i64, b: i64, c: i64 }\n"
+                    "fn make_t(x: i64) -> Triple { return Triple.{ a: x, b: x + 1, c: x + 2 }; }\n"
+                    "fn add_t(p: Triple, q: Triple) -> i64 { return p.a + q.a; }\n"
+                    "fn main() -> i32 { return add_t(make_t(1), make_t(10)) as i32; }\n"
+                ),
+                validate_v3_native_ret_slot_witness,
+                "native_ret_slot",
+            ),
+            (
+                "v3_closure_effect_scope_isolated",
+                "closure-effect-scope",
+                (
+                    "enum MyErr { Bad }\n"
+                    "fn helper(x: i64) -> i64 ! MyErr { return x; }\n"
+                    "fn main() -> i64 {\n"
+                    "    let step = fn(v: i64) -> i64 ! MyErr => helper(v)? + 1;\n"
+                    "    return step(41) catch 0;\n"
+                    "}\n"
+                ),
+                validate_v3_closure_effect_scope_witness,
+                "closure_effect_scope",
+            ),
+            (
+                "v3_subk_bce_and_vsetvl_u64",
+                "subk-bce",
+                (
+                    "fn scan_win(in buf: Slice[u8]) -> u64 using (Simd) {\n"
+                    "    if buf.len < 8 { return 0; }\n"
+                    "    var off: usize = 0;\n"
+                    "    var acc: u64 = 0;\n"
+                    "    while off <= buf.len - 8 {\n"
+                    "        acc += buf[off] as u64;\n"
+                    "        off += vsetvl(8u64);\n"
+                    "    }\n"
+                    "    return acc;\n"
+                    "}\n"
+                ),
+                validate_v3_subk_bce_witness,
+                "subk_bce",
+            ),
+        )
+        backend_v3_witnesses: dict[str, dict[str, Any]] = {}
+        for bname, bmode, bsrc, bvalidator, bkey in backend_v3_cases:
+            bfmx = work / f"{bname}.fmx"
+            bjson = work / f"{bname}.json"
+            bfmx.write_text(bsrc, encoding="utf-8")
+            subprocess.run(
+                [str(stage1_bin), "emit-tv", f"--mode={bmode}", str(bfmx), str(bjson)],
+                cwd=REPO_ROOT,
+                check=True,
+            )
+            bw = json.loads(bjson.read_text(encoding="utf-8"))
+            bvalidator(bw)
+            backend_v3_witnesses[bkey] = bw
+            if args.check_v2:
+                rc_b, verdict_b, raw_b = run_fmx_tv_check(lake_bin, formal_dir, bjson)
+                if rc_b != 0 or verdict_b.get("status") != "PASS":
+                    raise RuntimeError(
+                        f"POSITIVE v3 {bmode.upper()} TV CHECK FAILED (rc={rc_b}): {raw_b}"
+                    )
+                print(f"[PASS] {bname} (fmx-tv-v3/{bmode}) -> fmx-tv PASS")
+            else:
+                print(f"[PASS] {bname} (fmx-tv-v3/{bmode}) -> structural validation PASS")
+
+        backend_neg_cases = (
+            (
+                "negative_v3_native_ret_slot_restore_overlap",
+                "native_ret_slot",
+                mutate_v3_native_ret_slot_restore_overlap,
+                validate_v3_native_ret_slot_witness,
+            ),
+            (
+                "negative_v3_closure_effect_boundary",
+                "closure_effect_scope",
+                mutate_v3_closure_effect_boundary,
+                validate_v3_closure_effect_scope_witness,
+            ),
+            (
+                "negative_v3_subk_underflow_guard",
+                "subk_bce",
+                mutate_v3_subk_underflow_guard,
+                validate_v3_subk_bce_witness,
+            ),
+        )
+        for neg_name, bkey, mutator, bvalidator in backend_neg_cases:
+            neg_w = copy.deepcopy(backend_v3_witnesses[bkey])
+            if not mutator(neg_w):
+                raise RuntimeError(f"Failed to apply {neg_name} mutation on {bkey}")
+            rejected_struct = False
+            try:
+                bvalidator(neg_w)
+            except (RuntimeError, TypeError):
+                rejected_struct = True
+            if not rejected_struct:
+                raise RuntimeError(f"Structural validator unexpectedly accepted {neg_name}")
+            if args.check_v2:
+                neg_path = work / f"{neg_name}.json"
+                neg_path.write_text(json.dumps(neg_w) + "\n", encoding="utf-8")
+                rc_neg, verdict_neg, raw_neg = run_fmx_tv_check(lake_bin, formal_dir, neg_path)
+                if rc_neg == 0 or verdict_neg.get("status") != "FAIL":
+                    raise RuntimeError(
+                        f"NEGATIVE v3 {bkey.upper()} CHECK ({neg_name}) UNEXPECTEDLY PASSED "
+                        f"(rc={rc_neg}): {raw_neg}"
+                    )
+                print(f"[PASS] {neg_name} -> structural + fmx-tv rejected (rc={rc_neg}, FAIL)")
+            else:
+                print(f"[PASS] {neg_name} -> structural validator rejected")
+
     v2_count = len(V2_DROP_CORPUS) + len(V2_BCE_CORPUS) + 1
     v2_note = (
         f" + {v2_count}/{v2_count} v2 witnesses verified & 2/2 v2 negative mutations rejected"
@@ -1463,9 +1791,9 @@ def main(argv: list[str] | None = None) -> int:
         else f" + {v2_count}/{v2_count} v2 witnesses structurally validated"
     )
     v3_note = (
-        "6/6 live v3 (cfg, core-ir, c23-refinement & flatten-audit) witnesses verified & 13/13 v3 negative mutations rejected."
+        "9/9 live v3 (cfg, core-ir, c23-refinement, flatten-audit, native-ret-slot, closure-effect-scope & subk-bce) witnesses verified & 16/16 v3 negative mutations rejected."
         if args.check_v2
-        else "5/5 live v3 (cfg, core-ir & c23-refinement) + 1/1 flatten-audit structural witnesses verified & 7/7 v3 negative mutations rejected."
+        else "5/5 live v3 (cfg, core-ir & c23-refinement) + 4/4 structural v3 witnesses verified & 10/10 v3 negative mutations rejected."
     )
     print(
         f"TRANSLATION VALIDATION GATE PASSED: {len(CORPUS)}/{len(CORPUS)} positive v1 witnesses verified + "

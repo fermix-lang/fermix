@@ -283,7 +283,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "emit-tv") {
-        puts("Usage: fermix emit-tv [--mode=defer|drop|bce|cursor-bce|cfg|core-ir|c23-refinement|flatten-audit] <in.fmx> [out.json]\n\nEmit fmx-tv-v1 (default/defer), fmx-tv-v2 (drop, bce, cursor-bce), or fmx-tv-v3 (cfg, core-ir, c23-refinement, flatten-audit) JSON translation validation witness.\n\nOptions:\n  --mode=<kind>              Witness mode: defer (default, fmx-tv-v1), drop/bce/cursor-bce (fmx-tv-v2), cfg/core-ir/c23-refinement/flatten-audit (fmx-tv-v3)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix emit-tv [--mode=defer|drop|bce|cursor-bce|cfg|core-ir|c23-refinement|flatten-audit|native-ret-slot|closure-effect-scope|subk-bce] <in.fmx> [out.json]\n\nEmit fmx-tv-v1 (default/defer), fmx-tv-v2 (drop, bce, cursor-bce), or fmx-tv-v3 (cfg, core-ir, c23-refinement, flatten-audit, native-ret-slot, closure-effect-scope, subk-bce) JSON translation validation witness.\n\nOptions:\n  --mode=<kind>              Witness mode: defer (default, fmx-tv-v1), drop/bce/cursor-bce (fmx-tv-v2), cfg/core-ir/c23-refinement/flatten-audit/native-ret-slot/closure-effect-scope/subk-bce (fmx-tv-v3)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "build") {
