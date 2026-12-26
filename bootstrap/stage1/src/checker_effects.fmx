@@ -2234,71 +2234,8 @@ fn fn_ret_has_bang(toks: i64, ret_start: i64, ret_end: i64) -> bool using (FFI) 
     }
     return false;
 }
-
-fn check_invalid_try_propagation(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
-    var errs: i64 = 0;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") {
-            p += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_pos: i64 = p + 1;
-            var lp: i64 = fn_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-            let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
-            let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
-            var cur: i64 = skip_using_clause(toks, src, ret_end);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                if !is_fallible {
-                    var q: i64 = cur + 1;
-                    while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
-                        if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "asm") || tok_is_kw(toks, src, q + 1, "global_asm")) {
-                            q += 2;
-                            if tok_kind(toks, q) == TOK_LPAREN {
-                                q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                            }
-                            continue;
-                        }
-                        if tok_kind(toks, q) == TOK_QUESTION {
-                            emit_diag_with_hint(
-                                diag_out, src, toks, q, "E2003", fn_pos,
-                                "cannot use `?` error propagation in a non-fallible function",
-                                "change the function return type to `T ! E` or handle the error inline with `catch`"
-                            );
-                            errs += 1;
-                        }
-                        q += 1;
-                    }
-                }
-                p = body_end;
-                continue;
-            }
-        }
-        p += 1;
-    }
-    return errs;
-}
+// Check 17 (`E2003` invalid `?` propagation) is enforced together with Check 17b
+// inside `check_fail_in_range` so nested closures follow their own `! E` signature.
 
 // ============================================================================
 // Check 17b: `fail` Error-Effect Return Signature Check (`E1006`, #561)
@@ -2587,6 +2524,23 @@ fn check_fail_in_range(
             }
             q = cl_after;
             continue;
+        }
+        // Check `?` error propagation against enclosing function/closure `! E` signature
+        if tok_kind(toks, q) == TOK_QUESTION && !is_fallible {
+            if is_closure {
+                emit_diag_with_hint(
+                    diag_out, src, toks, q, "E2003", fn_pos,
+                    "cannot use `?` error propagation in a non-fallible closure",
+                    "change the closure return type to `T ! E` or handle the error inline with `catch`"
+                );
+            } else {
+                emit_diag_with_hint(
+                    diag_out, src, toks, q, "E2003", fn_pos,
+                    "cannot use `?` error propagation in a non-fallible function",
+                    "change the function return type to `T ! E` or handle the error inline with `catch`"
+                );
+            }
+            errs += 1;
         }
         // Check `fail` statement/expression
         if tok_is_kw(toks, src, q, "fail") {
