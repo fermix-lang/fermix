@@ -16,7 +16,10 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -40,8 +43,11 @@ except ModuleNotFoundError:
     )
 
 FIXTURE_PATH = REPO_ROOT / "tests" / "fixtures" / "payload_enum_abi_vectors_v1.json"
+NATIVE_EMITTER_FMX = REPO_ROOT / "backends" / "native" / "fcore_to_x86_64.fmx"
 EXPECTED_SCHEMA = "fmx-payload-enum-abi-vectors-v1"
 EXPECTED_SOURCE_MODULE = "FermixFormal.AbiClassifier"
+IS_LINUX_X86_64 = platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64")
+IS_WINDOWS_X64 = os.name == "nt" and platform.machine() in ("AMD64", "x86_64")
 
 C23_LAYOUT_PROBE_SRC = r"""
 #include <stdalign.h>
@@ -141,12 +147,217 @@ fn main() -> i32 using (IO) {
 }
 """
 
+FMX_NATIVE_PAYLOAD_ENUM_PROBE_SRC = """\
+module payload_enum_native_probe;
+
+enum ResultU64Err {
+    Ok(u64),
+    Err(i32),
+}
+
+enum FloatPayloadEnum {
+    F64(f64),
+    F32(f32),
+}
+
+enum LargeShapeEnum {
+    Rect(i64, i64),
+    Circle(f64),
+}
+
+fn id_res(r: ResultU64Err) -> ResultU64Err {
+    return r;
+}
+
+fn id_flt(f: FloatPayloadEnum) -> FloatPayloadEnum {
+    return f;
+}
+
+fn id_shape(s: LargeShapeEnum) -> LargeShapeEnum {
+    return s;
+}
+
+fn main() -> i32 {
+    let r: ResultU64Err = id_res(ResultU64Err.Ok(42u64));
+    var out: i64 = 0;
+    match r {
+        ResultU64Err.Ok(ok_v) => { out += ok_v as i64; }
+        ResultU64Err.Err(err_c) => { out += err_c as i64; }
+    }
+    let f: FloatPayloadEnum = id_flt(FloatPayloadEnum.F64(3.5));
+    match f {
+        FloatPayloadEnum.F64(f64_v) => { out += f64_v as i64; }
+        FloatPayloadEnum.F32(f32_v) => { out += f32_v as i64; }
+    }
+    let s: LargeShapeEnum = id_shape(LargeShapeEnum.Rect(10, 20));
+    match s {
+        LargeShapeEnum.Rect(w, h) => { out += w + h; }
+        LargeShapeEnum.Circle(rad) => { out += rad as i64; }
+    }
+    return out as i32;
+}
+"""
+
+
+def _extract_fn_asm(asm: str, fn_name: str) -> str:
+    m = re.search(rf"^{re.escape(fn_name)}:\n(.*?)(?=^\s*\.globl\s|^\s*\.section\s|\Z)", asm, re.MULTILINE | re.DOTALL)
+    if m is None:
+        raise AssertionError(f"Function {fn_name} not found in assembly")
+    return m.group(1)
+
+
+def _extract_prologue_saves(fn_asm: str, count: int, *, skip_win64_callee_saves: bool = False) -> list[str]:
+    lines = [ln.strip() for ln in fn_asm.splitlines() if ln.strip()]
+    start = 0
+    for i, ln in enumerate(lines):
+        if re.match(r"^subq\s+\$\d+,\s+%rsp$", ln):
+            start = i + 1
+            break
+    pat = (
+        r"^(movq|movsd|movss|movl)\s+%(rcx|rdx|r8|r9|xmm\d+),"
+        if skip_win64_callee_saves
+        else r"^(movq|movsd|movss|movl)\s+%(rdi|rsi|rdx|rcx|r8|r9|xmm\d+),"
+    )
+    saves = [ln for ln in lines[start:] if re.match(pat, ln)]
+    return saves[:count]
+
+
+def _extract_return_loads(fn_asm: str) -> list[str]:
+    lines = [ln.strip() for ln in fn_asm.splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        if ln == "ret":
+            j = i - 1
+            if j >= 0 and lines[j] == "leave":
+                j -= 1
+            block: list[str] = []
+            while j >= 0 and re.match(r"^(movq|movsd)\s+\d+\(%r11\),\s+%(rax|rdx|xmm0|xmm1)$", lines[j]):
+                block.append(lines[j])
+                j -= 1
+            block.reverse()
+            return block
+    return []
+
+
+def _parse_enum_table1_layouts(fcore_text: str) -> dict[str, tuple[int, int, int, str]]:
+    types: dict[int, str] = {}
+    type_lids: dict[int, int] = {}
+    layouts: dict[int, tuple[int, int, int, str]] = {}
+    for line in fcore_text.splitlines():
+        tm = re.match(r"^type\[(\d+)\]\s*=\s*(.+?)\s+layout=(\d+)\s+flags=", line)
+        if tm:
+            types[int(tm.group(1))] = tm.group(2)
+            type_lids[int(tm.group(1))] = int(tm.group(3))
+            continue
+        lm = re.match(
+            r"^layout\[(\d+)\]\s*=\s*concrete\(size=(\d+),\s*align=(\d+),\s*stride=(\d+)\)(?:\s+fields=\[(.*)\])?$",
+            line,
+        )
+        if lm:
+            layouts[int(lm.group(1))] = (int(lm.group(2)), int(lm.group(3)), int(lm.group(4)), lm.group(5) or "")
+    by_name: dict[str, tuple[int, int, int, str]] = {}
+    for tid, texpr in types.items():
+        lid = type_lids[tid]
+        if lid in layouts:
+            by_name[texpr] = layouts[lid]
+    return by_name
+
 
 class PayloadEnumAbiVectorTests(Stage1TestCase):
+    work_prefix = "fmx_pe_abi_"
+    detect_c_std = True
+    _fresh_stage1: Path | None = None
+    _emitter_dir: Path | None = None
+    _native_emitter: Path | None = None
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
         cls.fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._emitter_dir is not None:
+            shutil.rmtree(cls._emitter_dir, ignore_errors=True)
+            cls._emitter_dir = None
+            cls._native_emitter = None
+        super().tearDownClass()
+
+    def _get_fresh_stage1(self) -> Path:
+        for env_key in ("FERMIX_STAGE1_BIN", "FERMIX1_BIN"):
+            env_bin = os.environ.get(env_key)
+            if env_bin and Path(env_bin).is_file():
+                return Path(env_bin)
+        if self._fresh_stage1 is not None and self._fresh_stage1.is_file():
+            return self._fresh_stage1
+        stage1_fmx = REPO_ROOT / "bootstrap" / "stage1" / "fermix1.fmx"
+        stage1_c = self.work / "stage1_boot.c"
+        res = run_cmd([str(self.stage1), str(stage1_fmx), str(stage1_c)])
+        self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+        exe = self.work / f"stage1_boot{EXE_SUFFIX}"
+        link_flags = (
+            ["-Wl,/stack:16777216", "-DFMX_SINGLE_THREADED", "-D_CRT_SECURE_NO_WARNINGS"]
+            if os.name == "nt"
+            else ["-pthread"]
+        )
+        res = run_cmd(
+            [
+                self.cc,
+                "-pipe",
+                self.c_std,
+                "-O1",
+                "-fwrapv",
+                *link_flags,
+                f"-I{RUNTIME_DIR}",
+                str(stage1_c),
+                str(RUNTIME_C),
+                "-o",
+                str(exe),
+            ]
+        )
+        self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+        self.__class__._fresh_stage1 = exe
+        return exe
+
+    def _get_native_emitter(self) -> Path:
+        env_bin = os.environ.get("FERMIX_NATIVE_EMITTER_BIN")
+        if env_bin and Path(env_bin).is_file():
+            return Path(env_bin)
+        if self._native_emitter is not None and self._native_emitter.is_file():
+            return self._native_emitter
+        stage1 = self._get_fresh_stage1()
+        emitter_dir = Path(tempfile.mkdtemp(prefix="fmx_pe_emitter_"))
+        emit_c = emitter_dir / "fcore_to_x86_64.c"
+        try:
+            emitter_arg = str(NATIVE_EMITTER_FMX.relative_to(REPO_ROOT))
+        except ValueError:
+            emitter_arg = str(NATIVE_EMITTER_FMX)
+        res = run_cmd([str(stage1), emitter_arg, str(emit_c)])
+        self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+        exe = emitter_dir / f"fcore_to_x86_64{EXE_SUFFIX}"
+        link_flags = (
+            ["-Wl,/stack:16777216", "-DFMX_SINGLE_THREADED", "-D_CRT_SECURE_NO_WARNINGS"]
+            if os.name == "nt"
+            else ["-pthread"]
+        )
+        res = run_cmd(
+            [
+                self.cc,
+                "-pipe",
+                self.c_std,
+                "-O1",
+                "-fwrapv",
+                *link_flags,
+                f"-I{RUNTIME_DIR}",
+                str(emit_c),
+                str(RUNTIME_C),
+                "-o",
+                str(exe),
+            ]
+        )
+        self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+        self.__class__._emitter_dir = emitter_dir
+        self.__class__._native_emitter = exe
+        return exe
 
     def test_schema_and_golden_payload_enum_invariants(self) -> None:
         self.assertEqual(self.fixture["schema"], EXPECTED_SCHEMA)
@@ -257,6 +468,138 @@ class PayloadEnumAbiVectorTests(Stage1TestCase):
         fmx_run = run_cmd([str(fmx_exe)])
         self.assertEqual(fmx_run.returncode, 0, fmx_run.stderr)
         self.assertEqual(fmx_run.stdout.strip().splitlines(), ["42", "3", "30"])
+
+    def test_three_way_native_backend_payload_enum_parity(self) -> None:
+        by_name = {v["name"]: v for v in self.fixture["vectors"]}
+        stage1 = self._get_fresh_stage1()
+        emitter = self._get_native_emitter()
+
+        if os.name == "nt":
+            td_abs = Path(tempfile.mkdtemp(prefix="_fmx_pe_3way_", dir=str(REPO_ROOT)))
+            self.addCleanup(shutil.rmtree, td_abs, True)
+            td = td_abs.relative_to(REPO_ROOT)
+        else:
+            td = self.work / "pe_3way"
+            td.mkdir(parents=True, exist_ok=True)
+        src = td / "native_probe.fmx"
+        c_out = td / "native_probe.c"
+        fcore_out = td / "native_probe.fcore"
+        src.write_text(FMX_NATIVE_PAYLOAD_ENUM_PROBE_SRC, encoding="utf-8")
+
+        # 1. C23 backend reference execution (rc = 42 + 3 + 30 = 75)
+        expected_rc = 75
+        r_emit = run_cmd([str(stage1), "emit", str(src), str(c_out)])
+        self.assertEqual(r_emit.returncode, 0, r_emit.stderr or r_emit.stdout)
+        c_exe = td / f"native_probe_c23{EXE_SUFFIX}"
+        link_flags = (
+            ["-DFMX_SINGLE_THREADED", "-D_CRT_SECURE_NO_WARNINGS"]
+            if os.name == "nt"
+            else ["-pthread", "-lm"]
+        )
+        r_cc = run_cmd(
+            [
+                self.cc,
+                self.c_std,
+                "-pipe",
+                "-O2",
+                "-fwrapv",
+                *link_flags,
+                f"-I{RUNTIME_DIR}",
+                str(c_out),
+                str(RUNTIME_C),
+                "-o",
+                str(c_exe),
+            ]
+        )
+        self.assertEqual(r_cc.returncode, 0, r_cc.stderr or r_cc.stdout)
+        c_run = subprocess.run([str(c_exe)], capture_output=True, text=True, check=False)
+        self.assertEqual(c_run.returncode, expected_rc, f"C23 rc={c_run.returncode} != {expected_rc}")
+
+        # 2. F-Core v2 Table 1 layouts match Lean 4 AbiClassifier golden vectors
+        r_fc = run_cmd([str(stage1), "emit-fcore-v2", str(src), str(fcore_out)])
+        self.assertEqual(r_fc.returncode, 0, r_fc.stderr or r_fc.stdout)
+        fcore_text = fcore_out.read_text(encoding="utf-8")
+        layouts = _parse_enum_table1_layouts(fcore_text)
+        for ename in ("ResultU64Err", "FloatPayloadEnum", "LargeShapeEnum"):
+            vec = by_name[ename]
+            key = f"Enum({ename})"
+            self.assertIn(key, layouts, f"Missing {key} in Table 1: {sorted(layouts)}")
+            sz, al, st, fields = layouts[key]
+            self.assertEqual(
+                (sz, al, st),
+                (vec["total_size"], vec["total_align"], vec["total_size"]),
+                f"{ename} Table 1 mismatch: fields={fields}",
+            )
+            self.assertIn(f"@{vec['payload_offset']}:", fields, f"{ename} payload offset mismatch: {fields}")
+
+        # 3. SysV AMD64 assembly matches Lean 4 call-plan registers (--O0 / --O2)
+        for opt in ("--O0", "--O2"):
+            with self.subTest(abi="sysv", opt=opt):
+                proc = subprocess.run(
+                    [str(emitter), opt, "--abi=sysv"],
+                    input=fcore_text,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+                asm = proc.stdout
+
+                # ResultU64Err: 16B (integer, integer) -> rdi/rsi arg, rax/rdx ret
+                id_res_asm = _extract_fn_asm(asm, "id_res")
+                res_saves = _extract_prologue_saves(id_res_asm, 2)
+                self.assertRegex(res_saves[0], r"^movq\s+%rdi,\s*-?\d+\(%rbp\)$")
+                self.assertRegex(res_saves[1], r"^movq\s+%rsi,\s*-?\d+\(%rbp\)$")
+                self.assertEqual(_extract_return_loads(id_res_asm), ["movq 0(%r11), %rax", "movq 8(%r11), %rdx"])
+
+                # FloatPayloadEnum: 16B (integer, sse) -> rdi/xmm0 arg, rax/xmm0 ret
+                id_flt_asm = _extract_fn_asm(asm, "id_flt")
+                flt_saves = _extract_prologue_saves(id_flt_asm, 2)
+                self.assertRegex(flt_saves[0], r"^movq\s+%rdi,\s*-?\d+\(%rbp\)$")
+                self.assertRegex(flt_saves[1], r"^movsd\s+%xmm0,\s*-?\d+\(%rbp\)$")
+                self.assertEqual(_extract_return_loads(id_flt_asm), ["movq 0(%r11), %rax", "movsd 8(%r11), %xmm0"])
+
+                # LargeShapeEnum: 24B internal -> sret in rdi, by_ptr_reg in rsi
+                id_shape_asm = _extract_fn_asm(asm, "id_shape")
+                shape_saves = _extract_prologue_saves(id_shape_asm, 2)
+                self.assertRegex(shape_saves[0], r"^movq\s+%rdi,\s*-?\d+\(%rbp\)$")
+                self.assertRegex(shape_saves[1], r"^movq\s+%rsi,\s*-?\d+\(%rbp\)$")
+
+                # Execute native SysV binary on Linux x86-64
+                if IS_LINUX_X86_64:
+                    asm_path = td / f"native_probe_sysv_{opt.strip('-')}.s"
+                    nat_exe = td / f"native_probe_sysv_{opt.strip('-')}{EXE_SUFFIX}"
+                    asm_path.write_text(asm, encoding="utf-8")
+                    link = run_cmd([self.cc, "-pipe", str(asm_path), "-o", str(nat_exe)])
+                    self.assertEqual(link.returncode, 0, link.stderr or link.stdout)
+                    nat_run = subprocess.run([str(nat_exe)], capture_output=True, text=True, check=False)
+                    self.assertEqual(nat_run.returncode, expected_rc, f"sysv {opt} rc={nat_run.returncode} != {expected_rc}")
+
+        # 4. Win64 MSVC assembly & runtime execution on Windows x64 (--O0 / --O2)
+        if IS_WINDOWS_X64:
+            for opt in ("--O0", "--O2"):
+                with self.subTest(abi="win64", opt=opt):
+                    proc = subprocess.run(
+                        [str(emitter), opt, "--abi=win64"],
+                        input=fcore_text,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+                    asm = proc.stdout
+                    for fn_name in ("id_res", "id_flt", "id_shape"):
+                        fn_asm = _extract_fn_asm(asm, fn_name)
+                        saves = _extract_prologue_saves(fn_asm, 2, skip_win64_callee_saves=True)
+                        self.assertRegex(saves[0], r"^movq\s+%rcx,\s*-?\d+\(%rbp\)$")
+                        self.assertRegex(saves[1], r"^movq\s+%rdx,\s*-?\d+\(%rbp\)$")
+                    asm_path = td / f"native_probe_win64_{opt.strip('-')}.s"
+                    nat_exe = td / f"native_probe_win64_{opt.strip('-')}{EXE_SUFFIX}"
+                    asm_path.write_text(asm, encoding="utf-8")
+                    link = run_cmd([self.cc, "--target=x86_64-pc-windows-msvc", "-fuse-ld=lld", str(asm_path), "-o", str(nat_exe)])
+                    self.assertEqual(link.returncode, 0, link.stderr or link.stdout)
+                    nat_run = subprocess.run([str(nat_exe)], capture_output=True, text=True, check=False)
+                    self.assertEqual(nat_run.returncode, expected_rc, f"win64 {opt} rc={nat_run.returncode} != {expected_rc}")
 
 
 if __name__ == "__main__":
