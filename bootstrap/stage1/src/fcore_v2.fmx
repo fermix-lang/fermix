@@ -670,7 +670,8 @@ fn fc2_compute_payload_enum_layout(
                     let _ftid: TypeId = fc2_ensure_prim_type(inout m, toks, src, prim);
                     let fal: i64 = fc2_prim_align(prim);
                     if fal > union_align { union_align = fal; }
-                    fp = core_skip_type(toks, src, fp);
+                    let nfp: i64 = core_skip_type(toks, src, fp);
+                    if nfp <= fp { fp += 1; } else { fp = nfp; }
                 }
                 vp = pe;
             } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
@@ -708,7 +709,8 @@ fn fc2_compute_payload_enum_layout(
                     let fal: i64 = fc2_prim_align(prim);
                     let off: i64 = fc2_align_up(cur_off, fal);
                     cur_off = off + fsz;
-                    fp = core_skip_type(toks, src, fp);
+                    let nfp: i64 = core_skip_type(toks, src, fp);
+                    if nfp <= fp { fp += 1; } else { fp = nfp; }
                 }
                 if cur_off > max_end { max_end = cur_off; }
                 vp = pe;
@@ -3166,7 +3168,8 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                                         continue;
                                     }
                                     n_fields += 1;
-                                    fp = core_skip_type(toks, src, fp);
+                                    let nfp: i64 = core_skip_type(toks, src, fp);
+                                    if nfp <= fp { fp += 1; } else { fp = nfp; }
                                 }
                                 vp = pe;
                             } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
@@ -4774,7 +4777,8 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
                                         let prim: i64 = fc2_tok_to_abi_prim(toks, src, fp);
                                         let fal: i64 = fc2_prim_align(prim);
                                         if fal > union_al { union_al = fal; }
-                                        fp = core_skip_type(toks, src, fp);
+                                        let nfp: i64 = core_skip_type(toks, src, fp);
+                                        if nfp <= fp { fp += 1; } else { fp = nfp; }
                                     }
                                     vp = pe;
                                 } else if vp < e_end - 1 && tok_kind(toks, vp) == TOK_EQ {
@@ -4814,7 +4818,8 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
                                         fmx_str_push_cstr(out, "]");
                                         cur_off = off + fsz;
                                         fidx += 1;
-                                        fp = core_skip_type(toks, src, fp);
+                                        let nfp: i64 = core_skip_type(toks, src, fp);
+                                        if nfp <= fp { fp += 1; } else { fp = nfp; }
                                     }
                                     vp = pe;
                                 } else if vp < e_end - 1 && tok_kind(toks, vp) == TOK_EQ {

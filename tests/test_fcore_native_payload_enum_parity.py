@@ -398,6 +398,23 @@ class TestFcoreNativePayloadEnumParity(Stage1TestCase):
         self.assertIn("_fmx_match_0", ir)
         self.assertIn("_fmx_match_1", ir)
 
+    def test_ref_payload_enum_check_terminates_with_e1001(self) -> None:
+        stage1 = self._get_fresh_stage1()
+        src = self.write_file(
+            "bad_ref_payload.fmx",
+            "module t;\nenum Bad { Ref(&i64), Empty }\n",
+        )
+        res = subprocess.run(
+            [str(stage1), "check", str(src)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 1, res.stderr or res.stdout)
+        combined = (res.stdout or "") + (res.stderr or "")
+        self.assertIn("E1001", combined)
+
 
 if __name__ == "__main__":
     unittest.main()
