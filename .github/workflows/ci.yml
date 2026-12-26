@@ -398,13 +398,13 @@ jobs:
       - name: Build zero-Rust Stage-1 bootstrap compiler (Linux)
         if: runner.os == 'Linux' && (needs.route.outputs.compiler_bootstrap == 'true' || needs.route.outputs.abi_and_examples == 'true' || needs.route.outputs.stress_and_asm == 'true')
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            python3 scripts/verify-bootstrap.py --decoupled --out-stage1 /tmp/fermix1_ci
-          else
+          if [ "$REF_TYPE" = "tag" ]; then
             python3 scripts/verify-bootstrap.py --out-stage1 /tmp/fermix1_ci
+          else
+            python3 scripts/verify-bootstrap.py --decoupled --out-stage1 /tmp/fermix1_ci
           fi
 
   test-matrix:
