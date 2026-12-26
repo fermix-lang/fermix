@@ -1,6 +1,6 @@
 # Fermix Core IR (`F-Core`) Design
 
-> **Note / 说明** *(last synced at commit `b742d81` / 最后同步基线：`b742d81`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `666e763` / 最后同步基线：`666e763`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
 **Single Source of Truth**: Canonical single-track Core IR lives in `bootstrap/stage1/src/fcore_v2.fmx` (`FcoreV2Module`), `bootstrap/stage1/src/fcore_v2_stmt.fmx` (`Fc2StmtArena`), and `bootstrap/stage1/src/hir_cfg.fmx` (`HirCfg`), backed by v1-free shared IR helper modules (`ir_defs.fmx`, `ir_const.fmx`, `ir_closures.fmx`, `ir_facts.fmx`, `ir_intervals.fmx`). Legacy F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been **completely retired and deleted** under `#447`.
@@ -11,12 +11,12 @@
 
 - **Zero Breaking Change**: Coexists cleanly alongside existing Stage-1 passes and ABI v1.0.0-beta.2 (`"FMX1"`) snapshots without modifying the archived Rust Stage-0 (`fermix-lang/fermix-stage0-archive`).
 - **ADR-10 Flat Integer-Handle Arenas**: Stored entirely in append-only `fmx_ast_*` 4-word integer arenas and `fmx_str_*` byte blobs (`types`/`type_flags`, `layouts`/`field_layouts`, `fn_sigs`/`fn_sig_aux`/`fn_params`/`fn_spans`, `exprs`/`expr_aux`, `loads`/`load_aux`, `stores`/`store_aux`, `globals`/`global_aux`/`data_blob`, `decls`, `matches`, `intervals`/`interval_extras`/`interval_fns`, `contracts`), eliminating heap pointer graphs and lifetime annotations.
-- **Typed HIR Layer (`FcoreV2Module`) with Strongly-Typed Handle Newtypes**: Normalizes Fermix's surface syntax into a flat typed HIR in `bootstrap/stage1/src/fcore_v2.fmx` with **25** `FC2_EXPR_*` expression kinds (plus dedicated `types`/`layouts`, `fn_sigs`/`params`, `loads`/`stores`, and `globals`/`data_blob` tables). Compile-time newtype wrappers (`TypeId`, `LayoutId`, `FnId`, `GlobalId`, `ExprId`, `LoadId`, `StoreId`, `DeclId`, `SymId`) carry a single `idx: i64` field with zero runtime overhead and prevent cross-category handle confusion across Table 1/Table 3 builders, accessors, and `FcoreV2Module.default_i64_tid` / `default_bool_tid`.
+- **Typed HIR Layer (`FcoreV2Module`) with Strongly-Typed Handle Newtypes**: Normalizes Fermix's surface syntax into a flat **Typed HIR** (not a `<=10`-primitive low-level IR) in `bootstrap/stage1/src/fcore_v2.fmx` with **26** `FC2_EXPR_*` expression kinds (plus dedicated `types`/`layouts`, `fn_sigs`/`params`, `loads`/`stores`, and `globals`/`data_blob` tables). Compile-time newtype wrappers (`TypeId`, `LayoutId`, `FnId`, `GlobalId`, `ExprId`, `LoadId`, `StoreId`, `DeclId`, `SymId`) carry a single `idx: i64` field with zero runtime overhead and prevent cross-category handle confusion across Table 1/Table 3 builders, accessors, and `FcoreV2Module.default_i64_tid` / `default_bool_tid`.
 - **Optimization IS Proof**: Constant folding and tautological `CORE_ASSERT` elimination run once on the `F-Core` body lowering (`Fc2Body`), so a statically discharged assertion simultaneously eliminates the runtime trap in C23 and the redundant proof obligation in Lean 4.
 
-## 1.1 Current 25-Variant `FC2_EXPR_*` Typed HIR (`FcoreV2Module`)
+## 1.1 Current 26-Variant `FC2_EXPR_*` Typed HIR (`FcoreV2Module`)
 
-Table 3 of `FcoreV2Module` stores typed expressions in `exprs[eid] = (op, type_id, lhs_id, rhs_or_count)` and `expr_aux[eid] = (aux, flags, fn_idx, 0)`, paired with explicit `loads` and `stores` tables carrying BCE proof references (`proof_id`) and memory flags (`FC2_MEM_CHECKED`, `FC2_MEM_ELIDED_EXACT`, `FC2_MEM_VOLATILE`, `FC2_MEM_UNALIGNED_OK`, `FC2_MEM_OVERLAP_SAFE`). All 25 `FC2_EXPR_*` variants are:
+Table 3 of `FcoreV2Module` stores typed expressions in `exprs[eid] = (op, type_id, lhs_id, rhs_or_count)` and `expr_aux[eid] = (aux, flags, fn_idx, 0)`, paired with explicit `loads` and `stores` tables carrying BCE proof references (`proof_id`) and memory flags (`FC2_MEM_CHECKED`, `FC2_MEM_ELIDED_EXACT`, `FC2_MEM_VOLATILE`, `FC2_MEM_UNALIGNED_OK`, `FC2_MEM_OVERLAP_SAFE`). All 26 `FC2_EXPR_*` variants are:
 
 | Category | Constant | ID | `lhs` / `rhs` / `aux` Encoding |
 | --- | --- | ---: | --- |
@@ -37,6 +37,7 @@ Table 3 of `FcoreV2Module` stores typed expressions in `exprs[eid] = (op, type_i
 | Calls, Memory & Vectors | `FC2_EXPR_INDEX` | `14` | `lhs` = base `ExprId`, `rhs` = index `ExprId` |
 | Calls, Memory & Vectors | `FC2_EXPR_SLICE` | `15` | `lhs` = base `ExprId`, `rhs` = `lo` `ExprId` (or `-1`), `aux` = `hi` `ExprId` (or `-1`) |
 | Calls, Memory & Vectors | `FC2_EXPR_METHOD_CALL` | `23` | `lhs` = receiver `ExprId`, `rhs` = `argc`, `aux` = method token position |
+| Calls, Memory & Vectors | `FC2_EXPR_VSETVL` | `26` | `lhs` = `rem` `ExprId` (defaults to `FC2_EXPR_CONST_INT(0)` when omitted), `rhs` = `-1`, `aux` = `vsetvl` token position |
 | Aggregates | `FC2_EXPR_STRUCT_LIT` | `17` | `lhs` = first field value `ExprId` (or `-1`), `rhs` = `field_count`, `aux` = struct token position |
 | Aggregates | `FC2_EXPR_ARRAY_LIT` | `18` | `lhs` = first element `ExprId` (or `-1`), `rhs` = `elem_count` |
 | Control, Errors & Async | `FC2_EXPR_IF_EXPR` | `19` | `lhs` = cond `ExprId`, `rhs` = then `ExprId` (or `-1`), `aux` = else `ExprId` (or `-1`) |
@@ -53,7 +54,7 @@ Table 3 of `FcoreV2Module` stores typed expressions in `exprs[eid] = (op, type_i
 
 ## 2. Historical F-Core v1: The 10 Orthogonal Primitives (Retired under `#447`)
 
-> **Retired history**: F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been deleted under `#447`. The canonical single-track IR is `FcoreV2Module` (`bootstrap/stage1/src/fcore_v2.fmx`), which currently defines **25** `FC2_EXPR_*` expression node kinds.
+> **Retired history**: F-Core v1 (`core_ir.fmx`, `lower_core*.fmx`) has been deleted under `#447`. The canonical single-track IR is `FcoreV2Module` (`bootstrap/stage1/src/fcore_v2.fmx`), which currently defines **26** `FC2_EXPR_*` Typed HIR expression node kinds (not the historical `<=10`-primitive F-Core v1 surface). Downstream low-level lowering proceeds via `HirCfg`, `emit_c23_ir`, and `backends/native/`.
 
 | # | Node Kind | Category | Semantics & Surface Sources | Pure? |
 | --- | --- | --- | --- | --- |
