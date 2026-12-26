@@ -292,9 +292,12 @@ class TestNativeM1SourceContracts(unittest.TestCase):
         core = NATIVE_CORE_FMX.read_text(encoding="utf-8")
 
         self.assertIn("(kk == TOK_EQ || kk == TOK_OPEQ) && depth == 0", core)
-        self.assertIn("fn emit_compound_op(inout c: Compiler, op: i64, is_float: bool)", core)
+        self.assertIn(
+            "fn emit_compound_op(inout c: Compiler, op: i64, is_float: bool, is_unsigned: bool)",
+            core,
+        )
         m_helper = re.search(
-            r"fn emit_compound_op\(inout c: Compiler, op: i64, is_float: bool\) \{(.*?)\n\}",
+            r"fn emit_compound_op\(inout c: Compiler, op: i64, is_float: bool, is_unsigned: bool\) \{(.*?)\n\}",
             core,
             re.DOTALL,
         )
