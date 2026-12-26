@@ -658,6 +658,12 @@ pub fn handle_eq(a: FermixHandle, b: FermixHandle) -> bool {
     return a.index == b.index && a.gen == b.gen;
 }
 
+impl FermixHandle {
+    fn eq(self: FermixHandle, other: FermixHandle) -> bool {
+        return handle_eq(self, other);
+    }
+}
+
 pub struct ArenaCompaction {
     remaps: *var FermixHandleRemap,
     count: usize,
