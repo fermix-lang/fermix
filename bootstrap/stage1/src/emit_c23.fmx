@@ -148,10 +148,10 @@ fn emit_fcore_lifted_closure(
     var cl_res_err: i64 = -1;
     var is_void_ret: bool = true;
     if ret_pos >= 0 {
-        let after_cl_ok: i64 = skip_type_simple(stream, ret_pos);
-        if tok_kind(stream, after_cl_ok) == TOK_BANG {
+        let err_pos: i64 = prescan_ret_err_pos(stream, ret_pos);
+        if err_pos >= 0 {
             cl_res_ok = ret_pos;
-            cl_res_err = after_cl_ok + 1;
+            cl_res_err = err_pos;
             emit_res_type_name(stream, src, out, cl_res_ok, cl_res_err);
             is_void_ret = false;
         } else if !core_is_unit_type_tok(stream, src, ret_pos) {

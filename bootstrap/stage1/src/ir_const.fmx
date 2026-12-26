@@ -106,17 +106,18 @@ fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) 
 fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = pos;
-        if tok_kind(toks, p) == TOK_STAR {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_STAR {
             p += 1;
             if tok_is_kw(toks, src, p, "var") {
                 p += 1;
             }
             return core_skip_type(toks, src, p);
         }
-        if tok_kind(toks, p) == TOK_LBRACKET {
+        if k == TOK_LBRACKET {
             return core_skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
         }
-        if tok_kind(toks, p) == TOK_LPAREN {
+        if k == TOK_LPAREN {
             return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         }
         if is_extern_c_fn_ptr_type(toks, src, p) {
@@ -132,7 +133,7 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
             }
             return p;
         }
-        if tok_kind(toks, p) == TOK_IDENT {
+        if k == TOK_IDENT {
             p += 1;
             while tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
                 p += 2;
