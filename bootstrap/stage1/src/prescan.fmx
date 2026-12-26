@@ -1315,6 +1315,23 @@ fn prescan_ret_err_pos(stream: i64, ret_pos: i64) -> i64 using (FFI) {
     return -1;
 }
 
+fn prescan_is_direct_err_variant(
+    ctx: i64,
+    stream: i64,
+    src: i64,
+    pos: i64,
+    res_ok: i64,
+    res_err: i64
+) -> bool using (FFI) {
+    return ctx >= 0 && res_ok >= 0 && res_err >= 0
+        && ctx_is_enum(ctx, stream, src, res_err)
+        && !tok_eq_tok(stream, src, res_ok, res_err)
+        && tok_kind(stream, pos) == TOK_IDENT
+        && tok_kind(stream, pos + 1) == TOK_DOT
+        && tok_kind(stream, pos + 2) == TOK_IDENT
+        && tok_eq_tok(stream, src, pos, res_err);
+}
+
 // Classify the body expression token start of a fallible expression-body closure
 // (`fn(...) -> T ! E => body`):
 //   0 = normal ok expression (including `()`/`unit` and `expr? + tail`)
@@ -1340,14 +1357,214 @@ fn prescan_fallible_expr_body_kind(
     if tok_is_kw(stream, src, body_s, "match") {
         return 3;
     }
-    if ctx >= 0 && res_ok >= 0 && res_err >= 0
-        && ctx_is_enum(ctx, stream, src, res_err)
-        && !tok_eq_tok(stream, src, res_ok, res_err)
-        && tok_kind(stream, body_s) == TOK_IDENT
-        && tok_kind(stream, body_s + 1) == TOK_DOT
-        && tok_kind(stream, body_s + 2) == TOK_IDENT
-        && tok_eq_tok(stream, src, body_s, res_err) {
+    if prescan_is_direct_err_variant(ctx, stream, src, body_s, res_ok, res_err) {
         return 4;
     }
     return 0;
+}
+
+// Check whether `enum_pos` declares a variant named `var_pos`.
+// Returns true if the enum definition is not present in CTX_ENUM_DEFS (no false rejection).
+fn prescan_enum_has_variant(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
+    if ctx < 0 || enum_pos < 0 || var_pos < 0 || tok_kind(toks, enum_pos) != TOK_IDENT || tok_kind(toks, var_pos) != TOK_IDENT {
+        return false;
+    }
+    let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
+    let n: i64 = fmx_ast_a(ctx, CTX_ENUM_DEFS);
+    var lb: i64 = -1;
+    var i: i64 = 0;
+    while i < n {
+        if tok_eq_tok(toks, src, fmx_ast_a(arr, i), enum_pos) {
+            lb = fmx_ast_b(arr, i);
+            break;
+        }
+        i += 1;
+    }
+    if lb < 0 {
+        return true;
+    }
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
+    var p: i64 = lb + 1;
+    while p < rb && tok_kind(toks, p) != TOK_EOF {
+        if tok_kind(toks, p) == TOK_AT {
+            p = skip_decorator(toks, p);
+            continue;
+        }
+        if tok_kind(toks, p) == TOK_IDENT {
+            if tok_eq_tok(toks, src, p, var_pos) {
+                return true;
+            }
+            p += 1;
+            if tok_kind(toks, p) == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            } else if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            }
+            while p < rb && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+                let k: i64 = tok_kind(toks, p);
+                if k == TOK_LPAREN {
+                    p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                } else if k == TOK_LBRACKET {
+                    p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+                } else if k == TOK_LBRACE {
+                    p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                } else {
+                    p += 1;
+                }
+            }
+            if tok_kind(toks, p) == TOK_COMMA {
+                p += 1;
+            }
+        } else {
+            p += 1;
+        }
+    }
+    return false;
+}
+
+fn prescan_is_kw_str(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, kw);
+}
+
+fn prescan_is_lbrace_tok(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_LBRACE;
+}
+
+fn prescan_skip_lbrace_tok(toks: i64, pos: i64) -> i64 using (FFI) {
+    return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+}
+
+fn prescan_is_fat_arrow_tok(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_EQ && tok_kind(toks, pos + 1) == TOK_GT;
+}
+
+fn prescan_trim_semi_end(toks: i64, start_p: i64, stmt_end: i64) -> i64 using (FFI) {
+    if stmt_end > start_p && tok_kind(toks, stmt_end - 1) == TOK_SEMI {
+        return stmt_end - 1;
+    }
+    return stmt_end;
+}
+
+fn prescan_dot_enum_closure_fn_pos(toks: i64, src: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    if pos < 0 || pos >= limit {
+        return -1;
+    }
+    if tok_is_kw(toks, src, pos, "sink") {
+        let cf: i64 = owned_closure_fn_pos(toks, src, pos);
+        if cf >= 0 && cf + 1 < limit {
+            return cf;
+        }
+        return -1;
+    }
+    if tok_is_kw(toks, src, pos, "fn") && pos + 1 < limit && tok_kind(toks, pos + 1) == TOK_LPAREN {
+        return pos;
+    }
+    return -1;
+}
+
+fn prescan_dot_enum_closure_rp_end(toks: i64, lp: i64) -> i64 using (FFI) {
+    return skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+}
+
+fn prescan_dot_enum_closure_ret_end(toks: i64, src: i64, rp_end: i64) -> i64 using (FFI) {
+    return skip_fn_ret(toks, src, rp_end);
+}
+
+fn prescan_dot_enum_closure_body_start(toks: i64, src: i64, ret_end: i64) -> i64 using (FFI) {
+    var p: i64 = skip_using_clause(toks, src, ret_end);
+    p = skip_where_clause(toks, src, p);
+    return p;
+}
+
+fn prescan_dot_enum_sig_ret_enum(ctx: i64, toks: i64, src: i64, rp_end: i64, ret_end: i64) -> i64 using (FFI) {
+    if tok_kind(toks, rp_end) != TOK_ARROW {
+        return -1;
+    }
+    let ok_p: i64 = rp_end + 1;
+    if ok_p < ret_end && ctx_is_enum(ctx, toks, src, ok_p) {
+        return ok_p;
+    }
+    return -1;
+}
+
+fn prescan_dot_enum_sig_err_enum(ctx: i64, toks: i64, src: i64, rp_end: i64, ret_end: i64) -> i64 using (FFI) {
+    if tok_kind(toks, rp_end) != TOK_ARROW {
+        return -1;
+    }
+    let err_p: i64 = prescan_ret_err_pos(toks, rp_end + 1);
+    if err_p >= 0 && err_p < ret_end && ctx_is_enum(ctx, toks, src, err_p) {
+        return err_p;
+    }
+    return -1;
+}
+
+fn prescan_fallible_expr_expected_enum(
+    ctx: i64,
+    toks: i64,
+    src: i64,
+    body_s: i64,
+    ret_enum: i64,
+    err_enum: i64
+) -> i64 using (FFI) {
+    if err_enum < 0 {
+        return ret_enum;
+    }
+    if ret_enum < 0 {
+        return err_enum;
+    }
+    if tok_eq_tok(toks, src, ret_enum, err_enum) {
+        return ret_enum;
+    }
+    if tok_kind(toks, body_s) == TOK_DOT && tok_kind(toks, body_s + 1) == TOK_IDENT {
+        let in_ok: bool = prescan_enum_has_variant(ctx, toks, src, ret_enum, body_s + 1);
+        let in_err: bool = prescan_enum_has_variant(ctx, toks, src, err_enum, body_s + 1);
+        if in_err && !in_ok {
+            return err_enum;
+        }
+        if in_ok && !in_err {
+            return ret_enum;
+        }
+        return -1;
+    }
+    return -1;
+}
+
+fn prescan_dot_enum_fail_expr_end(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) {
+    var p: i64 = start_p;
+    var depth: i64 = 0;
+    while p < limit && tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth == 0 {
+                return p;
+            }
+            depth -= 1;
+        } else if depth == 0 && (k == TOK_SEMI || k == TOK_COMMA) {
+            return p;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+fn prescan_dot_enum_closure_end(toks: i64, src: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    let cf: i64 = prescan_dot_enum_closure_fn_pos(toks, src, pos, limit);
+    if cf < 0 {
+        return pos + 1;
+    }
+    let rp_end: i64 = skip_balanced(toks, cf + 1, TOK_LPAREN, TOK_RPAREN);
+    let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+    let after: i64 = prescan_dot_enum_closure_body_start(toks, src, ret_end);
+    if after < limit && tok_kind(toks, after) == TOK_LBRACE {
+        return skip_balanced(toks, after, TOK_LBRACE, TOK_RBRACE);
+    }
+    if after + 1 < limit && tok_kind(toks, after) == TOK_EQ && tok_kind(toks, after + 1) == TOK_GT {
+        return prescan_dot_enum_fail_expr_end(toks, after + 2, limit);
+    }
+    if after > pos {
+        return after;
+    }
+    return pos + 1;
 }
