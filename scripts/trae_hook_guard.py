@@ -1230,12 +1230,18 @@ HOOK_POLL_INTERVAL_ENV_VAR = "FERMIX_HOOK_POLL_INTERVAL"
 HOOK_STATE_FILE_ENV_VAR = "FERMIX_HOOK_STATE_FILE"
 HOOK_MAX_PR_RETRIES_ENV_VAR = "FERMIX_HOOK_MAX_PR_RETRIES"
 HOOK_LANE_ENV_VAR = "FERMIX_HOOK_LANE"
+HOOK_MAX_INFLIGHT_PRS_ENV_VAR = "FERMIX_HOOK_MAX_INFLIGHT_PRS"
+HOOK_MAX_CONSECUTIVE_FAILURES_ENV_VAR = "FERMIX_HOOK_MAX_CONSECUTIVE_FAILURES"
 
 DEFAULT_HOOK_MAX_CHAIN = 3
 DEFAULT_HOOK_WAIT_TIMEOUT = 600.0
 DEFAULT_HOOK_POLL_INTERVAL = 25.0
 DEFAULT_HOOK_MAX_RETRIES = 2
 DEFAULT_HOOK_MAX_PR_RETRIES = 2
+DEFAULT_HOOK_MAX_INFLIGHT_PRS = 3
+DEFAULT_HOOK_MAX_CONSECUTIVE_FAILURES = 2
+
+ADAPTIVE_CHAIN_ENV_VALUES: frozenset[str] = frozenset({"auto", "adaptive", "inf", "unlimited"})
 
 RED_PR_SKIP_LABELS: frozenset[str] = frozenset(
     {
@@ -1464,6 +1470,7 @@ def _default_relay_state() -> dict[str, Any]:
         "last_relayed_issue": None,
         "last_relayed_pr": None,
         "consecutive_no_progress": 0,
+        "consecutive_red_dispatches": 0,
     }
 
 
@@ -1495,6 +1502,7 @@ def _load_relay_state(state_path: Path) -> dict[str, Any]:
         last_pr = data.get("last_relayed_pr")
         state["last_relayed_pr"] = int(last_pr) if isinstance(last_pr, int) else None
         state["consecutive_no_progress"] = int(data.get("consecutive_no_progress") or 0)
+        state["consecutive_red_dispatches"] = int(data.get("consecutive_red_dispatches") or 0)
         return state
     except (OSError, json.JSONDecodeError, ValueError, TypeError):
         return _default_relay_state()
@@ -1674,6 +1682,17 @@ def _wait_for_upstream_pr_merge(
         sleep_fn(min(max(0.0, poll_interval_seconds), remaining))
 
 
+def _resolve_max_chain() -> int | None:
+    """Return an explicit numeric chain cap, or None for adaptive health-governed relay."""
+    raw = os.environ.get(HOOK_MAX_CHAIN_ENV_VAR, "").strip().lower()
+    if not raw or raw in ADAPTIVE_CHAIN_ENV_VALUES:
+        return None
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return None
+
+
 def _extract_lane_labels(raw_labels: Any) -> set[str]:
     return {lbl for lbl in _extract_label_names(raw_labels) if lbl.startswith("lane:")}
 
@@ -1770,8 +1789,106 @@ def _record_red_pr_dispatch(
     state["last_head_sha"] = local_head
     state["last_relayed_pr"] = pr_num
     state["consecutive_no_progress"] = 0
+    state["consecutive_red_dispatches"] = int(state.get("consecutive_red_dispatches") or 0) + 1
     _save_relay_state(state_path, state)
     return attempt_num
+
+
+def _count_exhausted_red_prs(
+    open_prs: list[dict[str, Any]],
+    *,
+    active_lanes: set[str],
+    attempted_prs: dict[str, int],
+    max_pr_retries: int,
+) -> int:
+    if max_pr_retries <= 0:
+        return 0
+    exhausted = 0
+    for pr in open_prs:
+        pr_num = pr.get("number")
+        if not isinstance(pr_num, int):
+            continue
+        if str(pr.get("state") or "OPEN").upper() != "OPEN":
+            continue
+        if bool(pr.get("isDraft")) or bool(pr.get("isCrossRepository")):
+            continue
+        labels = _extract_label_names(pr.get("labels"))
+        if labels & RED_PR_SKIP_LABELS:
+            continue
+        if active_lanes:
+            pr_lanes = _extract_lane_labels(pr.get("labels"))
+            if pr_lanes and not (pr_lanes & active_lanes):
+                continue
+        if int(attempted_prs.get(str(pr_num)) or 0) >= max_pr_retries and _pr_has_failing_ci(pr):
+            exhausted += 1
+    return exhausted
+
+
+def _get_inflight_lane_prs(
+    open_prs: list[dict[str, Any]],
+    *,
+    active_lanes: set[str],
+) -> list[dict[str, Any]]:
+    """Return non-draft, non-human-gated open PRs in flight on the active lane (oldest first)."""
+    inflight: list[tuple[int, dict[str, Any]]] = []
+    for pr in open_prs:
+        pr_num = pr.get("number")
+        if not isinstance(pr_num, int):
+            continue
+        if str(pr.get("state") or "OPEN").upper() != "OPEN":
+            continue
+        if bool(pr.get("isDraft")) or bool(pr.get("isCrossRepository")):
+            continue
+        labels = _extract_label_names(pr.get("labels"))
+        if labels & RED_PR_SKIP_LABELS:
+            continue
+        if _human_review_gate_labels(pr):
+            continue
+        if active_lanes:
+            pr_lanes = _extract_lane_labels(pr.get("labels"))
+            if pr_lanes and not (pr_lanes & active_lanes):
+                continue
+        inflight.append((pr_num, pr))
+    inflight.sort(key=lambda item: item[0])
+    return [pr for _, pr in inflight]
+
+
+def _wait_for_inflight_pr_resolution(
+    repo_root: Path,
+    pr_number: int,
+    *,
+    timeout_seconds: float,
+    poll_interval_seconds: float,
+    pr_fetcher: Callable[[Path, int], dict[str, Any] | None],
+    git_fetch_verifier: Callable[[Path, str], bool],
+    sleep_fn: Callable[[float], None] = _time.sleep,
+    monotonic_fn: Callable[[], float] = _time.monotonic,
+) -> tuple[str, dict[str, Any] | None, list[str]]:
+    """Zero-token local wait until an in-flight PR merges, closes, fails CI, or times out."""
+    deadline = monotonic_fn() + max(0.0, timeout_seconds)
+    while True:
+        pr_data = pr_fetcher(repo_root, pr_number)
+        if not pr_data:
+            return "timeout", None, []
+        state = str(pr_data.get("state") or "").upper()
+        if state == "MERGED":
+            merge_commit = pr_data.get("mergeCommit")
+            merge_sha = (
+                str(merge_commit.get("oid") or "").strip()
+                if isinstance(merge_commit, dict)
+                else ""
+            )
+            git_fetch_verifier(repo_root, merge_sha)
+            return "merged", pr_data, []
+        if state == "CLOSED":
+            return "closed", pr_data, []
+        failed = _pr_has_failing_ci(pr_data)
+        if failed:
+            return "failed", pr_data, failed
+        remaining = deadline - monotonic_fn()
+        if remaining <= 0:
+            return "timeout", pr_data, []
+        sleep_fn(min(max(0.0, poll_interval_seconds), remaining))
 
 
 def _build_relay_prompt(
@@ -1806,6 +1923,7 @@ def _record_relay_dispatch(
     state["last_head_sha"] = local_head
     state["last_relayed_issue"] = issue_num
     state["consecutive_no_progress"] = 0
+    state["consecutive_red_dispatches"] = 0
     _save_relay_state(state_path, state)
 
 
@@ -1833,17 +1951,25 @@ def handle_night_relay(
     if not git_clean_checker(repo_root):
         return {}
 
-    max_chain = _get_env_int(HOOK_MAX_CHAIN_ENV_VAR, DEFAULT_HOOK_MAX_CHAIN, minimum=0)
+    max_chain = _resolve_max_chain()
     wait_timeout = _get_env_float(
         HOOK_WAIT_TIMEOUT_ENV_VAR, DEFAULT_HOOK_WAIT_TIMEOUT, minimum=0.0
     )
     poll_interval = _get_env_float(
         HOOK_POLL_INTERVAL_ENV_VAR, DEFAULT_HOOK_POLL_INTERVAL, minimum=0.0
     )
+    max_inflight_prs = _get_env_int(
+        HOOK_MAX_INFLIGHT_PRS_ENV_VAR, DEFAULT_HOOK_MAX_INFLIGHT_PRS, minimum=0
+    )
+    max_consecutive_failures = _get_env_int(
+        HOOK_MAX_CONSECUTIVE_FAILURES_ENV_VAR,
+        DEFAULT_HOOK_MAX_CONSECUTIVE_FAILURES,
+        minimum=0,
+    )
 
     state_path = _resolve_relay_state_path(repo_root)
     state = _load_relay_state(state_path)
-    if int(state.get("completed_count") or 0) >= max_chain:
+    if max_chain is not None and int(state.get("completed_count") or 0) >= max_chain:
         return {}
 
     local_head = git_head_getter(repo_root) or ""
@@ -1856,12 +1982,26 @@ def handle_night_relay(
     current_pr = current_pr_fetcher(repo_root)
     open_prs = open_prs_fetcher(repo_root) or []
 
-    # (a) Red-PR Priority Preemption: repair failing open PRs before claiming new issues
+    # (a) Adaptive Circuit Breaker & Red-PR Priority Preemption
     max_pr_retries = _get_env_int(
         HOOK_MAX_PR_RETRIES_ENV_VAR, DEFAULT_HOOK_MAX_PR_RETRIES, minimum=0
     )
     active_lanes = _resolve_active_relay_lanes(current_pr)
     attempted_prs: dict[str, int] = dict(state.get("attempted_prs") or {})
+
+    if max_consecutive_failures > 0:
+        exhausted_red = _count_exhausted_red_prs(
+            open_prs,
+            active_lanes=active_lanes,
+            attempted_prs=attempted_prs,
+            max_pr_retries=max_pr_retries,
+        )
+        max_red_streak = max_consecutive_failures * max(1, max_pr_retries)
+        if exhausted_red >= max_consecutive_failures or (
+            int(state.get("consecutive_red_dispatches") or 0) >= max_red_streak
+        ):
+            return {}
+
     red_match = _find_preempting_red_pr(
         open_prs,
         active_lanes=active_lanes,
@@ -1895,6 +2035,53 @@ def handle_night_relay(
                 "max_pr_retries": max_pr_retries,
             },
         }
+
+    # (a2) In-Flight WIP Backpressure: zero-token local wait before piling up more open PRs
+    if max_inflight_prs > 0:
+        inflight_prs = _get_inflight_lane_prs(open_prs, active_lanes=active_lanes)
+        if len(inflight_prs) >= max_inflight_prs:
+            oldest_pr = inflight_prs[0]
+            oldest_pr_num = int(oldest_pr["number"])
+            outcome, updated_pr, failed_after_wait = _wait_for_inflight_pr_resolution(
+                repo_root,
+                oldest_pr_num,
+                timeout_seconds=wait_timeout,
+                poll_interval_seconds=poll_interval,
+                pr_fetcher=pr_by_number_fetcher,
+                git_fetch_verifier=git_fetch_verifier,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+            )
+            if outcome == "failed":
+                target_pr = updated_pr if updated_pr is not None else oldest_pr
+                if int(attempted_prs.get(str(oldest_pr_num)) or 0) < max_pr_retries:
+                    attempt_num = _record_red_pr_dispatch(
+                        state,
+                        local_head=local_head,
+                        pr_num=oldest_pr_num,
+                        state_path=state_path,
+                    )
+                    prompt = _build_red_pr_relay_prompt(
+                        pr=target_pr,
+                        failed_checks=failed_after_wait,
+                        attempt=attempt_num,
+                        max_pr_retries=max_pr_retries,
+                    )
+                    return {
+                        "decision": "block",
+                        "reason": prompt,
+                        "relay": {
+                            "slot_action": "fix-failing-pr",
+                            "failing_pr": oldest_pr_num,
+                            "head_ref": str(target_pr.get("headRefName") or "").strip(),
+                            "failed_checks": failed_after_wait[:5],
+                            "attempt": attempt_num,
+                            "max_pr_retries": max_pr_retries,
+                        },
+                    }
+                return {}
+            if outcome == "timeout":
+                return {}
 
     ready_issues = ready_issues_fetcher(repo_root)
     if not ready_issues:
