@@ -213,6 +213,40 @@ export "C" fn fmx_probe_sve() -> bool {
                 self.assertIn("E2001", proc.stdout + proc.stderr)
                 self.assertIn("Simd", proc.stdout + proc.stderr)
 
+    def test_cpu_has_sve_unused_capability_check(self) -> None:
+        pos_cases = [
+            (
+                "sve_using_simd_direct.fmx",
+                "module t;\nfn probe() -> bool using (Simd) { return @cpu_has(Sve); }\n",
+            ),
+            (
+                "sve2_using_simd_direct.fmx",
+                "module t;\nfn probe() -> bool using (Simd) { return @cpu_has(Sve2); }\n",
+            ),
+            (
+                "sve_using_simd_if.fmx",
+                "module t;\nfn probe() -> i32 using (Simd) { if @cpu_has(Sve) { return 1; } return 0; }\n",
+            ),
+            (
+                "sve2_using_simd_if.fmx",
+                "module t;\nfn probe() -> i32 using (Simd) { if @cpu_has(Sve2) { return 1; } return 0; }\n",
+            ),
+        ]
+        for fname, body in pos_cases:
+            with self.subTest(case=fname):
+                p = self.write_file(fname, body)
+                proc = _run([str(self.stage1), "check", str(p)], check=False)
+                self.assertEqual(proc.returncode, 0, f"{fname} must not emit spurious E2008:\n{proc.stdout}\n{proc.stderr}")
+                self.assertNotIn("E2008", proc.stdout + proc.stderr)
+
+        neg_p = self.write_file(
+            "genuine_unused_simd.fmx",
+            "module t;\nfn idle() -> i32 using (Simd) { return 42; }\n",
+        )
+        neg_proc = _run([str(self.stage1), "check", str(neg_p)], check=False)
+        self.assertEqual(neg_proc.returncode, 1, "genuine unused using(Simd) must still emit E2008")
+        self.assertIn("E2008", neg_proc.stdout + neg_proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
