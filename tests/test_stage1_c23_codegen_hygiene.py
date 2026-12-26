@@ -400,15 +400,47 @@ fn main() -> i32 using (IO) {
             ],
         )
 
-        # 3. --lib mode: helper prototypes + <stdio.h> emitted and compiles cleanly under -Werror
+        # 3. --lib mode: hello.fmx only calls @print_kv inside main(), which --lib omits;
+        # verify a library with @print_kv in an exported function emits <stdio.h> + helpers
+        # and compiles cleanly under -Werror while still omitting main().
+        hello_lib_prefix = self.work / "hello_print_kv_lib"
+        subprocess.run(
+            [str(self.stage1), "emit", "--lib", str(hello_src), str(hello_lib_prefix)],
+            cwd=ROOT,
+            check=True,
+        )
+        hello_lib_c_text = (self.work / "hello_print_kv_lib.c").read_text(encoding="utf-8")
+        self.assertNotIn("int main(", hello_lib_c_text)
+        self.assertNotIn("#include <stdio.h>", hello_lib_c_text)
+
+        lib_src = self.work / "print_kv_lib_mod.fmx"
+        lib_src.write_text(
+            """\
+module print_kv_lib_mod;
+
+export "C" fn log_values(a: i64, b: bool, s: str) -> i64 using (IO) {
+    @print_kv("a", a);
+    @print_kv("b", b);
+    @print_kv("s", s);
+    return a;
+}
+
+fn main() -> i32 using (IO) {
+    @print_kv("main_only", 999);
+    return 0;
+}
+""",
+            encoding="utf-8",
+        )
         lib_prefix = self.work / "print_kv_lib"
         subprocess.run(
-            [str(self.stage1), "emit", "--lib", str(hello_src), str(lib_prefix)],
+            [str(self.stage1), "emit", "--lib", str(lib_src), str(lib_prefix)],
             cwd=ROOT,
             check=True,
         )
         lib_c = self.work / "print_kv_lib.c"
         lib_c_text = lib_c.read_text(encoding="utf-8")
+        self.assertNotIn("int main(", lib_c_text)
         self.assertIn("#include <stdio.h>", lib_c_text)
         self.assertIsNone(raw_print_kv_re.search(lib_c_text), "leaked raw print_kv() in --lib C output")
         for helper in helper_names:
