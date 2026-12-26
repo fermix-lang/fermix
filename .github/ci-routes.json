@@ -171,7 +171,8 @@
       "description": "Standalone tooling scripts (non-root CI/governance)",
       "patterns": [
         "scripts/run_fuzz_perf.py",
-        "scripts/trae_hook_guard.py"
+        "scripts/trae_hook_guard.py",
+        "scripts/trae_hook_policy.json"
       ]
     }
   }
