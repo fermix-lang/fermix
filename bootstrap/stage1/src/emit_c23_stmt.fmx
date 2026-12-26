@@ -5025,10 +5025,18 @@ fn ternary_is_sum_as_u8(stream: i64, src: i64, s: i64, e: i64, sum_tok: i64) -> 
 
 fn ternary_ident_used_in_range(stream: i64, src: i64, start: i64, end: i64, ident_tok: i64) -> bool using (FFI) {
     var q: i64 = start;
-    while q < end && tok_kind(stream, q) != TOK_EOF {
-        if tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, ident_tok) {
+    var prev2_k: i64 = 0;
+    var prev_k: i64 = 0;
+    while q < end {
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_EOF {
+            break;
+        }
+        if k == TOK_IDENT && prev_k != TOK_DOT && !(prev_k == TOK_COLON && prev2_k == TOK_COLON) && tok_eq_tok(stream, src, q, ident_tok) {
             return true;
         }
+        prev2_k = prev_k;
+        prev_k = k;
         q += 1;
     }
     return false;
