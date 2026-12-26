@@ -62,6 +62,7 @@ def _compile_c(cc: str, std: str, c_file: Path, out: Path) -> None:
         str(c_file),
         str(RUNTIME_C),
         f"-I{RUNTIME_INC}",
+        *([] if os.name == "nt" else ["-pthread"]),
         "-o",
         str(out),
     ]
