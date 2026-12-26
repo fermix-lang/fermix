@@ -1184,7 +1184,13 @@ fn unsigned_result_ty(inout c: Compiler, lty: i64, rty: i64) -> i64 {
 
 fn ty_is_agg(inout c: Compiler, t: i64) -> bool {
     let k: i64 = ty_kind_of(inout c, t);
-    return k == TY_STRUCT || k == TY_ARRAY || k == TY_SLICE;
+    if k == TY_STRUCT || k == TY_ARRAY || k == TY_SLICE {
+        return true;
+    }
+    if k == TY_ENUM && t >= 0 && t < c.n_types && c.ty_size[t] > 4 {
+        return true;
+    }
+    return false;
 }
 
 fn ty_size_of(inout c: Compiler, t: i64) -> i64 {

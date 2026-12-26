@@ -593,6 +593,140 @@ fn fc2_find_abi_enum(amod: AbiModule, toks: i64, src: i64, name_pos: i64) -> i64
     return -1;
 }
 
+fn fc2_ensure_prim_type(inout m: FcoreV2Module, toks: i64, src: i64, prim: i64) -> TypeId using (FFI) {
+    let ex: TypeId = fc2_find_existing_type(m, toks, src, FC2_TY_PRIM, prim, 0);
+    if type_id_is_valid(ex) {
+        return ex;
+    }
+    let sz: i64 = fc2_prim_size(prim);
+    let al: i64 = fc2_prim_align(prim);
+    let lid: LayoutId = fc2_push_layout(inout m, sz, al, sz, 0);
+    return fc2_push_type(inout m, FC2_TY_PRIM, prim, 0, lid, 0, 0, 0);
+}
+
+fn fc2_tok_to_abi_prim(toks: i64, src: i64, p: i64) -> i64 using (FFI) {
+    if tok_is_kw(toks, src, p, "bool") { return ABI_PRIM_BOOL; }
+    if tok_is_kw(toks, src, p, "i8") { return ABI_PRIM_I8; }
+    if tok_is_kw(toks, src, p, "u8") { return ABI_PRIM_U8; }
+    if tok_is_kw(toks, src, p, "i16") { return ABI_PRIM_I16; }
+    if tok_is_kw(toks, src, p, "u16") { return ABI_PRIM_U16; }
+    if tok_is_kw(toks, src, p, "i32") { return ABI_PRIM_I32; }
+    if tok_is_kw(toks, src, p, "u32") { return ABI_PRIM_U32; }
+    if tok_is_kw(toks, src, p, "i64") { return ABI_PRIM_I64; }
+    if tok_is_kw(toks, src, p, "u64") { return ABI_PRIM_U64; }
+    if tok_is_kw(toks, src, p, "isize") { return ABI_PRIM_ISIZE; }
+    if tok_is_kw(toks, src, p, "usize") { return ABI_PRIM_USIZE; }
+    if tok_is_kw(toks, src, p, "f32") { return ABI_PRIM_F32; }
+    if tok_is_kw(toks, src, p, "f64") { return ABI_PRIM_F64; }
+    if tok_is_kw(toks, src, p, "str") { return ABI_PRIM_STR; }
+    return ABI_PRIM_I64;
+}
+
+fn fc2_find_enum_brace(toks: i64, enum_name_pos: i64) -> i64 using (FFI) {
+    var q: i64 = enum_name_pos + 1;
+    if tok_kind(toks, q) == TOK_LBRACKET {
+        q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    if tok_kind(toks, q) == TOK_LBRACE {
+        return q;
+    }
+    return -1;
+}
+
+fn fc2_compute_payload_enum_layout(
+    inout m: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    enum_name_pos: i64,
+    inout out_size: i64,
+    inout out_align: i64
+) using (FFI) {
+    let q: i64 = fc2_find_enum_brace(toks, enum_name_pos);
+    if q < 0 {
+        out_size = 16;
+        out_align = 8;
+        return;
+    }
+    let _tag_tid: TypeId = fc2_ensure_prim_type(inout m, toks, src, ABI_PRIM_I32);
+    let end_b: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+    var union_align: i64 = 1;
+    var vp: i64 = q + 1;
+    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+        if tok_kind(toks, vp) == TOK_COMMA || tok_kind(toks, vp) == TOK_SEMI {
+            vp += 1;
+            continue;
+        }
+        if tok_kind(toks, vp) == TOK_IDENT {
+            vp += 1;
+            if vp < end_b - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                var fp: i64 = vp + 1;
+                while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                    if tok_kind(toks, fp) == TOK_COMMA {
+                        fp += 1;
+                        continue;
+                    }
+                    let prim: i64 = fc2_tok_to_abi_prim(toks, src, fp);
+                    let _ftid: TypeId = fc2_ensure_prim_type(inout m, toks, src, prim);
+                    let fal: i64 = fc2_prim_align(prim);
+                    if fal > union_align { union_align = fal; }
+                    let nfp: i64 = core_skip_type(toks, src, fp);
+                    if nfp <= fp { fp += 1; } else { fp = nfp; }
+                }
+                vp = pe;
+            } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
+                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF {
+                    vp += 1;
+                }
+            }
+            continue;
+        }
+        vp += 1;
+    }
+    var total_align: i64 = 4;
+    if union_align > total_align { total_align = union_align; }
+    let data_off: i64 = fc2_align_up(4, union_align);
+    var max_end: i64 = 4;
+    vp = q + 1;
+    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+        if tok_kind(toks, vp) == TOK_COMMA || tok_kind(toks, vp) == TOK_SEMI {
+            vp += 1;
+            continue;
+        }
+        if tok_kind(toks, vp) == TOK_IDENT {
+            vp += 1;
+            if vp < end_b - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                var fp: i64 = vp + 1;
+                var cur_off: i64 = data_off;
+                while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                    if tok_kind(toks, fp) == TOK_COMMA {
+                        fp += 1;
+                        continue;
+                    }
+                    let prim: i64 = fc2_tok_to_abi_prim(toks, src, fp);
+                    let fsz: i64 = fc2_prim_size(prim);
+                    let fal: i64 = fc2_prim_align(prim);
+                    let off: i64 = fc2_align_up(cur_off, fal);
+                    cur_off = off + fsz;
+                    let nfp: i64 = core_skip_type(toks, src, fp);
+                    if nfp <= fp { fp += 1; } else { fp = nfp; }
+                }
+                if cur_off > max_end { max_end = cur_off; }
+                vp = pe;
+            } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
+                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF {
+                    vp += 1;
+                }
+            }
+            continue;
+        }
+        vp += 1;
+    }
+    out_align = total_align;
+    out_size = fc2_align_up(max_end, total_align);
+}
+
 // Lower an `AbiModule` type ID into F-Core v2 Table 1 (`types` + `layouts`).
 fn fc2_lower_abi_type(inout m: FcoreV2Module, amod: AbiModule, toks: i64, src: i64, abi_tid: i64, depth: i64) -> TypeId using (FFI) {
     if abi_tid < 0 || abi_tid >= amod.n_types || depth > 16 {
@@ -683,7 +817,10 @@ fn fc2_lower_abi_type(inout m: FcoreV2Module, amod: AbiModule, toks: i64, src: i
                 if (af & ABI_FLAG_FROZEN) != 0 {
                     eflags = FC2_TY_FLAG_FROZEN;
                 }
-                lid = fc2_push_layout(inout m, 16, 8, 16, 0);
+                var esz: i64 = 16;
+                var eal: i64 = 8;
+                fc2_compute_payload_enum_layout(inout m, toks, src, aa, inout esz, inout eal);
+                lid = fc2_push_layout(inout m, esz, eal, esz, 0);
             } else {
                 if (af & ABI_FLAG_FROZEN) != 0 {
                     eflags = FC2_TY_FLAG_FROZEN;
@@ -2636,6 +2773,8 @@ struct Fc2Body {
     next_loop_id: i64,
     enum_vals: i64,
     n_enum_vals: i64,
+    pay_vars: i64,
+    n_pay_vars: i64,
     next_for_id: i64,
     next_match_id: i64,
 }
@@ -2778,6 +2917,8 @@ fn fc2_body_new() -> Fc2Body using (FFI) {
         next_loop_id: 0,
         enum_vals: fmx_ast_new(),
         n_enum_vals: 0,
+        pay_vars: fmx_ast_new(),
+        n_pay_vars: 0,
         next_for_id: 0,
         next_match_id: 0,
     };
@@ -2789,6 +2930,7 @@ fn fc2_body_free(b: Fc2Body) using (FFI) {
     fmx_ast_free(b.extras);
     fmx_ast_free(b.fns);
     fmx_ast_free(b.enum_vals);
+    fmx_ast_free(b.pay_vars);
 }
 
 fn fc2_body_push_node(inout b: Fc2Body, tag: i64, na: i64, nb: i64, nc: i64) -> i64 using (FFI) {
@@ -2906,6 +3048,7 @@ fn fc2_body_lower_val(inout b: Fc2Body, toks: i64, src: i64, raw_s: i64, raw_e: 
 const FC2_VAL_SYNTH_GUARD: i64 = 100;
 const FC2_VAL_SYNTH_INC: i64 = 102;
 const FC2_VAL_SYNTH_MATCH_CMP: i64 = 103;
+const FC2_VAL_SYNTH_PAYLOAD_BIND: i64 = 104;
 
 fn fc2_synth_flag_id(lid: i64, is_cnt: bool) -> i64 {
     var odd: i64 = 0;
@@ -2960,6 +3103,21 @@ fn fc2_lookup_enum_val(b: Fc2Body, toks: i64, src: i64, enum_tok: i64, var_tok: 
     return false;
 }
 
+fn fc2_lookup_pay_var(b: Fc2Body, toks: i64, src: i64, enum_tok: i64, var_tok: i64, inout out_tag: i64, inout out_nfields: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < b.n_pay_vars {
+        let et: i64 = fmx_ast_tag(b.pay_vars, i);
+        let vt: i64 = fmx_ast_a(b.pay_vars, i);
+        if tok_eq_tok(toks, src, et, enum_tok) && tok_eq_tok(toks, src, vt, var_tok) {
+            out_tag = fmx_ast_b(b.pay_vars, i);
+            out_nfields = fmx_ast_c(b.pay_vars, i);
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
@@ -2971,7 +3129,7 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
             }
             if tok_kind(toks, q) == TOK_LBRACE {
                 let end_b: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                // Detect payload enums: skip registering as plain integer constants.
+                // Detect payload enums: register variants in pay_vars instead of plain integer constants.
                 var has_payload: bool = false;
                 var sp: i64 = q + 1;
                 while sp < end_b - 1 && tok_kind(toks, sp) != TOK_EOF {
@@ -2989,7 +3147,44 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                         sp += 1;
                     }
                 }
-                if !has_payload {
+                if has_payload {
+                    var vp: i64 = q + 1;
+                    var tag_val: i64 = 0;
+                    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+                        if tok_kind(toks, vp) == TOK_COMMA || tok_kind(toks, vp) == TOK_SEMI {
+                            vp += 1;
+                            continue;
+                        }
+                        if tok_kind(toks, vp) == TOK_IDENT {
+                            let var_tok: i64 = vp;
+                            vp += 1;
+                            var n_fields: i64 = 0;
+                            if vp < end_b - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                                let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                                var fp: i64 = vp + 1;
+                                while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                                    if tok_kind(toks, fp) == TOK_COMMA {
+                                        fp += 1;
+                                        continue;
+                                    }
+                                    n_fields += 1;
+                                    let nfp: i64 = core_skip_type(toks, src, fp);
+                                    if nfp <= fp { fp += 1; } else { fp = nfp; }
+                                }
+                                vp = pe;
+                            } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
+                                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF {
+                                    vp += 1;
+                                }
+                            }
+                            fmx_ast_push(b.pay_vars, enum_tok, var_tok, tag_val, n_fields);
+                            b.n_pay_vars += 1;
+                            tag_val += 1;
+                            continue;
+                        }
+                        vp += 1;
+                    }
+                } else {
                     var vp: i64 = q + 1;
                     var cur_val: i64 = 0;
                     while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
@@ -3239,6 +3434,45 @@ fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, b
         var is_wild: i64 = 0;
         if pe - ps == 1 && tok_kind(toks, ps) == TOK_IDENT && tok_is_kw(toks, src, ps, "_") {
             is_wild = 1;
+        }
+        // Payload enum pattern binding: EnumName.Variant(b0, b1, ...)
+        if is_wild == 0 && b.n_pay_vars > 0 && ps + 3 < pe
+            && tok_kind(toks, ps) == TOK_IDENT
+            && tok_kind(toks, ps + 1) == TOK_DOT
+            && tok_kind(toks, ps + 2) == TOK_IDENT
+            && tok_kind(toks, ps + 3) == TOK_LPAREN {
+            var ptag: i64 = 0;
+            var pnfields: i64 = 0;
+            if fc2_lookup_pay_var(b, toks, src, ps, ps + 2, inout ptag, inout pnfields) {
+                let p_end: i64 = core_skip_balanced(toks, ps + 3, TOK_LPAREN, TOK_RPAREN);
+                let b_toks: i64 = fmx_ast_new();
+                var n_bt: i64 = 0;
+                var bp: i64 = ps + 4;
+                var fidx: i64 = 0;
+                while bp < p_end - 1 && tok_kind(toks, bp) != TOK_EOF {
+                    if tok_kind(toks, bp) == TOK_COMMA {
+                        bp += 1;
+                        continue;
+                    }
+                    if tok_kind(toks, bp) == TOK_IDENT && !tok_is_kw(toks, src, bp, "_") {
+                        fmx_ast_push(b_toks, bp, fidx, 0, 0);
+                        n_bt += 1;
+                    }
+                    fidx += 1;
+                    bp += 1;
+                }
+                var bi: i64 = n_bt - 1;
+                while bi >= 0 {
+                    let b_pos: i64 = fmx_ast_tag(b_toks, bi);
+                    let bf_idx: i64 = fmx_ast_a(b_toks, bi);
+                    let bex: i64 = fc2_body_push_extra(inout b, ps + 2, bf_idx, mid, 0);
+                    let bval: i64 = fc2_body_push_node(inout b, CORE_VALUE, FC2_VAL_SYNTH_PAYLOAD_BIND, bex, 0);
+                    let blet: i64 = fc2_body_push_node(inout b, CORE_LET, b_pos, bval, CORE_LET_IMMUT);
+                    arm_h = fc2_body_push_link(inout b, blet, arm_h);
+                    bi -= 1;
+                }
+                fmx_ast_free(b_toks);
+            }
         }
         fmx_ast_push(arms, ps, pe, arm_h, is_wild);
         n_arms += 1;
@@ -3816,6 +4050,52 @@ fn fc2_body_dump_tok_span_ev(b: Fc2Body, toks: i64, src: i64, out: i64, start_po
                 continue;
             }
         }
+        if b.n_pay_vars > 0 && p + 2 < end_pos
+            && tok_kind(toks, p) == TOK_IDENT
+            && tok_kind(toks, p + 1) == TOK_DOT
+            && tok_kind(toks, p + 2) == TOK_IDENT {
+            var ptag: i64 = 0;
+            var pnfields: i64 = 0;
+            if fc2_lookup_pay_var(b, toks, src, p, p + 2, inout ptag, inout pnfields) {
+                emit_tok_text(toks, src, out, p);
+                fmx_str_push_cstr(out, " . { tag : ");
+                fmx_str_push_i64(out, ptag);
+                if p + 3 < end_pos && tok_kind(toks, p + 3) == TOK_LPAREN {
+                    let p_end: i64 = core_skip_balanced(toks, p + 3, TOK_LPAREN, TOK_RPAREN);
+                    var ap: i64 = p + 4;
+                    var fidx: i64 = 0;
+                    while ap < p_end - 1 && tok_kind(toks, ap) != TOK_EOF {
+                        var ae: i64 = ap;
+                        while ae < p_end - 1 && tok_kind(toks, ae) != TOK_COMMA && tok_kind(toks, ae) != TOK_EOF {
+                            if tok_kind(toks, ae) == TOK_LPAREN { ae = core_skip_balanced(toks, ae, TOK_LPAREN, TOK_RPAREN); }
+                            else if tok_kind(toks, ae) == TOK_LBRACKET { ae = core_skip_balanced(toks, ae, TOK_LBRACKET, TOK_RBRACKET); }
+                            else if tok_kind(toks, ae) == TOK_LBRACE { ae = core_skip_balanced(toks, ae, TOK_LBRACE, TOK_RBRACE); }
+                            else { ae += 1; }
+                        }
+                        if ae > ap {
+                            fmx_str_push_cstr(out, " , ");
+                            emit_tok_text(toks, src, out, p + 2);
+                            fmx_str_push_cstr(out, "_f");
+                            fmx_str_push_i64(out, fidx);
+                            fmx_str_push_cstr(out, " : ");
+                            fc2_body_dump_tok_span_ev(b, toks, src, out, ap, ae);
+                            fidx += 1;
+                        }
+                        if ae < p_end - 1 && tok_kind(toks, ae) == TOK_COMMA {
+                            ap = ae + 1;
+                        } else {
+                            ap = ae;
+                        }
+                    }
+                    fmx_str_push_cstr(out, " }");
+                    p = p_end;
+                } else {
+                    fmx_str_push_cstr(out, " }");
+                    p += 3;
+                }
+                continue;
+            }
+        }
         emit_tok_text(toks, src, out, p);
         p += 1;
     }
@@ -3861,6 +4141,17 @@ fn fc2_body_dump_value(b: Fc2Body, val_nid: i64, toks: i64, src: i64, out: i64) 
         fmx_str_push_cstr(out, "expr(");
         emit_tok_text(toks, src, out, va);
         fmx_str_push_cstr(out, " + 1)");
+    } else if vkind == FC2_VAL_SYNTH_PAYLOAD_BIND {
+        let var_tok: i64 = fmx_ast_tag(b.extras, va);
+        let fidx: i64 = fmx_ast_a(b.extras, va);
+        let mid: i64 = fmx_ast_b(b.extras, va);
+        fmx_str_push_cstr(out, "expr(_fmx_match_");
+        fmx_str_push_i64(out, mid);
+        fmx_str_push_cstr(out, " . ");
+        emit_tok_text(toks, src, out, var_tok);
+        fmx_str_push_cstr(out, "_f");
+        fmx_str_push_i64(out, fidx);
+        fmx_str_push_cstr(out, ")");
     } else if vkind == FC2_VAL_SYNTH_MATCH_CMP {
         let ps: i64 = fmx_ast_tag(b.extras, va);
         let pe: i64 = fmx_ast_a(b.extras, va);
@@ -3877,10 +4168,27 @@ fn fc2_body_dump_value(b: Fc2Body, val_nid: i64, toks: i64, src: i64, out: i64) 
                 fmx_str_push_cstr(out, " || ");
             }
             first_alt = false;
-            fmx_str_push_cstr(out, "_fmx_match_");
-            fmx_str_push_i64(out, vb);
-            fmx_str_push_cstr(out, " == ");
-            fc2_body_dump_tok_span_ev(b, toks, src, out, sp, se);
+            var handled_pay: bool = false;
+            if b.n_pay_vars > 0 && sp + 2 < se
+                && tok_kind(toks, sp) == TOK_IDENT
+                && tok_kind(toks, sp + 1) == TOK_DOT
+                && tok_kind(toks, sp + 2) == TOK_IDENT {
+                var ptag: i64 = 0;
+                var pnfields: i64 = 0;
+                if fc2_lookup_pay_var(b, toks, src, sp, sp + 2, inout ptag, inout pnfields) {
+                    fmx_str_push_cstr(out, "_fmx_match_");
+                    fmx_str_push_i64(out, vb);
+                    fmx_str_push_cstr(out, " . tag == ");
+                    fmx_str_push_i64(out, ptag);
+                    handled_pay = true;
+                }
+            }
+            if !handled_pay {
+                fmx_str_push_cstr(out, "_fmx_match_");
+                fmx_str_push_i64(out, vb);
+                fmx_str_push_cstr(out, " == ");
+                fc2_body_dump_tok_span_ev(b, toks, src, out, sp, se);
+            }
             if se < pe && tok_kind(toks, se) == TOK_PIPE {
                 sp = se + 1;
             } else {
@@ -4421,7 +4729,7 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             fmx_str_push_cstr(out, ", stride=");
             fmx_str_push_i64(out, st);
             fmx_str_push_cstr(out, ")");
-            // If a concrete struct owns this layout, emit deterministic field offsets
+            // If a concrete struct or payload enum owns this layout, emit deterministic field offsets
             var ti: i64 = 0;
             while ti < m.n_types {
                 if fmx_ast_tag(m.types, ti) == FC2_TY_STRUCT && fmx_ast_c(m.types, ti) == i {
@@ -4442,6 +4750,84 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
                             fmx_str_push_i64(out, ft_id);
                             fmx_str_push_cstr(out, "]");
                             fi += 1;
+                        }
+                        fmx_str_push_cstr(out, "]");
+                    }
+                    break;
+                } else if fmx_ast_tag(m.types, ti) == FC2_TY_ENUM && fmx_ast_c(m.types, ti) == i && sz > 4 && (fmx_ast_tag(m.type_flags, ti) & FC2_TY_FLAG_RESILIENT) == 0 {
+                    let ename_p: i64 = fmx_ast_a(m.types, ti);
+                    let eq: i64 = fc2_find_enum_brace(toks, ename_p);
+                    if eq >= 0 {
+                        let e_end: i64 = core_skip_balanced(toks, eq, TOK_LBRACE, TOK_RBRACE);
+                        let i32_t: TypeId = fc2_find_existing_type(m, toks, src, FC2_TY_PRIM, ABI_PRIM_I32, 0);
+                        fmx_str_push_cstr(out, " fields=[tag@0:type[");
+                        if type_id_is_valid(i32_t) { fmx_str_push_i64(out, i32_t.idx); } else { fmx_str_push_i64(out, 0); }
+                        fmx_str_push_cstr(out, "]");
+                        var union_al: i64 = 1;
+                        var vp: i64 = eq + 1;
+                        while vp < e_end - 1 && tok_kind(toks, vp) != TOK_EOF {
+                            if tok_kind(toks, vp) == TOK_COMMA || tok_kind(toks, vp) == TOK_SEMI { vp += 1; continue; }
+                            if tok_kind(toks, vp) == TOK_IDENT {
+                                vp += 1;
+                                if vp < e_end - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                                    let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                                    var fp: i64 = vp + 1;
+                                    while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                                        if tok_kind(toks, fp) == TOK_COMMA { fp += 1; continue; }
+                                        let prim: i64 = fc2_tok_to_abi_prim(toks, src, fp);
+                                        let fal: i64 = fc2_prim_align(prim);
+                                        if fal > union_al { union_al = fal; }
+                                        let nfp: i64 = core_skip_type(toks, src, fp);
+                                        if nfp <= fp { fp += 1; } else { fp = nfp; }
+                                    }
+                                    vp = pe;
+                                } else if vp < e_end - 1 && tok_kind(toks, vp) == TOK_EQ {
+                                    while vp < e_end - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF { vp += 1; }
+                                }
+                                continue;
+                            }
+                            vp += 1;
+                        }
+                        let data_off: i64 = fc2_align_up(4, union_al);
+                        vp = eq + 1;
+                        while vp < e_end - 1 && tok_kind(toks, vp) != TOK_EOF {
+                            if tok_kind(toks, vp) == TOK_COMMA || tok_kind(toks, vp) == TOK_SEMI { vp += 1; continue; }
+                            if tok_kind(toks, vp) == TOK_IDENT {
+                                let v_tok: i64 = vp;
+                                vp += 1;
+                                if vp < e_end - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                                    let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
+                                    var fp: i64 = vp + 1;
+                                    var cur_off: i64 = data_off;
+                                    var fidx: i64 = 0;
+                                    while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                                        if tok_kind(toks, fp) == TOK_COMMA { fp += 1; continue; }
+                                        let prim: i64 = fc2_tok_to_abi_prim(toks, src, fp);
+                                        let fsz: i64 = fc2_prim_size(prim);
+                                        let fal: i64 = fc2_prim_align(prim);
+                                        let off: i64 = fc2_align_up(cur_off, fal);
+                                        let ft: TypeId = fc2_find_existing_type(m, toks, src, FC2_TY_PRIM, prim, 0);
+                                        fmx_str_push_cstr(out, ", ");
+                                        emit_tok_text(toks, src, out, v_tok);
+                                        fmx_str_push_cstr(out, "_f");
+                                        fmx_str_push_i64(out, fidx);
+                                        fmx_str_push_cstr(out, "@");
+                                        fmx_str_push_i64(out, off);
+                                        fmx_str_push_cstr(out, ":type[");
+                                        if type_id_is_valid(ft) { fmx_str_push_i64(out, ft.idx); } else { fmx_str_push_i64(out, 0); }
+                                        fmx_str_push_cstr(out, "]");
+                                        cur_off = off + fsz;
+                                        fidx += 1;
+                                        let nfp: i64 = core_skip_type(toks, src, fp);
+                                        if nfp <= fp { fp += 1; } else { fp = nfp; }
+                                    }
+                                    vp = pe;
+                                } else if vp < e_end - 1 && tok_kind(toks, vp) == TOK_EQ {
+                                    while vp < e_end - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF { vp += 1; }
+                                }
+                                continue;
+                            }
+                            vp += 1;
                         }
                         fmx_str_push_cstr(out, "]");
                     }
