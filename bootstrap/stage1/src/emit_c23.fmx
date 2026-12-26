@@ -217,6 +217,19 @@ fn emit_fcore_lifted_closure(
 
     if is_block {
         emit_block_body_tv(stream, src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, 1);
+    } else if cl_res_ok >= 0 {
+        let ek: i64 = prescan_fallible_expr_body_kind(ctx, stream, src, body_s, cl_res_ok, cl_res_err);
+        if ek == 1 {
+            emit_return_value_expr(stream, src, out, body_s + 1, ctx, cl_fc, cl_lhead, -1, 1, true);
+        } else if ek == 2 {
+            emit_if_value_stmt(stream, src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, 1, true, -1);
+        } else if ek == 3 {
+            emit_match_stmt(stream, src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, 1, true, -1);
+        } else if ek == 4 {
+            emit_return_value_expr(stream, src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, true);
+        } else {
+            emit_return_value_expr(stream, src, out, body_s, ctx, cl_fc, cl_lhead, -1, 1, false);
+        }
     } else {
         if !is_void_ret {
             fmx_str_push_cstr(out, "    return ");

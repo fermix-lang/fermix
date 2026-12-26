@@ -1287,3 +1287,40 @@ fn prescan_ret_err_pos(stream: i64, ret_pos: i64) -> i64 using (FFI) {
     }
     return -1;
 }
+
+// Classify the body expression token start of a fallible expression-body closure
+// (`fn(...) -> T ! E => body`):
+//   0 = normal ok expression (including `()`/`unit` and `expr? + tail`)
+//   1 = explicit `fail <expr>`
+//   2 = `if ...` expression
+//   3 = `match ...` expression
+//   4 = direct error enum variant (`E.Variant`, `E.Variant(...)`, `E.Variant.{...}`)
+//       when `E` is an enum distinct from `T`
+fn prescan_fallible_expr_body_kind(
+    ctx: i64,
+    stream: i64,
+    src: i64,
+    body_s: i64,
+    res_ok: i64,
+    res_err: i64
+) -> i64 using (FFI) {
+    if tok_is_kw(stream, src, body_s, "fail") {
+        return 1;
+    }
+    if tok_is_kw(stream, src, body_s, "if") {
+        return 2;
+    }
+    if tok_is_kw(stream, src, body_s, "match") {
+        return 3;
+    }
+    if ctx >= 0 && res_ok >= 0 && res_err >= 0
+        && ctx_is_enum(ctx, stream, src, res_err)
+        && !tok_eq_tok(stream, src, res_ok, res_err)
+        && tok_kind(stream, body_s) == TOK_IDENT
+        && tok_kind(stream, body_s + 1) == TOK_DOT
+        && tok_kind(stream, body_s + 2) == TOK_IDENT
+        && tok_eq_tok(stream, src, body_s, res_err) {
+        return 4;
+    }
+    return 0;
+}
