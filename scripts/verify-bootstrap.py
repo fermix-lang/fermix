@@ -218,10 +218,17 @@ def _run_decoupled_chain(
     _compile_stage1_c(cc, stage2_c, std_c, std_inc, stage2, root)
     subprocess.run([str(stage2), str(src), str(stage3_c)], cwd=root, check=True)
 
+    h2 = sha256_file(stage2_c)
+    h3 = sha256_file(stage3_c)
+    if h2 == h3:
+        if check_binary_size(stage2, work) != 0:
+            return None
+        h_seed = sha256_file(seed)
+        return stage2, stage2_c, h_seed, h2
+
     _compile_stage1_c(cc, stage3_c, std_c, std_inc, stage3, root)
     subprocess.run([str(stage3), str(src), str(stage4_c)], cwd=root, check=True)
 
-    h3 = sha256_file(stage3_c)
     h4 = sha256_file(stage4_c)
     if h3 != h4:
         print(

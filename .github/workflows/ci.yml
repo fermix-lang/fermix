@@ -91,7 +91,7 @@ jobs:
       - name: Build Stage-2 bootstrap compiler (on cache miss)
         if: needs.route.outputs.docs_only != 'true' && steps.bootstrap-cache.outputs.cache-hit != 'true'
         env:
-          FERMIX_STAGE2_OPT: "-O1"
+          FERMIX_STAGE2_OPT: "-O2"
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.cache/fermix-bootstrap"
@@ -158,7 +158,7 @@ jobs:
       - name: Build Stage-2 bootstrap compiler (on cache miss)
         if: needs.route.outputs.docs_only != 'true' && steps.bootstrap-cache.outputs.cache-hit != 'true'
         env:
-          FERMIX_STAGE2_OPT: "-O1"
+          FERMIX_STAGE2_OPT: "-O2"
         run: |
           set -euo pipefail
           if [ ! -x "$HOME/.cache/fermix-bootstrap/fermix1_stage2" ]; then

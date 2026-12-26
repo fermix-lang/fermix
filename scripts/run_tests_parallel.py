@@ -140,7 +140,7 @@ def bootstrap_shared_stage2(root: Path, work: Path, stage2_opt: str | None = Non
     stage2_c = work / "fermix1_stage2.c"
     stage2_bin = work / f"fermix1_stage2{EXE_SUFFIX}"
 
-    compile_c_binary(cc, seed_c, runtime_dir, seed_bin, opt_flag="-O1")
+    compile_c_binary(cc, seed_c, runtime_dir, seed_bin, opt_flag="-O2")
     emit = subprocess.run(
         [str(seed_bin), "emit", str(stage1_fmx), str(stage2_c)],
         cwd=root,

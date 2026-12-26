@@ -94,5 +94,61 @@ class VerifyBootstrapTests(unittest.TestCase):
         self.assertNotIn("-Wl,-dead_strip", win_flags)
 
 
+    def test_decoupled_chain_short_circuits_when_stage2_already_fixed_point(self) -> None:
+        compiled: list[str] = []
+
+        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root):
+            compiled.append(out_bin.name)
+            out_bin.write_bytes(b"bin")
+
+        def fake_run(cmd, cwd=None, check=False):
+            Path(cmd[-1]).write_text("/* identical */\n", encoding="utf-8")
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            seed = work / "seed.c"
+            seed.write_text("/* seed */\n", encoding="utf-8")
+            src = work / "fermix1.fmx"
+            src.write_text("fn main() -> i64 { 0 }\n", encoding="utf-8")
+            with (
+                mock.patch.object(bootstrap, "_compile_stage1_c", side_effect=fake_compile),
+                mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(bootstrap, "check_binary_size", return_value=0) as size_mock,
+            ):
+                res = bootstrap._run_decoupled_chain(work, src, seed, "gcc", "", work)
+            self.assertIsNotNone(res)
+            self.assertEqual(compiled, ["stage1_old", "stage2"])
+            size_mock.assert_called_once()
+
+    def test_decoupled_chain_runs_stage3_when_stage2_differs_from_stage3_c(self) -> None:
+        compiled: list[str] = []
+        outputs = ["/* stage2 */\n", "/* stage3 */\n", "/* stage3 */\n"]
+
+        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root):
+            compiled.append(out_bin.name)
+            out_bin.write_bytes(b"bin")
+
+        def fake_run(cmd, cwd=None, check=False):
+            Path(cmd[-1]).write_text(outputs.pop(0), encoding="utf-8")
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            seed = work / "seed.c"
+            seed.write_text("/* seed */\n", encoding="utf-8")
+            src = work / "fermix1.fmx"
+            src.write_text("fn main() -> i64 { 0 }\n", encoding="utf-8")
+            with (
+                mock.patch.object(bootstrap, "_compile_stage1_c", side_effect=fake_compile),
+                mock.patch.object(bootstrap.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(bootstrap, "check_binary_size", return_value=0) as size_mock,
+            ):
+                res = bootstrap._run_decoupled_chain(work, src, seed, "gcc", "", work)
+            self.assertIsNotNone(res)
+            self.assertEqual(compiled, ["stage1_old", "stage2", "stage3"])
+            size_mock.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
