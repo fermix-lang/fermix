@@ -130,155 +130,6 @@ impl Drop for FmtBuf {
     }
 }
 
-impl FmtBuf {
-    fn len(inout self: FmtBuf) -> usize using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        let n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-        return n;
-    }
-
-    fn clear(inout self: FmtBuf) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_clear(inout tmp);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-    }
-
-    fn push_str(inout self: FmtBuf, s: str) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_cstr(inout tmp, s);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-    }
-
-    fn push_i64(inout self: FmtBuf, val: i64) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_i64(inout tmp, val);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-    }
-
-    fn push_char(inout self: FmtBuf, ch: u8) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_char(inout tmp, ch);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-    }
-
-    fn nl(inout self: FmtBuf) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_char(inout tmp, 10);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-    }
-
-    fn kv_str(inout self: FmtBuf, key: str, val: str) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_cstr(inout tmp, key);
-            fermix_str_push_cstr(inout tmp, "=");
-            fermix_str_push_cstr(inout tmp, val);
-            fermix_str_push_char(inout tmp, 10);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-    }
-
-    fn kv_i64(inout self: FmtBuf, key: str, val: i64) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_cstr(inout tmp, key);
-            fermix_str_push_cstr(inout tmp, "=");
-            fermix_str_push_i64(inout tmp, val);
-            fermix_str_push_char(inout tmp, 10);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-    }
-
-    fn kv_f64(inout self: FmtBuf, key: str, val: f64, decimals: u32) using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        raw(FFI) {
-            fermix_str_push_cstr(inout tmp, key);
-            fermix_str_push_cstr(inout tmp, "=");
-            fermix_str_push_f64_fixed(inout tmp, val, decimals);
-            fermix_str_push_char(inout tmp, 10);
-        }
-        self.data = tmp.data;
-        self.len = tmp.len;
-        self.cap = tmp.cap;
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-    }
-
-    fn as_cstr(inout self: FmtBuf) -> str using (IO, FFI) {
-        var tmp: FermixStr = FermixStr.{
-            data: self.data,
-            len: self.len,
-            cap: self.cap,
-        };
-        let _n: usize = raw(FFI) { fermix_str_len(inout tmp) };
-        let cstr: str = raw(FFI) { fermix_str_as_cstr(inout tmp) };
-        return cstr;
-    }
-}
-
 pub fn fmt_new() -> FmtBuf using (IO, FFI) {
     var raw_s: FermixStr = raw(FFI) { fermix_str_new() };
     raw(FFI) {
@@ -539,6 +390,92 @@ pub fn fmt_append_file(inout b: FmtBuf, path: str) -> usize ! IoErr using (IO, F
         fail io_err_from_code(err);
     }
     return n;
+}
+
+impl FmtBuf {
+    fn len(inout self: FmtBuf) -> usize using (IO, FFI) {
+        return fmt_len(inout self);
+    }
+
+    fn clear(inout self: FmtBuf) using (IO, FFI) {
+        fmt_clear(inout self);
+    }
+
+    fn push_str(inout self: FmtBuf, s: str) using (IO, FFI) {
+        fmt_str(inout self, s);
+    }
+
+    fn push_i64(inout self: FmtBuf, val: i64) using (IO, FFI) {
+        fmt_i64(inout self, val);
+    }
+
+    fn push_char(inout self: FmtBuf, ch: u8) using (IO, FFI) {
+        fmt_char(inout self, ch);
+    }
+
+    fn nl(inout self: FmtBuf) using (IO, FFI) {
+        fmt_nl(inout self);
+    }
+
+    fn kv_str(inout self: FmtBuf, key: str, val: str) using (IO, FFI) {
+        fmt_kv_str(inout self, key, val);
+    }
+
+    fn kv_i64(inout self: FmtBuf, key: str, val: i64) using (IO, FFI) {
+        fmt_kv_i64(inout self, key, val);
+    }
+
+    fn kv_f64(inout self: FmtBuf, key: str, val: f64, decimals: u32) using (IO, FFI) {
+        fmt_kv_f64(inout self, key, val, decimals);
+    }
+
+    fn as_cstr(inout self: FmtBuf) -> str using (IO, FFI) {
+        return fmt_as_cstr(inout self);
+    }
+
+    fn push_safe_str(inout self: FmtBuf, inout s: SafeString) using (IO, FFI) {
+        fmt_safe_str(inout self, inout s);
+    }
+
+    fn push_bytes(inout self: FmtBuf, data: [u8]) using (IO, Mem, FFI) {
+        fmt_bytes(inout self, data);
+    }
+
+    fn push_u64(inout self: FmtBuf, val: u64) using (IO, FFI) {
+        fmt_u64(inout self, val);
+    }
+
+    fn push_f64(inout self: FmtBuf, val: f64) using (IO, FFI) {
+        fmt_f64(inout self, val);
+    }
+
+    fn push_f64_fixed(inout self: FmtBuf, val: f64, decimals: u32) using (IO, FFI) {
+        fmt_f64_fixed(inout self, val, decimals);
+    }
+
+    fn push_bool(inout self: FmtBuf, val: bool) using (IO, FFI) {
+        fmt_bool(inout self, val);
+    }
+
+    fn to_string(inout self: FmtBuf) -> SafeString using (IO, FFI) {
+        return fmt_to_string(inout self);
+    }
+
+    fn flush_stdout(inout self: FmtBuf) -> usize ! IoErr using (IO, FFI) {
+        return fmt_flush_stdout(inout self)?;
+    }
+
+    fn flush_stderr(inout self: FmtBuf) -> usize ! IoErr using (IO, FFI) {
+        return fmt_flush_stderr(inout self)?;
+    }
+
+    fn write_file(inout self: FmtBuf, path: str) -> usize ! IoErr using (IO, FFI) {
+        return fmt_write_file(inout self, path)?;
+    }
+
+    fn append_file(inout self: FmtBuf, path: str) -> usize ! IoErr using (IO, FFI) {
+        return fmt_append_file(inout self, path)?;
+    }
 }
 
 // =========================================================================
@@ -825,6 +762,48 @@ pub fn file_write_fmt(inout w: FileWriter, inout b: FmtBuf) -> usize ! IoErr usi
     let cstr: str = fmt_as_cstr(inout b);
     let _w: usize = file_write_str(inout w, cstr)?;
     return n;
+}
+
+impl FileWriter {
+    fn flush(inout self: FileWriter) -> usize ! IoErr using (IO, FFI) {
+        return file_flush(inout self)?;
+    }
+
+    fn close(inout self: FileWriter) -> bool ! IoErr using (IO, FFI) {
+        return file_close(inout self)?;
+    }
+
+    fn write_str(inout self: FileWriter, s: str) -> usize ! IoErr using (IO, FFI) {
+        return file_write_str(inout self, s)?;
+    }
+
+    fn write_line(inout self: FileWriter, s: str) -> usize ! IoErr using (IO, FFI) {
+        return file_write_line(inout self, s)?;
+    }
+
+    fn write_bytes(inout self: FileWriter, data: [u8]) -> usize ! IoErr using (IO, Mem, FFI) {
+        return file_write_bytes(inout self, data)?;
+    }
+
+    fn write_i64(inout self: FileWriter, val: i64) -> usize ! IoErr using (IO, FFI) {
+        return file_write_i64(inout self, val)?;
+    }
+
+    fn write_u64(inout self: FileWriter, val: u64) -> usize ! IoErr using (IO, FFI) {
+        return file_write_u64(inout self, val)?;
+    }
+
+    fn write_f64(inout self: FileWriter, val: f64) -> usize ! IoErr using (IO, FFI) {
+        return file_write_f64(inout self, val)?;
+    }
+
+    fn write_f64_fixed(inout self: FileWriter, val: f64, decimals: u32) -> usize ! IoErr using (IO, FFI) {
+        return file_write_f64_fixed(inout self, val, decimals)?;
+    }
+
+    fn write_fmt(inout self: FileWriter, inout b: FmtBuf) -> usize ! IoErr using (IO, FFI) {
+        return file_write_fmt(inout self, inout b)?;
+    }
 }
 
 // =========================================================================

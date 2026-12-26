@@ -243,9 +243,9 @@ impl Drop for ChannelI64 {
     }
 }
 
-// Note: `ChannelI64.recv` is intentionally deferred to integrate cleanly with
-// the `Option[i64]` conversion of `arc_chan_recv` (#549). `is_closed` is also
-// omitted because `runtime/fermix_std.h` does not expose `fmx_chan_is_closed`.
+// Note: `ChannelI64.recv` currently returns `OptionI64` for parity with
+// `chan_recv` and `arc_chan_recv`. `is_closed` is omitted because
+// `runtime/fermix_std.h` does not expose `fmx_chan_is_closed`.
 impl ChannelI64 {
     fn send(inout self: ChannelI64, val: i64) -> bool using (FFI) {
         var ok: i64 = 0;
@@ -253,6 +253,18 @@ impl ChannelI64 {
             ok = fmx_chan_send(self.handle, val);
         }
         return ok != 0;
+    }
+
+    fn recv(inout self: ChannelI64) -> OptionI64 using (FFI) {
+        var v: i64 = 0;
+        var ok: i64 = 0;
+        raw(FFI) {
+            ok = fmx_chan_recv_opt(self.handle, inout v);
+        }
+        if ok != 0 {
+            return OptionI64.Some(v);
+        }
+        return OptionI64.None;
     }
 
     fn close(inout self: ChannelI64) using (FFI) {
@@ -456,6 +468,20 @@ pub fn thread_scope_join(inout s: ThreadScope) using (FFI) {
     s.count = 0;
 }
 
+impl ThreadScope {
+    fn spawn(
+        inout self: ThreadScope,
+        sink worker: sink fn(i64) -> unit,
+        arg: i64
+    ) using (Spawn, FFI) {
+        thread_scope_spawn(inout self, sink worker, arg);
+    }
+
+    fn join(inout self: ThreadScope) using (FFI) {
+        thread_scope_join(inout self);
+    }
+}
+
 impl Drop for ThreadScope {
     fn drop(sink self: ThreadScope) using (FFI) {
         var i: i64 = 0;
@@ -497,6 +523,12 @@ pub fn join_handle_join(inout h: JoinHandle) -> i64 using (FFI) {
     h.joined = true;
     h.tid = 0;
     return rc;
+}
+
+impl JoinHandle {
+    fn join(inout self: JoinHandle) -> i64 using (FFI) {
+        return join_handle_join(inout self);
+    }
 }
 
 pub fn spawn(worker: sink fn(i64) -> unit, arg: i64) -> JoinHandle using (Spawn, FFI) {
