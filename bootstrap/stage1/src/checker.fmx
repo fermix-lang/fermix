@@ -226,7 +226,6 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_if_expr_validity(toks, src, diag_out);
     errs += check_core_lowering_and_exprs(toks, src, diag_out);
     errs += check_unhandled_fallible_calls(toks, src, diag_out, ctx);
-    errs += check_invalid_try_propagation(toks, src, diag_out);
     errs += check_fail_effect_signature(toks, src, diag_out, ctx);
     errs += check_resilient_c_abi(toks, src, diag_out);
     errs += check_simd_surface_and_abi(toks, src, diag_out);
