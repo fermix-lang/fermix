@@ -214,6 +214,11 @@ fn locals_lookup(locals: i64, src: i64, head: i64, start: i64, end: i64) -> i64 
 }
 
 fn ctx_find_fn_param_is_slice(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, arg_idx: i64) -> bool using (FFI) {
+    if fn_name_pos <= -2 {
+        var pf: i64 = 0;
+        let tp: i64 = find_impl_param_info(toks, src, -(fn_name_pos + 2), arg_idx, inout pf);
+        return tp >= 0 && is_slice_type(toks, src, tp);
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
     var i: i64 = 0;
@@ -231,6 +236,11 @@ fn ctx_find_fn_param_is_slice(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, a
 }
 
 fn ctx_find_fn_param_is_fixed_array(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, arg_idx: i64) -> bool using (FFI) {
+    if fn_name_pos <= -2 {
+        var pf: i64 = 0;
+        let tp: i64 = find_impl_param_info(toks, src, -(fn_name_pos + 2), arg_idx, inout pf);
+        return tp >= 0 && tok_kind(toks, tp) == TOK_LBRACKET && !is_slice_type(toks, src, tp);
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
     var i: i64 = 0;
