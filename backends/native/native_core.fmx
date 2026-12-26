@@ -2493,53 +2493,92 @@ fn emit_load_from_symbol(inout c: Compiler, si: i64) {
 // ABI classification
 // ============================================================================
 
-fn agg_eightbyte_is_sse(inout c: Compiler, ty: i64, byte_start: i64) -> bool {
-    if ty_is_float(inout c, ty) {
-        return true;
+const ABI_CLS_NO_CLASS: i64 = 0;
+const ABI_CLS_SSE: i64 = 1;
+const ABI_CLS_INTEGER: i64 = 2;
+
+fn agg_class_merge(a: i64, b: i64) -> i64 {
+    if a == b { return a; }
+    if a == ABI_CLS_NO_CLASS { return b; }
+    if b == ABI_CLS_NO_CLASS { return a; }
+    if a == ABI_CLS_INTEGER || b == ABI_CLS_INTEGER { return ABI_CLS_INTEGER; }
+    return ABI_CLS_SSE;
+}
+
+fn agg_range_class(inout c: Compiler, ty: i64, lo: i64, hi: i64) -> i64 {
+    if lo >= hi || ty == TY_VOID {
+        return ABI_CLS_NO_CLASS;
     }
-    if ty_kind_of(inout c, ty) == TY_STRUCT {
+    if ty_is_float(inout c, ty) {
+        return ABI_CLS_SSE;
+    }
+    let k: i64 = ty_kind_of(inout c, ty);
+    if k == TY_STRUCT || k == TY_ENUM {
+        if k == TY_ENUM && (ty < 0 || ty >= c.n_types || c.ty_size[ty] <= 4) {
+            return ABI_CLS_INTEGER;
+        }
         let lid: i64 = c.ty_lid[ty];
+        var cls: i64 = ABI_CLS_NO_CLASS;
+        var has_any_fld: bool = false;
         var i: i64 = 0;
         while i < c.n_flds {
             if c.fld_lid[i] == lid {
+                has_any_fld = true;
                 let fo: i64 = c.fld_off[i];
                 let ft: i64 = c.fld_ty[i];
                 let fsz: i64 = ty_size_of(inout c, ft);
-                if fo < byte_start + 8 && fo + fsz > byte_start {
-                    if agg_eightbyte_is_sse(inout c, ft, byte_start - fo) {
-                        return true;
+                if fo < hi && fo + fsz > lo {
+                    var sub_lo: i64 = lo - fo;
+                    if sub_lo < 0 { sub_lo = 0; }
+                    var sub_hi: i64 = hi - fo;
+                    if sub_hi > fsz { sub_hi = fsz; }
+                    cls = agg_class_merge(cls, agg_range_class(inout c, ft, sub_lo, sub_hi));
+                    if cls == ABI_CLS_INTEGER {
+                        return ABI_CLS_INTEGER;
                     }
                 }
             }
             i += 1;
         }
-        return false;
+        if k == TY_ENUM && !has_any_fld {
+            return ABI_CLS_INTEGER;
+        }
+        return cls;
     }
-    if ty_kind_of(inout c, ty) == TY_ARRAY {
+    if k == TY_ARRAY {
         let et: i64 = c.ty_elem[ty];
-        if ty_is_float(inout c, et) {
-            return true;
+        let elen: i64 = c.ty_len[ty];
+        let esz: i64 = ty_size_of(inout c, et);
+        if esz <= 0 || elen <= 0 {
+            return ABI_CLS_NO_CLASS;
         }
-        if ty_kind_of(inout c, et) == TY_STRUCT || ty_kind_of(inout c, et) == TY_ARRAY {
-            // approximate: if any element's matching eightbyte is SSE
-            let esz: i64 = ty_size_of(inout c, et);
-            var off: i64 = 0;
-            while off < byte_start + 8 {
-                var rel: i64 = byte_start - off;
-                if rel < 0 { rel = 0; }
-                if agg_eightbyte_is_sse(inout c, et, rel) {
-                    return true;
+        var cls: i64 = ABI_CLS_NO_CLASS;
+        var idx: i64 = 0;
+        while idx < elen {
+            let fo: i64 = idx * esz;
+            if fo >= hi { break; }
+            if fo + esz > lo {
+                var sub_lo: i64 = lo - fo;
+                if sub_lo < 0 { sub_lo = 0; }
+                var sub_hi: i64 = hi - fo;
+                if sub_hi > esz { sub_hi = esz; }
+                cls = agg_class_merge(cls, agg_range_class(inout c, et, sub_lo, sub_hi));
+                if cls == ABI_CLS_INTEGER {
+                    return ABI_CLS_INTEGER;
                 }
-                off += esz;
-                if esz <= 0 { break; }
             }
+            idx += 1;
         }
-        return false;
+        return cls;
     }
-    if ty_kind_of(inout c, ty) == TY_SLICE {
-        return false;
+    if k == TY_SLICE {
+        return ABI_CLS_INTEGER;
     }
-    return false;
+    return ABI_CLS_INTEGER;
+}
+
+fn agg_eightbyte_is_sse(inout c: Compiler, ty: i64, byte_start: i64) -> bool {
+    return agg_range_class(inout c, ty, byte_start, byte_start + 8) == ABI_CLS_SSE;
 }
 
 fn agg_has_float(inout c: Compiler, ty: i64) -> bool {
@@ -3076,6 +3115,13 @@ fn parse_call(inout c: Compiler) -> i64 {
             ty = aty;
             if ty == TY_UNKNOWN {
                 ty = TY_I64;
+            }
+            if si >= 0 && nargs < c.sig_pcount[si] {
+                let pty: i64 = c.sig_pty[c.sig_pstart[si] + nargs];
+                if ty_is_float(inout c, ty) && ty_is_float(inout c, pty) && ty != pty {
+                    emit_cast(inout c, ty, pty);
+                    ty = pty;
+                }
             }
             let sz: i64 = ty_size_of(inout c, ty);
             slot = alloc_temp_slot(inout c, sz + 8);
@@ -3828,6 +3874,7 @@ fn parse_multiplicative(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, lty) {
+            if lty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, lslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, lslot, REG_RAX, 8);
@@ -3835,6 +3882,7 @@ fn parse_multiplicative(inout c: Compiler) -> i64 {
         var rty: i64 = parse_unary(inout c);
         let rslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, rty) {
+            if rty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, rslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, rslot, REG_RAX, 8);
@@ -3896,6 +3944,7 @@ fn parse_additive(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, lty) {
+            if lty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, lslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, lslot, REG_RAX, 8);
@@ -3903,6 +3952,7 @@ fn parse_additive(inout c: Compiler) -> i64 {
         let rty: i64 = parse_multiplicative(inout c);
         let rslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, rty) {
+            if rty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, rslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, rslot, REG_RAX, 8);
@@ -3969,6 +4019,7 @@ fn parse_relational(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, lty) {
+            if lty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, lslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, lslot, REG_RAX, 8);
@@ -3976,6 +4027,7 @@ fn parse_relational(inout c: Compiler) -> i64 {
         let rty: i64 = parse_shift(inout c);
         let rslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, rty) {
+            if rty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, rslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, rslot, REG_RAX, 8);
@@ -4042,6 +4094,7 @@ fn parse_equality(inout c: Compiler) -> i64 {
         adv(inout c);
         let lslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, lty) {
+            if lty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, lslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, lslot, REG_RAX, 8);
@@ -4049,6 +4102,7 @@ fn parse_equality(inout c: Compiler) -> i64 {
         let rty: i64 = parse_relational(inout c);
         let rslot: i64 = alloc_temp_slot(inout c, 8);
         if ty_is_float(inout c, rty) {
+            if rty == TY_F32 { emit_cast(inout c, TY_F32, TY_F64); }
             n2(inout c, N_MOVSD_SLOT_ST, LK_SLOT, rslot, LK_XMM, 0);
         } else {
             emit_store_slot(inout c, rslot, REG_RAX, 8);
