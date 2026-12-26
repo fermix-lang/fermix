@@ -879,23 +879,39 @@ fn find_method_suffix_simple(
         if k != TOK_DOT {
             return false;
         }
-        if (tok_is_kw(toks, src, q + 1, "inout") || tok_is_kw(toks, src, q + 1, "sink")) && tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_IDENT && tok_kind(toks, q + 4) == TOK_LPAREN {
-            recv_end = q;
-            if tok_is_kw(toks, src, q + 1, "sink") {
-                mode = 2;
-            } else {
-                mode = 1;
+        if (tok_is_kw(toks, src, q + 1, "inout") || tok_is_kw(toks, src, q + 1, "sink")) && tok_kind(toks, q + 2) == TOK_DOT && tok_kind(toks, q + 3) == TOK_IDENT {
+            if tok_kind(toks, q + 4) == TOK_LPAREN {
+                recv_end = q;
+                mode = if tok_is_kw(toks, src, q + 1, "sink") { 2 } else { 1 };
+                method_pos = q + 3;
+                lparen_pos = q + 4;
+                return true;
             }
-            method_pos = q + 3;
-            lparen_pos = q + 4;
-            return true;
+            let tf_lp_m: i64 = method_turbofish_lparen_at(toks, q + 3);
+            if tf_lp_m >= 0 {
+                recv_end = q;
+                mode = if tok_is_kw(toks, src, q + 1, "sink") { 2 } else { 1 };
+                method_pos = q + 3;
+                lparen_pos = tf_lp_m;
+                return true;
+            }
         }
-        if tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LPAREN {
-            recv_end = q;
-            mode = 0;
-            method_pos = q + 1;
-            lparen_pos = q + 2;
-            return true;
+        if tok_kind(toks, q + 1) == TOK_IDENT {
+            if tok_kind(toks, q + 2) == TOK_LPAREN {
+                recv_end = q;
+                mode = 0;
+                method_pos = q + 1;
+                lparen_pos = q + 2;
+                return true;
+            }
+            let tf_lp: i64 = method_turbofish_lparen_at(toks, q + 1);
+            if tf_lp >= 0 {
+                recv_end = q;
+                mode = 0;
+                method_pos = q + 1;
+                lparen_pos = tf_lp;
+                return true;
+            }
         }
         if tok_kind(toks, q + 1) == TOK_IDENT {
             q += 2;
@@ -1052,4 +1068,35 @@ fn is_turbofish_call_at(toks: i64, q: i64) -> bool using (FFI) {
     }
     let after: i64 = skip_balanced(toks, q + 2, TOK_LBRACKET, TOK_RBRACKET);
     return tok_kind(toks, after) == TOK_LPAREN;
+}
+
+// True when `toks[q]` is immediately preceded by a member-access dot (`obj.m`, `obj.inout.m`, `obj.sink.m`).
+fn is_dot_member_at(toks: i64, q: i64) -> bool using (FFI) {
+    return q > 0 && tok_kind(toks, q - 1) == TOK_DOT;
+}
+
+// If `toks[method_pos]` starts a turbofish method call `method.[T, ...](...)`,
+// returns the token index of `(`; otherwise -1.
+fn method_turbofish_lparen_at(toks: i64, method_pos: i64) -> i64 using (FFI) {
+    if !is_turbofish_call_at(toks, method_pos) {
+        return -1;
+    }
+    return skip_balanced(toks, method_pos + 2, TOK_LBRACKET, TOK_RBRACKET);
+}
+
+// Extract explicit turbofish type arguments `.[A1(, A2)]` on a method call token.
+// Returns the token index of `(` after `]`, or -1 if absent.
+fn parse_method_turbofish_args(toks: i64, method_pos: i64, inout raw_a1: i64, inout raw_a2: i64) -> i64 using (FFI) {
+    raw_a1 = -1;
+    raw_a2 = -1;
+    if tok_kind(toks, method_pos) != TOK_IDENT || tok_kind(toks, method_pos + 1) != TOK_DOT || tok_kind(toks, method_pos + 2) != TOK_LBRACKET {
+        return -1;
+    }
+    let after_rb: i64 = parse_generic_type_args(toks, method_pos + 2, -1, inout raw_a1, inout raw_a2);
+    if after_rb >= 0 && tok_kind(toks, after_rb) == TOK_LPAREN {
+        return after_rb;
+    }
+    raw_a1 = -1;
+    raw_a2 = -1;
+    return -1;
 }

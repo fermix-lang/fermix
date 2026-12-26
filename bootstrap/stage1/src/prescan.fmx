@@ -957,12 +957,30 @@ fn prescan_scan_inferred_range(
         if tok_kind(toks, p) == TOK_DOT {
             var mpos: i64 = -1;
             var lparen: i64 = p + 2;
-            if (tok_is_kw(toks, src, p + 1, "inout") || tok_is_kw(toks, src, p + 1, "sink")) && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_IDENT && tok_kind(toks, p + 4) == TOK_LPAREN {
-                mpos = p + 3;
-                lparen = p + 4;
-            } else if tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LPAREN {
-                mpos = p + 1;
-                lparen = p + 2;
+            var tf_a1: i64 = -1;
+            var tf_a2: i64 = -1;
+            if (tok_is_kw(toks, src, p + 1, "inout") || tok_is_kw(toks, src, p + 1, "sink")) && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_IDENT {
+                if tok_kind(toks, p + 4) == TOK_LPAREN {
+                    mpos = p + 3;
+                    lparen = p + 4;
+                } else {
+                    let tf_lp: i64 = parse_method_turbofish_args(toks, p + 3, inout tf_a1, inout tf_a2);
+                    if tf_lp >= 0 {
+                        mpos = p + 3;
+                        lparen = tf_lp;
+                    }
+                }
+            } else if tok_kind(toks, p + 1) == TOK_IDENT {
+                if tok_kind(toks, p + 2) == TOK_LPAREN {
+                    mpos = p + 1;
+                    lparen = p + 2;
+                } else {
+                    let tf_lp: i64 = parse_method_turbofish_args(toks, p + 1, inout tf_a1, inout tf_a2);
+                    if tf_lp >= 0 {
+                        mpos = p + 1;
+                        lparen = tf_lp;
+                    }
+                }
             }
             if mpos >= 0 {
                 let recv_s: i64 = prescan_find_recv_start(toks, p);
@@ -971,30 +989,39 @@ fn prescan_scan_inferred_range(
                 if free_fn >= 0 {
                     let gi: i64 = ctx_find_generic_fn_idx(ctx, toks, src, free_fn);
                     if gi >= 0 {
-                        let rp: i64 = skip_balanced(toks, lparen, TOK_LPAREN, TOK_RPAREN);
-                        let arg_tps: i64 = fmx_ast_new();
-                        fmx_ast_push(arg_tps, recv_tp, 0, 0, 0);
-                        var arg_n: i64 = 1;
-                        var ap: i64 = lparen + 1;
-                        while ap < rp - 1 && tok_kind(toks, ap) != TOK_EOF {
-                            if tok_is_kw(toks, src, ap, "inout") || tok_is_kw(toks, src, ap, "in") || tok_is_kw(toks, src, ap, "sink") {
-                                ap += 1;
+                        if tf_a1 >= 0 {
+                            let ta1: i64 = subst_pair_resolve(toks, src, tf_a1, sf1, st1, sf2, st2);
+                            var ta2: i64 = -1;
+                            if tf_a2 >= 0 {
+                                ta2 = subst_pair_resolve(toks, src, tf_a2, sf1, st1, sf2, st2);
                             }
-                            let ae: i64 = prescan_find_arg_end(toks, ap, rp - 1);
-                            let atp: i64 = prescan_infer_expr_type(toks, src, ctx, env, env_n, ap, ae, sf1, st1, sf2, st2);
-                            fmx_ast_push(arg_tps, atp, 0, 0, 0);
-                            arg_n += 1;
-                            ap = ae;
-                            if tok_kind(toks, ap) == TOK_COMMA {
-                                ap += 1;
-                            }
-                        }
-                        var ta1: i64 = -1;
-                        var ta2: i64 = -1;
-                        if deduce_generic_type_args(ctx, toks, src, free_fn, arg_tps, arg_n, sf1, st1, sf2, st2, inout ta1, inout ta2) {
                             mi_count = record_mono_fn_entry(mono_insts, mi_count, toks, src, gi, free_fn, ta1, ta2);
+                        } else {
+                            let rp: i64 = skip_balanced(toks, lparen, TOK_LPAREN, TOK_RPAREN);
+                            let arg_tps: i64 = fmx_ast_new();
+                            fmx_ast_push(arg_tps, recv_tp, 0, 0, 0);
+                            var arg_n: i64 = 1;
+                            var ap: i64 = lparen + 1;
+                            while ap < rp - 1 && tok_kind(toks, ap) != TOK_EOF {
+                                if tok_is_kw(toks, src, ap, "inout") || tok_is_kw(toks, src, ap, "in") || tok_is_kw(toks, src, ap, "sink") {
+                                    ap += 1;
+                                }
+                                let ae: i64 = prescan_find_arg_end(toks, ap, rp - 1);
+                                let atp: i64 = prescan_infer_expr_type(toks, src, ctx, env, env_n, ap, ae, sf1, st1, sf2, st2);
+                                fmx_ast_push(arg_tps, atp, 0, 0, 0);
+                                arg_n += 1;
+                                ap = ae;
+                                if tok_kind(toks, ap) == TOK_COMMA {
+                                    ap += 1;
+                                }
+                            }
+                            var ta1: i64 = -1;
+                            var ta2: i64 = -1;
+                            if deduce_generic_type_args(ctx, toks, src, free_fn, arg_tps, arg_n, sf1, st1, sf2, st2, inout ta1, inout ta2) {
+                                mi_count = record_mono_fn_entry(mono_insts, mi_count, toks, src, gi, free_fn, ta1, ta2);
+                            }
+                            fmx_ast_free(arg_tps);
                         }
-                        fmx_ast_free(arg_tps);
                     }
                 }
             }

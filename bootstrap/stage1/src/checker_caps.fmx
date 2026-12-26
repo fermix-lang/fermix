@@ -941,7 +941,20 @@ fn check_cap_body_range(
                 emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
                 errs += 1;
             }
-            let cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
+            var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
+            if cf <= 0 && is_generic_call && is_dot_member_at(toks, q) {
+                var mcur: i64 = cap_head;
+                var mflags: i64 = 0;
+                while mcur >= 0 {
+                    if str_has_method_suffix(src, fmx_ast_a(cap_env, mcur), fmx_ast_b(cap_env, mcur), qa, qb) {
+                        mflags = mflags | fmx_ast_tag(cap_env, mcur);
+                    }
+                    mcur = fmx_ast_c(cap_env, mcur);
+                }
+                if mflags > 0 {
+                    cf = mflags;
+                }
+            }
             if cf > 0 {
                 if has_flag_ffi(cf) && !has_flag_ffi(flags) {
                     emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `using (FFI)` function `", q, "` requires `using (FFI)`");
@@ -1117,11 +1130,7 @@ fn build_unused_cap_hint(unused: i64) -> i64 using (FFI) {
     return hint;
 }
 
-fn tok_name_has_method_suffix(toks: i64, src: i64, fn_tok_pos: i64, method_tok_pos: i64) -> bool using (FFI) {
-    let fa: i64 = fmx_ast_a(toks, fn_tok_pos);
-    let fb: i64 = fmx_ast_b(toks, fn_tok_pos);
-    let ma: i64 = fmx_ast_a(toks, method_tok_pos);
-    let mb: i64 = fmx_ast_b(toks, method_tok_pos);
+fn str_has_method_suffix(src: i64, fa: i64, fb: i64, ma: i64, mb: i64) -> bool using (FFI) {
     let mlen: i64 = mb - ma;
     let flen: i64 = fb - fa;
     if mlen <= 0 || flen <= mlen + 1 {
@@ -1138,6 +1147,16 @@ fn tok_name_has_method_suffix(toks: i64, src: i64, fn_tok_pos: i64, method_tok_p
         i += 1;
     }
     return true;
+}
+
+fn tok_name_has_method_suffix(toks: i64, src: i64, fn_tok_pos: i64, method_tok_pos: i64) -> bool using (FFI) {
+    return str_has_method_suffix(
+        src,
+        fmx_ast_a(toks, fn_tok_pos),
+        fmx_ast_b(toks, fn_tok_pos),
+        fmx_ast_a(toks, method_tok_pos),
+        fmx_ast_b(toks, method_tok_pos)
+    );
 }
 
 fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
@@ -1307,7 +1326,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                         local_head = e;
                     } else {
                         var matched_method: bool = false;
-                        if q > 0 && tok_kind(toks, q - 1) == TOK_DOT {
+                        if is_dot_member_at(toks, q) {
                             var mi: i64 = 0;
                             while mi < fn_count {
                                 let mflags: i64 = fmx_ast_tag(fn_meta, mi);
