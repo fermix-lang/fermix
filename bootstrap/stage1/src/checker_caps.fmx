@@ -931,7 +931,7 @@ fn check_cap_body_range(
             }
         }
         let is_direct_call: bool = tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LPAREN;
-        let is_generic_call: bool = tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_DOT && tok_kind(toks, q + 2) == TOK_LBRACKET;
+        let is_generic_call: bool = is_turbofish_call_at(toks, q);
         if (is_direct_call || is_generic_call) && (q == 0 || tok_kind(toks, q - 1) != TOK_AT) {
             let qa: i64 = fmx_ast_a(toks, q);
             let qb: i64 = fmx_ast_b(toks, q);
@@ -1300,7 +1300,7 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                     df = df | 16;
                 }
                 let is_direct_call: bool = tok_kind(toks, q + 1) == TOK_LPAREN;
-                let is_generic_call: bool = tok_kind(toks, q + 1) == TOK_DOT && tok_kind(toks, q + 2) == TOK_LBRACKET;
+                let is_generic_call: bool = is_turbofish_call_at(toks, q);
                 if (is_direct_call || is_generic_call) && (q == 0 || tok_kind(toks, q - 1) != TOK_AT) {
                     let qa: i64 = fmx_ast_a(toks, q);
                     let qb: i64 = fmx_ast_b(toks, q);

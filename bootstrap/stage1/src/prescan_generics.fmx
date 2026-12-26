@@ -1044,3 +1044,12 @@ fn find_operator_impl_type_pos(toks: i64, src: i64, type_pos: i64, op_kind: i64)
     }
     return -1;
 }
+
+// True when `toks[q]` is an identifier starting a generic turbofish call `name.[T, ...](...)`.
+fn is_turbofish_call_at(toks: i64, q: i64) -> bool using (FFI) {
+    if tok_kind(toks, q) != TOK_IDENT || tok_kind(toks, q + 1) != TOK_DOT || tok_kind(toks, q + 2) != TOK_LBRACKET {
+        return false;
+    }
+    let after: i64 = skip_balanced(toks, q + 2, TOK_LBRACKET, TOK_RBRACKET);
+    return tok_kind(toks, after) == TOK_LPAREN;
+}
