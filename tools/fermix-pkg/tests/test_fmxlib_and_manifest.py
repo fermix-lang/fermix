@@ -6,6 +6,8 @@ import importlib
 import importlib.util
 import io
 import json
+import os
+import stat
 import struct
 import sys
 import tempfile
@@ -775,6 +777,108 @@ math_wheel = {{ wheel = "fermix-math", version = "0.2.0", sha256 = "{wheel_sha}"
             with self.assertRaises(manifest.ManifestError) as ctx:
                 manifest.parse_manifest_toml(body, source=source)
             self.assertEqual(ctx.exception.code, "UNSUPPORTED_EDITION")
+
+    def test_atomic_writes_replace_symlinks_and_preserve_modes(self) -> None:
+        header = b"int atomic_demo(void);\n"
+        obj_bytes = b"\x7fELFatomic-obj"
+        target = "x86_64-unknown-linux-gnu"
+        packed = fmxlib.pack_fmxlib(
+            name="atomic_demo",
+            version="0.1.0",
+            abi_version="1.0",
+            capabilities=["Alloc"],
+            public_header=header,
+            objects={target: obj_bytes},
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            victim = root / "victim.txt"
+            victim.write_bytes(b"do-not-touch")
+
+            # extract_object must replace a pre-existing symlink rather than following it.
+            obj_link = root / "out.o"
+            try:
+                obj_link.symlink_to(victim)
+            except OSError:
+                obj_link = None
+            if obj_link is not None:
+                fmxlib.extract_object(packed, target, obj_link, expected_abi_version="1.0")
+                self.assertFalse(obj_link.is_symlink())
+                self.assertEqual(victim.read_bytes(), b"do-not-touch")
+                self.assertEqual(obj_link.read_bytes(), obj_bytes)
+
+            # _cmd_pack must replace a pre-existing symlink target.
+            header_path = root / "public.h"
+            header_path.write_bytes(header)
+            obj_path = root / "input.o"
+            obj_path.write_bytes(obj_bytes)
+            pack_link = root / "packed.fmxlib"
+            try:
+                pack_link.symlink_to(victim)
+            except OSError:
+                pack_link = None
+            if pack_link is not None:
+                with redirect_stdout(io.StringIO()):
+                    rc = fermix_pkg.main(
+                        [
+                            "pack",
+                            "--name",
+                            "atomic_demo",
+                            "--version",
+                            "0.1.0",
+                            "--abi-version",
+                            "1.0",
+                            "--header",
+                            str(header_path),
+                            "--obj",
+                            f"{target}={obj_path}",
+                            "--capability",
+                            "Alloc",
+                            "-o",
+                            str(pack_link),
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                self.assertFalse(pack_link.is_symlink())
+                self.assertEqual(victim.read_bytes(), b"do-not-touch")
+                self.assertEqual(pack_link.read_bytes(), packed)
+
+            # _cmd_lock must replace a pre-existing symlink target and write LF line endings.
+            manifest_path = root / "fermix.toml"
+            manifest_path.write_text(
+                '[package]\nname = "atomic_lock"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            lock_link = root / "fermix.lock"
+            try:
+                lock_link.symlink_to(victim)
+            except OSError:
+                lock_link = None
+            if lock_link is not None:
+                with redirect_stdout(io.StringIO()):
+                    rc = fermix_pkg.main(["lock", str(manifest_path), "-o", str(lock_link)])
+                self.assertEqual(rc, 0)
+                self.assertFalse(lock_link.is_symlink())
+                self.assertEqual(victim.read_bytes(), b"do-not-touch")
+                lock_bytes = lock_link.read_bytes()
+                self.assertIn(b"\n", lock_bytes)
+                self.assertNotIn(b"\r\n", lock_bytes)
+
+            # On POSIX, new files default to 0o644 (not 0o600) and existing regular files keep their mode.
+            if os.name == "posix":
+                fresh = root / "fresh.bin"
+                fmxlib.atomic_write_bytes(fresh, b"hello")
+                fresh_mode = stat.S_IMODE(fresh.lstat().st_mode)
+                self.assertNotEqual(fresh_mode, 0o600)
+                self.assertEqual(fresh_mode, 0o644)
+
+                custom = root / "custom.bin"
+                custom.write_bytes(b"old")
+                os.chmod(custom, 0o640)
+                fmxlib.atomic_write_bytes(custom, b"new")
+                self.assertEqual(custom.read_bytes(), b"new")
+                self.assertEqual(stat.S_IMODE(custom.lstat().st_mode), 0o640)
 
 
 if __name__ == "__main__":

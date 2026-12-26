@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 import struct
+import tempfile
 import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -603,6 +606,39 @@ def verify_archive(
     return archive, manifest
 
 
+def atomic_write_bytes(output_path: Path, data: bytes) -> Path:
+    """Atomically write ``data`` without following symlinks at ``output_path``."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    mode: int | None = None
+    if os.name == "posix":
+        mode = 0o644
+        if not output_path.is_symlink() and output_path.is_file():
+            try:
+                mode = stat.S_IMODE(output_path.lstat().st_mode)
+            except OSError:
+                mode = 0o644
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{output_path.name}.",
+        suffix=".tmp",
+        dir=str(output_path.parent),
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(tmp_name, mode)
+        os.replace(tmp_name, output_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return output_path
+
+
 def extract_object(
     data: bytes,
     target: str,
@@ -617,6 +653,4 @@ def extract_object(
         expected_abi_version=expected_abi_version,
     )
     obj_bytes = archive.read_entry(f"obj/{target}.o", verify_crc=True)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(obj_bytes)
-    return output_path
+    return atomic_write_bytes(output_path, obj_bytes)
