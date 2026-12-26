@@ -1142,7 +1142,7 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                     emit_single_fn_body_2(v2, stream, src, out, ctx, name_pos, LINK_EXPORT, -1, -1, -1, tp1, -2, tp2, tp2s, false);
                 }
             } else if (df & FC2_DFLAG_MAIN) != 0 {
-                if !ctx_is_library(ctx) {
+                if !lib_mode && !ctx_is_library(ctx) {
                     let locals: i64 = fmx_ast_new();
                     let cleanups: i64 = fmx_ast_new();
                     let fc: i64 = make_fn_ctx_core(-1, -1, -1, -1, -1, -1, locals, cleanups, -1, v2.matches, v2.n_matches);
