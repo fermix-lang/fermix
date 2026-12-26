@@ -55,6 +55,7 @@ def _build_stage1_compiler(work: Path, cc: str) -> Path:
             str(seed),
             str(std_c),
             f"-I{std_inc}",
+            *(["-pthread"] if os.name != "nt" else []),
             "-o",
             str(compiler),
         ],
@@ -394,6 +395,7 @@ class TestCAbiStressFixes143(unittest.TestCase):
                 str(mixed_c),
                 str(self.work / "c4_free_lib.c"),
                 str(std_c),
+                *(["-pthread"] if os.name != "nt" else []),
                 "-o",
                 str(mixed_bin),
             ]

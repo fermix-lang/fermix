@@ -1534,6 +1534,9 @@ fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, sta
     shell_push_quoted_handle(cmd, c_path);
     if link_std {
         fmx_str_push_cstr(cmd, " -DFMX_SINGLE_THREADED runtime/fermix_std.c -Iruntime");
+        if !cstr_eq(fermix_os_getenv("OS"), "Windows_NT") {
+            fmx_str_push_cstr(cmd, " -pthread");
+        }
     }
     fmx_str_push_cstr(cmd, " -o ");
     shell_push_quoted_cstr(cmd, out_bin);
@@ -2742,6 +2745,9 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     shell_push_quoted_handle(cmd, c_path);
     if link_std {
         fmx_str_push_cstr(cmd, " -DFMX_SINGLE_THREADED runtime/fermix_std.c -Iruntime");
+        if !cstr_eq(fermix_os_getenv("OS"), "Windows_NT") {
+            fmx_str_push_cstr(cmd, " -pthread");
+        }
     }
     fmx_str_push_cstr(cmd, " -o ");
     shell_push_quoted_handle(cmd, tmp_bin);

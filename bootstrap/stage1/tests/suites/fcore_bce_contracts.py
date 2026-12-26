@@ -54,6 +54,7 @@ class FCoreBoundsAssertEliminationTests(unittest.TestCase):
                 str(SEED),
                 str(STD_C),
                 f"-I{STD_INC}",
+                *(["-pthread"] if os.name != "nt" else []),
                 "-o",
                 str(cls._compiler),
             ],

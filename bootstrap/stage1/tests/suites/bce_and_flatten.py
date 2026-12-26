@@ -1364,7 +1364,9 @@ def verify_cursor_flatten_sync_and_expr_if_match(
     run_cmd(
         [cc, "-std=c23", "-pedantic", "-O2", "-Wall", "-Wextra", "-Werror",
          str(pos_cursor_c), str(root / "runtime/fermix_std.c"),
-         "-I", str(root / "runtime"), "-o", str(pos_cursor_exe)],
+         "-I", str(root / "runtime"),
+         *(["-pthread"] if os.name != "nt" else []),
+         "-o", str(pos_cursor_exe)],
         cwd=root,
         env=env,
     )
@@ -1447,7 +1449,9 @@ def verify_cursor_flatten_sync_and_expr_if_match(
     run_cmd(
         [cc, "-std=c23", "-pedantic", "-O2", "-Wall", "-Wextra", "-Werror",
          str(pos_expr_c), str(root / "runtime/fermix_std.c"),
-         "-I", str(root / "runtime"), "-o", str(pos_expr_exe)],
+         "-I", str(root / "runtime"),
+         *(["-pthread"] if os.name != "nt" else []),
+         "-o", str(pos_expr_exe)],
         cwd=root,
         env=env,
     )
@@ -1581,7 +1585,9 @@ def verify_dynamic_subslice_flatten_audit(
     run_cmd(
         [cc, "-std=c23", "-pedantic", "-O2", "-Wall", "-Wextra", "-Werror",
          str(pos_c), str(root / "runtime/fermix_std.c"),
-         "-I", str(root / "runtime"), "-o", str(pos_exe)],
+         "-I", str(root / "runtime"),
+         *(["-pthread"] if os.name != "nt" else []),
+         "-o", str(pos_exe)],
         cwd=root,
         env=env,
     )
@@ -1728,7 +1734,9 @@ def verify_early_exit_const_idx_and_fcore_funnel(
     run_cmd(
         [cc, "-std=c23", "-pedantic", "-O2", "-Wall", "-Wextra", "-Werror",
          str(pos_c), str(root / "runtime/fermix_std.c"),
-         "-I", str(root / "runtime"), "-o", str(pos_exe)],
+         "-I", str(root / "runtime"),
+         *(["-pthread"] if os.name != "nt" else []),
+         "-o", str(pos_exe)],
         cwd=root,
         env=env,
     )
