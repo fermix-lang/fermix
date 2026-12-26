@@ -330,7 +330,7 @@ class SeedRefreshWorkflowTests(unittest.TestCase):
         wf_path = ROOT / ".github" / "workflows" / "ci.yml"
         text = wf_path.read_text(encoding="utf-8")
         self.assertNotIn("merge_group", text)
-        self.assertIn('"$EVENT_NAME" = "pull_request"', text)
+        self.assertIn('"$REF_TYPE" = "tag"', text)
         self.assertIn("python3 scripts/verify-bootstrap.py --decoupled --out-stage1 /tmp/fermix1_ci", text)
         self.assertIn("python3 scripts/verify-bootstrap.py --out-stage1 /tmp/fermix1_ci", text)
 
