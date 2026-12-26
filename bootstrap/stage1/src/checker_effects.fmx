@@ -63,97 +63,248 @@ fn find_byte_or_end(buf: i64, start: i64, end: i64, target: i64) -> i64 using (F
     return end;
 }
 
+// ============================================================================
+// Shared local cursor, keyword-span, and delimiter helpers for checker_effects
+// ============================================================================
+
+fn ce_tok_slice_is(src: i64, s: i64, len: i64, kw: str) -> bool using (FFI) {
+    return fmx_str_slice_eq_cstr(src, s, len, kw) != 0;
+}
+
+fn ce_skip_to_lbrace_or_semi(toks: i64, pos: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while true {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_LBRACE || k == TOK_SEMI || k == TOK_EOF {
+            return q;
+        }
+        q += 1;
+    }
+    return q;
+}
+
+fn ce_skip_to_semi(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while q < limit {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_SEMI || k == TOK_EOF {
+            return q;
+        }
+        q += 1;
+    }
+    return q;
+}
+
+fn ce_skip_opt_generics(toks: i64, pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, pos) == TOK_LBRACKET {
+        return skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    return pos;
+}
+
+fn ce_skip_if_lbrace(toks: i64, pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, pos) == TOK_LBRACE {
+        return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+    }
+    return pos;
+}
+
+fn ce_skip_where_item(toks: i64, pos: i64) -> i64 using (FFI) {
+    var cur: i64 = pos;
+    while true {
+        let k: i64 = tok_kind(toks, cur);
+        if k == TOK_COMMA || k == TOK_LBRACE || k == TOK_SEMI || k == TOK_EOF {
+            return cur;
+        }
+        if k == TOK_LPAREN {
+            cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN);
+        } else {
+            cur += 1;
+        }
+    }
+    return cur;
+}
+
+fn ce_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    let s: i64 = fmx_ast_a(toks, pos);
+    let len: i64 = fmx_ast_b(toks, pos) - s;
+    return ce_tok_slice_is(src, s, len, "let") || ce_tok_slice_is(src, s, len, "var");
+}
+
+fn ce_is_param_mod_kw(toks: i64, src: i64, pos: i64, include_comptime: bool) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    let s: i64 = fmx_ast_a(toks, pos);
+    let len: i64 = fmx_ast_b(toks, pos) - s;
+    if ce_tok_slice_is(src, s, len, "in")
+        || ce_tok_slice_is(src, s, len, "inout")
+        || ce_tok_slice_is(src, s, len, "sink")
+        || ce_tok_slice_is(src, s, len, "let") {
+        return true;
+    }
+    if include_comptime {
+        return ce_tok_slice_is(src, s, len, "comptime");
+    }
+    return ce_tok_slice_is(src, s, len, "var");
+}
+
+fn ce_is_bool_lit_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_IDENT {
+        return false;
+    }
+    let s: i64 = fmx_ast_a(toks, pos);
+    let len: i64 = fmx_ast_b(toks, pos) - s;
+    return ce_tok_slice_is(src, s, len, "true") || ce_tok_slice_is(src, s, len, "false");
+}
+
+fn ce_is_comptime_for(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, "comptime") && tok_is_kw(toks, src, pos + 1, "for");
+}
+
+fn ce_is_asm_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos) != TOK_AT || tok_kind(toks, pos + 1) != TOK_IDENT {
+        return false;
+    }
+    let s: i64 = fmx_ast_a(toks, pos + 1);
+    let len: i64 = fmx_ast_b(toks, pos + 1) - s;
+    return ce_tok_slice_is(src, s, len, "asm") || ce_tok_slice_is(src, s, len, "global_asm");
+}
+
+fn ce_find_call_arg_end(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) {
+    var a_end: i64 = start_p;
+    var nd: i64 = 0;
+    while a_end < limit {
+        let ak: i64 = tok_kind(toks, a_end);
+        if ak == TOK_EOF || (ak == TOK_COMMA && nd == 0) {
+            break;
+        }
+        if ak == TOK_LPAREN || ak == TOK_LBRACKET || ak == TOK_LBRACE {
+            nd += 1;
+        } else if ak == TOK_RPAREN || ak == TOK_RBRACKET || ak == TOK_RBRACE {
+            if nd > 0 { nd -= 1; }
+        }
+        a_end += 1;
+    }
+    return a_end;
+}
+
+fn ce_find_fn_ret_bang_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using (FFI) {
+    var p: i64 = ret_start;
+    var depth: i64 = 0;
+    while p < ret_end {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF {
+            break;
+        }
+        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
+            depth += 1;
+        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
+            if depth > 0 { depth -= 1; }
+        } else if k == TOK_BANG && depth == 0 {
+            return p;
+        }
+        p += 1;
+    }
+    return -1;
+}
+
+fn ce_is_fn_type_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, "fn") && tok_kind(toks, pos + 1) == TOK_LPAREN;
+}
+
 // Check E2: Non-escaping stack closures (`E1004`)
 fn check_closures_and_aliases(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "struct") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let sname: i64 = p + 1;
-            var q: i64 = p + 2;
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let srb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                var fp: i64 = q + 1;
-                while fp < srb - 1 {
-                    if tok_kind(toks, fp) == TOK_COLON && tok_is_kw(toks, src, fp + 1, "fn") && tok_kind(toks, fp + 2) == TOK_LPAREN {
-                        emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping stack closure type `fn(...)` cannot be stored in a struct field");
-                        errs += 1;
+    while true {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF { break; }
+        if k == TOK_IDENT && tok_kind(toks, p + 1) == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "struct") {
+                let sname: i64 = p + 1;
+                let q: i64 = ce_skip_to_lbrace_or_semi(toks, p + 2);
+                if tok_kind(toks, q) == TOK_LBRACE {
+                    let srb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                    var fp: i64 = q + 1;
+                    while fp < srb - 1 {
+                        if tok_kind(toks, fp) == TOK_COLON {
+                            if ce_is_fn_type_at(toks, src, fp + 1) {
+                                emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping stack closure type `fn(...)` cannot be stored in a struct field");
+                                errs += 1;
+                            }
+                            if is_slice_type(toks, src, fp + 1) {
+                                emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping slice view type `[T]` cannot be stored in a struct field");
+                                errs += 1;
+                            }
+                        }
+                        fp += 1;
                     }
-                    if tok_kind(toks, fp) == TOK_COLON && is_slice_type(toks, src, fp + 1) {
-                        emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping slice view type `[T]` cannot be stored in a struct field");
-                        errs += 1;
-                    }
-                    fp += 1;
+                    p = srb;
+                    continue;
                 }
-                p = srb;
-                continue;
             }
-        }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fname: i64 = p + 1;
-            var q: i64 = p + 2;
-            if tok_kind(toks, q) == TOK_LBRACKET {
-                q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, q) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            let plp: i64 = q;
-            let prp: i64 = skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
-            q = prp;
-            if tok_kind(toks, q) == TOK_ARROW {
-                if tok_is_kw(toks, src, q + 1, "fn") && tok_kind(toks, q + 2) == TOK_LPAREN {
+            if ce_tok_slice_is(src, ps, plen, "fn") {
+                let fname: i64 = p + 1;
+                var q: i64 = ce_skip_opt_generics(toks, p + 2);
+                if tok_kind(toks, q) != TOK_LPAREN {
+                    p += 1;
+                    continue;
+                }
+                let plp: i64 = q;
+                let prp: i64 = skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
+                q = prp;
+                if tok_kind(toks, q) == TOK_ARROW && ce_is_fn_type_at(toks, src, q + 1) {
                     emit_diag(diag_out, src, toks, q + 1, "E1004", fname, "non-escaping stack closure type `fn(...)` cannot escape via function return type");
                     errs += 1;
                 }
-            }
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                // Track local closure variable names (params + let/var bindings with `fn(...)` type)
-                let cl_vars: i64 = fmx_ast_new();
-                var cv_n: i64 = 0;
-                var pp: i64 = plp + 1;
-                while pp < prp - 1 {
-                    if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON && tok_is_kw(toks, src, pp + 2, "fn") && tok_kind(toks, pp + 3) == TOK_LPAREN {
-                        fmx_ast_push(cl_vars, 1, pp, 0, 0);
-                        cv_n += 1;
+                q = ce_skip_to_lbrace_or_semi(toks, q);
+                if tok_kind(toks, q) == TOK_LBRACE {
+                    let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                    // Track local closure variable names (params + let/var bindings with `fn(...)` type)
+                    let cl_vars: i64 = fmx_ast_new();
+                    var cv_n: i64 = 0;
+                    var pp: i64 = plp + 1;
+                    while pp < prp - 1 {
+                        if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON && ce_is_fn_type_at(toks, src, pp + 2) {
+                            fmx_ast_push(cl_vars, 1, pp, 0, 0);
+                            cv_n += 1;
+                        }
+                        pp += 1;
                     }
-                    pp += 1;
-                }
-                var bp: i64 = q + 1;
-                while bp < brb - 1 {
-                    if (tok_is_kw(toks, src, bp, "let") || tok_is_kw(toks, src, bp, "var")) && tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_COLON && tok_is_kw(toks, src, bp + 3, "fn") && tok_kind(toks, bp + 4) == TOK_LPAREN {
-                        fmx_ast_push(cl_vars, 1, bp + 1, 0, 0);
-                        cv_n += 1;
-                    }
-                    if tok_is_kw(toks, src, bp, "return") {
-                        if tok_is_kw(toks, src, bp + 1, "fn") && tok_kind(toks, bp + 2) == TOK_LPAREN {
-                            emit_diag(diag_out, src, toks, bp + 1, "E1004", fname, "non-escaping stack closure literal cannot escape function scope via `return`");
-                            errs += 1;
-                        } else if tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_SEMI {
-                            var ci: i64 = 0;
-                            while ci < cv_n {
-                                if tok_eq_tok(toks, src, fmx_ast_a(cl_vars, ci), bp + 1) {
-                                    emit_diag(diag_out, src, toks, bp + 1, "E1004", fname, "non-escaping stack closure variable cannot escape function scope via `return`");
-                                    errs += 1;
-                                    break;
+                    var bp: i64 = q + 1;
+                    while bp < brb - 1 {
+                        if ce_is_let_or_var(toks, src, bp) && tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_COLON && ce_is_fn_type_at(toks, src, bp + 3) {
+                            fmx_ast_push(cl_vars, 1, bp + 1, 0, 0);
+                            cv_n += 1;
+                        }
+                        if tok_is_kw(toks, src, bp, "return") {
+                            if ce_is_fn_type_at(toks, src, bp + 1) {
+                                emit_diag(diag_out, src, toks, bp + 1, "E1004", fname, "non-escaping stack closure literal cannot escape function scope via `return`");
+                                errs += 1;
+                            } else if tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_SEMI {
+                                var ci: i64 = 0;
+                                while ci < cv_n {
+                                    if tok_eq_tok(toks, src, fmx_ast_a(cl_vars, ci), bp + 1) {
+                                        emit_diag(diag_out, src, toks, bp + 1, "E1004", fname, "non-escaping stack closure variable cannot escape function scope via `return`");
+                                        errs += 1;
+                                        break;
+                                    }
+                                    ci += 1;
                                 }
-                                ci += 1;
                             }
                         }
+                        bp += 1;
                     }
-                    bp += 1;
+                    fmx_ast_free(cl_vars);
+                    p = brb;
+                    continue;
                 }
-                fmx_ast_free(cl_vars);
-                p = brb;
-                continue;
             }
         }
         p += 1;
@@ -178,10 +329,7 @@ fn collect_cap_map(toks: i64, src: i64, names: i64, flags_arr: i64) -> i64 using
     while tok_kind(toks, p) != TOK_EOF {
         if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
             let name_pos: i64 = p + 1;
-            var lp: i64 = p + 2;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
+            let lp: i64 = ce_skip_opt_generics(toks, p + 2);
             if tok_kind(toks, lp) == TOK_LPAREN {
                 let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                 let up: i64 = skip_fn_ret(toks, src, rp);
@@ -210,44 +358,51 @@ fn scan_closure_body_caps(
 ) -> i64 using (FFI) {
     var req: i64 = 0;
     var t: i64 = start_q;
-    while t < end_q && tok_kind(toks, t) != TOK_EOF {
-        if tok_is_kw(toks, src, t, "raw") && tok_kind(toks, t + 1) == TOK_LPAREN {
-            req = req | parse_raw_cap_flags(toks, src, t);
-        }
-        if tok_kind(toks, t) == TOK_AT && tok_kind(toks, t + 1) == TOK_IDENT {
-            if tok_is_kw(toks, src, t + 1, "heap_alloc")
-                || tok_is_kw(toks, src, t + 1, "heap_realloc")
-                || tok_is_kw(toks, src, t + 1, "heap_free")
-                || tok_is_kw(toks, src, t + 1, "mmio_read")
-                || tok_is_kw(toks, src, t + 1, "mmio_write")
-                || tok_is_kw(toks, src, t + 1, "ptr_of")
-                || tok_is_kw(toks, src, t + 1, "ptr_mut")
-                || tok_is_kw(toks, src, t + 1, "ptr_to_int")
-                || tok_is_kw(toks, src, t + 1, "int_to_ptr")
-                || tok_is_kw(toks, src, t + 1, "volatile_read")
-                || tok_is_kw(toks, src, t + 1, "volatile_write")
-                || tok_is_kw(toks, src, t + 1, "atomic_fence")
-                || tok_is_kw(toks, src, t + 1, "atomic_load")
-                || tok_is_kw(toks, src, t + 1, "atomic_store")
-                || tok_is_kw(toks, src, t + 1, "atomic_fetch_add") {
+    while t < end_q {
+        let k: i64 = tok_kind(toks, t);
+        if k == TOK_EOF { break; }
+        if k == TOK_AT && tok_kind(toks, t + 1) == TOK_IDENT {
+            let ns: i64 = fmx_ast_a(toks, t + 1);
+            let nlen: i64 = fmx_ast_b(toks, t + 1) - ns;
+            if ce_tok_slice_is(src, ns, nlen, "heap_alloc")
+                || ce_tok_slice_is(src, ns, nlen, "heap_realloc")
+                || ce_tok_slice_is(src, ns, nlen, "heap_free")
+                || ce_tok_slice_is(src, ns, nlen, "mmio_read")
+                || ce_tok_slice_is(src, ns, nlen, "mmio_write")
+                || ce_tok_slice_is(src, ns, nlen, "ptr_of")
+                || ce_tok_slice_is(src, ns, nlen, "ptr_mut")
+                || ce_tok_slice_is(src, ns, nlen, "ptr_to_int")
+                || ce_tok_slice_is(src, ns, nlen, "int_to_ptr")
+                || ce_tok_slice_is(src, ns, nlen, "volatile_read")
+                || ce_tok_slice_is(src, ns, nlen, "volatile_write")
+                || ce_tok_slice_is(src, ns, nlen, "atomic_fence")
+                || ce_tok_slice_is(src, ns, nlen, "atomic_load")
+                || ce_tok_slice_is(src, ns, nlen, "atomic_store")
+                || ce_tok_slice_is(src, ns, nlen, "atomic_fetch_add") {
                 req = req | 2;
-            } else if tok_is_kw(toks, src, t + 1, "asm") || tok_is_kw(toks, src, t + 1, "global_asm") {
+            } else if ce_tok_slice_is(src, ns, nlen, "asm") || ce_tok_slice_is(src, ns, nlen, "global_asm") {
                 req = req | 4;
-            } else if tok_is_kw(toks, src, t + 1, "print") || tok_is_kw(toks, src, t + 1, "print_kv") || tok_is_kw(toks, src, t + 1, "println") {
+            } else if ce_tok_slice_is(src, ns, nlen, "print") || ce_tok_slice_is(src, ns, nlen, "print_kv") || ce_tok_slice_is(src, ns, nlen, "println") {
                 req = req | 64;
-            } else if tok_is_kw(toks, src, t + 1, "cpu_has") && tok_kind(toks, t + 3) == TOK_IDENT
+            } else if ce_tok_slice_is(src, ns, nlen, "cpu_has") && tok_kind(toks, t + 3) == TOK_IDENT
                 && prescan_is_simd_cpu_has_feat(toks, src, t + 3) {
                 req = req | 16;
             }
-        }
-        if tok_is_kw(toks, src, t, "parallel") && tok_kind(toks, t + 1) == TOK_LBRACE {
-            req = req | 8;
-        }
-        if tok_kind(toks, t) == TOK_IDENT && (t == 0 || tok_kind(toks, t - 1) != TOK_AT) {
+        } else if k == TOK_IDENT {
             let nk: i64 = tok_kind(toks, t + 1);
-            let is_call: bool = nk == TOK_LPAREN || (nk == TOK_DOT && tok_kind(toks, t + 2) == TOK_LBRACKET);
-            if is_call {
-                req = req | cap_map_lookup(cap_names, cap_flags_arr, cap_n, toks, src, t);
+            let ts: i64 = fmx_ast_a(toks, t);
+            let tlen: i64 = fmx_ast_b(toks, t) - ts;
+            if nk == TOK_LPAREN && ce_tok_slice_is(src, ts, tlen, "raw") {
+                req = req | parse_raw_cap_flags(toks, src, t);
+            }
+            if nk == TOK_LBRACE && ce_tok_slice_is(src, ts, tlen, "parallel") {
+                req = req | 8;
+            }
+            if t == 0 || tok_kind(toks, t - 1) != TOK_AT {
+                let is_call: bool = nk == TOK_LPAREN || (nk == TOK_DOT && tok_kind(toks, t + 2) == TOK_LBRACKET);
+                if is_call {
+                    req = req | cap_map_lookup(cap_names, cap_flags_arr, cap_n, toks, src, t);
+                }
             }
         }
         t += 1;
@@ -268,10 +423,7 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     while tok_kind(toks, p) != TOK_EOF {
         if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
             let fname: i64 = p + 1;
-            var q: i64 = p + 2;
-            if tok_kind(toks, q) == TOK_LBRACKET {
-                q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-            }
+            var q: i64 = ce_skip_opt_generics(toks, p + 2);
             if tok_kind(toks, q) != TOK_LPAREN {
                 p += 1;
                 continue;
@@ -281,9 +433,7 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
             let fn_using_pos: i64 = skip_fn_ret(toks, src, prp);
             let fn_caps: i64 = parse_using_flags(toks, src, fn_using_pos);
             q = skip_where_clause(toks, src, skip_using_clause(toks, src, fn_using_pos));
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
+            q = ce_skip_to_lbrace_or_semi(toks, q);
             if tok_kind(toks, q) == TOK_LBRACE {
                 let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 let locals: i64 = fmx_ast_new();
@@ -292,10 +442,10 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 while pp < prp - 1 {
                     var is_sink_param: bool = false;
                     pp = skip_byref_param_attr(toks, src, pp);
-                    if tok_is_kw(toks, src, pp, "sink") {
-                        is_sink_param = true;
-                    }
-                    if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                    if ce_is_param_mod_kw(toks, src, pp, false) {
+                        if tok_is_kw(toks, src, pp, "sink") {
+                            is_sink_param = true;
+                        }
                         pp += 1;
                     }
                     if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
@@ -317,7 +467,8 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 var moved_n: i64 = 0;
                 var bp: i64 = q + 1;
                 while bp < brb - 1 {
-                    if (tok_is_kw(toks, src, bp, "let") || tok_is_kw(toks, src, bp, "var")) && tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_COLON {
+                    let bpk: i64 = tok_kind(toks, bp);
+                    if bpk == TOK_IDENT && ce_is_let_or_var(toks, src, bp) && tok_kind(toks, bp + 1) == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_COLON {
                         let is_ptr: i64 = if tok_kind(toks, bp + 3) == TOK_STAR { 1 } else { 0 };
                         fmx_ast_push(locals, is_ptr, bp + 1, bp + 3, 0);
                         loc_n += 1;
@@ -449,7 +600,7 @@ fn check_owned_closures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                         bp = cl_end;
                         continue;
                     }
-                    if tok_kind(toks, bp) == TOK_IDENT && moved_n > 0 && (bp == q + 1 || tok_kind(toks, bp - 1) != TOK_DOT) {
+                    if bpk == TOK_IDENT && moved_n > 0 && (bp == q + 1 || tok_kind(toks, bp - 1) != TOK_DOT) {
                         var mi3: i64 = 0;
                         while mi3 < moved_n {
                             if tok_eq_tok(toks, src, fmx_ast_a(moved, mi3), bp) {
@@ -483,10 +634,7 @@ fn cap_enclosing_fn_using_pos(toks: i64, src: i64, cl_pos: i64) -> i64 using (FF
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            var lp: i64 = p + 2;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
+            let lp: i64 = ce_skip_opt_generics(toks, p + 2);
             if tok_kind(toks, lp) == TOK_LPAREN {
                 let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                 let using_pos: i64 = skip_fn_ret(toks, src, rp);
@@ -530,12 +678,16 @@ fn check_extern_c_fn_ptr_captures(toks: i64, src: i64, diag_out: i64) -> i64 usi
             }
             if !is_cfn_coercion && cl_pos >= 5 && tok_kind(toks, cl_pos - 1) == TOK_EQ {
                 var back: i64 = cl_pos - 2;
-                while back >= 0 && tok_kind(toks, back) != TOK_SEMI && tok_kind(toks, back) != TOK_LBRACE && tok_kind(toks, back) != TOK_RBRACE {
+                while back >= 0 {
+                    let bk: i64 = tok_kind(toks, back);
+                    if bk == TOK_SEMI || bk == TOK_LBRACE || bk == TOK_RBRACE {
+                        break;
+                    }
                     if is_extern_c_fn_ptr_type(toks, src, back) {
                         is_cfn_coercion = true;
                         break;
                     }
-                    if tok_is_kw(toks, src, back, "let") || tok_is_kw(toks, src, back, "var") {
+                    if ce_is_let_or_var(toks, src, back) {
                         break;
                     }
                     back -= 1;
@@ -605,20 +757,14 @@ fn check_async_futures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
         if is_async_fn_decl(toks, src, p) {
             let fn_kw_pos: i64 = p + 1;
             let fname: i64 = p + 2;
-            var q: i64 = fname + 1;
-            if tok_kind(toks, q) == TOK_LBRACKET {
-                q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-            }
+            var q: i64 = ce_skip_opt_generics(toks, fname + 1);
             if tok_kind(toks, q) != TOK_LPAREN {
                 p += 1;
                 continue;
             }
             let plp: i64 = q;
             let prp: i64 = skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
-            q = prp;
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
+            q = ce_skip_to_lbrace_or_semi(toks, prp);
             if tok_kind(toks, q) == TOK_LBRACE {
                 let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 // vars: tag = flags (bit0=borrow, bit1=no_await, bit2=is_param), a=ident_pos, b=type_pos, c=decl_pos
@@ -630,10 +776,10 @@ fn check_async_futures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 while pp < prp - 1 {
                     var vflags: i64 = 4;
                     pp = skip_byref_param_attr(toks, src, pp);
-                    if tok_is_kw(toks, src, pp, "inout") {
-                        vflags = vflags | 1;
-                        pp += 1;
-                    } else if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                    if ce_is_param_mod_kw(toks, src, pp, false) {
+                        if tok_is_kw(toks, src, pp, "inout") {
+                            vflags = vflags | 1;
+                        }
                         pp += 1;
                     }
                     if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
@@ -657,7 +803,8 @@ fn check_async_futures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 var await_n: i64 = 0;
                 var bp: i64 = q + 1;
                 while bp < brb - 1 {
-                    if (tok_is_kw(toks, src, bp, "let") || tok_is_kw(toks, src, bp, "var")) && tok_kind(toks, bp + 1) == TOK_IDENT {
+                    let bpk: i64 = tok_kind(toks, bp);
+                    if bpk == TOK_IDENT && ce_is_let_or_var(toks, src, bp) && tok_kind(toks, bp + 1) == TOK_IDENT {
                         let lident: i64 = bp + 1;
                         var lflags: i64 = 0;
                         var ltpos: i64 = -1;
@@ -672,8 +819,7 @@ fn check_async_futures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                         }
                         fmx_ast_push(vars, lflags, lident, ltpos, bp);
                         var_n += 1;
-                    }
-                    if tok_kind(toks, bp) == TOK_DOT && tok_is_kw(toks, src, bp + 1, "await") {
+                    } else if bpk == TOK_DOT && tok_is_kw(toks, src, bp + 1, "await") {
                         fmx_ast_push(awaits, 0, bp, 0, 0);
                         await_n += 1;
                     }
@@ -904,7 +1050,7 @@ fn ct_eval_call(
     var ap: i64 = arg_lp + 1;
     while pp < fn_rp - 1 && tok_kind(toks, pp) != TOK_EOF {
         pp = skip_byref_param_attr(toks, src, pp);
-        if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "comptime") || tok_is_kw(toks, src, pp, "let") {
+        if ce_is_param_mod_kw(toks, src, pp, true) {
             pp += 1;
             continue;
         }
@@ -914,30 +1060,14 @@ fn ct_eval_call(
         }
         let pname: i64 = pp;
         // Advance past param declaration to next `,` or `)`
-        pp += 1;
-        while pp < fn_rp - 1 && tok_kind(toks, pp) != TOK_COMMA {
-            if tok_kind(toks, pp) == TOK_LPAREN { pp = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN); }
-            else if tok_kind(toks, pp) == TOK_LBRACKET { pp = skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET); }
-            else { pp += 1; }
-        }
-        if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+        pp = skip_param_to_comma(toks, pp + 1, fn_rp);
 
         // Find matching argument span `[a_start, a_end)`
         if ap >= arg_rp - 1 {
             return false;
         }
         let a_start: i64 = ap;
-        var a_end: i64 = ap;
-        var nd: i64 = 0;
-        while a_end < arg_rp - 1 && tok_kind(toks, a_end) != TOK_EOF {
-            let ak: i64 = tok_kind(toks, a_end);
-            if ak == TOK_COMMA && nd == 0 {
-                break;
-            }
-            if ak == TOK_LPAREN || ak == TOK_LBRACKET || ak == TOK_LBRACE { nd += 1; }
-            else if ak == TOK_RPAREN || ak == TOK_RBRACKET || ak == TOK_RBRACE { if nd > 0 { nd -= 1; } }
-            a_end += 1;
-        }
+        let a_end: i64 = ce_find_call_arg_end(toks, ap, arg_rp - 1);
         var aval: i64 = 0;
         var acur: i64 = a_start;
         if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout acur, a_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout aval) {
@@ -1014,19 +1144,21 @@ fn ct_eval_primary(
         p += 1;
         return ok;
     }
-    if tok_is_kw(toks, src, p, "true") {
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        out_val = 1;
-        p += 1;
-        return true;
-    }
-    if tok_is_kw(toks, src, p, "false") {
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        out_val = 0;
-        p += 1;
-        return true;
-    }
     if k == TOK_IDENT {
+        let ps: i64 = fmx_ast_a(toks, p);
+        let plen: i64 = fmx_ast_b(toks, p) - ps;
+        if ce_tok_slice_is(src, ps, plen, "true") {
+            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
+            out_val = 1;
+            p += 1;
+            return true;
+        }
+        if ce_tok_slice_is(src, ps, plen, "false") {
+            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
+            out_val = 0;
+            p += 1;
+            return true;
+        }
         if p + 1 < end_pos && tok_kind(toks, p + 1) == TOK_LPAREN {
             let fi: i64 = ct_find_fn(ct_fns, n_ct_fns, toks, src, p);
             if fi >= 0 {
@@ -1201,105 +1333,110 @@ fn ct_eval_block(
     inout ret_val: i64, inout has_ret: bool
 ) -> bool using (FFI) {
     var p: i64 = lb + 1;
-    while p < rb - 1 && err_kind == 0 && !has_ret && tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
-            if tok_kind(toks, p + 1) == TOK_IDENT {
-                let vname: i64 = p + 1;
-                var q: i64 = p + 2;
-                while q < rb - 1 && tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI { q += 1; }
-                if tok_kind(toks, q) == TOK_EQ {
-                    let es: i64 = q + 1;
-                    var ee: i64 = es;
-                    while ee < rb - 1 && tok_kind(toks, ee) != TOK_SEMI { ee += 1; }
-                    var val: i64 = 0;
-                    var ec: i64 = es;
-                    if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
-                        return false;
+    while p < rb - 1 && err_kind == 0 && !has_ret {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "let") || ce_tok_slice_is(src, ps, plen, "var") {
+                if tok_kind(toks, p + 1) == TOK_IDENT {
+                    let vname: i64 = p + 1;
+                    var q: i64 = p + 2;
+                    while q < rb - 1 {
+                        let qk: i64 = tok_kind(toks, q);
+                        if qk == TOK_EQ || qk == TOK_SEMI { break; }
+                        q += 1;
                     }
-                    env_head = fmx_ast_push(env, vname, val, env_head, 0);
-                    p = ee + 1;
-                    continue;
-                }
-            }
-            return false;
-        }
-        if tok_is_kw(toks, src, p, "return") {
-            let es: i64 = p + 1;
-            var ee: i64 = es;
-            while ee < rb - 1 && tok_kind(toks, ee) != TOK_SEMI { ee += 1; }
-            var val: i64 = 0;
-            var ec: i64 = es;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
-                return false;
-            }
-            ret_val = val;
-            has_ret = true;
-            return true;
-        }
-        if tok_is_kw(toks, src, p, "if") {
-            var cond_end: i64 = p + 1;
-            while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
-            if cond_end >= rb - 1 { return false; }
-            var cond_val: i64 = 0;
-            var cp: i64 = p + 1;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, cond_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
-                return false;
-            }
-            let then_lb: i64 = cond_end;
-            let then_rb: i64 = skip_balanced(toks, then_lb, TOK_LBRACE, TOK_RBRACE);
-            var after_if: i64 = then_rb;
-            if tok_is_kw(toks, src, then_rb, "else") && tok_kind(toks, then_rb + 1) == TOK_LBRACE {
-                let else_lb: i64 = then_rb + 1;
-                let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
-                after_if = else_rb;
-                if cond_val != 0 {
-                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                        return false;
-                    }
-                } else {
-                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, else_lb, else_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                        return false;
+                    if tok_kind(toks, q) == TOK_EQ {
+                        let es: i64 = q + 1;
+                        let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
+                        var val: i64 = 0;
+                        var ec: i64 = es;
+                        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
+                            return false;
+                        }
+                        env_head = fmx_ast_push(env, vname, val, env_head, 0);
+                        p = ee + 1;
+                        continue;
                     }
                 }
-            } else if cond_val != 0 {
-                if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                return false;
+            }
+            if ce_tok_slice_is(src, ps, plen, "return") {
+                let es: i64 = p + 1;
+                let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
+                var val: i64 = 0;
+                var ec: i64 = es;
+                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
                     return false;
                 }
+                ret_val = val;
+                has_ret = true;
+                return true;
             }
-            p = after_if;
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "while") {
-            var cond_end: i64 = p + 1;
-            while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
-            if cond_end >= rb - 1 { return false; }
-            let wlb: i64 = cond_end;
-            let wrb: i64 = skip_balanced(toks, wlb, TOK_LBRACE, TOK_RBRACE);
-            while err_kind == 0 && !has_ret {
-                if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
+            if ce_tok_slice_is(src, ps, plen, "if") {
+                var cond_end: i64 = p + 1;
+                while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
+                if cond_end >= rb - 1 { return false; }
                 var cond_val: i64 = 0;
                 var cp: i64 = p + 1;
                 if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, cond_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
                     return false;
                 }
-                if cond_val == 0 {
-                    break;
+                let then_lb: i64 = cond_end;
+                let then_rb: i64 = skip_balanced(toks, then_lb, TOK_LBRACE, TOK_RBRACE);
+                var after_if: i64 = then_rb;
+                if tok_is_kw(toks, src, then_rb, "else") && tok_kind(toks, then_rb + 1) == TOK_LBRACE {
+                    let else_lb: i64 = then_rb + 1;
+                    let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
+                    after_if = else_rb;
+                    if cond_val != 0 {
+                        if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                            return false;
+                        }
+                    } else {
+                        if !ct_eval_block(toks, src, ct_fns, n_ct_fns, else_lb, else_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                            return false;
+                        }
+                    }
+                } else if cond_val != 0 {
+                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                        return false;
+                    }
                 }
-                if !ct_eval_block(toks, src, ct_fns, n_ct_fns, wlb, wrb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                    return false;
-                }
+                p = after_if;
+                continue;
             }
-            p = wrb;
-            continue;
-        }
-        if tok_kind(toks, p) == TOK_IDENT {
+            if ce_tok_slice_is(src, ps, plen, "while") {
+                var cond_end: i64 = p + 1;
+                while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
+                if cond_end >= rb - 1 { return false; }
+                let wlb: i64 = cond_end;
+                let wrb: i64 = skip_balanced(toks, wlb, TOK_LBRACE, TOK_RBRACE);
+                while err_kind == 0 && !has_ret {
+                    if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
+                    var cond_val: i64 = 0;
+                    var cp: i64 = p + 1;
+                    if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, cond_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
+                        return false;
+                    }
+                    if cond_val == 0 {
+                        break;
+                    }
+                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, wlb, wrb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                        return false;
+                    }
+                }
+                p = wrb;
+                continue;
+            }
             let op_k: i64 = tok_kind(toks, p + 1);
             if op_k == TOK_EQ || op_k == TOK_PLUS_EQ || op_k == TOK_MINUS_EQ
                 || op_k == TOK_STAR_EQ || op_k == TOK_SLASH_EQ || op_k == TOK_PERCENT_EQ {
                 let vname: i64 = p;
                 let es: i64 = p + 2;
-                var ee: i64 = es;
-                while ee < rb - 1 && tok_kind(toks, ee) != TOK_SEMI { ee += 1; }
+                let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
                 var rhs: i64 = 0;
                 var ec: i64 = es;
                 if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
@@ -1329,8 +1466,7 @@ fn ct_eval_block(
             }
         }
         // Expression statement terminated by `;`
-        var ee: i64 = p;
-        while ee < rb - 1 && tok_kind(toks, ee) != TOK_SEMI { ee += 1; }
+        let ee: i64 = ce_skip_to_semi(toks, p, rb - 1);
         var dummy: i64 = 0;
         var ec: i64 = p;
         if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout dummy) {
@@ -1344,12 +1480,62 @@ fn ct_eval_block(
 fn ct_body_has_comptime_for(toks: i64, src: i64, start_p: i64, end_p: i64) -> bool using (FFI) {
     var q: i64 = start_p;
     while q < end_p && tok_kind(toks, q) != TOK_EOF {
-        if tok_is_kw(toks, src, q, "comptime") && tok_is_kw(toks, src, q + 1, "for") {
+        if ce_is_comptime_for(toks, src, q) {
             return true;
         }
         q += 1;
     }
     return false;
+}
+
+fn ct_charge_fallback_fuel(
+    toks: i64, src: i64,
+    diag_out: i64, diag_pos: i64, cur_fn_pos: i64,
+    start_p: i64, end_p: i64,
+    inout fuel_used: i64, fuel_limit: i64
+) -> bool using (FFI) {
+    var kq: i64 = start_p;
+    while kq < end_p {
+        let kk: i64 = tok_kind(toks, kq);
+        if kk == TOK_EOF { break; }
+        if is_comptime_step_tok(kk) {
+            fuel_used += 1;
+            if fuel_used > fuel_limit {
+                emit_comptime_fuel_diag(diag_out, src, toks, diag_pos, cur_fn_pos, fuel_limit);
+                return false;
+            }
+        }
+        kq += 1;
+    }
+    return true;
+}
+
+fn ct_check_nested_comptime_for(
+    toks: i64, src: i64,
+    ct_fns: i64, n_ct_fns: i64,
+    body_lb: i64, body_rb: i64,
+    env: i64, iter_head: i64,
+    depth: i64,
+    inout fuel_used: i64, fuel_limit: i64,
+    diag_out: i64, cur_fn_pos: i64
+) -> i64 using (FFI) {
+    var bp: i64 = body_lb + 1;
+    while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
+        if ce_is_comptime_for(toks, src, bp) {
+            var next_bp: i64 = bp + 2;
+            let nerrs: i64 = ct_check_comptime_for(
+                toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
+                inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
+            );
+            if nerrs > 0 {
+                return nerrs;
+            }
+            bp = next_bp;
+            continue;
+        }
+        bp += 1;
+    }
+    return 0;
 }
 
 fn ct_check_comptime_for(
@@ -1362,7 +1548,7 @@ fn ct_check_comptime_for(
     diag_out: i64, cur_fn_pos: i64,
     inout out_next_p: i64
 ) -> i64 using (FFI) {
-    var p: i64 = pos + 2;
+    let p: i64 = pos + 2;
     if tok_kind(toks, p) != TOK_IDENT || !tok_is_kw(toks, src, p + 1, "in") {
         emit_diag_with_hint(
             diag_out, src, toks, pos, "E0401", cur_fn_pos,
@@ -1405,9 +1591,9 @@ fn ct_check_comptime_for(
         var ep: i64 = iter_s + 1;
         while ep < rb_end - 1 && tok_kind(toks, ep) != TOK_EOF {
             var ee: i64 = ep;
-            while ee < rb_end - 1 && tok_kind(toks, ee) != TOK_EOF {
+            while ee < rb_end - 1 {
                 let ek: i64 = tok_kind(toks, ee);
-                if ek == TOK_COMMA { break; }
+                if ek == TOK_EOF || ek == TOK_COMMA { break; }
                 if ek == TOK_LPAREN { ee = skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); continue; }
                 if ek == TOK_LBRACKET { ee = skip_balanced(toks, ee, TOK_LBRACKET, TOK_RBRACKET); continue; }
                 if ek == TOK_LBRACE { ee = skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); continue; }
@@ -1453,22 +1639,13 @@ fn ct_check_comptime_for(
             if has_nested {
                 let val: i64 = fmx_ast_tag(elems, idx);
                 let iter_head: i64 = fmx_ast_push(env, var_tok, val, env_head, 0);
-                var bp: i64 = body_lb + 1;
-                while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
-                    if tok_is_kw(toks, src, bp, "comptime") && tok_is_kw(toks, src, bp + 1, "for") {
-                        var next_bp: i64 = bp + 2;
-                        let nerrs: i64 = ct_check_comptime_for(
-                            toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
-                            inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
-                        );
-                        if nerrs > 0 {
-                            fmx_ast_free(elems);
-                            return nerrs;
-                        }
-                        bp = next_bp;
-                        continue;
-                    }
-                    bp += 1;
+                let nerrs: i64 = ct_check_nested_comptime_for(
+                    toks, src, ct_fns, n_ct_fns, body_lb, body_rb, env, iter_head,
+                    depth, inout fuel_used, fuel_limit, diag_out, cur_fn_pos
+                );
+                if nerrs > 0 {
+                    fmx_ast_free(elems);
+                    return nerrs;
                 }
             }
             idx += 1;
@@ -1479,8 +1656,9 @@ fn ct_check_comptime_for(
 
     // Case B: Range `lo..hi` or `lo..=hi`
     var dot_pos: i64 = iter_s;
-    while tok_kind(toks, dot_pos) != TOK_EOF && tok_kind(toks, dot_pos) != TOK_LBRACE {
+    while true {
         let dk: i64 = tok_kind(toks, dot_pos);
+        if dk == TOK_EOF || dk == TOK_LBRACE { break; }
         if dk == TOK_LPAREN { dot_pos = skip_balanced(toks, dot_pos, TOK_LPAREN, TOK_RPAREN); continue; }
         if dk == TOK_LBRACKET { dot_pos = skip_balanced(toks, dot_pos, TOK_LBRACKET, TOK_RBRACKET); continue; }
         if dk == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_DOT { break; }
@@ -1492,9 +1670,7 @@ fn ct_check_comptime_for(
             "`comptime for` requires a compile-time constant range (`A..B` / `A..=B`) or array literal (`[a, b, c]`)",
             "use a constant range or constant array literal in `comptime for`"
         );
-        var skip_p: i64 = dot_pos;
-        if tok_kind(toks, skip_p) == TOK_LBRACE { skip_p = skip_balanced(toks, skip_p, TOK_LBRACE, TOK_RBRACE); }
-        out_next_p = skip_p;
+        out_next_p = ce_skip_if_lbrace(toks, dot_pos);
         return 1;
     }
     var is_incl: bool = false;
@@ -1504,8 +1680,9 @@ fn ct_check_comptime_for(
         hi_s += 1;
     }
     var hi_e: i64 = hi_s;
-    while tok_kind(toks, hi_e) != TOK_EOF && tok_kind(toks, hi_e) != TOK_LBRACE {
+    while true {
         let hk: i64 = tok_kind(toks, hi_e);
+        if hk == TOK_EOF || hk == TOK_LBRACE { break; }
         if hk == TOK_LPAREN { hi_e = skip_balanced(toks, hi_e, TOK_LPAREN, TOK_RPAREN); continue; }
         if hk == TOK_LBRACKET { hi_e = skip_balanced(toks, hi_e, TOK_LBRACKET, TOK_RBRACKET); continue; }
         hi_e += 1;
@@ -1572,21 +1749,12 @@ fn ct_check_comptime_for(
         }
         if has_nested {
             let iter_head: i64 = fmx_ast_push(env, var_tok, cur, env_head, 0);
-            var bp: i64 = body_lb + 1;
-            while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
-                if tok_is_kw(toks, src, bp, "comptime") && tok_is_kw(toks, src, bp + 1, "for") {
-                    var next_bp: i64 = bp + 2;
-                    let nerrs: i64 = ct_check_comptime_for(
-                        toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
-                        inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
-                    );
-                    if nerrs > 0 {
-                        return nerrs;
-                    }
-                    bp = next_bp;
-                    continue;
-                }
-                bp += 1;
+            let nerrs: i64 = ct_check_nested_comptime_for(
+                toks, src, ct_fns, n_ct_fns, body_lb, body_rb, env, iter_head,
+                depth, inout fuel_used, fuel_limit, diag_out, cur_fn_pos
+            );
+            if nerrs > 0 {
+                return nerrs;
             }
         }
         if is_incl && cur == hi_val {
@@ -1605,8 +1773,7 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
     while tok_kind(toks, sp) != TOK_EOF {
         if tok_is_kw(toks, src, sp, "comptime") && tok_is_kw(toks, src, sp + 1, "fn") && tok_kind(toks, sp + 2) == TOK_IDENT {
             let fname: i64 = sp + 2;
-            var lp: i64 = fname + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET { lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET); }
+            let lp: i64 = ce_skip_opt_generics(toks, fname + 1);
             if tok_kind(toks, lp) == TOK_LPAREN {
                 let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                 var cur: i64 = skip_fn_ret(toks, src, rp);
@@ -1632,179 +1799,163 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
     var cur_fn_pos: i64 = -1;
     var fn_body_end: i64 = -1;
 
-    while tok_kind(toks, p) != TOK_EOF {
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
         if fn_body_end >= 0 && p >= fn_body_end {
             cur_fn_pos = -1;
             fn_body_end = -1;
         }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            cur_fn_pos = p + 1;
-            var bp: i64 = p + 2;
-            while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF {
-                bp += 1;
-            }
-            if tok_kind(toks, bp) == TOK_LBRACE {
-                fn_body_end = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
-            }
-            p += 2;
-            continue;
-        }
-        // `[comptime] const <ident> [: <type>] = <expr>;`
-        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let cpos: i64 = p + 1;
-            var q: i64 = p + 2;
-            while tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
-            if tok_kind(toks, q) == TOK_EQ {
-                let es: i64 = q + 1;
-                var ee: i64 = es;
-                while tok_kind(toks, ee) != TOK_SEMI && tok_kind(toks, ee) != TOK_EOF { ee += 1; }
-                var ec: i64 = es;
-                var cval: i64 = 0;
-                let saved_fuel: i64 = fuel_used;
-                let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cval);
-                if err_kind == 2 {
-                    emit_comptime_depth_diag(diag_out, src, toks, cpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
-                    fmx_ast_free(env);
-                    fmx_ast_free(ct_fns);
-                    return 1;
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+                cur_fn_pos = p + 1;
+                let bp: i64 = ce_skip_to_lbrace_or_semi(toks, p + 2);
+                if tok_kind(toks, bp) == TOK_LBRACE {
+                    fn_body_end = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
                 }
-                if err_kind == 1 {
-                    emit_comptime_fuel_diag(diag_out, src, toks, cpos, cur_fn_pos, fuel_limit);
-                    fmx_ast_free(env);
-                    fmx_ast_free(ct_fns);
-                    return 1;
+                p += 2;
+                continue;
+            }
+            // `[comptime] const <ident> [: <type>] = <expr>;`
+            if ce_tok_slice_is(src, ps, plen, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+                let cpos: i64 = p + 1;
+                var q: i64 = p + 2;
+                while true {
+                    let qk: i64 = tok_kind(toks, q);
+                    if qk == TOK_EQ || qk == TOK_SEMI || qk == TOK_EOF { break; }
+                    q += 1;
                 }
-                if eval_ok && cur_fn_pos < 0 {
-                    env_head = fmx_ast_push(env, cpos, cval, env_head, 0);
-                } else if !eval_ok {
-                    // Fallback step charge for non-scalar / symbolic const initializers
-                    fuel_used = saved_fuel;
-                    var kq: i64 = es;
-                    while kq < ee {
-                        if is_comptime_step_tok(tok_kind(toks, kq)) {
-                            fuel_used += 1;
-                            if fuel_used > fuel_limit {
-                                emit_comptime_fuel_diag(diag_out, src, toks, cpos, cur_fn_pos, fuel_limit);
+                if tok_kind(toks, q) == TOK_EQ {
+                    let es: i64 = q + 1;
+                    let ee: i64 = ce_skip_to_semi(toks, es, 2147483647);
+                    var ec: i64 = es;
+                    var cval: i64 = 0;
+                    let saved_fuel: i64 = fuel_used;
+                    let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cval);
+                    if err_kind == 2 {
+                        emit_comptime_depth_diag(diag_out, src, toks, cpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if err_kind == 1 {
+                        emit_comptime_fuel_diag(diag_out, src, toks, cpos, cur_fn_pos, fuel_limit);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if eval_ok && cur_fn_pos < 0 {
+                        env_head = fmx_ast_push(env, cpos, cval, env_head, 0);
+                    } else if !eval_ok {
+                        // Fallback step charge for non-scalar / symbolic const initializers
+                        fuel_used = saved_fuel;
+                        if !ct_charge_fallback_fuel(toks, src, diag_out, cpos, cur_fn_pos, es, ee, inout fuel_used, fuel_limit) {
+                            fmx_ast_free(env);
+                            fmx_ast_free(ct_fns);
+                            return 1;
+                        }
+                    }
+                    p = ee + 1;
+                    continue;
+                }
+                p = q + 1;
+                continue;
+            }
+            if ce_tok_slice_is(src, ps, plen, "comptime") {
+                // `comptime for <ident> in <iterable> { ... }`
+                if tok_is_kw(toks, src, p + 1, "for") {
+                    var next_p: i64 = p + 2;
+                    let cf_errs: i64 = ct_check_comptime_for(
+                        toks, src, ct_fns, n_ct_fns, p, env, env_head, 0,
+                        inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_p
+                    );
+                    if cf_errs > 0 {
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return cf_errs;
+                    }
+                    p = next_p;
+                    continue;
+                }
+                // `comptime { ... }`
+                if tok_kind(toks, p + 1) == TOK_LBRACE {
+                    let blb: i64 = p + 1;
+                    let bend: i64 = skip_balanced(toks, blb, TOK_LBRACE, TOK_RBRACE);
+                    let saved_fuel: i64 = fuel_used;
+                    var block_head: i64 = env_head;
+                    var rval: i64 = 0;
+                    var has_r: bool = false;
+                    let eval_ok: bool = ct_eval_block(toks, src, ct_fns, n_ct_fns, blb, bend, env, inout block_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rval, inout has_r);
+                    if err_kind == 2 {
+                        emit_comptime_depth_diag(diag_out, src, toks, p, cur_fn_pos, MAX_COMPTIME_DEPTH);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if err_kind == 1 {
+                        emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if !eval_ok {
+                        fuel_used = saved_fuel;
+                        if !ct_charge_fallback_fuel(toks, src, diag_out, p, cur_fn_pos, blb + 1, bend - 1, inout fuel_used, fuel_limit) {
+                            fmx_ast_free(env);
+                            fmx_ast_free(ct_fns);
+                            return 1;
+                        }
+                    }
+                    p = bend;
+                    continue;
+                }
+            }
+            // `where [static] requires(...)` / `where [static] ensures(...)`
+            if ce_tok_slice_is(src, ps, plen, "where") {
+                var q: i64 = p + 1;
+                while true {
+                    let qk: i64 = tok_kind(toks, q);
+                    if qk == TOK_LBRACE || qk == TOK_SEMI || qk == TOK_EOF { break; }
+                    if tok_is_kw(toks, src, q, "requires") || tok_is_kw(toks, src, q, "ensures") {
+                        let wpos: i64 = q;
+                        q += 1;
+                        if tok_kind(toks, q) == TOK_LPAREN {
+                            let wend: i64 = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                            let saved_fuel: i64 = fuel_used;
+                            var wc: i64 = q + 1;
+                            var wval: i64 = 0;
+                            let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout wc, wend - 1, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
+                            if err_kind == 2 {
+                                emit_comptime_depth_diag(diag_out, src, toks, wpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                                 fmx_ast_free(env);
                                 fmx_ast_free(ct_fns);
                                 return 1;
                             }
+                            if err_kind == 1 {
+                                emit_comptime_fuel_diag(diag_out, src, toks, wpos, cur_fn_pos, fuel_limit);
+                                fmx_ast_free(env);
+                                fmx_ast_free(ct_fns);
+                                return 1;
+                            }
+                            if !eval_ok {
+                                fuel_used = saved_fuel;
+                                if !ct_charge_fallback_fuel(toks, src, diag_out, wpos, cur_fn_pos, q + 1, wend - 1, inout fuel_used, fuel_limit) {
+                                    fmx_ast_free(env);
+                                    fmx_ast_free(ct_fns);
+                                    return 1;
+                                }
+                            }
+                            q = wend;
+                            continue;
                         }
-                        kq += 1;
                     }
+                    q += 1;
                 }
-                p = ee + 1;
+                p = q;
                 continue;
             }
-            p = q + 1;
-            continue;
-        }
-        // `comptime for <ident> in <iterable> { ... }`
-        if tok_is_kw(toks, src, p, "comptime") && tok_is_kw(toks, src, p + 1, "for") {
-            var next_p: i64 = p + 2;
-            let cf_errs: i64 = ct_check_comptime_for(
-                toks, src, ct_fns, n_ct_fns, p, env, env_head, 0,
-                inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_p
-            );
-            if cf_errs > 0 {
-                fmx_ast_free(env);
-                fmx_ast_free(ct_fns);
-                return cf_errs;
-            }
-            p = next_p;
-            continue;
-        }
-        // `comptime { ... }`
-        if tok_is_kw(toks, src, p, "comptime") && tok_kind(toks, p + 1) == TOK_LBRACE {
-            let blb: i64 = p + 1;
-            let bend: i64 = skip_balanced(toks, blb, TOK_LBRACE, TOK_RBRACE);
-            let saved_fuel: i64 = fuel_used;
-            var block_head: i64 = env_head;
-            var rval: i64 = 0;
-            var has_r: bool = false;
-            let eval_ok: bool = ct_eval_block(toks, src, ct_fns, n_ct_fns, blb, bend, env, inout block_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rval, inout has_r);
-            if err_kind == 2 {
-                emit_comptime_depth_diag(diag_out, src, toks, p, cur_fn_pos, MAX_COMPTIME_DEPTH);
-                fmx_ast_free(env);
-                fmx_ast_free(ct_fns);
-                return 1;
-            }
-            if err_kind == 1 {
-                emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
-                fmx_ast_free(env);
-                fmx_ast_free(ct_fns);
-                return 1;
-            }
-            if !eval_ok {
-                fuel_used = saved_fuel;
-                var q: i64 = blb + 1;
-                while q < bend - 1 && tok_kind(toks, q) != TOK_EOF {
-                    if is_comptime_step_tok(tok_kind(toks, q)) {
-                        fuel_used += 1;
-                        if fuel_used > fuel_limit {
-                            emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
-                            fmx_ast_free(env);
-                            fmx_ast_free(ct_fns);
-                            return 1;
-                        }
-                    }
-                    q += 1;
-                }
-            }
-            p = bend;
-            continue;
-        }
-        // `where [static] requires(...)` / `where [static] ensures(...)`
-        if tok_is_kw(toks, src, p, "where") {
-            var q: i64 = p + 1;
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                if tok_is_kw(toks, src, q, "requires") || tok_is_kw(toks, src, q, "ensures") {
-                    let wpos: i64 = q;
-                    q += 1;
-                    if tok_kind(toks, q) == TOK_LPAREN {
-                        let wend: i64 = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                        let saved_fuel: i64 = fuel_used;
-                        var wc: i64 = q + 1;
-                        var wval: i64 = 0;
-                        let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout wc, wend - 1, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
-                        if err_kind == 2 {
-                            emit_comptime_depth_diag(diag_out, src, toks, wpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
-                            fmx_ast_free(env);
-                            fmx_ast_free(ct_fns);
-                            return 1;
-                        }
-                        if err_kind == 1 {
-                            emit_comptime_fuel_diag(diag_out, src, toks, wpos, cur_fn_pos, fuel_limit);
-                            fmx_ast_free(env);
-                            fmx_ast_free(ct_fns);
-                            return 1;
-                        }
-                        if !eval_ok {
-                            fuel_used = saved_fuel;
-                            var kq: i64 = q + 1;
-                            while kq < wend - 1 && tok_kind(toks, kq) != TOK_EOF {
-                                if is_comptime_step_tok(tok_kind(toks, kq)) {
-                                    fuel_used += 1;
-                                    if fuel_used > fuel_limit {
-                                        emit_comptime_fuel_diag(diag_out, src, toks, wpos, cur_fn_pos, fuel_limit);
-                                        fmx_ast_free(env);
-                                        fmx_ast_free(ct_fns);
-                                        return 1;
-                                    }
-                                }
-                                kq += 1;
-                            }
-                        }
-                        q = wend;
-                        continue;
-                    }
-                }
-                q += 1;
-            }
-            p = q;
-            continue;
         }
         p += 1;
     }
@@ -1873,84 +2024,84 @@ fn check_unhandled_fallible_calls(toks: i64, src: i64, diag_out: i64, ctx: i64) 
     while true {
     var errs: i64 = 0;
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") {
-            p += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_pos: i64 = p + 1;
-            var lp: i64 = fn_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) != TOK_LPAREN {
-                p += 1;
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "extern") {
+                p = skip_extern_decl(toks, p + 1);
                 continue;
             }
-            let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-            var cur: i64 = skip_fn_ret(toks, src, rp_end);
-            cur = skip_using_clause(toks, src, cur);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                var q: i64 = cur + 1;
-                while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
-                    if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "asm") || tok_is_kw(toks, src, q + 1, "global_asm")) {
-                        q += 2;
-                        if tok_kind(toks, q) == TOK_LPAREN {
-                            q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+            if ce_tok_slice_is(src, ps, plen, "struct") || ce_tok_slice_is(src, ps, plen, "enum") || ce_tok_slice_is(src, ps, plen, "interface") {
+                p = ce_skip_if_lbrace(toks, ce_skip_to_lbrace_or_semi(toks, p + 1));
+                continue;
+            }
+            if (ce_tok_slice_is(src, ps, plen, "fn") || ce_tok_slice_is(src, ps, plen, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
+                let fn_pos: i64 = p + 1;
+                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
+                if tok_kind(toks, lp) != TOK_LPAREN {
+                    p += 1;
+                    continue;
+                }
+                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                var cur: i64 = skip_fn_ret(toks, src, rp_end);
+                cur = skip_using_clause(toks, src, cur);
+                cur = skip_where_clause(toks, src, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                    var q: i64 = cur + 1;
+                    while q < body_end - 1 {
+                        let qk: i64 = tok_kind(toks, q);
+                        if qk == TOK_EOF { break; }
+                        if qk == TOK_AT && ce_is_asm_at(toks, src, q) {
+                            q += 2;
+                            if tok_kind(toks, q) == TOK_LPAREN {
+                                q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                            }
+                            continue;
                         }
-                        continue;
-                    }
-                    if tok_kind(toks, q) == TOK_IDENT && (q == cur + 1 || tok_kind(toks, q - 1) != TOK_DOT) && !is_non_call_kw(toks, src, q) {
-                        var call_lp: i64 = q + 1;
-                        if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
-                            call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
-                        }
-                        if tok_kind(toks, call_lp) == TOK_LPAREN {
-                            let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, q);
-                            if rtp >= 0 {
-                                let after_ok: i64 = skip_type_simple(toks, rtp);
-                                if tok_kind(toks, after_ok) == TOK_BANG {
-                                    let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
-                                    var handled: bool = tok_kind(toks, call_rp) == TOK_QUESTION || tok_is_kw(toks, src, call_rp, "catch");
-                                    if !handled && tok_kind(toks, call_rp) == TOK_DOT && tok_kind(toks, call_rp + 1) == TOK_IDENT && tok_kind(toks, call_rp + 2) == TOK_QUESTION {
-                                        let aw_s: i64 = fmx_ast_a(toks, call_rp + 1);
-                                        let aw_e: i64 = fmx_ast_b(toks, call_rp + 1);
-                                        if fmx_str_slice_eq_cstr(src, aw_s, aw_e - aw_s, "await") != 0 {
-                                            handled = true;
+                        if qk == TOK_IDENT && (q == cur + 1 || tok_kind(toks, q - 1) != TOK_DOT) && !is_non_call_kw(toks, src, q) {
+                            var call_lp: i64 = q + 1;
+                            if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
+                                call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                            }
+                            if tok_kind(toks, call_lp) == TOK_LPAREN {
+                                let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, q);
+                                if rtp >= 0 {
+                                    let after_ok: i64 = skip_type_simple(toks, rtp);
+                                    if tok_kind(toks, after_ok) == TOK_BANG {
+                                        let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
+                                        let crk: i64 = tok_kind(toks, call_rp);
+                                        var handled: bool = crk == TOK_QUESTION || tok_is_kw(toks, src, call_rp, "catch");
+                                        if !handled && crk == TOK_DOT && tok_kind(toks, call_rp + 1) == TOK_IDENT && tok_kind(toks, call_rp + 2) == TOK_QUESTION {
+                                            let aw_s: i64 = fmx_ast_a(toks, call_rp + 1);
+                                            let aw_e: i64 = fmx_ast_b(toks, call_rp + 1);
+                                            if ce_tok_slice_is(src, aw_s, aw_e - aw_s, "await") {
+                                                handled = true;
+                                            }
                                         }
-                                    }
-                                    if !handled && q > cur + 1 && tok_kind(toks, q - 1) == TOK_LPAREN && tok_kind(toks, call_rp) == TOK_RPAREN {
-                                        handled = tok_kind(toks, call_rp + 1) == TOK_QUESTION || tok_is_kw(toks, src, call_rp + 1, "catch");
-                                    }
-                                    if !handled {
-                                        emit_diag_ident_with_hint(
-                                            diag_out, src, toks, q, "E2002", fn_pos,
-                                            "unhandled fallible call to `", q, "` returning `T ! E`",
-                                            "propagate the error with `?` or handle it inline with `catch`"
-                                        );
-                                        errs += 1;
+                                        if !handled && q > cur + 1 && tok_kind(toks, q - 1) == TOK_LPAREN && crk == TOK_RPAREN {
+                                            handled = tok_kind(toks, call_rp + 1) == TOK_QUESTION || tok_is_kw(toks, src, call_rp + 1, "catch");
+                                        }
+                                        if !handled {
+                                            emit_diag_ident_with_hint(
+                                                diag_out, src, toks, q, "E2002", fn_pos,
+                                                "unhandled fallible call to `", q, "` returning `T ! E`",
+                                                "propagate the error with `?` or handle it inline with `catch`"
+                                            );
+                                            errs += 1;
+                                        }
                                     }
                                 }
                             }
                         }
+                        q += 1;
                     }
-                    q += 1;
+                    p = body_end;
+                    continue;
                 }
-                p = body_end;
-                continue;
             }
         }
         p += 1;
@@ -1984,58 +2135,58 @@ fn check_resilient_c_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) 
     let res_arr: i64 = fmx_ast_new();
     var res_n: i64 = 0;
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_AT {
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_AT {
             p = skip_decorator(toks, p);
             continue;
         }
-        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
-            p = skip_extern_decl(toks, p + 2);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "extern") || tok_is_kw(toks, src, p, "ghost") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        var is_pub_or_exp: bool = false;
-        if tok_is_kw(toks, src, p, "pub") || (tok_is_kw(toks, src, p, "export") && tok_kind(toks, p + 1) != TOK_STR) {
-            is_pub_or_exp = true;
-            p += 1;
-        }
-        if tok_is_kw(toks, src, p, "frozen") && tok_is_kw(toks, src, p + 1, "struct") {
-            p += 2;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if (tok_is_kw(toks, src, p, "resilient") && tok_is_kw(toks, src, p + 1, "struct") && tok_kind(toks, p + 2) == TOK_IDENT)
-            || (tok_is_kw(toks, src, p, "struct") && tok_kind(toks, p + 1) == TOK_IDENT) {
-            var sname_p: i64 = p + 1;
-            var skind: i64 = 2;
-            if tok_is_kw(toks, src, p, "resilient") {
-                sname_p = p + 2;
-                skind = 1;
-            } else if mod_resilient && is_pub_or_exp {
-                skind = 1;
-            }
-            fmx_ast_push(res_arr, skind, sname_p, 0, 0);
-            res_n += 1;
-            p = sname_p + 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if tok_kind(toks, p) == TOK_LBRACE {
+        if pk == TOK_LBRACE {
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             continue;
+        }
+        if pk == TOK_IDENT {
+            var ps: i64 = fmx_ast_a(toks, p);
+            var plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "export") && tok_is_kw(toks, src, p + 1, "module") {
+                p = skip_extern_decl(toks, p + 2);
+                continue;
+            }
+            if ce_tok_slice_is(src, ps, plen, "extern") || ce_tok_slice_is(src, ps, plen, "ghost") {
+                p = skip_extern_decl(toks, p + 1);
+                continue;
+            }
+            var is_pub_or_exp: bool = false;
+            if ce_tok_slice_is(src, ps, plen, "pub") || (ce_tok_slice_is(src, ps, plen, "export") && tok_kind(toks, p + 1) != TOK_STR) {
+                is_pub_or_exp = true;
+                p += 1;
+                if tok_kind(toks, p) != TOK_IDENT {
+                    continue;
+                }
+                ps = fmx_ast_a(toks, p);
+                plen = fmx_ast_b(toks, p) - ps;
+            }
+            if ce_tok_slice_is(src, ps, plen, "frozen") && tok_is_kw(toks, src, p + 1, "struct") {
+                p = ce_skip_if_lbrace(toks, skip_to_lbrace(toks, p + 2));
+                continue;
+            }
+            let is_res: bool = ce_tok_slice_is(src, ps, plen, "resilient") && tok_is_kw(toks, src, p + 1, "struct") && tok_kind(toks, p + 2) == TOK_IDENT;
+            let is_st: bool = !is_res && ce_tok_slice_is(src, ps, plen, "struct") && tok_kind(toks, p + 1) == TOK_IDENT;
+            if is_res || is_st {
+                var sname_p: i64 = p + 1;
+                var skind: i64 = 2;
+                if is_res {
+                    sname_p = p + 2;
+                    skind = 1;
+                } else if mod_resilient && is_pub_or_exp {
+                    skind = 1;
+                }
+                fmx_ast_push(res_arr, skind, sname_p, 0, 0);
+                res_n += 1;
+                p = ce_skip_if_lbrace(toks, skip_to_lbrace(toks, sname_p + 1));
+                continue;
+            }
         }
         p += 1;
     }
@@ -2046,119 +2197,111 @@ fn check_resilient_c_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) 
 
     var errs: i64 = 0;
     p = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_AT {
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_AT {
             p = skip_decorator(toks, p);
             continue;
         }
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "export") && tok_kind(toks, p + 1) == TOK_STR && tok_is_kw(toks, src, p + 2, "fn") && tok_kind(toks, p + 3) == TOK_IDENT {
-            let fn_pos: i64 = p + 3;
-            var lp: i64 = fn_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                // Check parameters
-                var pp: i64 = lp + 1;
-                while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
-                    var is_inout: bool = false;
-                    if is_byref_param_attr(toks, src, pp) {
-                        is_inout = true;
-                        pp += 2;
-                    } else if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
-                        is_inout = true;
-                        pp += 1;
-                    } else if tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
-                        pp += 1;
-                    }
-                    if pp < rp_end - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
-                        let ty_pos: i64 = pp + 2;
-                        let pkind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, ty_pos);
-                        if !is_inout && pkind == 1 {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, ty_pos, "E4001", fn_pos,
-                                "cannot pass `resilient struct` `", ty_pos, "` by value across `export \"C\"` ABI boundary",
-                                "pass the resilient struct as an `inout` parameter or opaque pointer handle instead"
-                            );
-                            errs += 1;
-                        } else if !is_inout && pkind == 2 {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, ty_pos, "E4001", fn_pos,
-                                "cannot pass non-`frozen` `struct` `", ty_pos, "` by value across `export \"C\"` ABI boundary",
-                                "mark the struct `frozen struct` for a fixed C ABI layout, or pass via `inout` / opaque pointer"
-                            );
-                            errs += 1;
-                        }
-                    }
-                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_COMMA && tok_kind(toks, pp) != TOK_EOF {
-                        if tok_kind(toks, pp) == TOK_LPAREN {
-                            pp = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN);
-                        } else if tok_kind(toks, pp) == TOK_LBRACKET {
-                            pp = skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET);
-                        } else {
-                            pp += 1;
-                        }
-                    }
-                    if tok_kind(toks, pp) == TOK_COMMA {
-                        pp += 1;
-                    }
-                }
-                // Check return type (including fallible `T ! E`)
-                if tok_kind(toks, rp_end) == TOK_ARROW {
-                    let ret_ty: i64 = rp_end + 1;
-                    let rkind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, ret_ty);
-                    if rkind == 1 {
-                        emit_diag_ident_with_hint(
-                            diag_out, src, toks, ret_ty, "E4001", fn_pos,
-                            "cannot return `resilient struct` `", ret_ty, "` by value across `export \"C\"` ABI boundary",
-                            "write into an `inout` out-parameter or return an opaque pointer handle instead"
-                        );
-                        errs += 1;
-                    } else if rkind == 2 {
-                        emit_diag_ident_with_hint(
-                            diag_out, src, toks, ret_ty, "E4001", fn_pos,
-                            "cannot return non-`frozen` `struct` `", ret_ty, "` by value across `export \"C\"` ABI boundary",
-                            "mark the struct `frozen struct` for a fixed C ABI layout, or write into an `inout` out-parameter"
-                        );
-                        errs += 1;
-                    }
-                    let after_ok: i64 = skip_type_simple(toks, ret_ty);
-                    if tok_kind(toks, after_ok) == TOK_BANG {
-                        let ekind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, after_ok + 1);
-                        if ekind == 1 {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, after_ok + 1, "E4001", fn_pos,
-                                "cannot return `resilient struct` `", after_ok + 1, "` by value across `export \"C\"` ABI boundary",
-                                "use a `frozen struct` or integer/enum error type in `export \"C\"` fallible signatures"
-                            );
-                            errs += 1;
-                        } else if ekind == 2 {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, after_ok + 1, "E4001", fn_pos,
-                                "cannot return non-`frozen` `struct` `", after_ok + 1, "` by value across `export \"C\"` ABI boundary",
-                                "use a `frozen struct` or integer/enum error type in `export \"C\"` fallible signatures"
-                            );
-                            errs += 1;
-                        }
-                    }
-                }
-                var cur: i64 = skip_fn_ret(toks, src, rp_end);
-                cur = skip_using_clause(toks, src, cur);
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    continue;
-                }
-            }
-        }
-        if tok_kind(toks, p) == TOK_LBRACE {
+        if pk == TOK_LBRACE {
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             continue;
+        }
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "extern") {
+                p = skip_extern_decl(toks, p + 1);
+                continue;
+            }
+            if ce_tok_slice_is(src, ps, plen, "export") && tok_kind(toks, p + 1) == TOK_STR && tok_is_kw(toks, src, p + 2, "fn") && tok_kind(toks, p + 3) == TOK_IDENT {
+                let fn_pos: i64 = p + 3;
+                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
+                if tok_kind(toks, lp) == TOK_LPAREN {
+                    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                    // Check parameters
+                    var pp: i64 = lp + 1;
+                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+                        var is_inout: bool = false;
+                        if is_byref_param_attr(toks, src, pp) {
+                            is_inout = true;
+                            pp += 2;
+                        } else if ce_is_param_mod_kw(toks, src, pp, false) {
+                            if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") {
+                                is_inout = true;
+                            }
+                            pp += 1;
+                        }
+                        if pp < rp_end - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                            let ty_pos: i64 = pp + 2;
+                            let pkind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, ty_pos);
+                            if !is_inout && pkind == 1 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, ty_pos, "E4001", fn_pos,
+                                    "cannot pass `resilient struct` `", ty_pos, "` by value across `export \"C\"` ABI boundary",
+                                    "pass the resilient struct as an `inout` parameter or opaque pointer handle instead"
+                                );
+                                errs += 1;
+                            } else if !is_inout && pkind == 2 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, ty_pos, "E4001", fn_pos,
+                                    "cannot pass non-`frozen` `struct` `", ty_pos, "` by value across `export \"C\"` ABI boundary",
+                                    "mark the struct `frozen struct` for a fixed C ABI layout, or pass via `inout` / opaque pointer"
+                                );
+                                errs += 1;
+                            }
+                        }
+                        pp = skip_param_to_comma(toks, pp, rp_end);
+                    }
+                    // Check return type (including fallible `T ! E`)
+                    if tok_kind(toks, rp_end) == TOK_ARROW {
+                        let ret_ty: i64 = rp_end + 1;
+                        let rkind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, ret_ty);
+                        if rkind == 1 {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, ret_ty, "E4001", fn_pos,
+                                "cannot return `resilient struct` `", ret_ty, "` by value across `export \"C\"` ABI boundary",
+                                "write into an `inout` out-parameter or return an opaque pointer handle instead"
+                            );
+                            errs += 1;
+                        } else if rkind == 2 {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, ret_ty, "E4001", fn_pos,
+                                "cannot return non-`frozen` `struct` `", ret_ty, "` by value across `export \"C\"` ABI boundary",
+                                "mark the struct `frozen struct` for a fixed C ABI layout, or write into an `inout` out-parameter"
+                            );
+                            errs += 1;
+                        }
+                        let after_ok: i64 = skip_type_simple(toks, ret_ty);
+                        if tok_kind(toks, after_ok) == TOK_BANG {
+                            let ekind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, after_ok + 1);
+                            if ekind == 1 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, after_ok + 1, "E4001", fn_pos,
+                                    "cannot return `resilient struct` `", after_ok + 1, "` by value across `export \"C\"` ABI boundary",
+                                    "use a `frozen struct` or integer/enum error type in `export \"C\"` fallible signatures"
+                                );
+                                errs += 1;
+                            } else if ekind == 2 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, after_ok + 1, "E4001", fn_pos,
+                                    "cannot return non-`frozen` `struct` `", after_ok + 1, "` by value across `export \"C\"` ABI boundary",
+                                    "use a `frozen struct` or integer/enum error type in `export \"C\"` fallible signatures"
+                                );
+                                errs += 1;
+                            }
+                        }
+                    }
+                    var cur: i64 = skip_fn_ret(toks, src, rp_end);
+                    cur = skip_using_clause(toks, src, cur);
+                    cur = skip_where_clause(toks, src, cur);
+                    if tok_kind(toks, cur) == TOK_LBRACE {
+                        p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        continue;
+                    }
+                }
+            }
         }
         p += 1;
     }
@@ -2214,20 +2357,7 @@ fn check_embed_bytes(toks: i64, src: i64, base_path: str, diag_out: i64) -> i64 
 // Check 17: Invalid `?` Error Propagation in Non-Fallible Functions (`E2003`)
 // ============================================================================
 fn fn_ret_has_bang(toks: i64, ret_start: i64, ret_end: i64) -> bool using (FFI) {
-    var p: i64 = ret_start;
-    var depth: i64 = 0;
-    while p < ret_end && tok_kind(toks, p) != TOK_EOF {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
-            depth += 1;
-        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
-            if depth > 0 { depth -= 1; }
-        } else if k == TOK_BANG && depth == 0 {
-            return true;
-        }
-        p += 1;
-    }
-    return false;
+    return ce_find_fn_ret_bang_pos(toks, ret_start, ret_end) >= 0;
 }
 // Check 17 (`E2003` invalid `?` propagation) is enforced together with Check 17b
 // inside `check_fail_in_range` so nested closures follow their own `! E` signature.
@@ -2236,21 +2366,9 @@ fn fn_ret_has_bang(toks: i64, ret_start: i64, ret_end: i64) -> bool using (FFI) 
 // Check 17b: `fail` Error-Effect Return Signature Check (`E1006`, #561)
 // ============================================================================
 fn fn_ret_err_type_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using (FFI) {
-    var p: i64 = ret_start;
-    var depth: i64 = 0;
-    while p < ret_end && tok_kind(toks, p) != TOK_EOF {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
-            depth += 1;
-        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
-            if depth > 0 { depth -= 1; }
-        } else if k == TOK_BANG && depth == 0 {
-            if p + 1 < ret_end {
-                return p + 1;
-            }
-            return -1;
-        }
-        p += 1;
+    let bp: i64 = ce_find_fn_ret_bang_pos(toks, ret_start, ret_end);
+    if bp >= 0 && bp + 1 < ret_end {
+        return bp + 1;
     }
     return -1;
 }
@@ -2261,9 +2379,9 @@ fn skip_closure_ret(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         return p;
     }
     p += 1;
-    while tok_kind(toks, p) != TOK_EOF {
+    while true {
         let k: i64 = tok_kind(toks, p);
-        if k == TOK_LBRACE || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE
+        if k == TOK_EOF || k == TOK_LBRACE || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE
             || k == TOK_EQ
             || tok_is_kw(toks, src, p, "using") || tok_is_kw(toks, src, p, "where") {
             return p;
@@ -2283,21 +2401,7 @@ fn is_prim_err_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if pos < 0 || tok_kind(toks, pos) != TOK_IDENT {
         return false;
     }
-    return tok_is_kw(toks, src, pos, "i8")
-        || tok_is_kw(toks, src, pos, "i16")
-        || tok_is_kw(toks, src, pos, "i32")
-        || tok_is_kw(toks, src, pos, "i64")
-        || tok_is_kw(toks, src, pos, "u8")
-        || tok_is_kw(toks, src, pos, "u16")
-        || tok_is_kw(toks, src, pos, "u32")
-        || tok_is_kw(toks, src, pos, "u64")
-        || tok_is_kw(toks, src, pos, "isize")
-        || tok_is_kw(toks, src, pos, "usize")
-        || tok_is_kw(toks, src, pos, "bool")
-        || tok_is_kw(toks, src, pos, "f32")
-        || tok_is_kw(toks, src, pos, "f64")
-        || tok_is_kw(toks, src, pos, "str")
-        || tok_is_kw(toks, src, pos, "unit");
+    return is_prim_type_kw_tok(toks, src, pos);
 }
 
 fn enum_has_variant_tok(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
@@ -2307,18 +2411,23 @@ fn enum_has_variant_tok(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_pos: i
     }
     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
     var p: i64 = lb + 1;
-    while p < rb && tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_IDENT {
+    while p < rb {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF { break; }
+        if k == TOK_IDENT {
             if tok_eq_tok(toks, src, p, var_pos) {
                 return true;
             }
             p += 1;
-            if tok_kind(toks, p) == TOK_LPAREN {
+            let nk: i64 = tok_kind(toks, p);
+            if nk == TOK_LPAREN {
                 p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            } else if tok_kind(toks, p) == TOK_LBRACE {
+            } else if nk == TOK_LBRACE {
                 p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             }
-            while p < rb && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
+            while p < rb {
+                let ck: i64 = tok_kind(toks, p);
+                if ck == TOK_COMMA || ck == TOK_EOF { break; }
                 p += 1;
             }
             if tok_kind(toks, p) == TOK_COMMA {
@@ -2387,29 +2496,32 @@ fn check_fail_expr_compat(
 
     let ep: i64 = expr_pos;
     let ek: i64 = tok_kind(toks, ep);
-    // Case 1: Enum variant `OtherErr.Variant` (unit, payload, or struct-payload)
-    if ek == TOK_IDENT && tok_kind(toks, ep + 1) == TOK_DOT && tok_kind(toks, ep + 2) == TOK_IDENT
-        && ctx_is_enum(ctx, toks, src, ep)
-        && (enum_has_variant_tok(ctx, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
-        if !tok_eq_tok(toks, src, ep, err_type_pos) {
-            emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
-            return 1;
+    let ek1: i64 = tok_kind(toks, ep + 1);
+    if ek == TOK_IDENT && ek1 == TOK_DOT {
+        let ek2: i64 = tok_kind(toks, ep + 2);
+        // Case 1: Enum variant `OtherErr.Variant` (unit, payload, or struct-payload)
+        if ek2 == TOK_IDENT
+            && ctx_is_enum(ctx, toks, src, ep)
+            && (enum_has_variant_tok(ctx, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
+            if !tok_eq_tok(toks, src, ep, err_type_pos) {
+                emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
+                return 1;
+            }
+            return 0;
         }
-        return 0;
-    }
-    // Case 2: Struct literal `OtherErr.{ ... }`
-    if ek == TOK_IDENT && tok_kind(toks, ep + 1) == TOK_DOT && tok_kind(toks, ep + 2) == TOK_LBRACE
-        && ctx_find_struct_lbrace(ctx, toks, src, ep) >= 0 {
-        if !tok_eq_tok(toks, src, ep, err_type_pos) {
-            emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
-            return 1;
+        // Case 2: Struct literal `OtherErr.{ ... }`
+        if ek2 == TOK_LBRACE && ctx_find_struct_lbrace(ctx, toks, src, ep) >= 0 {
+            if !tok_eq_tok(toks, src, ep, err_type_pos) {
+                emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
+                return 1;
+            }
+            return 0;
         }
-        return 0;
     }
     // Case 3: Direct call `helper(...)` returning a known concrete non-fallible type
     if ek == TOK_IDENT && !is_non_call_kw(toks, src, ep) {
         var call_lp: i64 = ep + 1;
-        if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
+        if ek1 == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
             call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
         }
         if tok_kind(toks, call_lp) == TOK_LPAREN {
@@ -2436,10 +2548,10 @@ fn check_fail_expr_compat(
     // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`) against enum/struct error type
     if decl_is_enum || decl_is_struct {
         let is_lit: bool = (ek == TOK_INT || ek == TOK_FLOAT || ek == TOK_STR || ek == TOK_BYTE_STR
-            || tok_is_kw(toks, src, ep, "true") || tok_is_kw(toks, src, ep, "false"))
-            && is_fail_stmt_end(tok_kind(toks, ep + 1));
+            || (ek == TOK_IDENT && ce_is_bool_lit_kw(toks, src, ep)))
+            && is_fail_stmt_end(ek1);
         let is_neg_lit: bool = ek == TOK_MINUS
-            && (tok_kind(toks, ep + 1) == TOK_INT || tok_kind(toks, ep + 1) == TOK_FLOAT)
+            && (ek1 == TOK_INT || ek1 == TOK_FLOAT)
             && is_fail_stmt_end(tok_kind(toks, ep + 2));
         if is_lit || is_neg_lit {
             emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, -1, err_type_pos);
@@ -2452,8 +2564,9 @@ fn check_fail_expr_compat(
 fn find_arrow_closure_expr_end(toks: i64, start_p: i64, limit_p: i64) -> i64 using (FFI) {
     var p: i64 = start_p;
     var depth: i64 = 0;
-    while p < limit_p && tok_kind(toks, p) != TOK_EOF {
+    while p < limit_p {
         let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF { break; }
         if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
             depth += 1;
         } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
@@ -2483,8 +2596,10 @@ fn check_fail_in_range(
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
     var q: i64 = start_p;
-    while q < end_p && tok_kind(toks, q) != TOK_EOF {
-        if tok_kind(toks, q) == TOK_AT && (tok_is_kw(toks, src, q + 1, "asm") || tok_is_kw(toks, src, q + 1, "global_asm")) {
+    while q < end_p {
+        let qk: i64 = tok_kind(toks, q);
+        if qk == TOK_EOF { break; }
+        if qk == TOK_AT && ce_is_asm_at(toks, src, q) {
             q += 2;
             if q < end_p && tok_kind(toks, q) == TOK_LPAREN {
                 q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
@@ -2493,10 +2608,12 @@ fn check_fail_in_range(
         }
         // Nested closure (`sink [caps] fn(...) ...` or `fn(...) ...`)
         var cl_fn: i64 = -1;
-        if tok_is_kw(toks, src, q, "sink") {
-            cl_fn = owned_closure_fn_pos(toks, src, q);
-        } else if tok_is_kw(toks, src, q, "fn") && tok_kind(toks, q + 1) == TOK_LPAREN {
-            cl_fn = q;
+        if qk == TOK_IDENT {
+            if tok_is_kw(toks, src, q, "sink") {
+                cl_fn = owned_closure_fn_pos(toks, src, q);
+            } else if ce_is_fn_type_at(toks, src, q) {
+                cl_fn = q;
+            }
         }
         if cl_fn >= 0 && cl_fn < end_p {
             let cl_rp: i64 = skip_balanced(toks, cl_fn + 1, TOK_LPAREN, TOK_RPAREN);
@@ -2505,13 +2622,14 @@ fn check_fail_in_range(
             let cl_err_tp: i64 = if cl_is_fallible { fn_ret_err_type_pos(toks, cl_rp + 1, cl_ret_end) } else { -1 };
             var cl_after: i64 = skip_using_clause(toks, src, cl_ret_end);
             cl_after = skip_where_clause(toks, src, cl_after);
-            if cl_after < end_p && tok_kind(toks, cl_after) == TOK_LBRACE {
+            let ak: i64 = tok_kind(toks, cl_after);
+            if cl_after < end_p && ak == TOK_LBRACE {
                 let cl_end: i64 = skip_balanced(toks, cl_after, TOK_LBRACE, TOK_RBRACE);
                 errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
             }
-            if cl_after < end_p && tok_kind(toks, cl_after) == TOK_EQ && tok_kind(toks, cl_after + 1) == TOK_GT {
+            if cl_after < end_p && ak == TOK_EQ && tok_kind(toks, cl_after + 1) == TOK_GT {
                 let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, end_p);
                 errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
@@ -2521,7 +2639,7 @@ fn check_fail_in_range(
             continue;
         }
         // Check `?` error propagation against enclosing function/closure `! E` signature
-        if tok_kind(toks, q) == TOK_QUESTION && !is_fallible {
+        if qk == TOK_QUESTION && !is_fallible {
             if is_closure {
                 emit_diag_with_hint(
                     diag_out, src, toks, q, "E2003", fn_pos,
@@ -2538,7 +2656,7 @@ fn check_fail_in_range(
             errs += 1;
         }
         // Check `fail` statement/expression
-        if tok_is_kw(toks, src, q, "fail") {
+        if qk == TOK_IDENT && tok_is_kw(toks, src, q, "fail") {
             let prev_k: i64 = if q > 0 { tok_kind(toks, q - 1) } else { TOK_EOF };
             let next_k: i64 = tok_kind(toks, q + 1);
             if prev_k != TOK_DOT && prev_k != TOK_AT && next_k != TOK_COLON && next_k != TOK_EQ {
@@ -2570,42 +2688,39 @@ fn check_fail_in_range(
 fn check_fail_effect_signature(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") {
-            p += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_pos: i64 = p + 1;
-            var lp: i64 = fn_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) != TOK_LPAREN {
-                p += 1;
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "extern") {
+                p = skip_extern_decl(toks, p + 1);
                 continue;
             }
-            let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-            let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
-            let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
-            let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
-            var cur: i64 = skip_using_clause(toks, src, ret_end);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
-                p = body_end;
+            if ce_tok_slice_is(src, ps, plen, "struct") || ce_tok_slice_is(src, ps, plen, "enum") || ce_tok_slice_is(src, ps, plen, "interface") {
+                p = ce_skip_if_lbrace(toks, ce_skip_to_lbrace_or_semi(toks, p + 1));
                 continue;
+            }
+            if (ce_tok_slice_is(src, ps, plen, "fn") || ce_tok_slice_is(src, ps, plen, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
+                let fn_pos: i64 = p + 1;
+                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
+                if tok_kind(toks, lp) != TOK_LPAREN {
+                    p += 1;
+                    continue;
+                }
+                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+                let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
+                let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
+                var cur: i64 = skip_using_clause(toks, src, ret_end);
+                cur = skip_where_clause(toks, src, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                    errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
+                    p = body_end;
+                    continue;
+                }
             }
         }
         p += 1;
@@ -2635,7 +2750,7 @@ fn sc_find_param_idx(toks: i64, src: i64, lp: i64, rp: i64, target_tok: i64) -> 
     var idx: i64 = 0;
     while pp < rp - 1 && tok_kind(toks, pp) != TOK_EOF {
         pp = skip_byref_param_attr(toks, src, pp);
-        if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "comptime") || tok_is_kw(toks, src, pp, "let") {
+        if ce_is_param_mod_kw(toks, src, pp, true) {
             pp += 1;
             continue;
         }
@@ -2644,13 +2759,7 @@ fn sc_find_param_idx(toks: i64, src: i64, lp: i64, rp: i64, target_tok: i64) -> 
                 return idx;
             }
             idx += 1;
-            pp += 2;
-            while pp < rp - 1 && tok_kind(toks, pp) != TOK_COMMA {
-                if tok_kind(toks, pp) == TOK_LPAREN { pp = skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN); }
-                else if tok_kind(toks, pp) == TOK_LBRACKET { pp = skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET); }
-                else { pp += 1; }
-            }
-            if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+            pp = skip_param_to_comma(toks, pp + 2, rp);
             continue;
         }
         pp += 1;
@@ -2691,14 +2800,23 @@ fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
     let const_env: i64 = fmx_ast_new();
     var const_head: i64 = -1;
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if pk == TOK_IDENT && tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
             let cpos: i64 = p + 1;
             var q: i64 = p + 2;
-            while tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF { q += 1; }
+            while true {
+                let qk: i64 = tok_kind(toks, q);
+                if qk == TOK_EQ || qk == TOK_SEMI || qk == TOK_EOF { break; }
+                q += 1;
+            }
             if tok_kind(toks, q) == TOK_EQ {
-                var ee: i64 = q + 1;
-                while tok_kind(toks, ee) != TOK_SEMI && tok_kind(toks, ee) != TOK_EOF { ee += 1; }
+                let ee: i64 = ce_skip_to_semi(toks, q + 1, 2147483647);
                 var ec: i64 = q + 1;
                 var cv: i64 = 0;
                 var fu: i64 = 0;
@@ -2711,10 +2829,6 @@ fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
                 continue;
             }
         }
-        if tok_kind(toks, p) == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
         p += 1;
     }
 
@@ -2723,98 +2837,99 @@ fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
     let reqs: i64 = fmx_ast_new();
     var n_reqs: i64 = 0;
     p = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_pos: i64 = p + 1;
-            var lp: i64 = fn_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET { lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET); }
-            if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
-            let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-            var cur: i64 = skip_fn_ret(toks, src, rp);
-            cur = skip_using_clause(toks, src, cur);
-            while tok_is_kw(toks, src, cur, "where") {
-                cur += 1;
-                while tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
-                    var is_static: bool = false;
-                    if tok_is_kw(toks, src, cur, "static") { is_static = true; cur += 1; }
-                    if is_static && tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
-                        let req_kw: i64 = cur;
-                        let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
-                        let cs: i64 = cur + 2;
-                        let ce: i64 = ap - 1;
-                        // Case A: simple parameter comparison `param op const_expr`
-                        var matched_param: bool = false;
-                        if tok_kind(toks, cs) == TOK_IDENT && cs + 2 < ce && sc_is_cmp_op(tok_kind(toks, cs + 1)) {
-                            let pidx: i64 = sc_find_param_idx(toks, src, lp, rp, cs);
-                            if pidx >= 0 {
-                                var rcur: i64 = cs + 2;
-                                var rval: i64 = 0;
-                                var fu: i64 = 0;
-                                var ek: i64 = 0;
-                                var ep: i64 = -1;
-                                if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
-                                    fmx_ast_push(reqs, fn_pos, pidx, tok_kind(toks, cs + 1), rval);
-                                    n_reqs += 1;
-                                    matched_param = true;
-                                }
-                            }
-                        }
-                        if !matched_param {
-                            // Case B: constant/closed predicate (no parameters referenced)
-                            var has_param: bool = false;
-                            var kq: i64 = cs;
-                            while kq < ce {
-                                if tok_kind(toks, kq) == TOK_IDENT && sc_find_param_idx(toks, src, lp, rp, kq) >= 0 {
-                                    has_param = true;
-                                    break;
-                                }
-                                kq += 1;
-                            }
-                            if !has_param {
-                                var ec: i64 = cs;
-                                var pv: i64 = 0;
-                                var fu: i64 = 0;
-                                var ek: i64 = 0;
-                                var ep: i64 = -1;
-                                let ok: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
-                                if !ok {
-                                    emit_diag_with_hint(
-                                        diag_out, src, toks, req_kw, "E3007", fn_pos,
-                                        "`where static requires` contract could not be statically proven (Unknown)",
-                                        "use a compile-time provable predicate or switch to runtime `where requires(...)`"
-                                    );
-                                    errs += 1;
-                                } else if pv == 0 {
-                                    emit_diag_with_hint(
-                                        diag_out, src, toks, req_kw, "E3004", fn_pos,
-                                        "`where static requires` contract is statically violated",
-                                        "fix the constant precondition so it evaluates to true at compile time"
-                                    );
-                                    errs += 1;
-                                }
-                            }
-                        }
-                        cur = ap;
-                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                        continue;
-                    }
-                    while tok_kind(toks, cur) != TOK_COMMA && tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
-                        if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
-                        else { cur += 1; }
-                    }
-                    if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                }
-            }
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+    while true {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_IDENT {
+            let ps: i64 = fmx_ast_a(toks, p);
+            let plen: i64 = fmx_ast_b(toks, p) - ps;
+            if ce_tok_slice_is(src, ps, plen, "extern") {
+                p = skip_extern_decl(toks, p + 1);
                 continue;
             }
-            p = cur;
-            continue;
+            if ce_tok_slice_is(src, ps, plen, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+                let fn_pos: i64 = p + 1;
+                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
+                if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
+                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                var cur: i64 = skip_fn_ret(toks, src, rp);
+                cur = skip_using_clause(toks, src, cur);
+                while tok_is_kw(toks, src, cur, "where") {
+                    cur += 1;
+                    while true {
+                        let ck: i64 = tok_kind(toks, cur);
+                        if ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
+                        var is_static: bool = false;
+                        if tok_is_kw(toks, src, cur, "static") { is_static = true; cur += 1; }
+                        if is_static && tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
+                            let req_kw: i64 = cur;
+                            let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
+                            let cs: i64 = cur + 2;
+                            let ce: i64 = ap - 1;
+                            // Case A: simple parameter comparison `param op const_expr`
+                            var matched_param: bool = false;
+                            let op_k: i64 = tok_kind(toks, cs + 1);
+                            if tok_kind(toks, cs) == TOK_IDENT && cs + 2 < ce && sc_is_cmp_op(op_k) {
+                                let pidx: i64 = sc_find_param_idx(toks, src, lp, rp, cs);
+                                if pidx >= 0 {
+                                    var rcur: i64 = cs + 2;
+                                    var rval: i64 = 0;
+                                    var fu: i64 = 0;
+                                    var ek: i64 = 0;
+                                    var ep: i64 = -1;
+                                    if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                                        fmx_ast_push(reqs, fn_pos, pidx, op_k, rval);
+                                        n_reqs += 1;
+                                        matched_param = true;
+                                    }
+                                }
+                            }
+                            if !matched_param {
+                                // Case B: constant/closed predicate (no parameters referenced)
+                                var has_param: bool = false;
+                                var kq: i64 = cs;
+                                while kq < ce {
+                                    if tok_kind(toks, kq) == TOK_IDENT && sc_find_param_idx(toks, src, lp, rp, kq) >= 0 {
+                                        has_param = true;
+                                        break;
+                                    }
+                                    kq += 1;
+                                }
+                                if !has_param {
+                                    var ec: i64 = cs;
+                                    var pv: i64 = 0;
+                                    var fu: i64 = 0;
+                                    var ek: i64 = 0;
+                                    var ep: i64 = -1;
+                                    let ok: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
+                                    if !ok {
+                                        emit_diag_with_hint(
+                                            diag_out, src, toks, req_kw, "E3007", fn_pos,
+                                            "`where static requires` contract could not be statically proven (Unknown)",
+                                            "use a compile-time provable predicate or switch to runtime `where requires(...)`"
+                                        );
+                                        errs += 1;
+                                    } else if pv == 0 {
+                                        emit_diag_with_hint(
+                                            diag_out, src, toks, req_kw, "E3004", fn_pos,
+                                            "`where static requires` contract is statically violated",
+                                            "fix the constant precondition so it evaluates to true at compile time"
+                                        );
+                                        errs += 1;
+                                    }
+                                }
+                            }
+                            cur = ap;
+                            if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                            continue;
+                        }
+                        cur = ce_skip_where_item(toks, cur);
+                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                    }
+                }
+                p = ce_skip_if_lbrace(toks, cur);
+                continue;
+            }
         }
         p += 1;
     }
@@ -2822,144 +2937,146 @@ fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
     // Pass 2: Verify call sites to functions with parameter-based `static requires(p op K)`
     if n_reqs > 0 {
         p = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            if tok_is_kw(toks, src, p, "extern") {
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fn_pos: i64 = p + 1;
-                var lp: i64 = fn_pos + 1;
-                if tok_kind(toks, lp) == TOK_LBRACKET { lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET); }
-                if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
-                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var cur: i64 = skip_fn_ret(toks, src, rp);
-                cur = skip_using_clause(toks, src, cur);
-                let guards: i64 = fmx_ast_new();
-                var n_guards: i64 = 0;
-                // Collect caller's own `requires` / `static requires` guards
-                while tok_is_kw(toks, src, cur, "where") {
-                    cur += 1;
-                    while tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
-                        if tok_is_kw(toks, src, cur, "static") { cur += 1; }
-                        if tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
-                            let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
-                            let gs: i64 = cur + 2;
-                            let ge: i64 = ap - 1;
-                            if tok_kind(toks, gs) == TOK_IDENT && gs + 2 < ge && sc_is_cmp_op(tok_kind(toks, gs + 1)) {
-                                var rcur: i64 = gs + 2;
-                                var rval: i64 = 0;
-                                var fu: i64 = 0;
-                                var ek: i64 = 0;
-                                var ep: i64 = -1;
-                                if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
-                                    fmx_ast_push(guards, gs, tok_kind(toks, gs + 1), rval, 0);
-                                    n_guards += 1;
+        while true {
+            let pk: i64 = tok_kind(toks, p);
+            if pk == TOK_EOF { break; }
+            if pk == TOK_IDENT {
+                let ps: i64 = fmx_ast_a(toks, p);
+                let plen: i64 = fmx_ast_b(toks, p) - ps;
+                if ce_tok_slice_is(src, ps, plen, "extern") {
+                    p = skip_extern_decl(toks, p + 1);
+                    continue;
+                }
+                if ce_tok_slice_is(src, ps, plen, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+                    let fn_pos: i64 = p + 1;
+                    let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
+                    if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
+                    let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                    var cur: i64 = skip_fn_ret(toks, src, rp);
+                    cur = skip_using_clause(toks, src, cur);
+                    let guards: i64 = fmx_ast_new();
+                    var n_guards: i64 = 0;
+                    // Collect caller's own `requires` / `static requires` guards
+                    while tok_is_kw(toks, src, cur, "where") {
+                        cur += 1;
+                        while true {
+                            let ck: i64 = tok_kind(toks, cur);
+                            if ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
+                            if tok_is_kw(toks, src, cur, "static") { cur += 1; }
+                            if tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
+                                let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
+                                let gs: i64 = cur + 2;
+                                let ge: i64 = ap - 1;
+                                let gop: i64 = tok_kind(toks, gs + 1);
+                                if tok_kind(toks, gs) == TOK_IDENT && gs + 2 < ge && sc_is_cmp_op(gop) {
+                                    var rcur: i64 = gs + 2;
+                                    var rval: i64 = 0;
+                                    var fu: i64 = 0;
+                                    var ek: i64 = 0;
+                                    var ep: i64 = -1;
+                                    if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                                        fmx_ast_push(guards, gs, gop, rval, 0);
+                                        n_guards += 1;
+                                    }
+                                }
+                                cur = ap;
+                                if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                                continue;
+                            }
+                            cur = ce_skip_where_item(toks, cur);
+                            if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+                        }
+                    }
+                    if tok_kind(toks, cur) == TOK_LBRACE {
+                        let body_rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        var q: i64 = cur + 1;
+                        while q < body_rb - 1 {
+                            let qk: i64 = tok_kind(toks, q);
+                            if qk == TOK_EOF { break; }
+                            // Simple guard tracking for `if <ident> <op> <const> { ... }`
+                            if qk == TOK_IDENT && tok_is_kw(toks, src, q, "if") && tok_kind(toks, q + 1) == TOK_IDENT {
+                                let iop: i64 = tok_kind(toks, q + 2);
+                                if sc_is_cmp_op(iop) {
+                                    var g_end: i64 = q + 3;
+                                    while g_end < body_rb - 1 && tok_kind(toks, g_end) != TOK_LBRACE { g_end += 1; }
+                                    var rcur: i64 = q + 3;
+                                    var rval: i64 = 0;
+                                    var fu: i64 = 0;
+                                    var ek: i64 = 0;
+                                    var ep: i64 = -1;
+                                    if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, g_end, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                                        fmx_ast_push(guards, q + 1, iop, rval, 0);
+                                        n_guards += 1;
+                                    }
                                 }
                             }
-                            cur = ap;
-                            if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                            continue;
-                        }
-                        while tok_kind(toks, cur) != TOK_COMMA && tok_kind(toks, cur) != TOK_LBRACE && tok_kind(toks, cur) != TOK_SEMI && tok_kind(toks, cur) != TOK_EOF {
-                            if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
-                            else { cur += 1; }
-                        }
-                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                    }
-                }
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    let body_rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    var q: i64 = cur + 1;
-                    while q < body_rb - 1 && tok_kind(toks, q) != TOK_EOF {
-                        // Simple guard tracking for `if <ident> <op> <const> { ... }`
-                        if tok_is_kw(toks, src, q, "if") && tok_kind(toks, q + 1) == TOK_IDENT && sc_is_cmp_op(tok_kind(toks, q + 2)) {
-                            var g_end: i64 = q + 3;
-                            while g_end < body_rb - 1 && tok_kind(toks, g_end) != TOK_LBRACE { g_end += 1; }
-                            var rcur: i64 = q + 3;
-                            var rval: i64 = 0;
-                            var fu: i64 = 0;
-                            var ek: i64 = 0;
-                            var ep: i64 = -1;
-                            if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, g_end, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
-                                fmx_ast_push(guards, q + 1, tok_kind(toks, q + 2), rval, 0);
-                                n_guards += 1;
-                            }
-                        }
-                        if tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LPAREN && (q == cur + 1 || tok_kind(toks, q - 1) != TOK_DOT) {
-                            let call_lp: i64 = q + 1;
-                            let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
-                            var ri: i64 = 0;
-                            while ri < n_reqs {
-                                if tok_eq_tok(toks, src, fmx_ast_tag(reqs, ri), q) {
-                                    let req_pidx: i64 = fmx_ast_a(reqs, ri);
-                                    let req_op: i64 = fmx_ast_b(reqs, ri);
-                                    let req_rhs: i64 = fmx_ast_c(reqs, ri);
-                                    // Find argument at index `req_pidx`
-                                    var ap: i64 = call_lp + 1;
-                                    var aidx: i64 = 0;
-                                    var a_start: i64 = -1;
-                                    var a_end: i64 = -1;
-                                    while ap < call_rp - 1 && tok_kind(toks, ap) != TOK_EOF {
-                                        let seg_s: i64 = ap;
-                                        var seg_e: i64 = ap;
-                                        var nd: i64 = 0;
-                                        while seg_e < call_rp - 1 && tok_kind(toks, seg_e) != TOK_EOF {
-                                            let ak: i64 = tok_kind(toks, seg_e);
-                                            if ak == TOK_COMMA && nd == 0 { break; }
-                                            if ak == TOK_LPAREN || ak == TOK_LBRACKET || ak == TOK_LBRACE { nd += 1; }
-                                            else if ak == TOK_RPAREN || ak == TOK_RBRACKET || ak == TOK_RBRACE { if nd > 0 { nd -= 1; } }
-                                            seg_e += 1;
+                            if qk == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LPAREN && (q == cur + 1 || tok_kind(toks, q - 1) != TOK_DOT) {
+                                let call_lp: i64 = q + 1;
+                                let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
+                                var ri: i64 = 0;
+                                while ri < n_reqs {
+                                    if tok_eq_tok(toks, src, fmx_ast_tag(reqs, ri), q) {
+                                        let req_pidx: i64 = fmx_ast_a(reqs, ri);
+                                        let req_op: i64 = fmx_ast_b(reqs, ri);
+                                        let req_rhs: i64 = fmx_ast_c(reqs, ri);
+                                        // Find argument at index `req_pidx`
+                                        var ap: i64 = call_lp + 1;
+                                        var aidx: i64 = 0;
+                                        var a_start: i64 = -1;
+                                        var a_end: i64 = -1;
+                                        while ap < call_rp - 1 && tok_kind(toks, ap) != TOK_EOF {
+                                            let seg_s: i64 = ap;
+                                            let seg_e: i64 = ce_find_call_arg_end(toks, ap, call_rp - 1);
+                                            if aidx == req_pidx {
+                                                a_start = seg_s;
+                                                a_end = seg_e;
+                                                break;
+                                            }
+                                            aidx += 1;
+                                            ap = seg_e;
+                                            if ap < call_rp - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
                                         }
-                                        if aidx == req_pidx {
-                                            a_start = seg_s;
-                                            a_end = seg_e;
-                                            break;
-                                        }
-                                        aidx += 1;
-                                        ap = seg_e;
-                                        if ap < call_rp - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
-                                    }
-                                    if a_start >= 0 {
-                                        var ac: i64 = a_start;
-                                        var aval: i64 = 0;
-                                        var fu: i64 = 0;
-                                        var ek: i64 = 0;
-                                        var ep: i64 = -1;
-                                        let is_const: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ac, a_end, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout aval);
-                                        if is_const {
-                                            if !sc_eval_cmp_val(aval, req_op, req_rhs) {
+                                        if a_start >= 0 {
+                                            var ac: i64 = a_start;
+                                            var aval: i64 = 0;
+                                            var fu: i64 = 0;
+                                            var ek: i64 = 0;
+                                            var ep: i64 = -1;
+                                            let is_const: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ac, a_end, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout aval);
+                                            if is_const {
+                                                if !sc_eval_cmp_val(aval, req_op, req_rhs) {
+                                                    emit_diag_with_hint(
+                                                        diag_out, src, toks, a_start, "E3004", fn_pos,
+                                                        "call violates `where static requires` precondition",
+                                                        "pass an argument that statically satisfies the `static requires` contract"
+                                                    );
+                                                    errs += 1;
+                                                }
+                                            } else if a_end == a_start + 1 && tok_kind(toks, a_start) == TOK_IDENT && sc_var_is_guarded(guards, n_guards, toks, src, a_start, req_op, req_rhs) {
+                                                // Proven by enclosing guard or caller precondition
+                                            } else {
                                                 emit_diag_with_hint(
-                                                    diag_out, src, toks, a_start, "E3004", fn_pos,
-                                                    "call violates `where static requires` precondition",
-                                                    "pass an argument that statically satisfies the `static requires` contract"
+                                                    diag_out, src, toks, a_start, "E3007", fn_pos,
+                                                    "call argument does not statically prove `where static requires` precondition (Unknown)",
+                                                    "guard the call with an `if` branch or propagate a `requires` contract"
                                                 );
                                                 errs += 1;
                                             }
-                                        } else if a_end == a_start + 1 && tok_kind(toks, a_start) == TOK_IDENT && sc_var_is_guarded(guards, n_guards, toks, src, a_start, req_op, req_rhs) {
-                                            // Proven by enclosing guard or caller precondition
-                                        } else {
-                                            emit_diag_with_hint(
-                                                diag_out, src, toks, a_start, "E3007", fn_pos,
-                                                "call argument does not statically prove `where static requires` precondition (Unknown)",
-                                                "guard the call with an `if` branch or propagate a `requires` contract"
-                                            );
-                                            errs += 1;
                                         }
                                     }
+                                    ri += 1;
                                 }
-                                ri += 1;
                             }
+                            q += 1;
                         }
-                        q += 1;
+                        fmx_ast_free(guards);
+                        p = body_rb;
+                        continue;
                     }
                     fmx_ast_free(guards);
-                    p = body_rb;
+                    p = cur;
                     continue;
                 }
-                fmx_ast_free(guards);
-                p = cur;
-                continue;
             }
             p += 1;
         }
