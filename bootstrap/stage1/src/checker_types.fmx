@@ -22,6 +22,67 @@ import checker_caps;
 //   checker_caps -> checker_types -> {checker_lowlevel, checker_effects, checker_syntax} -> checker
 // ============================================================================
 
+fn ct_step_balanced_pb(toks: i64, pos: i64) -> i64 using (FFI) {
+    let k: i64 = tok_kind(toks, pos);
+    if k == TOK_LPAREN { return skip_balanced(toks, pos, TOK_LPAREN, TOK_RPAREN); }
+    if k == TOK_LBRACKET { return skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET); }
+    return pos + 1;
+}
+
+fn ct_step_balanced_any(toks: i64, pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, pos) == TOK_LBRACE {
+        return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+    }
+    return ct_step_balanced_pb(toks, pos);
+}
+
+fn ct_skip_to_lbrace(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while q < limit && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
+        q = ct_step_balanced_pb(toks, q);
+    }
+    return q;
+}
+
+fn ct_skip_to_comma_any(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while q < limit && tok_kind(toks, q) != TOK_COMMA && tok_kind(toks, q) != TOK_EOF {
+        q = ct_step_balanced_any(toks, q);
+    }
+    return q;
+}
+
+fn ct_skip_to_comma_pb(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while q < limit && tok_kind(toks, q) != TOK_COMMA && tok_kind(toks, q) != TOK_EOF {
+        q = ct_step_balanced_pb(toks, q);
+    }
+    return q;
+}
+
+fn ct_skip_to_eq_or_semi(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    var q: i64 = pos;
+    while q < limit && tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
+        q = ct_step_balanced_pb(toks, q);
+    }
+    return q;
+}
+
+fn ct_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, "let") || tok_is_kw(toks, src, pos, "var");
+}
+
+fn ct_is_param_mode_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, "in") || tok_is_kw(toks, src, pos, "inout") || tok_is_kw(toks, src, pos, "sink");
+}
+
+fn ct_load_le_bits(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
+    if tok_is_kw(toks, src, pos, "load_u16_le") { return 16; }
+    if tok_is_kw(toks, src, pos, "load_u32_le") { return 32; }
+    if tok_is_kw(toks, src, pos, "load_u64_le") { return 64; }
+    return 0;
+}
+
 fn is_non_call_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if tok_is_kw(toks, src, pos, "if") || tok_is_kw(toks, src, pos, "while") {
         return true;
@@ -649,7 +710,7 @@ fn check_mvs_block(
     var p: i64 = block_start + 1;
 
     while p < block_end - 1 && tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+        if ct_is_let_or_var(toks, src, p) {
             var is_mut: i64 = 0;
             if tok_is_kw(toks, src, p, "var") {
                 is_mut = 1;
@@ -687,15 +748,7 @@ fn check_mvs_block(
                     if is_slice_type(toks, src, p) {
                         decl_is_slice = true;
                     }
-                    while p < block_end && tok_kind(toks, p) != TOK_EQ && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                        if tok_kind(toks, p) == TOK_LBRACKET {
-                            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-                        } else if tok_kind(toks, p) == TOK_LPAREN {
-                            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                        } else {
-                            p += 1;
-                        }
-                    }
+                    p = ct_skip_to_eq_or_semi(toks, p, block_end);
                 }
                 if tok_kind(toks, p) == TOK_EQ {
                     p += 1;
@@ -797,7 +850,7 @@ fn check_mvs_block(
                 }
             }
             let op: i64 = tok_kind(toks, after_lhs);
-            if (op == TOK_EQ && tok_kind(toks, after_lhs + 1) != TOK_GT) || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_STAR_EQ || op == TOK_SLASH_EQ || op == TOK_PERCENT_EQ || op == TOK_AMP_EQ || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ {
+            if is_assign_op_tok(op) && (op != TOK_EQ || tok_kind(toks, after_lhs + 1) != TOK_GT) {
                 let mut_state: i64 = env_lookup(env, src, cur_head, fmx_ast_a(toks, lhs_pos), fmx_ast_b(toks, lhs_pos));
                 if mut_state == 0 {
                     emit_diag_ident_with_hint(diag_out, src, toks, lhs_pos, "E1008", fn_pos, "cannot assign to immutable `let` binding `", lhs_pos, "`", "declare this binding with `var` instead of `let` if it needs to be mutated");
@@ -828,23 +881,14 @@ fn bind_fn_params(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 using (
         } else if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "var") {
             is_mut = 1;
             p += 1;
-        } else if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "in") {
+        } else if ct_is_let_or_var(toks, src, p) || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "in") {
             p += 1;
         }
         if p < end_p - 1 && tok_kind(toks, p) == TOK_IDENT {
             head = fmx_ast_push(env, is_mut, fmx_ast_a(toks, p), fmx_ast_b(toks, p), head);
             p += 1;
         }
-        while p < end_p - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
-            let k: i64 = tok_kind(toks, p);
-            if k == TOK_LPAREN {
-                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            } else if k == TOK_LBRACKET {
-                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else {
-                p += 1;
-            }
-        }
+        p = ct_skip_to_comma_pb(toks, p, end_p - 1);
         if tok_kind(toks, p) == TOK_COMMA {
             p += 1;
         }
@@ -1054,10 +1098,7 @@ fn check_subscript_borrow_block(
                         let after_lb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
                         let is_inout_arg: bool = p > block_start + 1 && tok_is_kw(toks, src, p - 1, "inout");
                         let op: i64 = tok_kind(toks, after_lb);
-                        let is_assign: bool = (op == TOK_EQ && tok_kind(toks, after_lb + 1) != TOK_GT)
-                            || op == TOK_PLUS_EQ || op == TOK_MINUS_EQ || op == TOK_STAR_EQ || op == TOK_SLASH_EQ
-                            || op == TOK_PERCENT_EQ || op == TOK_AMP_EQ
-                            || op == TOK_PIPE_EQ || op == TOK_CARET_EQ || op == TOK_SHL_EQ || op == TOK_SHR_EQ;
+                        let is_assign: bool = is_assign_op_tok(op) && (op != TOK_EQ || tok_kind(toks, after_lb + 1) != TOK_GT);
                         if is_inout_arg {
                             if is_mut == 1 && mut_sub < 0 && ro_sub >= 0 {
                                 emit_diag_ident_with_hint(
@@ -1363,9 +1404,10 @@ fn infer_int_expr_nty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_
         return classify_int_type(toks, src, last_as + 1);
     }
     if tok_kind(toks, start) == TOK_AT && start + 1 < end {
-        if tok_is_kw(toks, src, start + 1, "load_u16_le") { return NTY_U16; }
-        if tok_is_kw(toks, src, start + 1, "load_u32_le") { return NTY_U32; }
-        if tok_is_kw(toks, src, start + 1, "load_u64_le") { return NTY_U64; }
+        let lb: i64 = ct_load_le_bits(toks, src, start + 1);
+        if lb == 16 { return NTY_U16; }
+        if lb == 32 { return NTY_U32; }
+        if lb == 64 { return NTY_U64; }
     }
     if tok_kind(toks, start) == TOK_AT && start + 5 < end {
         let ak: i64 = arith_intrinsic_kind(toks, src, start + 1);
@@ -1804,7 +1846,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 && tok_kind(toks, p) != TOK_EOF {
         p = skip_byref_param_attr(toks, src, p);
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "in") || tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+        if ct_is_param_mode_kw(toks, src, p) || ct_is_let_or_var(toks, src, p) {
             p += 1;
         }
         let pname: i64 = p;
@@ -1815,15 +1857,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
         if tok_kind(toks, pname) == TOK_IDENT && ptype >= 0 {
             head = fmx_ast_push(tenv, ptype, fmx_ast_a(toks, pname), fmx_ast_b(toks, pname), head);
         }
-        while p < rparen_end - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_EOF {
-            if tok_kind(toks, p) == TOK_LBRACKET {
-                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else if tok_kind(toks, p) == TOK_LPAREN {
-                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            } else {
-                p += 1;
-            }
-        }
+        p = ct_skip_to_comma_pb(toks, p, rparen_end - 1);
         if p < rparen_end - 1 && tok_kind(toks, p) == TOK_COMMA {
             p += 1;
         }
@@ -1832,7 +1866,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
 }
 
 fn is_assign_op_tok(k: i64) -> bool {
-    return k == TOK_EQ || k == TOK_PLUS_EQ || k == TOK_MINUS_EQ || k == TOK_STAR_EQ || k == TOK_SLASH_EQ || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ || k == TOK_SHL_EQ || k == TOK_SHR_EQ;
+    return fc2_body_is_assign_op(k) >= 0;
 }
 
 fn is_known_top_or_local_ident(
@@ -1932,16 +1966,7 @@ fn check_narrow_block_scoped(
             var type_pos: i64 = -1;
             if q < stmt_end && tok_kind(toks, q) == TOK_COLON {
                 type_pos = q + 1;
-                q += 1;
-                while q < stmt_end && tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI {
-                    if tok_kind(toks, q) == TOK_LBRACKET {
-                        q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if tok_kind(toks, q) == TOK_LPAREN {
-                        q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                    } else {
-                        q += 1;
-                    }
-                }
+                q = ct_skip_to_eq_or_semi(toks, q + 1, stmt_end);
             }
             if q < stmt_end && tok_kind(toks, q) == TOK_EQ {
                 let rhs_start: i64 = q + 1;
@@ -2538,16 +2563,7 @@ fn check_one_match(
                     if tok_kind(toks, ap) == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
                         break;
                     }
-                    let gk: i64 = tok_kind(toks, ap);
-                    if gk == TOK_LPAREN {
-                        ap = skip_balanced(toks, ap, TOK_LPAREN, TOK_RPAREN);
-                    } else if gk == TOK_LBRACKET {
-                        ap = skip_balanced(toks, ap, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if gk == TOK_LBRACE {
-                        ap = skip_balanced(toks, ap, TOK_LBRACE, TOK_RBRACE);
-                    } else {
-                        ap += 1;
-                    }
+                    ap = ct_step_balanced_any(toks, ap);
                 }
                 let g_end: i64 = ap;
                 if !guard_expr_is_bool(toks, src, ctx, tenv, thead, g_start, g_end) {
@@ -2852,7 +2868,7 @@ fn check_match_block(
             p = sub_end;
             continue;
         }
-        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+        if ct_is_let_or_var(toks, src, p) {
             let is_named_struct_pat: bool = tok_kind(toks, p + 1) == TOK_IDENT
                 && tok_kind(toks, p + 2) == TOK_DOT
                 && tok_kind(toks, p + 3) == TOK_LBRACE;
@@ -2876,11 +2892,7 @@ fn check_match_block(
                             is_let_else = true;
                             break;
                         }
-                        let sk: i64 = tok_kind(toks, scan_p);
-                        if sk == TOK_LPAREN { scan_p = skip_balanced(toks, scan_p, TOK_LPAREN, TOK_RPAREN); }
-                        else if sk == TOK_LBRACKET { scan_p = skip_balanced(toks, scan_p, TOK_LBRACKET, TOK_RBRACKET); }
-                        else if sk == TOK_LBRACE { scan_p = skip_balanced(toks, scan_p, TOK_LBRACE, TOK_RBRACE); }
-                        else { scan_p += 1; }
+                        scan_p = ct_step_balanced_any(toks, scan_p);
                     }
                 }
                 if !is_let_else && !struct_pat_is_irrefutable(toks, src, slb, srb) {
@@ -2915,16 +2927,7 @@ fn check_match_block(
             var type_pos: i64 = -1;
             if q < stmt_end && tok_kind(toks, q) == TOK_COLON {
                 type_pos = q + 1;
-                q += 1;
-                while q < stmt_end && tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI {
-                    if tok_kind(toks, q) == TOK_LBRACKET {
-                        q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if tok_kind(toks, q) == TOK_LPAREN {
-                        q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                    } else {
-                        q += 1;
-                    }
-                }
+                q = ct_skip_to_eq_or_semi(toks, q + 1, stmt_end);
             }
             if q < stmt_end && tok_kind(toks, q) == TOK_EQ {
                 errs += check_match_range(toks, src, diag_out, ctx, q + 1, stmt_end, fn_pos, tenv, thead);
@@ -2936,16 +2939,7 @@ fn check_match_block(
             continue;
         }
         if tok_is_kw(toks, src, p, "match") {
-            var q: i64 = p + 1;
-            while q < block_end - 1 && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-                if tok_kind(toks, q) == TOK_LPAREN {
-                    q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                } else if tok_kind(toks, q) == TOK_LBRACKET {
-                    q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                } else {
-                    q += 1;
-                }
-            }
+            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
             if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
                 let mend: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 errs += check_one_match(toks, src, diag_out, ctx, tenv, thead, fn_pos, p, q, mend);
@@ -3043,23 +3037,12 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
     var sp: i64 = p;
     var last_as: i64 = -1;
     while sp < end && tok_kind(toks, sp) != TOK_EOF {
-        let sk: i64 = tok_kind(toks, sp);
-        if sk == TOK_LPAREN {
-            sp = skip_balanced(toks, sp, TOK_LPAREN, TOK_RPAREN);
-            continue;
-        }
-        if sk == TOK_LBRACKET {
-            sp = skip_balanced(toks, sp, TOK_LBRACKET, TOK_RBRACKET);
-            continue;
-        }
-        if sk == TOK_LBRACE {
-            sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
         if tok_is_kw(toks, src, sp, "as") && sp + 1 < end {
             last_as = sp + 1;
+            sp += 1;
+        } else {
+            sp = ct_step_balanced_any(toks, sp);
         }
-        sp += 1;
     }
     if last_as >= 0 {
         return last_as;
@@ -3071,16 +3054,7 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
         }
     }
     if tok_is_kw(toks, src, p, "if") {
-        var scan: i64 = p + 1;
-        while scan < end && tok_kind(toks, scan) != TOK_LBRACE && tok_kind(toks, scan) != TOK_EOF {
-            if tok_kind(toks, scan) == TOK_LPAREN {
-                scan = skip_balanced(toks, scan, TOK_LPAREN, TOK_RPAREN);
-            } else if tok_kind(toks, scan) == TOK_LBRACKET {
-                scan = skip_balanced(toks, scan, TOK_LBRACKET, TOK_RBRACKET);
-            } else {
-                scan += 1;
-            }
-        }
+        let scan: i64 = ct_skip_to_lbrace(toks, p + 1, end);
         if scan < end && tok_kind(toks, scan) == TOK_LBRACE {
             let rb: i64 = skip_balanced(toks, scan, TOK_LBRACE, TOK_RBRACE);
             var be: i64 = rb - 1;
@@ -3092,9 +3066,10 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
         return -1;
     }
     if tok_kind(toks, p) == TOK_AT && p + 1 < end {
-        if tok_is_kw(toks, src, p + 1, "load_u16_le") { return INFER_TY_U16; }
-        if tok_is_kw(toks, src, p + 1, "load_u32_le") { return INFER_TY_U32; }
-        if tok_is_kw(toks, src, p + 1, "load_u64_le") { return INFER_TY_U64; }
+        let lb: i64 = ct_load_le_bits(toks, src, p + 1);
+        if lb == 16 { return INFER_TY_U16; }
+        if lb == 32 { return INFER_TY_U32; }
+        if lb == 64 { return INFER_TY_U64; }
         let ak2: i64 = arith_intrinsic_kind(toks, src, p + 1);
         if ak2 > 0 && ak2 < 8 {
             if p + 5 < end && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
@@ -3525,13 +3500,7 @@ fn de_scan_expr(
 
     // 1. Handle `if cond { then } else { else }` expression
     if tok_is_kw(toks, src, s, "if") {
-        var q: i64 = s + 1;
-        while q < e && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-            else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-            else { q += 1; }
-        }
+        let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
         errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
         if q < e && tok_kind(toks, q) == TOK_LBRACE {
             let then_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -3545,13 +3514,7 @@ fn de_scan_expr(
 
     // 2. Handle `match scrut { pat => body, ... }` expression
     if tok_is_kw(toks, src, s, "match") {
-        var q: i64 = s + 1;
-        while q < e && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-            else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-            else { q += 1; }
-        }
+        let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
         errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
         if q < e && tok_kind(toks, q) == TOK_LBRACE {
             let m_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -3595,13 +3558,7 @@ fn de_scan_expr(
                     ap = arm_end;
                 } else {
                     let body_s: i64 = ap;
-                    while ap < m_end - 1 && tok_kind(toks, ap) != TOK_COMMA && tok_kind(toks, ap) != TOK_EOF {
-                        let ak: i64 = tok_kind(toks, ap);
-                        if ak == TOK_LPAREN { ap = skip_balanced(toks, ap, TOK_LPAREN, TOK_RPAREN); }
-                        else if ak == TOK_LBRACKET { ap = skip_balanced(toks, ap, TOK_LBRACKET, TOK_RBRACKET); }
-                        else if ak == TOK_LBRACE { ap = skip_balanced(toks, ap, TOK_LBRACE, TOK_RBRACE); }
-                        else { ap += 1; }
-                    }
+                    ap = ct_skip_to_comma_any(toks, ap, m_end - 1);
                     errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, body_s, ap, expected_enum, rewrites, inout rw_n);
                 }
                 if ap < m_end - 1 && tok_kind(toks, ap) == TOK_COMMA {
@@ -3651,34 +3608,26 @@ fn de_scan_expr(
     var q: i64 = s;
     while q < e {
         let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-        else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-        else if qk == TOK_LBRACE { q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE); }
-        else if qk == TOK_OROR || qk == TOK_ANDAND {
+        if qk == TOK_OROR || qk == TOK_ANDAND {
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, -1, rewrites, inout rw_n);
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, -1, rewrites, inout rw_n);
             return errs;
-        } else {
-            q += 1;
         }
+        q = ct_step_balanced_any(toks, q);
     }
 
     // 5. Split on top-level `==` / `!=` for enum comparisons (`x == .Variant` or `.Variant == x`)
     q = s;
     while q < e {
         let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-        else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-        else if qk == TOK_LBRACE { q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE); }
-        else if qk == TOK_EQEQ || qk == TOK_NE {
+        if qk == TOK_EQEQ || qk == TOK_NE {
             let lhs_enum: i64 = de_infer_expr_enum(ctx, toks, src, tenv, thead, s, q);
             let rhs_enum: i64 = de_infer_expr_enum(ctx, toks, src, tenv, thead, q + 1, e);
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, rhs_enum, rewrites, inout rw_n);
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, lhs_enum, rewrites, inout rw_n);
             return errs;
-        } else {
-            q += 1;
         }
+        q = ct_step_balanced_any(toks, q);
     }
 
     // 6. Direct leading dot-enum selector: `.Variant`, `.Variant(args)`, `.Variant.{ fields }`
@@ -3689,14 +3638,7 @@ fn de_scan_expr(
             let rp_end: i64 = skip_balanced(toks, np, TOK_LPAREN, TOK_RPAREN);
             var ap: i64 = np + 1;
             while ap < rp_end - 1 {
-                var ae: i64 = ap;
-                while ae < rp_end - 1 && tok_kind(toks, ae) != TOK_COMMA {
-                    let ak: i64 = tok_kind(toks, ae);
-                    if ak == TOK_LPAREN { ae = skip_balanced(toks, ae, TOK_LPAREN, TOK_RPAREN); }
-                    else if ak == TOK_LBRACKET { ae = skip_balanced(toks, ae, TOK_LBRACKET, TOK_RBRACKET); }
-                    else if ak == TOK_LBRACE { ae = skip_balanced(toks, ae, TOK_LBRACE, TOK_RBRACE); }
-                    else { ae += 1; }
-                }
+                let ae: i64 = ct_skip_to_comma_any(toks, ap, rp_end - 1);
                 errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, ap, ae, -1, rewrites, inout rw_n);
                 ap = ae;
                 if ap < rp_end - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
@@ -3706,14 +3648,7 @@ fn de_scan_expr(
             let rb_end: i64 = skip_balanced(toks, np + 1, TOK_LBRACE, TOK_RBRACE);
             var fp: i64 = np + 2;
             while fp < rb_end - 1 {
-                var fe: i64 = fp;
-                while fe < rb_end - 1 && tok_kind(toks, fe) != TOK_COMMA {
-                    let fk: i64 = tok_kind(toks, fe);
-                    if fk == TOK_LPAREN { fe = skip_balanced(toks, fe, TOK_LPAREN, TOK_RPAREN); }
-                    else if fk == TOK_LBRACKET { fe = skip_balanced(toks, fe, TOK_LBRACKET, TOK_RBRACKET); }
-                    else if fk == TOK_LBRACE { fe = skip_balanced(toks, fe, TOK_LBRACE, TOK_RBRACE); }
-                    else { fe += 1; }
-                }
+                let fe: i64 = ct_skip_to_comma_any(toks, fp, rb_end - 1);
                 if fp + 1 < fe && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
                     errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, fp + 2, fe, -1, rewrites, inout rw_n);
                 } else {
@@ -3735,14 +3670,7 @@ fn de_scan_expr(
         var ap: i64 = s + 2;
         var arg_idx: i64 = 0;
         while ap < e - 1 {
-            var ae: i64 = ap;
-            while ae < e - 1 && tok_kind(toks, ae) != TOK_COMMA {
-                let ak: i64 = tok_kind(toks, ae);
-                if ak == TOK_LPAREN { ae = skip_balanced(toks, ae, TOK_LPAREN, TOK_RPAREN); }
-                else if ak == TOK_LBRACKET { ae = skip_balanced(toks, ae, TOK_LBRACKET, TOK_RBRACKET); }
-                else if ak == TOK_LBRACE { ae = skip_balanced(toks, ae, TOK_LBRACE, TOK_RBRACE); }
-                else { ae += 1; }
-            }
+            let ae: i64 = ct_skip_to_comma_any(toks, ap, e - 1);
             var arg_enum: i64 = -1;
             if is_known_fn {
                 let pt: i64 = ctx_find_fn_param_type(ctx, toks, src, callee_pos, arg_idx);
@@ -3751,7 +3679,7 @@ fn de_scan_expr(
                 }
             }
             var as_start: i64 = ap;
-            if as_start < ae && (tok_is_kw(toks, src, as_start, "in") || tok_is_kw(toks, src, as_start, "inout") || tok_is_kw(toks, src, as_start, "sink")) {
+            if as_start < ae && ct_is_param_mode_kw(toks, src, as_start) {
                 as_start += 1;
             }
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, as_start, ae, arg_enum, rewrites, inout rw_n);
@@ -3830,7 +3758,7 @@ fn de_scan_block(
             p += 1;
             continue;
         }
-        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
+        if ct_is_let_or_var(toks, src, p) {
             let name_pos: i64 = p + 1;
             let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
             var q: i64 = name_pos + 1;
@@ -3841,12 +3769,7 @@ fn de_scan_block(
                 if ctx_is_enum(ctx, toks, src, type_pos) {
                     decl_enum = type_pos;
                 }
-                q += 1;
-                while q < stmt_end && tok_kind(toks, q) != TOK_EQ && tok_kind(toks, q) != TOK_SEMI {
-                    if tok_kind(toks, q) == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-                    else if tok_kind(toks, q) == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-                    else { q += 1; }
-                }
+                q = ct_skip_to_eq_or_semi(toks, q + 1, stmt_end);
             }
             var expr_end: i64 = stmt_end;
             if expr_end > p && tok_kind(toks, expr_end - 1) == TOK_SEMI {
@@ -3882,13 +3805,7 @@ fn de_scan_block(
             continue;
         }
         if tok_is_kw(toks, src, p, "if") {
-            var q: i64 = p + 1;
-            while q < block_end - 1 && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-                else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-                else { q += 1; }
-            }
+            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, q, -1, rewrites, inout rw_n);
             if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
                 let then_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -3903,13 +3820,7 @@ fn de_scan_block(
                 while p < block_end - 1 && tok_is_kw(toks, src, p, "else") {
                     p += 1;
                     if tok_is_kw(toks, src, p, "if") {
-                        var eq: i64 = p + 1;
-                        while eq < block_end - 1 && tok_kind(toks, eq) != TOK_LBRACE && tok_kind(toks, eq) != TOK_EOF {
-                            let eqk: i64 = tok_kind(toks, eq);
-                            if eqk == TOK_LPAREN { eq = skip_balanced(toks, eq, TOK_LPAREN, TOK_RPAREN); }
-                            else if eqk == TOK_LBRACKET { eq = skip_balanced(toks, eq, TOK_LBRACKET, TOK_RBRACKET); }
-                            else { eq += 1; }
-                        }
+                        let eq: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
                         errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, eq, -1, rewrites, inout rw_n);
                         if eq < block_end - 1 && tok_kind(toks, eq) == TOK_LBRACE {
                             let e_end: i64 = skip_balanced(toks, eq, TOK_LBRACE, TOK_RBRACE);
@@ -3932,13 +3843,7 @@ fn de_scan_block(
             }
         }
         if tok_is_kw(toks, src, p, "while") {
-            var q: i64 = p + 1;
-            while q < block_end - 1 && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-                else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-                else { q += 1; }
-            }
+            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
             errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, q, -1, rewrites, inout rw_n);
             if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
                 let w_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -3948,13 +3853,7 @@ fn de_scan_block(
             }
         }
         if tok_is_kw(toks, src, p, "match") {
-            var q: i64 = p + 1;
-            while q < block_end - 1 && tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_EOF {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-                else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-                else { q += 1; }
-            }
+            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
             if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
                 let m_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p, m_end, tail_expected_enum, rewrites, inout rw_n);
@@ -3979,16 +3878,11 @@ fn de_scan_block(
         var eq_pos: i64 = -1;
         var q: i64 = p;
         while q < expr_end {
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); }
-            else if qk == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); }
-            else if qk == TOK_LBRACE { q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE); }
-            else if qk == TOK_EQ {
+            if tok_kind(toks, q) == TOK_EQ {
                 eq_pos = q;
                 break;
-            } else {
-                q += 1;
             }
+            q = ct_step_balanced_any(toks, q);
         }
         if eq_pos >= 0 {
             let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p, eq_pos);
