@@ -2150,12 +2150,12 @@ fn alloc_temp_slot(inout c: Compiler, size: i64) -> i64 {
 }
 
 fn find_sym(inout c: Compiler, name_id: i64) -> i64 {
-    var i: i64 = 0;
-    while i < c.n_syms {
+    var i: i64 = c.n_syms - 1;
+    while i >= 0 {
         if c.sym_name[i] == name_id {
             return i;
         }
-        i += 1;
+        i -= 1;
     }
     return -1;
 }
@@ -4795,6 +4795,7 @@ fn parse_stmt_block(inout c: Compiler) {
         return;
     }
     adv(inout c);
+    let sym_mark: i64 = c.n_syms;
     while cur_k(inout c) != TOK_RBRACE && cur_k(inout c) != TOK_EOF && c.has_error == 0 && c.overflow == 0 {
         skip_nl(inout c);
         if cur_k(inout c) == TOK_RBRACE { break; }
@@ -4802,6 +4803,7 @@ fn parse_stmt_block(inout c: Compiler) {
         c.temp_bytes = 0;
         parse_statement(inout c);
     }
+    c.n_syms = sym_mark;
     if c.has_error != 0 || c.overflow != 0 {
         return;
     }
