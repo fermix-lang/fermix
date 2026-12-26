@@ -840,13 +840,18 @@ fn emit_ident_primary_ctx(
 
     if tok_kind(stream, p) == TOK_LPAREN && tok_is_kw(stream, src, ident_pos, "vsetvl") {
         let vrp: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-        fmx_str_push_cstr(out, "__fmx_vsetvl((int64_t)(");
         if p + 1 < vrp - 1 {
+            let vtp: i64 = infer_expr_type_range(stream, src, p + 1, vrp - 1, ctx, fc, locals_head);
+            if is_unsigned_infer_type(stream, src, vtp) {
+                fmx_str_push_cstr(out, "__fmx_vsetvl_u((uint64_t)(");
+            } else {
+                fmx_str_push_cstr(out, "__fmx_vsetvl((int64_t)(");
+            }
             let _vep: i64 = emit_expr_ctx(stream, src, out, p + 1, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, "))");
         } else {
-            fmx_str_push_cstr(out, "0");
+            fmx_str_push_cstr(out, "__fmx_vsetvl((int64_t)(0))");
         }
-        fmx_str_push_cstr(out, "))");
         return vrp;
     }
     if tok_kind(stream, p) == TOK_LPAREN && (tok_is_kw(stream, src, ident_pos, "reduce_add") || tok_is_kw(stream, src, ident_pos, "simd_reduce_add")) {
