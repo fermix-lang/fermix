@@ -776,6 +776,96 @@ math_wheel = {{ wheel = "fermix-math", version = "0.2.0", sha256 = "{wheel_sha}"
                 manifest.parse_manifest_toml(body, source=source)
             self.assertEqual(ctx.exception.code, "UNSUPPORTED_EDITION")
 
+    def test_wheel_dependency_sha256_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bad_sha = "0" * 64
+
+            # Local wheel directory
+            wheel_dir = root / "wheels" / "crc_wheel"
+            wheel_dir.mkdir(parents=True)
+            (wheel_dir / "wheel.toml").write_text(
+                '[wheel]\nname = "crc_wheel"\ncategory = "checksums"\nentry = "crc.fmx"\n',
+                encoding="utf-8",
+            )
+            (wheel_dir / "crc.fmx").write_text("pub fn crc() -> i64 { 42 }\n", encoding="utf-8")
+            dir_digest = manifest._sha256_directory(wheel_dir)
+
+            # Local wheel single file (FMXPKG1 archive)
+            wheel_file = root / "wheels" / "bin_wheel.fmxlib"
+            wheel_file.write_bytes(
+                fmxlib.pack_fmxlib(
+                    name="bin_wheel",
+                    version="0.2.0",
+                    abi_version="1.0",
+                    capabilities=[],
+                    public_header=b"int bw(void);\n",
+                    objects={"x86_64-unknown-linux-gnu": b"\x7fELFbw"},
+                )
+            )
+            file_digest = manifest._sha256_file(wheel_file)
+
+            manifest_path = root / "fermix.toml"
+
+            # 1. Local wheel directory with mismatched sha256 raises ManifestError
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'crc_wheel = {{ wheel = "crc_wheel", version = "0.1.0", path = "wheels/crc_wheel", sha256 = "{bad_sha}" }}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "sha256 mismatch"):
+                manifest.generate_lockfile(manifest_path)
+
+            # 2. Local wheel single file with mismatched sha256 raises ManifestError
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'bin_wheel = {{ wheel = "bin_wheel", version = "0.2.0", path = "wheels/bin_wheel.fmxlib", sha256 = "{bad_sha}" }}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "sha256 mismatch"):
+                manifest.generate_lockfile(manifest_path)
+
+            # 3. Local wheel directory and single file with matching declared sha256 succeed
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'crc_wheel = {{ wheel = "crc_wheel", version = "0.1.0", path = "wheels/crc_wheel", sha256 = "{dir_digest}" }}\n'
+                f'bin_wheel = {{ wheel = "bin_wheel", version = "0.2.0", path = "wheels/bin_wheel.fmxlib", sha256 = "{file_digest}" }}\n',
+                encoding="utf-8",
+            )
+            lock_entries = manifest.resolve_lock_entries(manifest.load_manifest(manifest_path), root)
+            by_name = {entry.name: entry for entry in lock_entries}
+            self.assertEqual(by_name["crc_wheel"].sha256, dir_digest)
+            self.assertEqual(by_name["bin_wheel"].sha256, file_digest)
+
+            # 4. Local wheel with no declared sha256 computes and records the real digest
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'crc_wheel = { wheel = "crc_wheel", version = "0.1.0", path = "wheels/crc_wheel" }\n'
+                'bin_wheel = { wheel = "bin_wheel", version = "0.2.0", path = "wheels/bin_wheel.fmxlib" }\n',
+                encoding="utf-8",
+            )
+            lock_entries = manifest.resolve_lock_entries(manifest.load_manifest(manifest_path), root)
+            by_name = {entry.name: entry for entry in lock_entries}
+            self.assertEqual(by_name["crc_wheel"].sha256, dir_digest)
+            self.assertEqual(by_name["bin_wheel"].sha256, file_digest)
+
+            # 5. Remote-only wheel (local_path is None) retains declared sha256 pass-through
+            remote_sha = "a" * 64
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'remote_wheel = {{ wheel = "remote_wheel", version = "1.0.0", sha256 = "{remote_sha}" }}\n',
+                encoding="utf-8",
+            )
+            lock_entries = manifest.resolve_lock_entries(manifest.load_manifest(manifest_path), root)
+            self.assertEqual(len(lock_entries), 1)
+            self.assertEqual(lock_entries[0].name, "remote_wheel")
+            self.assertEqual(lock_entries[0].sha256, remote_sha)
+
 
 if __name__ == "__main__":
     unittest.main()

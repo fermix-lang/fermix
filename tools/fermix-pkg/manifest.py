@@ -814,9 +814,7 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
                 )
             )
         elif dep.kind == "wheel":
-            if dep.sha256 is not None:
-                digest = dep.sha256
-            elif dep.local_path is not None:
+            if dep.local_path is not None:
                 wheel_path = base_dir / dep.local_path
                 if wheel_path.is_dir():
                     digest = _sha256_directory(wheel_path)
@@ -824,6 +822,13 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
                     digest = _sha256_file(wheel_path)
                 else:
                     raise ManifestError(f"dependency {dep.name!r}: wheel path not found at {wheel_path}")
+                if dep.sha256 is not None and dep.sha256 != digest:
+                    raise ManifestError(
+                        f"dependency {dep.name!r}: sha256 mismatch for {wheel_path}: "
+                        f"expected {dep.sha256}, got {digest}"
+                    )
+            elif dep.sha256 is not None:
+                digest = dep.sha256
             else:
                 raise ManifestError(
                     f"dependency {dep.name!r}: 'wheel' dependency must declare 'sha256' or local 'path' to lock"
