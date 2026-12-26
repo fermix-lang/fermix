@@ -236,12 +236,7 @@ fn scan_closure_body_caps(
             } else if tok_is_kw(toks, src, t + 1, "print") || tok_is_kw(toks, src, t + 1, "print_kv") || tok_is_kw(toks, src, t + 1, "println") {
                 req = req | 64;
             } else if tok_is_kw(toks, src, t + 1, "cpu_has") && tok_kind(toks, t + 3) == TOK_IDENT
-                && (tok_is_kw(toks, src, t + 3, "Avx2")
-                    || tok_is_kw(toks, src, t + 3, "Avx")
-                    || tok_is_kw(toks, src, t + 3, "Sse2")
-                    || tok_is_kw(toks, src, t + 3, "Avx512f")
-                    || tok_is_kw(toks, src, t + 3, "Neon")
-                    || tok_is_kw(toks, src, t + 3, "Rvv")) {
+                && prescan_is_simd_cpu_has_feat(toks, src, t + 3) {
                 req = req | 16;
             }
         }

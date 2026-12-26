@@ -2617,3 +2617,27 @@ fn pt_collect_const_array_oob(toks: i64, src: i64, hits: i64) -> i64 using (FFI)
     return n_hits;
 }
 
+// ---- `@cpu_has(...)` SIMD feature recognition helpers (#639) ----
+fn prescan_is_simd_cpu_has_feat(toks: i64, src: i64, feat_pos: i64) -> bool using (FFI) {
+    return tok_is_kw(toks, src, feat_pos, "Avx2")
+        || tok_is_kw(toks, src, feat_pos, "Avx")
+        || tok_is_kw(toks, src, feat_pos, "Sse2")
+        || tok_is_kw(toks, src, feat_pos, "Avx512f")
+        || tok_is_kw(toks, src, feat_pos, "Neon")
+        || tok_is_kw(toks, src, feat_pos, "Rvv")
+        || tok_is_kw(toks, src, feat_pos, "Sve")
+        || tok_is_kw(toks, src, feat_pos, "Sve2");
+}
+
+fn prescan_emit_cpu_has_callee(toks: i64, src: i64, out: i64, feat_pos: i64) using (FFI) {
+    if tok_is_kw(toks, src, feat_pos, "Avx2") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx2()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Avx") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Sse2") { fmx_str_push_cstr(out, "__fmx_cpu_has_sse2()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Avx512f") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx512f()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Neon") { fmx_str_push_cstr(out, "__fmx_cpu_has_neon()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Rvv") { fmx_str_push_cstr(out, "__fmx_cpu_has_rvv()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Sve") { fmx_str_push_cstr(out, "__fmx_cpu_has_sve()"); }
+    else if tok_is_kw(toks, src, feat_pos, "Sve2") { fmx_str_push_cstr(out, "__fmx_cpu_has_sve2()"); }
+    else { fmx_str_push_cstr(out, "false"); }
+}
+

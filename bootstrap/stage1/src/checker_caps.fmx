@@ -542,12 +542,7 @@ fn cpu_has_discharged_flags(toks: i64, src: i64, cond_start: i64, cond_end: i64)
                 p += 5;
                 continue;
             }
-            if tok_is_kw(toks, src, p + 3, "Avx2")
-                || tok_is_kw(toks, src, p + 3, "Avx")
-                || tok_is_kw(toks, src, p + 3, "Sse2")
-                || tok_is_kw(toks, src, p + 3, "Avx512f")
-                || tok_is_kw(toks, src, p + 3, "Neon")
-                || tok_is_kw(toks, src, p + 3, "Rvv") {
+            if prescan_is_simd_cpu_has_feat(toks, src, p + 3) {
                 found = found | 16;
             }
             p += 5;

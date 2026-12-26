@@ -2047,14 +2047,7 @@ fn emit_array_literal_ctx(
 }
 
 fn emit_at_cpu_has_intrinsic(stream: i64, src: i64, out: i64, p: i64) -> i64 using (FFI) {
-    let feat_pos: i64 = p + 3;
-    if tok_is_kw(stream, src, feat_pos, "Avx2") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx2()"); }
-    else if tok_is_kw(stream, src, feat_pos, "Avx") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx()"); }
-    else if tok_is_kw(stream, src, feat_pos, "Sse2") { fmx_str_push_cstr(out, "__fmx_cpu_has_sse2()"); }
-    else if tok_is_kw(stream, src, feat_pos, "Avx512f") { fmx_str_push_cstr(out, "__fmx_cpu_has_avx512f()"); }
-    else if tok_is_kw(stream, src, feat_pos, "Neon") { fmx_str_push_cstr(out, "__fmx_cpu_has_neon()"); }
-    else if tok_is_kw(stream, src, feat_pos, "Rvv") { fmx_str_push_cstr(out, "__fmx_cpu_has_rvv()"); }
-    else { fmx_str_push_cstr(out, "false"); }
+    prescan_emit_cpu_has_callee(stream, src, out, p + 3);
     return skip_balanced(stream, p + 2, TOK_LPAREN, TOK_RPAREN);
 }
 
