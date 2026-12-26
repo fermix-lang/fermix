@@ -375,6 +375,7 @@ class TestNativeM1DifferentialBinary(unittest.TestCase):
                 str(c_path),
                 str(ROOT / "runtime" / "fermix_std.c"),
                 f"-I{ROOT / 'runtime'}",
+                *([] if os.name == "nt" else ["-pthread"]),
                 "-o",
                 str(c_exe),
             ],
