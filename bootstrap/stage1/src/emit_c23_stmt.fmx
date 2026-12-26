@@ -934,7 +934,8 @@ fn emit_assign_block_body(stream: i64, src: i64,
                 p = cp;
             } else if is_return {
                 fmx_str_free(expr_buf);
-                p = emit_return_value_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, depth, false);
+                let arm_is_fail: bool = fc >= 0 && prescan_is_direct_err_variant(ctx, stream, src, p, fc_res_ok(fc), fc_res_err(fc));
+                p = emit_return_value_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, depth, arm_is_fail);
             } else if is_tail_try {
                 let try_id: i64 = fc_next_try_id(fc);
                 emit_indent(out, depth);
@@ -1263,7 +1264,8 @@ fn emit_match_arm_expr(stream: i64, src: i64,
     }
     fmx_str_free(expr_buf);
     if is_return {
-        return emit_return_value_expr(stream, src, out, pos, ctx, fc, locals_head, cur_top, depth, false);
+        let arm_is_fail: bool = fc >= 0 && prescan_is_direct_err_variant(ctx, stream, src, pos, fc_res_ok(fc), fc_res_err(fc));
+        return emit_return_value_expr(stream, src, out, pos, ctx, fc, locals_head, cur_top, depth, arm_is_fail);
     }
     emit_indent(out, depth);
     emit_assign_target_name(stream, src, out, assign_target);
