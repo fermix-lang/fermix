@@ -104,8 +104,8 @@ fn demo(x: i64, xs: [i64]) -> i64 where requires(xs.len >= 4) {
             "Cast(",
             "StructLit(Pair, fields=2)",
             "IfExpr(",
-            "MatchExpr(",
-            "arms=2)",
+            "CORE_LET[mut] y = const_i64(0)",
+            "CORE_BRANCH expr(_fmx_match_0 == 1)",
             "ArrayLit(count=2)",
             "ConstStr(",
             "ConstFloat(1.5)",
@@ -117,6 +117,7 @@ fn demo(x: i64, xs: [i64]) -> i64 where requires(xs.len >= 4) {
             "Await(",
         ):
             self.assertIn(token, text_a, f"Missing expected Table 3 dump node {token!r} in:\n{text_a}")
+        self.assertNotIn("MatchExpr(", text_a)
 
 
 if __name__ == "__main__":
