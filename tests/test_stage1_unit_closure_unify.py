@@ -31,13 +31,9 @@ class UnitAndClosureContractTests(unittest.TestCase):
     def test_ir_const_defines_shared_unit_type_helper_and_skips_empty_tuple(self) -> None:
         text = (SRC_DIR / "ir_const.fmx").read_text(encoding="utf-8")
         self.assertIn("fn core_is_unit_type_tok(", text)
-        self.assertIn('tok_is_kw(toks, src, pos, "unit")', text)
-        self.assertIn(
-            'tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void")',
-            text,
-        )
-        self.assertIn("if tok_kind(toks, p) == TOK_LPAREN {", text)
-        self.assertIn("return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);", text)
+        self.assertIn("kw == IRC_KW_UNIT || kw == IRC_KW_VOID", text)
+        self.assertIn("core_const_ir_kind(ir, pos, pos) == TOK_LPAREN", text)
+        self.assertIn("core_const_ir_kind(ir, pos, pos + 1) == TOK_RPAREN", text)
 
     def test_abi_and_emitters_use_shared_unit_type_helper(self) -> None:
         abi_text = (SRC_DIR / "abi_ir.fmx").read_text(encoding="utf-8")
