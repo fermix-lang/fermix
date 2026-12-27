@@ -13,14 +13,10 @@
 7. **分支与范围**：自动化与 AI Agent 仅可在独立分支（`agent/*`、`feat/*`、`fix/*`、`exp/*`、`ci/*`）工作，严禁直推或擅自合并 `main`；PR 必须使用英文 Conventional Commits 标题并在顶部（`## Summary` 之前）提供 `<details><summary>简体中文</summary>...</details>` 折叠中文摘要（与 `.github/PULL_REQUEST_TEMPLATE.md` 一致）。
 8. **双语文档与双协议**：面向用户的顶层文档（`README`、`CONTRIBUTING`、`docs/DECISIONS`、`docs/STAGE0_FREEZE`）保持中英文双语成对互链；仓库严格保留 `LICENSE`（Apache-2.0 WITH LLVM-exception）与 `LICENSE-MULAN`（MulanPSL-2.0）。
 
-## 1.5 组织级 Doc Tavern SSOT 与 4-Lane 协作入口
+## 1.5 组织级 Doc Tavern SSOT 与 Trae 云端入口
 
 - **组织级文档酒馆单一事实来源**：跨 5 仓的提示词治理与对抗评审以 [`fermix-lang/.github/governance/doc-tavern/README.md`](https://github.com/fermix-lang/.github/blob/main/governance/doc-tavern/README.md) 与 [`DOMAIN_PLUGINS.md`](https://github.com/fermix-lang/.github/blob/main/governance/doc-tavern/DOMAIN_PLUGINS.md) 为准；本仓不再保留本地镜像副本。
-- **双层分治**：语言语义、ABI 契约、跨仓边界、治理红线与路线图取舍由维护者与圆桌裁决，对应 `human:architecture` 标签，执行 Agent 严禁擅自修改其结论或绕过门禁。
-- **4-Lane 认领协议（第 1 步优先抢锁，Actions 兜底）**：云端执行采用 `2 账号 × 2 并发 Agent = 4 条泳道`（`lane:agent-1` ~ `lane:agent-4`）。认领前确认 Issue 带有 `agent:ready` 且未被其他泳道占用；**开工第 1 步（建分支或修改代码前）**优先直接用容器透传的 `gh` 凭据一步原子切标签完成认领：
-  `gh issue edit <ISSUE_NUMBER> --remove-label agent:ready --add-label lane:agent-N --add-label status:in-progress`
-  （无需额外发占位评论；GitHub Actions 的 `Allowlisted Claim & Status Label Controller` 退居兜底，在提 PR 时依据正文 `Lane: agent-N` 自动补齐标签）。优先选择与历史 C23 种子解耦的 `track:no-seed` 任务（常规 PR 使用 `--decoupled` 自举校验，未挂 `seed-break-glass` 标签禁止改动 `bootstrap/seed/fermix1.c`；种子刷新统一由 `.github/workflows/seed-refresh.yml` 滚动 PR 维护）；PR 自动打标采用 `review:fast`/`standard`/`deep` 与 `impact:abi`/`tcb`/`seed` 组合标签，并通过显式 CI Manifest Router 与 Domino 单头 PR 自动刷新 + Auto-Merge 收口；遇上游依赖、规格歧义或门禁阻塞时改挂 `status:blocked` 并写明阻塞原因，严禁强行绕过门禁。
-- **合并与交付纪律**：Agent 仅在独立分支提交并开启 PR，严禁直推或自行合并 `main`；合并前必须通过 PR 模板要求的中英双语闸门与本地实跑验证。
+- **Trae 云端会话按需指针**：若当前运行在 Trae 云端环境，开工前请先读取 [`docs/TRAE_CLOUD.md`](docs/TRAE_CLOUD.md)（4-Lane 认领、连续排队、受保护路径边界与云端双层约束；本地桌面端钩子仍保留在 `scripts/trae_hook_guard.py`，云端不执行本地 IDE 钩子）。
 
 ## 2. SSOT 索引
 
