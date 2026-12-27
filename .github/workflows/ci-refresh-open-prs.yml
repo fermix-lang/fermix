@@ -6,6 +6,10 @@ on:
     branches: [main]
   pull_request:
     types: [ready_for_review, unlabeled]
+  # Low-frequency level-triggered fallback (4 runs/day) to reconcile PRs
+  # stalled at behind_by: 1 or unblocked without a push: main event.
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions:
