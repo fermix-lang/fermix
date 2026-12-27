@@ -187,7 +187,7 @@ class VerifyAbiAdversarialSubscriptPwtTests(unittest.TestCase):
             "fmx_pwt_validate_sub_pwt_adv_IndexStore(NULL) == 0",
         ):
             self.assertIn(required, host, f"missing adversarial PWT assertion: {required!r}")
-        self.assertIn(adv_gate.PWT_PAD_NONZERO_RATCHET_EXPECT_VALID, (0, 1))
+        self.assertEqual(adv_gate.PWT_PAD_NONZERO_RATCHET_EXPECT_VALID, 0)
         self.assertIn("subscript(in self", adv_gate.SUBSCRIPT_PWT_V1_FMX_SOURCE)
         self.assertIn("subscript(inout self", adv_gate.SUBSCRIPT_PWT_V1_FMX_SOURCE)
 

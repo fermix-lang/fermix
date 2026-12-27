@@ -1417,8 +1417,8 @@ int main() {
 """
 
 
-# Monotonic ratchet: flip to 0 once `fmx_pwt_header_is_valid` enforces `pwt->_pad == 0U` (docs/abi.md).
-PWT_PAD_NONZERO_RATCHET_EXPECT_VALID = 1
+# Monotonic ratchet: `fmx_pwt_header_is_valid` enforces `pwt->_pad == 0U` (docs/abi.md).
+PWT_PAD_NONZERO_RATCHET_EXPECT_VALID = 0
 
 
 def _strip_u64_suffix(token: str) -> str:
@@ -1494,6 +1494,7 @@ def run_interface_subscript_pwt_adversarial_gate(
         "int64_t * (*__subscript_mut)(void *, size_t);",
         "fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(",
         "fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(",
+        "if (pwt->_pad != 0U)",
     ):
         if needle not in v1_h_text:
             raise RuntimeError(f"sub_pwt_v1.h missing expected declaration: {needle!r}")
@@ -1697,6 +1698,7 @@ def run_interface_subscript_pwt_adversarial_gate(
                 "pub __subscript_mut: Option<unsafe extern \"C\" fn(*mut c_void, usize) -> *mut i64>,",
                 "pub unsafe fn fmx_pwt_call_sub_pwt_adv_IndexStore___subscript(",
                 "pub unsafe fn fmx_pwt_call_sub_pwt_adv_IndexStore___subscript_mut(",
+                "if hdr._pad != 0 {",
             ):
                 if needle not in v1_rs_text:
                     raise RuntimeError(f"v1 Rust bindings missing subscript contract: {needle!r}")
