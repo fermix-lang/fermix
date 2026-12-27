@@ -2233,14 +2233,30 @@ typedef struct FmxAbiHeader {
     uint32_t flags;
 } FmxAbiHeader;
 #endif
+#ifndef FERMIX_ABI_FLAG_COMPAT_MASK
+#define FERMIX_ABI_FLAG_COMPAT_MASK UINT32_C(0x0000FFFF)
+#endif
+#ifndef FERMIX_ABI_FLAG_INCOMPAT_MASK
+#define FERMIX_ABI_FLAG_INCOMPAT_MASK UINT32_C(0xFFFF0000)
+#endif
 
 typedef struct FmxClosureVTable {
     FmxAbiHeader header;
-    void (*call)(void);
     void (*drop)(void *env);
-    size_t env_size;
-    size_t env_align;
 } FmxClosureVTable;
+
+typedef struct FmxClosureVTable_i64_unit {
+    FmxAbiHeader header;
+    void (*drop)(void *env);
+    void (*call)(void *env, int64_t arg);
+} FmxClosureVTable_i64_unit;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(offsetof(FmxClosureVTable_i64_unit, header) == 0, "FmxClosureVTable_i64_unit header offset");
+_Static_assert(offsetof(FmxClosureVTable_i64_unit, drop) == 16, "FmxClosureVTable_i64_unit drop offset");
+_Static_assert(offsetof(FmxClosureVTable_i64_unit, call) == 16U + sizeof(void (*)(void *)), "FmxClosureVTable_i64_unit call offset");
+_Static_assert(sizeof(FmxClosureVTable_i64_unit) == 16U + 2U * sizeof(void (*)(void *)), "FmxClosureVTable_i64_unit size");
+#endif
 
 typedef struct FmxOwnedClosure {
     void *env;
@@ -2341,16 +2357,18 @@ typedef struct FmxOwnedThreadTask {
 static DWORD WINAPI fmx_thread_owned_trampoline(LPVOID raw) {
     FmxOwnedThreadTask *task = (FmxOwnedThreadTask *)raw;
     if (task->closure.env != FERMIX_NULLPTR && task->closure.vtable != FERMIX_NULLPTR) {
-        if (task->closure.vtable->header.abi_magic != FERMIX_ABI_MAGIC ||
-            task->closure.vtable->header.abi_major != FERMIX_ABI_MAJOR ||
-            task->closure.vtable->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable)) {
+        const FmxClosureVTable_i64_unit *vt = (const FmxClosureVTable_i64_unit *)task->closure.vtable;
+        if (vt->header.abi_magic != FERMIX_ABI_MAGIC ||
+            vt->header.abi_major != FERMIX_ABI_MAJOR ||
+            (vt->header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK) != 0U ||
+            vt->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable_i64_unit)) {
             fermix_trap("invalid owned closure vtable header");
         }
-        if (task->closure.vtable->call != FERMIX_NULLPTR) {
-            ((void (*)(void *, int64_t))task->closure.vtable->call)(task->closure.env, task->arg);
+        if (vt->call != FERMIX_NULLPTR) {
+            vt->call(task->closure.env, task->arg);
         }
-        if (task->closure.vtable->drop != FERMIX_NULLPTR) {
-            task->closure.vtable->drop(task->closure.env);
+        if (vt->drop != FERMIX_NULLPTR) {
+            vt->drop(task->closure.env);
         }
     }
     free(task);
@@ -2360,16 +2378,18 @@ static DWORD WINAPI fmx_thread_owned_trampoline(LPVOID raw) {
 static void *fmx_thread_owned_trampoline(void *raw) {
     FmxOwnedThreadTask *task = (FmxOwnedThreadTask *)raw;
     if (task->closure.env != FERMIX_NULLPTR && task->closure.vtable != FERMIX_NULLPTR) {
-        if (task->closure.vtable->header.abi_magic != FERMIX_ABI_MAGIC ||
-            task->closure.vtable->header.abi_major != FERMIX_ABI_MAJOR ||
-            task->closure.vtable->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable)) {
+        const FmxClosureVTable_i64_unit *vt = (const FmxClosureVTable_i64_unit *)task->closure.vtable;
+        if (vt->header.abi_magic != FERMIX_ABI_MAGIC ||
+            vt->header.abi_major != FERMIX_ABI_MAJOR ||
+            (vt->header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK) != 0U ||
+            vt->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable_i64_unit)) {
             fermix_trap("invalid owned closure vtable header");
         }
-        if (task->closure.vtable->call != FERMIX_NULLPTR) {
-            ((void (*)(void *, int64_t))task->closure.vtable->call)(task->closure.env, task->arg);
+        if (vt->call != FERMIX_NULLPTR) {
+            vt->call(task->closure.env, task->arg);
         }
-        if (task->closure.vtable->drop != FERMIX_NULLPTR) {
-            task->closure.vtable->drop(task->closure.env);
+        if (vt->drop != FERMIX_NULLPTR) {
+            vt->drop(task->closure.env);
         }
     }
     free(task);
@@ -2378,12 +2398,14 @@ static void *fmx_thread_owned_trampoline(void *raw) {
 #endif
 
 int64_t fmx_thread_spawn_owned(FmxOwnedClosure closure, int64_t arg) {
-    if (closure.vtable == FERMIX_NULLPTR ||
-        closure.vtable->header.abi_magic != FERMIX_ABI_MAGIC ||
-        closure.vtable->header.abi_major != FERMIX_ABI_MAJOR ||
-        closure.vtable->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable) ||
-        closure.vtable->call == FERMIX_NULLPTR) {
-        fermix_trap("null owned closure thread entry");
+    const FmxClosureVTable_i64_unit *vt = (const FmxClosureVTable_i64_unit *)closure.vtable;
+    if (vt == FERMIX_NULLPTR ||
+        vt->header.abi_magic != FERMIX_ABI_MAGIC ||
+        vt->header.abi_major != FERMIX_ABI_MAJOR ||
+        (vt->header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK) != 0U ||
+        vt->header.struct_bytes < (uint32_t)sizeof(FmxClosureVTable_i64_unit) ||
+        vt->call == FERMIX_NULLPTR) {
+        fermix_trap("invalid owned closure thread entry");
     }
     FmxOwnedThreadTask *task = (FmxOwnedThreadTask *)fermix_xmalloc(sizeof(FmxOwnedThreadTask));
     task->closure = closure;

@@ -949,7 +949,7 @@ fn emit_call_args_from(
                 } else if is_cl_expr {
                     p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
                 } else {
-                    fmx_str_push_cstr(out, "((FmxClosure){ (FmxClosureFn)(uintptr_t)(");
+                    fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)(");
                     p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, "), NULL })");
                 }
@@ -1271,6 +1271,63 @@ fn emit_closure_fn_ptr_cast(stream: i64, src: i64, out: i64, fn_tp: i64, fc: i64
     }
 }
 
+fn emit_owned_closure_sig_from_fn_tp(
+    stream: i64, src: i64,
+    fn_tp: i64,
+    fc: i64,
+    sig_buf: i64,
+    ret_c_buf: i64,
+    params_c_buf: i64
+) using (FFI) {
+    let lp: i64 = fn_tp + 1;
+    let rp_end: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+    if tok_kind(stream, rp_end) == TOK_ARROW {
+        let err_pos: i64 = prescan_ret_err_pos(stream, rp_end + 1);
+        if err_pos >= 0 {
+            emit_res_type_name_subst(stream, src, ret_c_buf, rp_end + 1, err_pos, fc);
+        } else if core_is_unit_type_tok(stream, src, rp_end + 1) {
+            fmx_str_push_cstr(ret_c_buf, "void");
+        } else {
+            emit_c_type_subst(stream, src, ret_c_buf, rp_end + 1, fc);
+        }
+    } else {
+        fmx_str_push_cstr(ret_c_buf, "void");
+    }
+    var q: i64 = lp + 1;
+    var p_cnt: i64 = 0;
+    while q < rp_end - 1 && tok_kind(stream, q) != TOK_EOF {
+        if ec_is_param_mod(stream, src, q) || ec_tok_eq_cstr(stream, src, q, "let") || ec_tok_eq_cstr(stream, src, q, "var") {
+            q += 1;
+        }
+        if tok_kind(stream, q) == TOK_IDENT && tok_kind(stream, q + 1) == TOK_COLON {
+            q += 2;
+        }
+        let pt_buf: i64 = fmx_str_new();
+        q = emit_c_type_subst(stream, src, pt_buf, q, fc);
+        fmx_str_push_cstr(params_c_buf, ", ");
+        fmx_str_push_handle(params_c_buf, pt_buf);
+        if p_cnt > 0 { fmx_str_push_cstr(sig_buf, "_"); }
+        fmx_push_sanitized_c_type_tok(sig_buf, pt_buf);
+        fmx_str_free(pt_buf);
+        p_cnt += 1;
+        q = ec_skip_comma(stream, q);
+    }
+    let nu_buf: i64 = fmx_str_new();
+    emit_nu_c_params(stream, src, nu_buf, nu_fn_type_using_pos(stream, src, fn_tp), fc, false, false, true);
+    if fmx_str_len(nu_buf) > 0 {
+        fmx_str_push_handle(params_c_buf, nu_buf);
+        if p_cnt > 0 { fmx_str_push_cstr(sig_buf, "_"); }
+        fmx_push_sanitized_c_type_tok(sig_buf, nu_buf);
+        p_cnt += 1;
+    }
+    fmx_str_free(nu_buf);
+    if p_cnt == 0 {
+        fmx_str_push_cstr(sig_buf, "void");
+    }
+    fmx_str_push_cstr(sig_buf, "_");
+    fmx_push_sanitized_c_type_tok(sig_buf, ret_c_buf);
+}
+
 fn emit_closure_literal_ctx(stream: i64, src: i64, out: i64, p: i64, ctx: i64) -> i64 using (FFI) {
     var _w: i64 = 0;
     while _w == 0 {
@@ -1288,12 +1345,12 @@ fn emit_closure_literal_ctx(stream: i64, src: i64, out: i64, p: i64, ctx: i64) -
                 fmx_str_push_i64(out, p);
                 fmx_str_push_cstr(out, "()");
             } else {
-                fmx_str_push_cstr(out, "((FmxClosure){ (FmxClosureFn)__fmx_cl_");
+                fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)__fmx_cl_");
                 fmx_str_push_i64(out, p);
                 fmx_str_push_cstr(out, ", NULL })");
             }
         } else {
-            fmx_str_push_cstr(out, "((FmxClosure){ (FmxClosureFn)__fmx_cl_");
+            fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)__fmx_cl_");
             fmx_str_push_i64(out, p);
             fmx_str_push_cstr(out, ", &(__fmx_cenv_");
             fmx_str_push_i64(out, p);
@@ -1395,13 +1452,24 @@ fn emit_closure_var_call(
         if fn_tp < 0 || !ec_is_fn_ptr_tok(stream, src, fn_tp) {
             return -1;
         }
-        fmx_str_push_cstr(out, "(");
-        emit_closure_fn_ptr_cast(stream, src, out, fn_tp, fc);
-        fmx_str_push_cstr(out, "(");
-        emit_tok_text(stream, src, out, ident_pos);
         if is_owned {
-            fmx_str_push_cstr(out, ").vtable->call)((");
+            let sig_buf: i64 = fmx_str_new();
+            let ret_c_buf: i64 = fmx_str_new();
+            let params_c_buf: i64 = fmx_str_new();
+            emit_owned_closure_sig_from_fn_tp(stream, src, fn_tp, fc, sig_buf, ret_c_buf, params_c_buf);
+            fmx_str_push_cstr(out, "(((const FmxClosureVTable_");
+            fmx_str_push_handle(out, sig_buf);
+            fmx_str_push_cstr(out, " *)(");
+            emit_tok_text(stream, src, out, ident_pos);
+            fmx_str_push_cstr(out, ").vtable)->call)((");
+            fmx_str_free(params_c_buf);
+            fmx_str_free(ret_c_buf);
+            fmx_str_free(sig_buf);
         } else {
+            fmx_str_push_cstr(out, "(");
+            emit_closure_fn_ptr_cast(stream, src, out, fn_tp, fc);
+            fmx_str_push_cstr(out, "(uintptr_t)(");
+            emit_tok_text(stream, src, out, ident_pos);
             fmx_str_push_cstr(out, ").fn)((");
         }
         emit_tok_text(stream, src, out, ident_pos);

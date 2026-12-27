@@ -1108,7 +1108,7 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
         } else if k == TOK_IDENT {
             if tok_is_kw(toks, src, p, "fermix_os_argc") || tok_is_kw(toks, src, p, "fermix_os_argv") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_OS_ARGS;
-            } else if tok_is_kw(toks, src, p, "FmxClosure") || tok_is_kw(toks, src, p, "FmxClosureFn") {
+            } else if tok_is_kw(toks, src, p, "FmxClosure") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
             } else if tok_is_kw(toks, src, p, "vsetvl") && tok_kind(toks, p + 1) == TOK_LPAREN {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;

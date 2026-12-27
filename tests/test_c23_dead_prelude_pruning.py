@@ -390,7 +390,8 @@ class C23DeadPreludePruningTest(unittest.TestCase):
 
     def test_closure_emits_fmx_closure_typedef(self) -> None:
         c_text = self._emit_compile_run("closure_pos", CLOSURE_FMX)
-        self.assertIn("FmxClosureFn", c_text)
+        self.assertNotIn("FmxClosureFn", c_text)
+        self.assertIn("typedef struct { void *fn; void *env; } FmxClosure;", c_text)
         self.assertIn("FmxClosure", c_text)
         self.assertNotIn("FMX_DEFINE_VOLATILE_RW", c_text)
         self.assertNotIn("#define FMX_PACKED", c_text)

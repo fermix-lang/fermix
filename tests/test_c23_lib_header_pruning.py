@@ -281,7 +281,7 @@ class TestC23LibHeaderPruning(unittest.TestCase):
             'offsetof(fmx_str_t, len) == sizeof(void *)',
             '_Alignof(fmx_str_t) == _Alignof(void *)',
             "FMX_CLOSURE_DEFINED",
-            "typedef struct { FmxClosureFn fn; void *env; } FmxClosure;",
+            "typedef struct { void *fn; void *env; } FmxClosure;",
         ):
             self.assertIn(required, h_text, f"str/closure header missing required declaration {required!r}")
 

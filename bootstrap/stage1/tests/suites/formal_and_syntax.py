@@ -1012,7 +1012,7 @@ def verify_syntax_expressiveness_e2_e4(
 
     for expected in (
         "typedef uint64_t PhysAddr;",
-        "typedef struct { FmxClosureFn fn; void *env; } FmxClosure;",
+        "typedef struct { void *fn; void *env; } FmxClosure;",
         "__fmx_cl_",
         "__fmx_cenv_",
         "FmxClosure",

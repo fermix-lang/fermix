@@ -537,6 +537,102 @@ fn emit_res_type_name_subst(stream: i64, src: i64, out: i64, ok_pos: i64, err_po
     emit_res_type_name(stream, src, out, eff_ok, eff_err);
 }
 
+fn fmx_push_sanitized_c_type_tok(dst: i64, c_ty: i64) using (FFI) {
+    let n: i64 = fmx_str_len(c_ty);
+    var lo: i64 = 0;
+    var hi: i64 = n;
+    while lo < hi && fmx_str_byte_at(c_ty, lo) == 32 { lo += 1; }
+    while hi > lo && fmx_str_byte_at(c_ty, hi - 1) == 32 { hi -= 1; }
+    var is_const: bool = false;
+    if (hi - lo) >= 6 {
+        let pfx: i64 = fmx_str_slice(c_ty, lo, lo + 6);
+        if fmx_str_eq_cstr(pfx, "const ") != 0 {
+            is_const = true;
+            lo += 6;
+            while lo < hi && fmx_str_byte_at(c_ty, lo) == 32 { lo += 1; }
+        }
+        fmx_str_free(pfx);
+    }
+    var ptrs: i64 = 0;
+    while hi > lo && fmx_str_byte_at(c_ty, hi - 1) == 42 {
+        ptrs += 1;
+        hi -= 1;
+        while hi > lo && fmx_str_byte_at(c_ty, hi - 1) == 32 { hi -= 1; }
+    }
+    var pi: i64 = 0;
+    while pi < ptrs {
+        if is_const && pi == 0 {
+            fmx_str_push_cstr(dst, "cptr_");
+        } else {
+            fmx_str_push_cstr(dst, "ptr_");
+        }
+        pi += 1;
+    }
+    let core: i64 = fmx_str_slice(c_ty, lo, hi);
+    var mapped: bool = true;
+    if fmx_str_eq_cstr(core, "int64_t") != 0 { fmx_str_push_cstr(dst, "i64"); }
+    else if fmx_str_eq_cstr(core, "uint64_t") != 0 { fmx_str_push_cstr(dst, "u64"); }
+    else if fmx_str_eq_cstr(core, "int32_t") != 0 { fmx_str_push_cstr(dst, "i32"); }
+    else if fmx_str_eq_cstr(core, "uint32_t") != 0 { fmx_str_push_cstr(dst, "u32"); }
+    else if fmx_str_eq_cstr(core, "int16_t") != 0 { fmx_str_push_cstr(dst, "i16"); }
+    else if fmx_str_eq_cstr(core, "uint16_t") != 0 { fmx_str_push_cstr(dst, "u16"); }
+    else if fmx_str_eq_cstr(core, "int8_t") != 0 { fmx_str_push_cstr(dst, "i8"); }
+    else if fmx_str_eq_cstr(core, "uint8_t") != 0 { fmx_str_push_cstr(dst, "u8"); }
+    else if fmx_str_eq_cstr(core, "size_t") != 0 { fmx_str_push_cstr(dst, "usize"); }
+    else if fmx_str_eq_cstr(core, "ptrdiff_t") != 0 { fmx_str_push_cstr(dst, "isize"); }
+    else if fmx_str_eq_cstr(core, "double") != 0 { fmx_str_push_cstr(dst, "f64"); }
+    else if fmx_str_eq_cstr(core, "float") != 0 { fmx_str_push_cstr(dst, "f32"); }
+    else if fmx_str_eq_cstr(core, "bool") != 0 { fmx_str_push_cstr(dst, "bool"); }
+    else if fmx_str_eq_cstr(core, "void") != 0 { fmx_str_push_cstr(dst, "unit"); }
+    else if fmx_str_eq_cstr(core, "char") != 0 { fmx_str_push_cstr(dst, "char"); }
+    else { mapped = false; }
+    fmx_str_free(core);
+    if mapped { return; }
+    var i: i64 = lo;
+    while i < hi {
+        let b: i64 = fmx_str_byte_at(c_ty, i);
+        let is_alnum: bool = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+        if is_alnum {
+            fmx_str_push_byte(dst, b);
+        } else {
+            fmx_str_push_byte(dst, 95);
+        }
+        i += 1;
+    }
+}
+
+fn emit_owned_closure_vtable_typedef_from_sig(out: i64, sig_buf: i64, ret_c_buf: i64, params_c_buf: i64) using (FFI) {
+    fmx_str_push_cstr(out, "#ifndef FMX_CL_VT_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, "_DEFINED\n#define FMX_CL_VT_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, "_DEFINED\ntypedef struct FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, " {\n    FmxAbiHeader header;\n    void (*drop)(void *env);\n    ");
+    fmx_str_push_handle(out, ret_c_buf);
+    fmx_str_push_cstr(out, " (*call)(void *env");
+    fmx_str_push_handle(out, params_c_buf);
+    fmx_str_push_cstr(out, ");\n} FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ";\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(offsetof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ", header) == 0, \"FmxClosureVTable header offset\");\n_Static_assert(offsetof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ", drop) == 16, \"FmxClosureVTable drop offset\");\n_Static_assert(offsetof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ", call) == 16U + sizeof(void (*)(void *)), \"FmxClosureVTable call offset\");\n_Static_assert(sizeof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ") == 16U + 2U * sizeof(void (*)(void *)), \"FmxClosureVTable size\");\n#if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT64_MAX\n_Static_assert(sizeof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ") == 32, \"FmxClosureVTable must be 32 bytes on LP64/LLP64\");\n_Static_assert(offsetof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ", call) == 24, \"FmxClosureVTable call offset on LP64/LLP64\");\n#elif defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX\n_Static_assert(sizeof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ") == 24, \"FmxClosureVTable must be 24 bytes on ILP32/wasm32\");\n_Static_assert(offsetof(FmxClosureVTable_");
+    fmx_str_push_handle(out, sig_buf);
+    fmx_str_push_cstr(out, ", call) == 20, \"FmxClosureVTable call offset on ILP32/wasm32\");\n#endif\n#endif\n#endif\n\n");
+}
+
 fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i64) -> i64 using (FFI) {
     var p: i64 = start_p;
     var field_count: i64 = 0;
@@ -1685,9 +1781,9 @@ fn scan_c_prelude_refs(buf: i64, inout m: i64, inout h: i64) using (FFI) {
                 else if prl_slice_eq_cstr(buf, s, e, "FMX_AUTO") { m = m | PRL_M_AUTO; }
                 else if prl_slice_eq_cstr(buf, s, e, "FMX_MMIO_BARRIER") || prl_slice_eq_cstr(buf, s, e, "FMX_DEFINE_VOLATILE_RW") { h = h | PRL_H_VOLATILE; }
                 else if prl_slice_starts_cstr(buf, s, e, "FMX_POLL_", 9) { h = h | PRL_H_FUTURE; }
-            } else if prl_slice_eq_cstr(buf, s, e, "FmxClosure") || prl_slice_eq_cstr(buf, s, e, "FmxClosureFn") {
+            } else if prl_slice_eq_cstr(buf, s, e, "FmxClosure") {
                 h = h | PRL_H_CLOSURE;
-            } else if prl_slice_eq_cstr(buf, s, e, "FmxOwnedClosure") || prl_slice_eq_cstr(buf, s, e, "FmxClosureVTable") {
+            } else if prl_slice_eq_cstr(buf, s, e, "FmxOwnedClosure") || prl_slice_starts_cstr(buf, s, e, "FmxClosureVTable", 16) {
                 h = h | PRL_H_OWNED_CLOSURE;
             } else if prl_slice_eq_cstr(buf, s, e, "FmxPollTag") || prl_slice_eq_cstr(buf, s, e, "FmxPollI64") || prl_slice_eq_cstr(buf, s, e, "FmxContext") {
                 h = h | PRL_H_FUTURE;
