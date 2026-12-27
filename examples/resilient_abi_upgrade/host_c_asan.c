@@ -16,15 +16,31 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FERMIX_VWT_MAGIC UINT32_C(0x464D5831)
+#define FERMIX_ABI_MAGIC UINT32_C(0x464D5831)
+#define FERMIX_ABI_MAJOR 1U
+#define FERMIX_VWT_MAGIC FERMIX_ABI_MAGIC
 #define FERMIX_PROOF_ALG_NONE 0U
 
-typedef struct fermix_vwt_t {
-    uint32_t magic;
-    uint32_t vwt_size;
-    uint32_t flags;
+typedef struct FmxAbiHeader {
+    uint32_t abi_magic;
+    uint16_t abi_major;
     uint16_t abi_minor;
+    uint32_t struct_bytes;
+    uint32_t flags;
+} FmxAbiHeader;
+
+_Static_assert(sizeof(FmxAbiHeader) == 16, "FmxAbiHeader size");
+_Static_assert(offsetof(FmxAbiHeader, abi_magic) == 0, "FmxAbiHeader abi_magic offset");
+_Static_assert(offsetof(FmxAbiHeader, abi_major) == 4, "FmxAbiHeader abi_major offset");
+_Static_assert(offsetof(FmxAbiHeader, abi_minor) == 6, "FmxAbiHeader abi_minor offset");
+_Static_assert(offsetof(FmxAbiHeader, struct_bytes) == 8, "FmxAbiHeader struct_bytes offset");
+_Static_assert(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset");
+
+typedef struct fermix_vwt_t {
+    FmxAbiHeader header;
     uint16_t proof_alg;
+    uint16_t _pad0;
+    uint32_t _pad1;
     uint64_t size;
     uint64_t align;
     uint64_t stride;
@@ -38,9 +54,22 @@ typedef struct fermix_vwt_t {
     uint64_t reserved[2];
 } fermix_vwt_t;
 
-_Static_assert(offsetof(fermix_vwt_t, abi_minor) == 12, "fermix_vwt_t abi_minor offset");
-_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 14, "fermix_vwt_t proof_alg offset");
-_Static_assert(offsetof(fermix_vwt_t, size) == 16, "fermix_vwt_t size offset");
+_Static_assert(offsetof(fermix_vwt_t, header) == 0, "fermix_vwt_t header offset");
+_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 16, "fermix_vwt_t proof_alg offset");
+_Static_assert(offsetof(fermix_vwt_t, _pad0) == 18, "fermix_vwt_t _pad0 offset");
+_Static_assert(offsetof(fermix_vwt_t, _pad1) == 20, "fermix_vwt_t _pad1 offset");
+_Static_assert(offsetof(fermix_vwt_t, size) == 24, "fermix_vwt_t size offset");
+_Static_assert(offsetof(fermix_vwt_t, align) == 32, "fermix_vwt_t align offset");
+_Static_assert(offsetof(fermix_vwt_t, stride) == 40, "fermix_vwt_t stride offset");
+_Static_assert(offsetof(fermix_vwt_t, proof_hash) == 48, "fermix_vwt_t proof_hash offset");
+_Static_assert(offsetof(fermix_vwt_t, init_default) == 80, "fermix_vwt_t init_default offset");
+#if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 144, "fermix_vwt_t must be 144 bytes on LP64/LLP64");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 128, "fermix_vwt_t reserved offset on LP64/LLP64");
+#elif defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 120, "fermix_vwt_t must be 120 bytes on ILP32/wasm32");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 104, "fermix_vwt_t reserved offset on ILP32/wasm32");
+#endif
 
 typedef uint32_t (*fn_abi_version_t)(void);
 typedef void (*fn_init_into_t)(void *, int64_t, int64_t);
@@ -66,10 +95,12 @@ static void exercise_library(const char *so_path) {
     }
 
     const fermix_vwt_t *vwt = (const fermix_vwt_t *)must_dlsym(handle, "fmx_vwt_widget_Widget");
-    assert(vwt->magic == FERMIX_VWT_MAGIC);
-    assert(vwt->vwt_size == (uint32_t)sizeof(fermix_vwt_t));
-    assert(vwt->abi_minor == 0U);
+    assert(vwt->header.abi_magic == FERMIX_VWT_MAGIC);
+    assert(vwt->header.abi_major == FERMIX_ABI_MAJOR);
+    assert(vwt->header.abi_minor == 0U);
+    assert(vwt->header.struct_bytes >= (uint32_t)sizeof(fermix_vwt_t));
     assert(vwt->proof_alg == FERMIX_PROOF_ALG_NONE);
+    assert(vwt->_pad0 == 0U && vwt->_pad1 == 0U);
     assert(vwt->reserved[0] == 0U && vwt->reserved[1] == 0U);
     assert(vwt->init_default != nullptr);
     assert(vwt->init_with_copy == nullptr);

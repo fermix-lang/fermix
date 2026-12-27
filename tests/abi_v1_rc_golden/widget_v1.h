@@ -89,25 +89,49 @@ _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "Fermix ABI v1.0 requires lock-fre
 extern "C" {
 #endif
 
+#ifndef FERMIX_ABI_HEADER_DEFINED
+#define FERMIX_ABI_HEADER_DEFINED
+#define FERMIX_ABI_MAGIC UINT32_C(0x464D5831)
+#define FERMIX_ABI_MAJOR 1U
+#define FERMIX_ABI_HEADER_BYTES 16U
+#define FERMIX_ABI_FLAG_COMPAT_MASK UINT32_C(0x0000FFFF)
+#define FERMIX_ABI_FLAG_INCOMPAT_MASK UINT32_C(0xFFFF0000)
+typedef struct FmxAbiHeader {
+    uint32_t abi_magic;
+    uint16_t abi_major;
+    uint16_t abi_minor;
+    uint32_t struct_bytes;
+    uint32_t flags;
+} FmxAbiHeader;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(FmxAbiHeader) == 16, "FmxAbiHeader size");
+_Static_assert(offsetof(FmxAbiHeader, abi_magic) == 0, "FmxAbiHeader abi_magic offset");
+_Static_assert(offsetof(FmxAbiHeader, abi_major) == 4, "FmxAbiHeader abi_major offset");
+_Static_assert(offsetof(FmxAbiHeader, abi_minor) == 6, "FmxAbiHeader abi_minor offset");
+_Static_assert(offsetof(FmxAbiHeader, struct_bytes) == 8, "FmxAbiHeader struct_bytes offset");
+_Static_assert(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset");
+_Static_assert(_Alignof(FmxAbiHeader) == _Alignof(uint32_t), "FmxAbiHeader align");
+#endif
+#endif
+
 /* Fermix ABI v1.0 canonical "FMX1" Value Witness Table (.rodata / .data.rel.ro const) */
-/* v1.0 producers MUST zero-initialize reserved[0] = 0; reserved[1] = 0; */
+/* v1.0 producers MUST zero-initialize _pad0 = 0; _pad1 = 0; reserved[0] = 0; reserved[1] = 0; */
 /* consumers MUST NOT read reserved[0..1] unless the corresponding feature flag is set. */
 #ifndef FERMIX_VWT_T_DEFINED
 #define FERMIX_VWT_T_DEFINED
-#define FERMIX_VWT_MAGIC UINT32_C(0x464D5831)
+#define FERMIX_VWT_MAGIC FERMIX_ABI_MAGIC
 #define FERMIX_VWT_FLAG_TRIVIAL (1u << 0)
 #define FERMIX_VWT_FLAG_BITWISE_TAKABLE (1u << 1)
-#define FERMIX_VWT_FLAG_COMPAT_MASK UINT32_C(0x0000FFFF)
-#define FERMIX_VWT_FLAG_INCOMPAT_MASK UINT32_C(0xFFFF0000)
+#define FERMIX_VWT_FLAG_COMPAT_MASK FERMIX_ABI_FLAG_COMPAT_MASK
+#define FERMIX_VWT_FLAG_INCOMPAT_MASK FERMIX_ABI_FLAG_INCOMPAT_MASK
 #define FERMIX_PROOF_ALG_NONE 0U
 #define FERMIX_PROOF_ALG_SHA256 1U
 #define FERMIX_PROOF_ALG_BLAKE3 2U
 typedef struct fermix_vwt_t {
-    uint32_t magic;
-    uint32_t vwt_size;
-    uint32_t flags;
-    uint16_t abi_minor;
+    FmxAbiHeader header;
     uint16_t proof_alg;
+    uint16_t _pad0;
+    uint32_t _pad1;
     uint64_t size;
     uint64_t align;
     uint64_t stride;
@@ -121,25 +145,24 @@ typedef struct fermix_vwt_t {
     uint64_t reserved[2];
 } fermix_vwt_t;
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(offsetof(fermix_vwt_t, magic) == 0, "fermix_vwt_t magic offset");
-_Static_assert(offsetof(fermix_vwt_t, vwt_size) == 4, "fermix_vwt_t vwt_size offset");
-_Static_assert(offsetof(fermix_vwt_t, flags) == 8, "fermix_vwt_t flags offset");
-_Static_assert(offsetof(fermix_vwt_t, abi_minor) == 12, "fermix_vwt_t abi_minor offset");
-_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 14, "fermix_vwt_t proof_alg offset");
-_Static_assert(offsetof(fermix_vwt_t, size) == 16, "fermix_vwt_t size offset");
-_Static_assert(offsetof(fermix_vwt_t, align) == 24, "fermix_vwt_t align offset");
-_Static_assert(offsetof(fermix_vwt_t, stride) == 32, "fermix_vwt_t stride offset");
-_Static_assert(offsetof(fermix_vwt_t, proof_hash) == 40, "fermix_vwt_t proof_hash offset");
-_Static_assert(offsetof(fermix_vwt_t, init_default) == 72, "fermix_vwt_t init_default offset");
-_Static_assert(offsetof(fermix_vwt_t, reserved) == 72 + 6 * sizeof(void (*)(void)), "fermix_vwt_t reserved offset");
-_Static_assert(sizeof(fermix_vwt_t) == 72 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t), "fermix_vwt_t size");
+_Static_assert(offsetof(fermix_vwt_t, header) == 0, "fermix_vwt_t header offset");
+_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 16, "fermix_vwt_t proof_alg offset");
+_Static_assert(offsetof(fermix_vwt_t, _pad0) == 18, "fermix_vwt_t _pad0 offset");
+_Static_assert(offsetof(fermix_vwt_t, _pad1) == 20, "fermix_vwt_t _pad1 offset");
+_Static_assert(offsetof(fermix_vwt_t, size) == 24, "fermix_vwt_t size offset");
+_Static_assert(offsetof(fermix_vwt_t, align) == 32, "fermix_vwt_t align offset");
+_Static_assert(offsetof(fermix_vwt_t, stride) == 40, "fermix_vwt_t stride offset");
+_Static_assert(offsetof(fermix_vwt_t, proof_hash) == 48, "fermix_vwt_t proof_hash offset");
+_Static_assert(offsetof(fermix_vwt_t, init_default) == 80, "fermix_vwt_t init_default offset");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 80 + 6 * sizeof(void (*)(void)), "fermix_vwt_t reserved offset");
+_Static_assert(sizeof(fermix_vwt_t) == 80 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t), "fermix_vwt_t size");
 _Static_assert(_Alignof(fermix_vwt_t) == _Alignof(uint64_t), "fermix_vwt_t align");
 #if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT64_MAX
-_Static_assert(sizeof(fermix_vwt_t) == 136, "fermix_vwt_t must be 136 bytes on LP64/LLP64");
-_Static_assert(offsetof(fermix_vwt_t, reserved) == 120, "fermix_vwt_t reserved offset on LP64/LLP64");
+_Static_assert(sizeof(fermix_vwt_t) == 144, "fermix_vwt_t must be 144 bytes on LP64/LLP64");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 128, "fermix_vwt_t reserved offset on LP64/LLP64");
 #elif defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX
-_Static_assert(sizeof(fermix_vwt_t) == 112, "fermix_vwt_t must be 112 bytes on ILP32/wasm32");
-_Static_assert(offsetof(fermix_vwt_t, reserved) == 96, "fermix_vwt_t reserved offset on ILP32/wasm32");
+_Static_assert(sizeof(fermix_vwt_t) == 120, "fermix_vwt_t must be 120 bytes on ILP32/wasm32");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 104, "fermix_vwt_t reserved offset on ILP32/wasm32");
 #endif
 #endif
 #endif

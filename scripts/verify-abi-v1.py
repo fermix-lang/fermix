@@ -116,23 +116,32 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
         source_rel="examples/resilient_export.fmx",
         required_substrings=(
             "#ifndef FERMIX_ABI_RESILIENT_EXPORT_H",
-            "#define FERMIX_VWT_MAGIC UINT32_C(0x464D5831)",
+            "#ifndef FERMIX_ABI_HEADER_DEFINED",
+            "#define FERMIX_ABI_MAGIC UINT32_C(0x464D5831)",
+            "#define FERMIX_ABI_MAJOR 1U",
+            "#define FERMIX_ABI_HEADER_BYTES 16U",
+            "typedef struct FmxAbiHeader",
+            "#define FERMIX_VWT_MAGIC FERMIX_ABI_MAGIC",
             "#define FERMIX_VWT_FLAG_TRIVIAL (1u << 0)",
             "#define FERMIX_VWT_FLAG_BITWISE_TAKABLE (1u << 1)",
-            "#define FERMIX_VWT_FLAG_COMPAT_MASK UINT32_C(0x0000FFFF)",
-            "#define FERMIX_VWT_FLAG_INCOMPAT_MASK UINT32_C(0xFFFF0000)",
+            "#define FERMIX_VWT_FLAG_COMPAT_MASK FERMIX_ABI_FLAG_COMPAT_MASK",
+            "#define FERMIX_VWT_FLAG_INCOMPAT_MASK FERMIX_ABI_FLAG_INCOMPAT_MASK",
             "#define FERMIX_PROOF_ALG_NONE 0U",
             "#define FERMIX_PROOF_ALG_SHA256 1U",
             "#define FERMIX_PROOF_ALG_BLAKE3 2U",
-            "reserved[0] = 0; reserved[1] = 0;",
+            "_pad0 = 0; _pad1 = 0; reserved[0] = 0; reserved[1] = 0;",
             "typedef struct fermix_vwt_t",
-            "uint16_t abi_minor;",
+            "FmxAbiHeader header;",
             "uint16_t proof_alg;",
+            "uint16_t _pad0;",
+            "uint32_t _pad1;",
             "uint8_t proof_hash[32];",
             "uint64_t reserved[2];",
-            "_Static_assert(offsetof(fermix_vwt_t, abi_minor) == 12,",
-            "_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 14,",
-            "_Static_assert(offsetof(fermix_vwt_t, size) == 16,",
+            "_Static_assert(offsetof(fermix_vwt_t, header) == 0,",
+            "_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 16,",
+            "_Static_assert(offsetof(fermix_vwt_t, size) == 24,",
+            "_Static_assert(sizeof(fermix_vwt_t) == 144,",
+            "_Static_assert(sizeof(fermix_vwt_t) == 120,",
             "typedef struct Money",
             "typedef struct Account Account;",
             "FMX_EXPORT extern const fermix_vwt_t fmx_vwt_resilient_export_Account;",
@@ -170,11 +179,13 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
         source_rel="examples/resilient_abi_upgrade/widget_v1.fmx",
         required_substrings=(
             "#ifndef FERMIX_ABI_WIDGET_V1_H",
-            "#define FERMIX_VWT_MAGIC UINT32_C(0x464D5831)",
+            "#ifndef FERMIX_ABI_HEADER_DEFINED",
+            "#define FERMIX_ABI_MAGIC UINT32_C(0x464D5831)",
+            "#define FERMIX_VWT_MAGIC FERMIX_ABI_MAGIC",
             "#define FERMIX_PROOF_ALG_NONE 0U",
-            "reserved[0] = 0; reserved[1] = 0;",
+            "_pad0 = 0; _pad1 = 0; reserved[0] = 0; reserved[1] = 0;",
             "typedef struct fermix_vwt_t",
-            "uint16_t abi_minor;",
+            "FmxAbiHeader header;",
             "uint16_t proof_alg;",
             "uint8_t proof_hash[32];",
             "typedef struct Widget Widget;",
@@ -206,6 +217,8 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
         source_rel="bootstrap/stage1/tests/test_abi_v1_0_1_fallible.fmx",
         required_substrings=(
             "#ifndef FERMIX_ABI_TEST_ABI_V1_0_1_FALLIBLE_H",
+            "#ifndef FMX_RES_test_abi_v1_0_1_fallible_i64_MathErr_DEFINED",
+            "#ifndef FMX_RES_test_abi_v1_0_1_fallible_u32_i32_DEFINED",
             "typedef uint32_t MathErr;",
             "typedef struct __fmx_res_i64_MathErr",
             "uint8_t is_ok;",
@@ -214,6 +227,7 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
             "FMX_EXPORT __fmx_res_i64_MathErr abi_checked_div(int64_t a, int64_t b);",
             "FMX_EXPORT __fmx_res_u32_i32 abi_checked_u32_narrow(uint64_t v);",
         ),
+        forbidden_substrings=("__FMX_RES_",),
     ),
     SnapshotSpec(
         golden_name="test_abi_v1_0_1_fallible.rs",
@@ -247,13 +261,14 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
             "uint32_t tag;",
             "} payload;",
             "typedef struct __fmx_res_unit_IoErr {",
+            "#ifndef FMX_RES_test_abi_v1_0_core_b1_b22_unit_IoErr_DEFINED",
             "uint8_t is_ok;",
             "uint8_t _unit;",
             "FMX_EXPORT uint64_t abi_inspect_header(const PacketHeader * FMX_RESTRICT hdr);",
             "FMX_EXPORT size_t abi_cap_erased_read(const uint8_t * FMX_RESTRICT buf, size_t buf_len);",
             "FMX_EXPORT int64_t abi_cstr_and_closure(const char * path, FmxClosure cb);",
         ),
-        forbidden_substrings=("FsCap", "NetCap", "Alloc", "_Thread_local", "__thread"),
+        forbidden_substrings=("FsCap", "NetCap", "Alloc", "_Thread_local", "__thread", "__FMX_RES_"),
     ),
     SnapshotSpec(
         golden_name="test_abi_v1_0_core_b1_b22.rs",
@@ -309,7 +324,7 @@ ABI_V1_RC_SNAPSHOTS: tuple[SnapshotSpec, ...] = (
             '@export("C") pub fn abi_inspect_header(in hdr: PacketHeader) -> u64;',
             '@export("C") pub fn abi_check_unit_fallible(code: u32) -> () ! IoErr;',
             '@export("C") pub fn abi_cap_erased_read(buf: [u8]) -> usize;',
-            '@export("C") pub fn abi_cstr_and_closure(path: str, cb: FmxClosure) -> i64;',
+            '@export("C") pub fn abi_cstr_and_closure(path: CStr, cb: FmxClosure) -> i64;',
         ),
         forbidden_substrings=(
             "FsCap",
@@ -532,16 +547,32 @@ FMX_SA(
     "PtrWidthSpan ILP32/LP64 layout"
 );
 
+FMX_SA(sizeof(FmxAbiHeader) == 16, "canonical 16B FmxAbiHeader prefix");
+FMX_SA(offsetof(FmxAbiHeader, abi_magic) == 0, "FmxAbiHeader abi_magic offset");
+FMX_SA(offsetof(FmxAbiHeader, abi_major) == 4, "FmxAbiHeader abi_major offset");
+FMX_SA(offsetof(FmxAbiHeader, abi_minor) == 6, "FmxAbiHeader abi_minor offset");
+FMX_SA(offsetof(FmxAbiHeader, struct_bytes) == 8, "FmxAbiHeader struct_bytes offset");
+FMX_SA(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset");
+
 FMX_SA(FERMIX_VWT_MAGIC == UINT32_C(0x464D5831), "canonical FMX1 VWT magic");
 FMX_SA(FERMIX_VWT_FLAG_TRIVIAL == 1u && FERMIX_VWT_FLAG_BITWISE_TAKABLE == 2u, "B4/B17 VWT flags");
 FMX_SA(FERMIX_VWT_FLAG_INCOMPAT_MASK == UINT32_C(0xFFFF0000), "B4/B14 VWT incompat mask");
-FMX_SA(sizeof(fermix_vwt_t) >= 6 * sizeof(void *) + 32, "fermix_vwt_t holds 6 lifecycle ptrs + proof_hash");
+FMX_SA(sizeof(fermix_vwt_t) == 80 + 6 * sizeof(void (*)(void)) + 16, "fermix_vwt_t size matches FmxAbiHeader + metadata + 6 fn ptrs + reserved[2]");
+FMX_SA(
+    (sizeof(void *) == 8 && sizeof(fermix_vwt_t) == 144 && offsetof(fermix_vwt_t, reserved) == 128) ||
+    (sizeof(void *) == 4 && sizeof(fermix_vwt_t) == 120 && offsetof(fermix_vwt_t, reserved) == 104),
+    "fermix_vwt_t LP64 144B / ILP32 120B layout"
+);
 FMX_SA(FERMIX_PROOF_ALG_NONE == 0u && FERMIX_PROOF_ALG_SHA256 == 1u && FERMIX_PROOF_ALG_BLAKE3 == 2u, "V1 proof_alg constants");
-FMX_SA(offsetof(fermix_vwt_t, magic) == 0, "fermix_vwt_t magic at offset 0");
-FMX_SA(offsetof(fermix_vwt_t, abi_minor) == 12, "V1 fermix_vwt_t abi_minor at offset 12");
-FMX_SA(offsetof(fermix_vwt_t, proof_alg) == 14, "V1 fermix_vwt_t proof_alg at offset 14");
-FMX_SA(offsetof(fermix_vwt_t, size) == 16, "V1 fermix_vwt_t size at offset 16");
-FMX_SA(offsetof(fermix_vwt_t, proof_hash) > 0, "fermix_vwt_t algorithm-agnostic proof_hash");
+FMX_SA(offsetof(fermix_vwt_t, header) == 0, "fermix_vwt_t header at offset 0");
+FMX_SA(offsetof(fermix_vwt_t, proof_alg) == 16, "fermix_vwt_t proof_alg at offset 16");
+FMX_SA(offsetof(fermix_vwt_t, _pad0) == 18, "fermix_vwt_t _pad0 at offset 18");
+FMX_SA(offsetof(fermix_vwt_t, _pad1) == 20, "fermix_vwt_t _pad1 at offset 20");
+FMX_SA(offsetof(fermix_vwt_t, size) == 24, "fermix_vwt_t size at offset 24");
+FMX_SA(offsetof(fermix_vwt_t, align) == 32, "fermix_vwt_t align at offset 32");
+FMX_SA(offsetof(fermix_vwt_t, stride) == 40, "fermix_vwt_t stride at offset 40");
+FMX_SA(offsetof(fermix_vwt_t, proof_hash) == 48, "fermix_vwt_t algorithm-agnostic proof_hash");
+FMX_SA(offsetof(fermix_vwt_t, init_default) == 80, "fermix_vwt_t init_default at offset 80");
 
 FMX_SA(offsetof(__fmx_res_i64_MathErr, is_ok) == 0, "B1 fallible result is_ok at offset 0");
 FMX_SA(sizeof(__fmx_res_i64_MathErr) <= 16, "B1 16B dual-register return for i64 ! MathErr");
@@ -563,7 +594,7 @@ FMX_SA(
 );
 
 int fmx_abi_probe_anchor(const Account *acc, const fermix_vwt_t *vwt) {
-    return (acc != NULL && vwt != NULL && vwt->magic == FERMIX_VWT_MAGIC) ? 1 : 0;
+    return (acc != NULL && vwt != NULL && vwt->header.abi_magic == FERMIX_ABI_MAGIC) ? 1 : 0;
 }
 """,
         encoding="utf-8",

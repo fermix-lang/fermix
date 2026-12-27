@@ -123,8 +123,14 @@ FMX_NORETURN void fermix_trap_code(uint32_t trap_code);
 
 #ifndef FMX_CLOSURE_DEFINED
 #define FMX_CLOSURE_DEFINED
+/* Type-erased function pointer (C99/C23 6.3.2.3p8). Never invoke directly; cast back to the exact callee signature before calling. */
 typedef void (*FmxClosureFn)(void);
 typedef struct { FmxClosureFn fn; void *env; } FmxClosure;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), "closure pair must be 2 words");
+_Static_assert(offsetof(FmxClosure, fn) == 0, "FmxClosure fn offset");
+_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), "FmxClosure env offset");
+#endif
 #endif
 
 typedef uint32_t IoErr;
@@ -148,8 +154,9 @@ typedef struct PacketHeader {
     uint32_t length;
     uint64_t checksum;
 } PacketHeader;
-#ifndef __FMX_RES_unit_IoErr_DEFINED
-#define __FMX_RES_unit_IoErr_DEFINED
+#ifndef FMX_RES_test_abi_v1_0_core_b1_b22_unit_IoErr_DEFINED
+#define FMX_RES_test_abi_v1_0_core_b1_b22_unit_IoErr_DEFINED
+/* Padding bytes between is_ok and u are unspecified unless zero-initialized by producer. */
 typedef struct __fmx_res_unit_IoErr {
     uint8_t is_ok;
     union {

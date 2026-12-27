@@ -1080,14 +1080,24 @@ fn emit_struct_decl_native(stream: i64, src: i64, out: i64, pos: i64) -> i64 usi
         return emit_struct_decl(stream, src, out, pos);
     }
     let name_pos: i64 = c23_skip_struct_decl_prefix(stream, src, pos);
+    let attr_buf: i64 = fmx_str_new();
+    emit_decl_attrs(stream, src, attr_buf, pos, true);
+    let is_packed: bool = ih_str_contains_cstr(attr_buf, "FMX_PACKED");
+    if is_packed {
+        fmx_str_push_cstr(out, "FMX_PACKED_BEGIN\n");
+    }
     fmx_str_push_cstr(out, "typedef struct ");
-    emit_decl_attrs(stream, src, out, pos, true);
+    fmx_str_push_handle(out, attr_buf);
+    fmx_str_free(attr_buf);
     emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, " {\n");
     let end_p: i64 = emit_struct_fields_body_skip_defaults(stream, src, out, slb + 1, -1);
     fmx_str_push_cstr(out, "} ");
     emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, ";\n");
+    if is_packed {
+        fmx_str_push_cstr(out, "FMX_PACKED_END\n");
+    }
     return end_p;
 }
 
@@ -1511,15 +1521,15 @@ fn emit_impl_protos_and_trampolines(stream: i64, src: i64, out: i64, ctx: i64, i
             abi_pwt_emit_prefix(stream, src, ctx, iname, out);
             fmx_str_push_cstr(out, "_for_");
             emit_tok_text(stream, src, out, type_pos);
-            fmx_str_push_cstr(out, " = {\n    {\n        FERMIX_PWT_MAGIC,\n        FERMIX_PWT_ABI_MAJOR,\n        ");
+            fmx_str_push_cstr(out, " = {\n    {\n        {\n            FERMIX_ABI_MAGIC,\n            FERMIX_ABI_MAJOR,\n            ");
             fmx_str_push_i64(out, minor);
-            fmx_str_push_cstr(out, "U,\n        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (1U + ");
+            fmx_str_push_cstr(out, "U,\n            (uint32_t)(FERMIX_PWT_HEADER_BYTES + (1U + ");
             fmx_str_push_i64(out, slots);
-            fmx_str_push_cstr(out, "U) * sizeof(void (*)(void))),\n        ");
+            fmx_str_push_cstr(out, "U) * sizeof(void (*)(void))),\n            0U\n        },\n        ");
             fmx_str_push_i64(out, slots);
-            fmx_str_push_cstr(out, "U,\n        FMX_PWT_HASH_");
+            fmx_str_push_cstr(out, "U,\n        0U,\n        FMX_PWT_HASH_");
             abi_pwt_emit_prefix(stream, src, ctx, iname, out);
-            fmx_str_push_cstr(out, ",\n        { 0, 0 }\n    },\n    NULL");
+            fmx_str_push_cstr(out, ",\n        UINT64_C(0)\n    },\n    NULL");
             var mp: i64 = if_lb + 1;
             while mp >= 0 {
                 var mname: i64 = -1;
@@ -2387,15 +2397,15 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
             emit_tok_text(stream, src, out, sname_pos);
             fmx_str_push_cstr(out, "); ++i) { dst[i] = src[i]; }\n}\nFMX_EXPORT const fermix_vwt_t ");
             abi_emit_vwt_symbol(stream, src, ctx, sname_pos, out);
-            fmx_str_push_cstr(out, " = {\n    FERMIX_VWT_MAGIC,\n    (uint32_t)sizeof(fermix_vwt_t),\n");
-            if has_drop {
-                fmx_str_push_cstr(out, "    FERMIX_VWT_FLAG_BITWISE_TAKABLE,\n");
-            } else {
-                fmx_str_push_cstr(out, "    (FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE),\n");
-            }
-            fmx_str_push_cstr(out, "    ");
+            fmx_str_push_cstr(out, " = {\n    {\n        FERMIX_ABI_MAGIC,\n        FERMIX_ABI_MAJOR,\n        ");
             fmx_str_push_i64(out, minor);
-            fmx_str_push_cstr(out, "U,\n    FERMIX_PROOF_ALG_NONE,\n    (uint64_t)sizeof(");
+            fmx_str_push_cstr(out, "U,\n        (uint32_t)sizeof(fermix_vwt_t),\n");
+            if has_drop {
+                fmx_str_push_cstr(out, "        FERMIX_VWT_FLAG_BITWISE_TAKABLE\n    },\n");
+            } else {
+                fmx_str_push_cstr(out, "        (FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE)\n    },\n");
+            }
+            fmx_str_push_cstr(out, "    FERMIX_PROOF_ALG_NONE,\n    0U,\n    0U,\n    (uint64_t)sizeof(");
             emit_tok_text(stream, src, out, sname_pos);
             fmx_str_push_cstr(out, "),\n    (uint64_t)FMX_ALIGNOF(");
             emit_tok_text(stream, src, out, sname_pos);
@@ -2489,15 +2499,15 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                     abi_pwt_emit_prefix(stream, src, ctx, iname, out);
                     fmx_str_push_cstr(out, "_for_");
                     emit_tok_text(stream, src, out, type_pos);
-                    fmx_str_push_cstr(out, " = {\n    {\n        FERMIX_PWT_MAGIC,\n        FERMIX_PWT_ABI_MAJOR,\n        ");
+                    fmx_str_push_cstr(out, " = {\n    {\n        {\n            FERMIX_ABI_MAGIC,\n            FERMIX_ABI_MAJOR,\n            ");
                     fmx_str_push_i64(out, minor);
-                    fmx_str_push_cstr(out, "U,\n        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (1U + ");
+                    fmx_str_push_cstr(out, "U,\n            (uint32_t)(FERMIX_PWT_HEADER_BYTES + (1U + ");
                     fmx_str_push_i64(out, slots);
-                    fmx_str_push_cstr(out, "U) * sizeof(void (*)(void))),\n        ");
+                    fmx_str_push_cstr(out, "U) * sizeof(void (*)(void))),\n            0U\n        },\n        ");
                     fmx_str_push_i64(out, slots);
-                    fmx_str_push_cstr(out, "U,\n        FMX_PWT_HASH_");
+                    fmx_str_push_cstr(out, "U,\n        0U,\n        FMX_PWT_HASH_");
                     abi_pwt_emit_prefix(stream, src, ctx, iname, out);
-                    fmx_str_push_cstr(out, ",\n        { 0, 0 }\n    },\n    NULL");
+                    fmx_str_push_cstr(out, ",\n        UINT64_C(0)\n    },\n    NULL");
 
                     var mp: i64 = if_lb + 1;
                     while true {

@@ -114,6 +114,8 @@ class TestSugarInterfaceSubscript(unittest.TestCase):
         ]
         if sys.platform.startswith("linux"):
             cc_args.append("-Wl,--gc-sections")
+        if os.name == "nt":
+            cc_args.append("-D_CRT_SECURE_NO_WARNINGS")
         cc_args.extend([f"-I{RUNTIME_DIR}", str(c_path), str(RUNTIME_C), "-o", str(bin_path)])
 
         gcc = run_cmd(cc_args)
@@ -298,7 +300,7 @@ fn main() -> i32 {
 """
         c_src, rc = self._emit_compile_run("iface_sub_named_pwt", src)
         self.assertIn("FmxPwtHeader", c_src)
-        self.assertIn("sizeof(FmxPwtHeader) == 40", c_src)
+        self.assertIn("sizeof(FmxPwtHeader) == 64", c_src)
         self.assertIn("MyBuf_at(", c_src)
         self.assertEqual(rc, 0)
 

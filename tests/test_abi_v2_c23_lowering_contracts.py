@@ -34,29 +34,45 @@ class AbiV2C23LoweringContractTests(Stage1TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 
-/* 40-byte "FMX1" Monotonic-Prefix Protocol Witness Table Header (SPEC §3.9 rule 11) */
-typedef struct FmxPwtHeader {
+/* 16-byte unified ABI header */
+typedef struct FmxAbiHeader {
     uint32_t abi_magic;
     uint16_t abi_major;
     uint16_t abi_minor;
-    uint32_t table_bytes;
+    uint32_t struct_bytes;
+    uint32_t flags;
+} FmxAbiHeader;
+
+static_assert(sizeof(FmxAbiHeader) == 16, "FmxAbiHeader must be exactly 16 bytes");
+static_assert(offsetof(FmxAbiHeader, abi_magic) == 0, "abi_magic offset");
+static_assert(offsetof(FmxAbiHeader, abi_major) == 4, "abi_major offset");
+static_assert(offsetof(FmxAbiHeader, abi_minor) == 6, "abi_minor offset");
+static_assert(offsetof(FmxAbiHeader, struct_bytes) == 8, "struct_bytes offset");
+static_assert(offsetof(FmxAbiHeader, flags) == 12, "flags offset");
+
+/* 64-byte "FMX1" Monotonic-Prefix Protocol Witness Table Header (1 CPU cache line) */
+typedef struct FmxPwtHeader {
+    FmxAbiHeader header;
     uint32_t slot_count;
-    uint64_t interface_hash;
-    uint64_t reserved[2];
+    uint32_t _pad;
+    uint64_t interface_hash[4];
+    uint64_t reserved;
 } FmxPwtHeader;
 
-static_assert(sizeof(FmxPwtHeader) == 40, "FmxPwtHeader must be exactly 40 bytes");
-static_assert(offsetof(FmxPwtHeader, abi_magic) == 0, "abi_magic offset");
-static_assert(offsetof(FmxPwtHeader, abi_major) == 4, "abi_major offset");
-static_assert(offsetof(FmxPwtHeader, abi_minor) == 6, "abi_minor offset");
-static_assert(offsetof(FmxPwtHeader, table_bytes) == 8, "table_bytes offset");
-static_assert(offsetof(FmxPwtHeader, slot_count) == 12, "slot_count offset");
-static_assert(offsetof(FmxPwtHeader, interface_hash) == 16, "interface_hash offset");
-static_assert(offsetof(FmxPwtHeader, reserved) == 24, "reserved offset");
+static_assert(sizeof(FmxPwtHeader) == 64, "FmxPwtHeader must be exactly 64 bytes");
+static_assert(offsetof(FmxPwtHeader, header) == 0, "header offset");
+static_assert(offsetof(FmxPwtHeader, slot_count) == 16, "slot_count offset");
+static_assert(offsetof(FmxPwtHeader, _pad) == 20, "_pad offset");
+static_assert(offsetof(FmxPwtHeader, interface_hash) == 24, "interface_hash offset");
+static_assert(offsetof(FmxPwtHeader, reserved) == 56, "reserved offset");
 
 static constexpr uint32_t FMX_ABI_MAGIC = 0x464D5831U;
 static constexpr uint16_t FMX_ABI_MAJOR = 1U;
-static constexpr uint64_t READER_IFACE_HASH = 0x5245414445523938ULL;
+static constexpr uint32_t FMX_ABI_FLAG_INCOMPAT_MASK = 0xFFFF0000U;
+static constexpr uint64_t READER_IFACE_HASH[4] = {
+    0x5245414445523938ULL, 0x0102030405060708ULL,
+    0x1112131415161718ULL, 0x2122232425262728ULL,
+};
 
 /* v1.0 provider layout (1 method slot: read_byte) */
 typedef struct FmxReaderVTableV0 {
@@ -83,16 +99,20 @@ static_assert(sizeof(FmxDynReader) == 2 * sizeof(void *), "dyn Interface must be
 
 static inline bool fmx_pwt_slot_valid(
     const FmxPwtHeader *hdr,
-    uint64_t expected_hash,
+    const uint64_t expected_hash[4],
     uint32_t slot_index,
     size_t slot_end_offset
 ) {
     return hdr != nullptr
-        && hdr->abi_magic == FMX_ABI_MAGIC
-        && hdr->abi_major == FMX_ABI_MAJOR
-        && hdr->interface_hash == expected_hash
+        && hdr->header.abi_magic == FMX_ABI_MAGIC
+        && hdr->header.abi_major == FMX_ABI_MAJOR
+        && (hdr->header.flags & FMX_ABI_FLAG_INCOMPAT_MASK) == 0U
+        && hdr->interface_hash[0] == expected_hash[0]
+        && hdr->interface_hash[1] == expected_hash[1]
+        && hdr->interface_hash[2] == expected_hash[2]
+        && hdr->interface_hash[3] == expected_hash[3]
         && slot_index < hdr->slot_count
-        && slot_end_offset <= (size_t)hdr->table_bytes;
+        && slot_end_offset <= (size_t)hdr->header.struct_bytes;
 }
 
 static inline int64_t fmx_dyn_reader_read_byte(FmxDynReader r) {
@@ -158,13 +178,20 @@ static void mem_reader_drop(void *self_ptr) {
 
 static const FmxReaderVTableV1 FMX_PWT_MEM_READER = {
     .header = {
-        .abi_magic = FMX_ABI_MAGIC,
-        .abi_major = FMX_ABI_MAJOR,
-        .abi_minor = 1U,
-        .table_bytes = (uint32_t)sizeof(FmxReaderVTableV1),
+        .header = {
+            .abi_magic = FMX_ABI_MAGIC,
+            .abi_major = FMX_ABI_MAJOR,
+            .abi_minor = 1U,
+            .struct_bytes = (uint32_t)sizeof(FmxReaderVTableV1),
+            .flags = 0U,
+        },
         .slot_count = 2U,
-        .interface_hash = READER_IFACE_HASH,
-        .reserved = {0ULL, 0ULL},
+        ._pad = 0U,
+        .interface_hash = {
+            0x5245414445523938ULL, 0x0102030405060708ULL,
+            0x1112131415161718ULL, 0x2122232425262728ULL,
+        },
+        .reserved = 0ULL,
     },
     .drop_fn = mem_reader_drop,
     .read_byte = mem_reader_read_byte,
@@ -188,13 +215,20 @@ static int64_t const_reader_read_byte(void *self_ptr) {
 
 static const FmxReaderVTableV0 FMX_PWT_CONST_READER_V0 = {
     .header = {
-        .abi_magic = FMX_ABI_MAGIC,
-        .abi_major = FMX_ABI_MAJOR,
-        .abi_minor = 0U,
-        .table_bytes = (uint32_t)sizeof(FmxReaderVTableV0),
+        .header = {
+            .abi_magic = FMX_ABI_MAGIC,
+            .abi_major = FMX_ABI_MAJOR,
+            .abi_minor = 0U,
+            .struct_bytes = (uint32_t)sizeof(FmxReaderVTableV0),
+            .flags = 0U,
+        },
         .slot_count = 1U,
-        .interface_hash = READER_IFACE_HASH,
-        .reserved = {0ULL, 0ULL},
+        ._pad = 0U,
+        .interface_hash = {
+            0x5245414445523938ULL, 0x0102030405060708ULL,
+            0x1112131415161718ULL, 0x2122232425262728ULL,
+        },
+        .reserved = 0ULL,
     },
     .drop_fn = nullptr,
     .read_byte = const_reader_read_byte,

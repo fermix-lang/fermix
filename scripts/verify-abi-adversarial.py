@@ -157,7 +157,39 @@ C_ASAN_HOST_SOURCE = r"""#include "abi_adversarial.h"
 #include <stdalign.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+_Static_assert(sizeof(FmxAbiHeader) == 16, "FmxAbiHeader sizeof must be 16");
+_Static_assert(alignof(FmxAbiHeader) == 4, "FmxAbiHeader alignof must be 4");
+_Static_assert(offsetof(FmxAbiHeader, abi_magic) == 0, "FmxAbiHeader abi_magic offset must be 0");
+_Static_assert(offsetof(FmxAbiHeader, abi_major) == 4, "FmxAbiHeader abi_major offset must be 4");
+_Static_assert(offsetof(FmxAbiHeader, abi_minor) == 6, "FmxAbiHeader abi_minor offset must be 6");
+_Static_assert(offsetof(FmxAbiHeader, struct_bytes) == 8, "FmxAbiHeader struct_bytes offset must be 8");
+_Static_assert(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset must be 12");
+
+_Static_assert(offsetof(fermix_vwt_t, header) == 0, "fermix_vwt_t header offset must be 0");
+_Static_assert(offsetof(fermix_vwt_t, proof_alg) == 16, "fermix_vwt_t proof_alg offset must be 16");
+_Static_assert(offsetof(fermix_vwt_t, _pad0) == 18, "fermix_vwt_t _pad0 offset must be 18");
+_Static_assert(offsetof(fermix_vwt_t, _pad1) == 20, "fermix_vwt_t _pad1 offset must be 20");
+_Static_assert(offsetof(fermix_vwt_t, size) == 24, "fermix_vwt_t size offset must be 24");
+_Static_assert(offsetof(fermix_vwt_t, align) == 32, "fermix_vwt_t align offset must be 32");
+_Static_assert(offsetof(fermix_vwt_t, stride) == 40, "fermix_vwt_t stride offset must be 40");
+_Static_assert(offsetof(fermix_vwt_t, proof_hash) == 48, "fermix_vwt_t proof_hash offset must be 48");
+_Static_assert(offsetof(fermix_vwt_t, init_default) == 80, "fermix_vwt_t init_default offset must be 80");
+#if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 144, "fermix_vwt_t sizeof must be 144 on LP64/LLP64");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 128, "fermix_vwt_t reserved offset must be 128 on LP64/LLP64");
+#elif defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX
+_Static_assert(sizeof(fermix_vwt_t) == 120, "fermix_vwt_t sizeof must be 120 on ILP32/wasm32");
+_Static_assert(offsetof(fermix_vwt_t, reserved) == 104, "fermix_vwt_t reserved offset must be 104 on ILP32/wasm32");
+#endif
 
 _Static_assert(sizeof(CacheAlignedFrame) == 64, "CacheAlignedFrame sizeof must be 64");
 _Static_assert(alignof(CacheAlignedFrame) == 64, "CacheAlignedFrame alignof must be 64");
@@ -167,71 +199,317 @@ _Static_assert(offsetof(CacheAlignedFrame, checksum) == 16, "checksum offset mus
 _Static_assert(sizeof(PairVal) == 16, "PairVal sizeof must be 16");
 _Static_assert(alignof(PairVal) == 8, "PairVal alignof must be 8");
 
+#ifndef FERMIX_GENERIC_BUF_HANDLE_DEFINED
+#define FERMIX_GENERIC_BUF_HANDLE_DEFINED
+#define FERMIX_GENERIC_BUF_HANDLE_BYTES 24U
+typedef struct FmxGenericBufHandle {
+    void *ptr;
+#if UINTPTR_MAX <= UINT32_MAX
+    uint32_t _pad;
+#endif
+    uint64_t len;
+    uint64_t cap;
+} FmxGenericBufHandle;
+#endif
+
+_Static_assert(sizeof(FmxGenericBufHandle) == 24, "FmxGenericBufHandle must be 24 bytes");
+_Static_assert(offsetof(FmxGenericBufHandle, ptr) == 0, "FmxGenericBufHandle ptr offset must be 0");
+_Static_assert(offsetof(FmxGenericBufHandle, len) == 8, "FmxGenericBufHandle len offset must be 8");
+_Static_assert(offsetof(FmxGenericBufHandle, cap) == 16, "FmxGenericBufHandle cap offset must be 16");
+
+/* Caller-owned / view-only consumer: MUST NOT free or realloc handle->ptr. */
+static int64_t view_only_sum_i64_buf(const FmxGenericBufHandle *h, const fermix_vwt_t *elem_vwt) {
+    assert(h != NULL && elem_vwt != NULL);
+    assert(h->len <= h->cap);
+    if (h->len == 0u) {
+        return 0;
+    }
+    assert(h->ptr != NULL);
+    int64_t acc = 0;
+    const uint8_t *base = (const uint8_t *)h->ptr;
+    for (uint64_t i = 0u; i < h->len; ++i) {
+        int64_t val = 0;
+        memcpy(&val, base + (size_t)(i * elem_vwt->stride), sizeof(val));
+        acc += val;
+    }
+    return acc;
+}
+
+/* Escaping `sink fn` closure vtable carrying shared FmxAbiHeader at offset 0. */
+typedef struct AdvClosureVTable {
+    FmxAbiHeader header;
+    void (*drop)(void *env);
+    size_t env_size;
+    size_t env_align;
+    int64_t (*call)(void *env, int64_t x);
+} AdvClosureVTable;
+
+_Static_assert(offsetof(AdvClosureVTable, header) == 0, "AdvClosureVTable header offset must be 0");
+
+typedef struct AdvEscapingClosure {
+    void *env;
+    const AdvClosureVTable *vtable;
+} AdvEscapingClosure;
+
+typedef struct AdvEscapingEnv {
+    int64_t bias;
+    int drop_order[2];
+    int drop_count;
+    int alive_a;
+    int alive_b;
+} AdvEscapingEnv;
+
+static int64_t adv_escaping_call(void *env, int64_t x) {
+    const AdvEscapingEnv *e = (const AdvEscapingEnv *)env;
+    return (x * 2) + e->bias;
+}
+
+static void adv_escaping_drop(void *env) {
+    if (env == NULL) {
+        return;
+    }
+    AdvEscapingEnv *e = (AdvEscapingEnv *)env;
+    /* LIFO destruction: resource B dropped first, then resource A. */
+    if (e->alive_b) {
+        e->drop_order[e->drop_count++] = 2;
+        e->alive_b = 0;
+    }
+    if (e->alive_a) {
+        e->drop_order[e->drop_count++] = 1;
+        e->alive_a = 0;
+    }
+}
+
+static void adv_closure_drop(AdvEscapingClosure *c) {
+    if (c == NULL || c->env == NULL || c->vtable == NULL || c->vtable->drop == NULL) {
+        return;
+    }
+    c->vtable->drop(c->env);
+    c->env = NULL;
+}
+
+static const AdvClosureVTable ADV_ESCAPING_VT = {
+    {
+        FERMIX_ABI_MAGIC,
+        FERMIX_ABI_MAJOR,
+        0u,
+        (uint32_t)sizeof(AdvClosureVTable),
+        0u
+    },
+    adv_escaping_drop,
+    sizeof(AdvEscapingEnv),
+    alignof(AdvEscapingEnv),
+    adv_escaping_call
+};
+
 static int64_t closure_trampoline(void *env, int64_t x) {
     const int64_t *bias = (const int64_t *)env;
     return (x * 2) + (*bias);
 }
 
-int64_t host_callback(int64_t x) {
+#if defined(_WIN32)
+__declspec(dllexport) int64_t host_callback(int64_t x) {
     return (x * 10) + 3;
 }
+#else
+__attribute__((visibility("default"))) int64_t host_callback(int64_t x) {
+    return (x * 10) + 3;
+}
+#endif
 
-int main(void) {
+static void *must_load_sym(void *lib, const char *name) {
+#if defined(_WIN32)
+    void *sym = (void *)GetProcAddress((HMODULE)lib, name);
+    if (sym == NULL) {
+        fprintf(stderr, "GetProcAddress(%s) failed\n", name);
+        exit(1);
+    }
+    return sym;
+#else
+    void *sym = dlsym(lib, name);
+    if (sym == NULL) {
+        fprintf(stderr, "dlsym(%s) failed: %s\n", name, dlerror());
+        exit(1);
+    }
+    return sym;
+#endif
+}
+
+typedef const fermix_vwt_t *(*fn_get_vwt_t)(void);
+typedef uint64_t (*fn_frame_checksum_t)(CacheAlignedFrame);
+typedef int64_t (*fn_pair_mix_t)(PairVal);
+typedef int64_t (*fn_ledger_deposit_t)(OpaqueLedger *, int64_t);
+typedef int64_t (*fn_slice_sum_t)(const int64_t *, size_t);
+typedef int64_t (*fn_host_roundtrip_t)(int64_t);
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <libabi_adversarial.so|.dll>\n", argv[0]);
+        return 1;
+    }
+
+#if defined(_WIN32)
+    void *lib = (void *)LoadLibraryA(argv[1]);
+    if (lib == NULL) {
+        fprintf(stderr, "LoadLibraryA(%s) failed\n", argv[1]);
+        return 1;
+    }
+#else
+    void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (lib == NULL) {
+        fprintf(stderr, "dlopen(%s) failed: %s\n", argv[1], dlerror());
+        return 1;
+    }
+#endif
+
+    fn_get_vwt_t get_vwt = NULL;
+    fn_frame_checksum_t fn_frame_checksum = NULL;
+    fn_pair_mix_t fn_pair_mix = NULL;
+    fn_ledger_deposit_t fn_ledger_deposit = NULL;
+    fn_slice_sum_t fn_slice_sum = NULL;
+    fn_host_roundtrip_t fn_host_roundtrip = NULL;
+    typeof(adv_checked_div) *fn_checked_div = NULL;
+    typeof(adv_check_code) *fn_check_code = NULL;
+    typeof(adv_apply_closure) *fn_apply_closure = NULL;
+
+    void *s_get_vwt = must_load_sym(lib, "fmx_get_vwt_abi_adversarial_OpaqueLedger");
+    void *s_vwt_sym = must_load_sym(lib, "fmx_vwt_abi_adversarial_OpaqueLedger");
+    void *s_frame = must_load_sym(lib, "adv_frame_checksum");
+    void *s_pair = must_load_sym(lib, "adv_pair_mix");
+    void *s_deposit = must_load_sym(lib, "adv_ledger_deposit");
+    void *s_div = must_load_sym(lib, "adv_checked_div");
+    void *s_code = must_load_sym(lib, "adv_check_code");
+    void *s_slice = must_load_sym(lib, "adv_slice_sum");
+    void *s_closure = must_load_sym(lib, "adv_apply_closure");
+    void *s_host = must_load_sym(lib, "adv_host_roundtrip");
+
+    memcpy(&get_vwt, &s_get_vwt, sizeof(get_vwt));
+    memcpy(&fn_frame_checksum, &s_frame, sizeof(fn_frame_checksum));
+    memcpy(&fn_pair_mix, &s_pair, sizeof(fn_pair_mix));
+    memcpy(&fn_ledger_deposit, &s_deposit, sizeof(fn_ledger_deposit));
+    memcpy(&fn_checked_div, &s_div, sizeof(fn_checked_div));
+    memcpy(&fn_check_code, &s_code, sizeof(fn_check_code));
+    memcpy(&fn_slice_sum, &s_slice, sizeof(fn_slice_sum));
+    memcpy(&fn_apply_closure, &s_closure, sizeof(fn_apply_closure));
+    memcpy(&fn_host_roundtrip, &s_host, sizeof(fn_host_roundtrip));
+
     CacheAlignedFrame frame = { 100u, 20u, 3000u };
     assert(((uintptr_t)&frame % 64u) == 0u);
-    assert(adv_frame_checksum(frame) == 3120u);
+    assert(fn_frame_checksum(frame) == 3120u);
 
     PairVal pair = { 4, 9 };
     /* 4*3 + 9*5 + 7 = 64 */
-    assert(adv_pair_mix(pair) == 64);
+    assert(fn_pair_mix(pair) == 64);
 
-    /* Opaque resilient struct via FMX1 VWT */
-    const fermix_vwt_t *vwt = &fmx_vwt_abi_adversarial_OpaqueLedger;
-    assert(fmx_get_vwt_abi_adversarial_OpaqueLedger() == vwt);
-    assert(vwt->magic == FERMIX_VWT_MAGIC);
+    /* Opaque resilient struct via FMX1 VWT (cross-library accessor + all 6 lifecycle ptrs) */
+    const fermix_vwt_t *vwt = get_vwt();
+    assert(vwt == (const fermix_vwt_t *)s_vwt_sym);
+    assert(vwt->header.abi_magic == FERMIX_ABI_MAGIC);
+    assert(vwt->header.abi_major == FERMIX_ABI_MAJOR);
+    assert(vwt->header.struct_bytes >= (uint32_t)sizeof(fermix_vwt_t));
+    assert(vwt->_pad0 == 0u && vwt->_pad1 == 0u);
+    assert(vwt->reserved[0] == 0u && vwt->reserved[1] == 0u);
     assert(vwt->size >= sizeof(int64_t));
+    assert(vwt->align > 0u && (vwt->align & (vwt->align - 1u)) == 0u);
+    assert(vwt->stride >= vwt->size && (vwt->stride % vwt->align) == 0u);
     assert(vwt->init_default != NULL);
+    assert(vwt->init_with_copy != NULL);
+    assert(vwt->assign_with_copy != NULL);
     assert(vwt->destroy != NULL);
-    uint8_t *ledger_buf = (uint8_t *)calloc(1u, (size_t)vwt->size);
-    assert(ledger_buf != NULL);
-    vwt->init_default(ledger_buf);
-    OpaqueLedger *ledger = (OpaqueLedger *)ledger_buf;
-    assert(adv_ledger_deposit(ledger, 25) == 25);
-    assert(adv_ledger_deposit(ledger, 17) == 42);
-    vwt->destroy(ledger_buf);
-    free(ledger_buf);
+    assert(vwt->init_with_take != NULL);
+    assert(vwt->assign_with_take != NULL);
 
-    /* T ! E ok and err paths */
-    __fmx_res_i64_AdvErr ok_div = adv_checked_div(84, 2);
+    size_t stride_sz = (size_t)vwt->stride;
+    uint8_t *buf_a = (uint8_t *)calloc(1u, stride_sz);
+    uint8_t *buf_b = (uint8_t *)calloc(1u, stride_sz);
+    uint8_t *buf_c = (uint8_t *)calloc(1u, stride_sz);
+    assert(buf_a != NULL && buf_b != NULL && buf_c != NULL);
+    vwt->init_default(buf_a);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_a, 25) == 25);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_a, 17) == 42);
+    vwt->init_with_copy(buf_b, buf_a);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_b, 8) == 50);
+    vwt->assign_with_copy(buf_a, buf_b);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_a, 0) == 50);
+    vwt->init_with_take(buf_c, buf_b);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_c, 5) == 55);
+    vwt->assign_with_take(buf_a, buf_c);
+    assert(fn_ledger_deposit((OpaqueLedger *)buf_a, 0) == 55);
+    vwt->destroy(buf_a);
+    free(buf_a);
+    free(buf_b);
+    free(buf_c);
+
+    /* T ! E ok and err paths (C23 auto handles module-scoped typedef naming) */
+    auto ok_div = fn_checked_div(84, 2);
     assert(ok_div.is_ok == 1u);
     assert(ok_div.u.ok == 42);
-    __fmx_res_i64_AdvErr err_div = adv_checked_div(84, 0);
+    auto err_div = fn_checked_div(84, 0);
     assert(err_div.is_ok == 0u);
     assert(err_div.u.err == AdvErr_DivByZero);
 
     /* () ! E ok and err paths */
-    __fmx_res_unit_AdvErr ok_unit = adv_check_code(1u);
+    auto ok_unit = fn_check_code(1u);
     assert(ok_unit.is_ok == 1u);
-    __fmx_res_unit_AdvErr err_unit = adv_check_code(0u);
+    auto err_unit = fn_check_code(0u);
     assert(err_unit.is_ok == 0u);
     assert(err_unit.u.err == AdvErr_InvalidCode);
 
     /* FMX_RESTRICT slice sum */
     const int64_t nums[5] = { 10, -3, 7, 20, 8 };
-    assert(adv_slice_sum(nums, 5u) == 42);
-    assert(adv_slice_sum(nums, 0u) == 0);
+    assert(fn_slice_sum(nums, 5u) == 42);
+    assert(fn_slice_sum(nums, 0u) == 0);
 
-    /* C -> Fermix -> C FmxClosure callback round-trip */
+    /* Caller-owned / view-only FmxGenericBufHandle (24 B) check */
+    int64_t owned_arr[4] = { 1, 2, 3, 4 };
+    fermix_vwt_t i64_elem_vwt;
+    memset(&i64_elem_vwt, 0, sizeof(i64_elem_vwt));
+    i64_elem_vwt.header.abi_magic = FERMIX_ABI_MAGIC;
+    i64_elem_vwt.header.abi_major = FERMIX_ABI_MAJOR;
+    i64_elem_vwt.header.struct_bytes = (uint32_t)sizeof(fermix_vwt_t);
+    i64_elem_vwt.size = sizeof(int64_t);
+    i64_elem_vwt.align = alignof(int64_t);
+    i64_elem_vwt.stride = sizeof(int64_t);
+    FmxGenericBufHandle view_h;
+    memset(&view_h, 0, sizeof(view_h));
+    view_h.ptr = owned_arr;
+    view_h.len = 4u;
+    view_h.cap = 4u;
+    assert(view_only_sum_i64_buf(&view_h, &i64_elem_vwt) == 10);
+    /* Caller still owns buffer and can read/write it after callee returns. */
+    assert(view_h.ptr == owned_arr && owned_arr[0] == 1 && owned_arr[3] == 4);
+
+    /* Escaping `sink fn` closure header + LIFO drop + idempotent double-drop safety */
+    assert(ADV_ESCAPING_VT.header.abi_magic == FERMIX_ABI_MAGIC);
+    assert(ADV_ESCAPING_VT.header.abi_major == FERMIX_ABI_MAJOR);
+    assert(ADV_ESCAPING_VT.header.struct_bytes >= (uint32_t)sizeof(AdvClosureVTable));
+    AdvEscapingEnv esc_env = { 5, { 0, 0 }, 0, 1, 1 };
+    AdvEscapingClosure esc = { &esc_env, &ADV_ESCAPING_VT };
+    assert(esc.vtable->call(esc.env, 18) == 41);
+    adv_closure_drop(&esc);
+    assert(esc.env == NULL);
+    assert(esc_env.drop_count == 2 && esc_env.drop_order[0] == 2 && esc_env.drop_order[1] == 1);
+    /* Second drop MUST be an idempotent no-op. */
+    adv_closure_drop(&esc);
+    assert(esc_env.drop_count == 2);
+
+    /* C -> Fermix -> C closure callback round-trip */
     int64_t env_bias = 5;
     FmxClosure cb;
     cb.fn = (FmxClosureFn)closure_trampoline;
     cb.env = &env_bias;
     /* (18*2 + 5) + 1 = 42 */
-    assert(adv_apply_closure(18, cb) == 42);
+    assert(fn_apply_closure(18, cb) == 42);
 
     /* C -> Fermix -> C extern "C" host callback round-trip */
     /* (4*10 + 3) + 1 = 44 */
-    assert(adv_host_roundtrip(4) == 44);
+    assert(fn_host_roundtrip(4) == 44);
+
+#if defined(_WIN32)
+    FreeLibrary((HMODULE)lib);
+#else
+    dlclose(lib);
+#endif
     return 0;
 }
 """
@@ -520,32 +798,55 @@ def run_c_adversarial_gate(
         raise RuntimeError("Shared library symbol visibility audit FAILED:\n  - " + "\n  - ".join(sym_errors))
     print(f"[PASS] CI-1c: shared library visibility audit ({len(EXPECTED_EXPORTED_SYMBOLS)} expected exports, 0 leaks)")
 
-    # 3. ASan + UBSan runtime host test.
+    # 3. ASan + UBSan dynamic-load runtime host test (`dlopen`/`dlsym` on POSIX, `LoadLibraryA` on Windows).
     host_c = work_dir / "asan_host.c"
     host_c.write_text(C_ASAN_HOST_SOURCE, encoding="utf-8")
-    host_bin = work_dir / "asan_host"
-    run_cmd(
-        [
-            cc,
-            "-std=c23",
-            "-O1",
-            "-g",
-            "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            f"-I{work_dir}",
-            str(host_c),
-            f"{lib_prefix}.c",
-            "-o",
-            str(host_bin),
-        ],
-        cwd=work_dir,
-    )
-    asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0", "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
-    run_cmd([str(host_bin)], cwd=work_dir, env=asan_env)
-    print("[PASS] CI-1d: ASan+UBSan C host runtime (@align(64), VWT, T!E, ()!E, slices, callbacks)")
+    if os.name == "nt":
+        host_bin = work_dir / "asan_host.exe"
+        run_cmd(
+            [
+                cc,
+                "-std=c23",
+                "-O1",
+                "-g",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{work_dir}",
+                str(host_c),
+                "-o",
+                str(host_bin),
+            ],
+            cwd=work_dir,
+        )
+        run_cmd([str(host_bin), str(so_path)], cwd=work_dir)
+    else:
+        host_bin = work_dir / "asan_host"
+        dl_flags = ["-ldl"] if sys.platform.startswith("linux") else []
+        rdyn_flags = ["-rdynamic"] if sys.platform.startswith("linux") else []
+        run_cmd(
+            [
+                cc,
+                "-std=c23",
+                "-O1",
+                "-g",
+                "-fsanitize=address,undefined",
+                "-fno-omit-frame-pointer",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{work_dir}",
+                str(host_c),
+                *rdyn_flags,
+                *dl_flags,
+                "-o",
+                str(host_bin),
+            ],
+            cwd=work_dir,
+        )
+        asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0", "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
+        run_cmd([str(host_bin), str(so_path)], cwd=work_dir, env=asan_env)
+    print("[PASS] CI-1d: ASan+UBSan dynamic-load C host runtime (VWT 6-ptr, 24B buf view, escaping closure LIFO, T!E, ()!E, slices, callbacks)")
 
     # 4. Negative compilation gate: non-frozen internal struct by value across export "C" must fail with E4001.
     neg_fmx = work_dir / "abi_e4001_neg.fmx"
@@ -889,10 +1190,19 @@ typedef struct FmxPwt_sub_pwt_adv_IndexStore_v1_layout {
 } FmxPwt_sub_pwt_adv_IndexStore_v1_layout;
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(FmxPwtHeader) == 40, "FmxPwtHeader must be 40 bytes");
+_Static_assert(sizeof(FmxPwtHeader) == 64, "FmxPwtHeader must be 64 bytes (1 cache line)");
+_Static_assert(offsetof(FmxPwtHeader, header) == 0, "FmxPwtHeader header offset must be 0");
+_Static_assert(offsetof(FmxPwtHeader, slot_count) == 16, "FmxPwtHeader slot_count offset must be 16");
+_Static_assert(offsetof(FmxPwtHeader, _pad) == 20, "FmxPwtHeader _pad offset must be 20");
+_Static_assert(offsetof(FmxPwtHeader, interface_hash) == 24, "FmxPwtHeader interface_hash offset must be 24");
+_Static_assert(offsetof(FmxPwtHeader, reserved) == 56, "FmxPwtHeader reserved offset must be 56");
 _Static_assert(
     offsetof(FmxPwt_sub_pwt_adv_IndexStore, header) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, header),
     "header offset mismatch"
+);
+_Static_assert(
+    offsetof(FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 64,
+    "drop_fn offset must be 64"
 );
 _Static_assert(
     offsetof(FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == offsetof(FmxPwt_sub_pwt_adv_IndexStore_v1_layout, drop_fn),
@@ -914,13 +1224,22 @@ _Static_assert(
 
 static const FmxPwt_sub_pwt_adv_IndexStore_v1_layout SUB_BUF_PWT_V1 = {
     {
-        FERMIX_PWT_MAGIC,
-        FERMIX_PWT_ABI_MAJOR,
-        0u,
-        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (2u + 1u) * sizeof(void (*)(void))),
+        {
+            FERMIX_ABI_MAGIC,
+            FERMIX_ABI_MAJOR,
+            0u,
+            (uint32_t)(FERMIX_PWT_HEADER_BYTES + (2u + 1u) * sizeof(void (*)(void))),
+            0u
+        },
         2u,
-        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
-        { 0u, 0u }
+        0u,
+        {
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_0,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_1,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_2,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_3
+        },
+        UINT64_C(0)
     },
     NULL,
     sub_buf_get,
@@ -929,13 +1248,22 @@ static const FmxPwt_sub_pwt_adv_IndexStore_v1_layout SUB_BUF_PWT_V1 = {
 
 static const FmxPwt_sub_pwt_adv_IndexStore SUB_BUF_PWT_V2 = {
     {
-        FERMIX_PWT_MAGIC,
-        FERMIX_PWT_ABI_MAJOR,
-        1u,
-        (uint32_t)(FERMIX_PWT_HEADER_BYTES + (3u + 1u) * sizeof(void (*)(void))),
+        {
+            FERMIX_ABI_MAGIC,
+            FERMIX_ABI_MAJOR,
+            1u,
+            (uint32_t)(FERMIX_PWT_HEADER_BYTES + (3u + 1u) * sizeof(void (*)(void))),
+            0u
+        },
         3u,
-        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
-        { 0u, 0u }
+        0u,
+        {
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_0,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_1,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_2,
+            FMX_PWT_HASH_sub_pwt_adv_IndexStore_3
+        },
+        UINT64_C(0)
     },
     NULL,
     sub_buf_get,
@@ -988,19 +1316,30 @@ int main(void) {
     assert(fmx_pwt_bind_sub_pwt_adv_IndexStore(pwt_v2) == pwt_v2);
     assert(pwt_v1->slot_count == 2u);
     assert(pwt_v2->slot_count == 3u);
-    assert(pwt_v1->interface_hash == FMX_PWT_HASH_sub_pwt_adv_IndexStore);
-    assert(pwt_v2->interface_hash == FMX_PWT_HASH_sub_pwt_adv_IndexStore);
+    assert(pwt_v1->_pad == 0u && pwt_v2->_pad == 0u);
+    assert(pwt_v1->reserved == UINT64_C(0) && pwt_v2->reserved == UINT64_C(0));
+    assert(pwt_v1->interface_hash[0] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_0);
+    assert(pwt_v1->interface_hash[1] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_1);
+    assert(pwt_v1->interface_hash[2] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_2);
+    assert(pwt_v1->interface_hash[3] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_3);
+    assert(pwt_v2->interface_hash[0] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_0);
+    assert(pwt_v2->interface_hash[1] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_1);
+    assert(pwt_v2->interface_hash[2] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_2);
+    assert(pwt_v2->interface_hash[3] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_3);
 
-    /* Reject malformed headers. */
+    /* Reject malformed headers; accept monotonically enlarged struct_bytes. */
     FmxPwtHeader bad_magic = *pwt_v1;
-    bad_magic.abi_magic ^= 1u;
+    bad_magic.header.abi_magic ^= 1u;
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_magic) == 0);
     FmxPwtHeader bad_hash = *pwt_v1;
-    bad_hash.interface_hash ^= 1u;
+    bad_hash.interface_hash[3] ^= 1u;
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_hash) == 0);
-    FmxPwtHeader bad_bytes = *pwt_v1;
-    bad_bytes.table_bytes += (uint32_t)sizeof(void (*)(void));
-    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_bytes) == 0);
+    FmxPwtHeader too_small = *pwt_v1;
+    too_small.header.struct_bytes -= (uint32_t)sizeof(void (*)(void));
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&too_small) == 0);
+    FmxPwtHeader larger_ok = *pwt_v1;
+    larger_ok.header.struct_bytes += (uint32_t)sizeof(void (*)(void));
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&larger_ok) == 1);
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(NULL) == 0);
 
     SubBuf buf = { { 10, 20, 30, 40 } };
@@ -1044,7 +1383,7 @@ struct SubBuf {
     int64_t data[4];
 };
 
-static_assert(sizeof(FmxPwtHeader) == 40);
+static_assert(sizeof(FmxPwtHeader) == 64);
 static_assert(FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3U);
 
 int main() {
@@ -1073,6 +1412,30 @@ def _extract_pwt_hash(text: str, marker: str) -> str:
                 if token.startswith(("0x", "0X")):
                     return token.rstrip("_uU64").lower()
     raise RuntimeError(f"Could not find hex hash after marker {marker!r}")
+
+
+def _extract_pwt_hash_256(text: str, prefix: str) -> str:
+    try:
+        limbs: list[str] = []
+        for i in range(4):
+            raw = _extract_pwt_hash(text, f"{prefix}_{i}")
+            limbs.append(raw[2:].zfill(16))
+        return "0x" + "".join(limbs)
+    except RuntimeError:
+        pass
+    for line in text.splitlines():
+        if prefix in line:
+            cleaned = line
+            for ch in ("(", ")", ";", "[", "]", "{", "}", ","):
+                cleaned = cleaned.replace(ch, " ")
+            hex_tokens = [
+                tok.rstrip("_uU64").lower()[2:].zfill(16)
+                for tok in cleaned.split()
+                if tok.startswith(("0x", "0X"))
+            ]
+            if len(hex_tokens) == 4:
+                return "0x" + "".join(hex_tokens)
+    raise RuntimeError(f"Could not find 4x64-bit hex hash limbs for marker {prefix!r}")
 
 
 def run_interface_subscript_pwt_adversarial_gate(
@@ -1119,8 +1482,8 @@ def run_interface_subscript_pwt_adversarial_gate(
     ):
         if needle not in v2_h_text:
             raise RuntimeError(f"sub_pwt_v2.h missing expected declaration: {needle!r}")
-    h_hash_v1 = _extract_pwt_hash(v1_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
-    h_hash_v2 = _extract_pwt_hash(v2_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+    h_hash_v1 = _extract_pwt_hash_256(v1_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+    h_hash_v2 = _extract_pwt_hash_256(v2_h_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
     if h_hash_v1 != h_hash_v2:
         raise RuntimeError(f"PWT interface_hash drifted across additive slot v1={h_hash_v1} v2={h_hash_v2}")
 
@@ -1311,8 +1674,8 @@ def run_interface_subscript_pwt_adversarial_gate(
                     raise RuntimeError(f"v2 Rust bindings missing subscript contract: {needle!r}")
             if "pub len: Option<unsafe extern \"C\" fn(*const c_void) -> usize>," not in v2_rs_text:
                 raise RuntimeError("v2 Rust bindings missing trailing len slot")
-            rs_hash_v1 = _extract_pwt_hash(v1_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
-            rs_hash_v2 = _extract_pwt_hash(v2_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+            rs_hash_v1 = _extract_pwt_hash_256(v1_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
+            rs_hash_v2 = _extract_pwt_hash_256(v2_rs_text, "FMX_PWT_HASH_sub_pwt_adv_IndexStore")
             if rs_hash_v1 != h_hash_v1 or rs_hash_v2 != h_hash_v2:
                 raise RuntimeError(f"Rust bindgen PWT hash mismatch: c={h_hash_v1} rs_v1={rs_hash_v1} rs_v2={rs_hash_v2}")
             probe_rs = sub_dir / "sub_pwt_nostd.rs"
@@ -1326,18 +1689,18 @@ pub mod v2 {{
 }}
 const _: () = {{
     let ptr_sz = core::mem::size_of::<usize>();
-    assert!(core::mem::size_of::<v1::FmxPwtHeader>() == 40);
-    assert!(core::mem::size_of::<v2::FmxPwtHeader>() == 40);
+    assert!(core::mem::size_of::<v1::FmxPwtHeader>() == 64);
+    assert!(core::mem::size_of::<v2::FmxPwtHeader>() == 64);
     assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore);
     assert!(v1::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 2);
     assert!(v2::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3);
-    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 40);
-    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 40 + ptr_sz);
-    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 40 + 2 * ptr_sz);
-    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 40 + ptr_sz);
-    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 40 + 2 * ptr_sz);
-    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, len) == 40 + 3 * ptr_sz);
-    assert!(core::mem::size_of::<v2::FmxPwt_sub_pwt_adv_IndexStore>() == 40 + 4 * ptr_sz);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 64);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 64 + ptr_sz);
+    assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 64 + 2 * ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 64 + ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 64 + 2 * ptr_sz);
+    assert!(core::mem::offset_of!(v2::FmxPwt_sub_pwt_adv_IndexStore, len) == 64 + 3 * ptr_sz);
+    assert!(core::mem::size_of::<v2::FmxPwt_sub_pwt_adv_IndexStore>() == 64 + 4 * ptr_sz);
 }};
 """,
                 encoding="utf-8",

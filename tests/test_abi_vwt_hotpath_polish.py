@@ -158,9 +158,10 @@ static void track_destroy(uint8_t *p) {
 
 int main(void) {
     fermix_vwt_t triv = {0};
-    triv.magic = FERMIX_VWT_MAGIC;
-    triv.vwt_size = (uint32_t)sizeof(fermix_vwt_t);
-    triv.flags = FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE;
+    triv.header.abi_magic = FERMIX_VWT_MAGIC;
+    triv.header.abi_major = FERMIX_ABI_MAJOR;
+    triv.header.struct_bytes = (uint32_t)sizeof(fermix_vwt_t);
+    triv.header.flags = FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE;
     triv.size = 12U;
     triv.align = 8U;
     triv.stride = 0U;
@@ -186,9 +187,10 @@ int main(void) {
 
     /* Non-trivial BITWISE_TAKABLE type must reject push_copy without init_with_copy and run destroy in reverse */
     fermix_vwt_t nt = {0};
-    nt.magic = FERMIX_VWT_MAGIC;
-    nt.vwt_size = (uint32_t)sizeof(fermix_vwt_t);
-    nt.flags = FERMIX_VWT_FLAG_BITWISE_TAKABLE;
+    nt.header.abi_magic = FERMIX_VWT_MAGIC;
+    nt.header.abi_major = FERMIX_ABI_MAJOR;
+    nt.header.struct_bytes = (uint32_t)sizeof(fermix_vwt_t);
+    nt.header.flags = FERMIX_VWT_FLAG_BITWISE_TAKABLE;
     nt.size = 4U;
     nt.align = 4U;
     nt.stride = 4U;
@@ -235,7 +237,7 @@ export interface Greeter {
             td = Path(td_s)
             hdr = self._export_header(src, td, "pwt_trap_test")
 
-            self.assertIn("interface_hash is an interface identity hash", hdr)
+            self.assertIn("interface_hash is the full 256-bit SHA-256", hdr)
             self.assertIn("FMX_PWT_MISSING_SLOT_TRAP", hdr)
 
             req_thunk = _extract_fn(hdr, "fmx_pwt_default_pwt_trap_test_Greeter_required_val")
@@ -251,15 +253,18 @@ export interface Greeter {
                 """#include "pwt_trap_test.h"
 
 int main(int argc, char **argv) {
+    static const uint64_t expected_hash[4] = FMX_PWT_HASH_pwt_trap_test_Greeter;
+    size_t i;
     FmxPwt_pwt_trap_test_Greeter tbl;
-    tbl.header.abi_magic = FERMIX_PWT_MAGIC;
-    tbl.header.abi_major = FERMIX_PWT_ABI_MAJOR;
-    tbl.header.abi_minor = 0U;
+    tbl.header.header.abi_magic = FERMIX_PWT_MAGIC;
+    tbl.header.header.abi_major = FERMIX_PWT_ABI_MAJOR;
+    tbl.header.header.abi_minor = 0U;
+    tbl.header.header.struct_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 3U * sizeof(void (*)(void)));
+    tbl.header.header.flags = 0U;
     tbl.header.slot_count = 2U;
-    tbl.header.table_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 3U * sizeof(void (*)(void)));
-    tbl.header.interface_hash = FMX_PWT_HASH_pwt_trap_test_Greeter;
-    tbl.header.reserved[0] = 0U;
-    tbl.header.reserved[1] = 0U;
+    tbl.header._pad = 0U;
+    for (i = 0U; i < 4U; ++i) tbl.header.interface_hash[i] = expected_hash[i];
+    tbl.header.reserved = 0U;
     tbl.drop_fn = NULL;
     tbl.required_val = NULL;
     tbl.default_val = NULL;
@@ -300,15 +305,22 @@ int main(int argc, char **argv) {
 
             # Missing required slot MUST trap fail-closed (killed by signal, e.g. SIGILL)
             trap_proc = subprocess.run([str(td / "test_pwt_c23"), "r"], capture_output=True, check=False)
-            self.assertLess(
-                trap_proc.returncode,
-                0,
-                f"Expected signal trap on missing required slot, got rc={trap_proc.returncode}",
-            )
-            self.assertIn(
-                abs(trap_proc.returncode),
-                (signal.SIGILL, signal.SIGTRAP, signal.SIGABRT, signal.SIGSEGV),
-            )
+            if os.name == "nt":
+                self.assertIn(
+                    trap_proc.returncode,
+                    (0xC000001D, 0xC0000005, 0x80000003),
+                    f"Expected Windows trap exception on missing required slot, got rc={trap_proc.returncode}",
+                )
+            else:
+                self.assertLess(
+                    trap_proc.returncode,
+                    0,
+                    f"Expected signal trap on missing required slot, got rc={trap_proc.returncode}",
+                )
+                self.assertIn(
+                    abs(trap_proc.returncode),
+                    (signal.SIGILL, signal.SIGTRAP, signal.SIGABRT, signal.SIGSEGV),
+                )
 
 
 if __name__ == "__main__":

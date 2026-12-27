@@ -245,14 +245,14 @@ class AbiThreeWayLayoutTests(Stage1TestCase):
 #include <stdint.h>
 #include <stdio.h>
 
-_Static_assert(sizeof(FmxPwtHeader) == 40, "FmxPwtHeader size");
+_Static_assert(sizeof(FmxPwtHeader) == 64, "FmxPwtHeader size");
 _Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), "FmxClosure size");
 _Static_assert(offsetof(FmxClosure, env) == sizeof(void *), "FmxClosure.env offset");
-_Static_assert(sizeof(fermix_vwt_t) == 72 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t), "VWT size");
-_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, drop_fn) == 40, "PWT drop_fn offset");
-_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, __subscript) == 40 + sizeof(void *), "PWT __subscript");
-_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, __subscript_mut) == 40 + 2 * sizeof(void *), "PWT __subscript_mut");
-_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, len) == 40 + 3 * sizeof(void *), "PWT len");
+_Static_assert(sizeof(fermix_vwt_t) == 80 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t), "VWT size");
+_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, drop_fn) == 64, "PWT drop_fn offset");
+_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, __subscript) == 64 + sizeof(void *), "PWT __subscript");
+_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, __subscript_mut) == 64 + 2 * sizeof(void *), "PWT __subscript_mut");
+_Static_assert(offsetof(FmxPwt_abi_three_way_IndexStore, len) == 64 + 3 * sizeof(void *), "PWT len");
 
 static int64_t add_ten(void *env, int64_t x) {
     (void)env;
@@ -372,8 +372,8 @@ fn main() {{
                     c_shared,
                     f"C23 vs Rust (edition {edition}) layout mismatch:\n  C23:  {c_shared}\n  Rust: {rs_layout}",
                 )
-                # Verify C23 canonical fermix_vwt_t sizing directly (136B LP64/LLP64, 112B ILP32).
-                expected_vwt = [136, 8, 120] if c_layout["ptr"] == 8 else [112, 8, 96]
+                # Verify C23 canonical fermix_vwt_t sizing directly (144B LP64/LLP64, 120B ILP32).
+                expected_vwt = [144, 8, 128] if c_layout["ptr"] == 8 else [120, 8, 104]
                 self.assertEqual(c_layout["VWT"], expected_vwt)
 
     def test_native_sysv_and_win64_extern_c_calling_convention(self) -> None:
