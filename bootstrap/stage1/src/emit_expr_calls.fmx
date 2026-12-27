@@ -888,7 +888,7 @@ fn emit_call_args_from(
             if sl_direct >= 0 {
                 p = sl_direct;
             } else {
-            let lib_str_p: i64 = try_emit_lib_str_arg(stream, src, out, ctx, fc, fn_name_pos, arg_idx, p);
+            let lib_str_p: i64 = try_emit_lib_str_arg(stream, src, out, ctx, fc, fn_name_pos, arg_idx, p, locals_head, cur_top);
             if lib_str_p >= 0 {
                 p = lib_str_p;
             } else {
@@ -1720,12 +1720,18 @@ fn emit_unary_at_intrinsic(
     ctx: i64,
     fc: i64,
     locals_head: i64,
-    cur_top: i64
+    cur_top: i64,
+    unwrap_lib_str: bool
 ) -> i64 using (FFI) {
     if tok_kind(stream, lp) == TOK_LPAREN {
         let rp_end: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
         fmx_str_push_cstr(out, prefix);
-        emit_expr_ctx(stream, src, out, lp + 1, ctx, fc, locals_head, cur_top);
+        if unwrap_lib_str && fc >= 0 && fc_lib_str_marked(fc, stream, src, lp + 1) && rp_end == lp + 3 {
+            emit_c_ident(stream, src, out, lp + 1);
+            fmx_str_push_cstr(out, ".ptr");
+        } else {
+            emit_expr_ctx(stream, src, out, lp + 1, ctx, fc, locals_head, cur_top);
+        }
         fmx_str_push_cstr(out, suffix);
         return rp_end;
     }
@@ -2790,7 +2796,7 @@ fn emit_at_builtin_ctx(
         if fmx_str_slice_eq_cstr(src, na, nlen, "mmio") != 0 {
             var tp: i64 = -1;
             let lp: i64 = skip_opt_type_arg(stream, p + 2, inout tp);
-            return emit_unary_at_intrinsic(stream, src, out, lp, "((size_t)(", "))", ctx, fc, locals_head, cur_top);
+            return emit_unary_at_intrinsic(stream, src, out, lp, "((size_t)(", "))", ctx, fc, locals_head, cur_top, false);
         }
         let is_mmio_write: bool = fmx_str_slice_eq_cstr(src, na, nlen, "mmio_write") != 0;
         if is_mmio_write || fmx_str_slice_eq_cstr(src, na, nlen, "mmio_read") != 0 {
@@ -2818,7 +2824,7 @@ fn emit_at_builtin_ctx(
             return lp;
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "ptr_to_int") != 0 {
-            return emit_unary_at_intrinsic(stream, src, out, p + 2, "((size_t)(uintptr_t)(", "))", ctx, fc, locals_head, cur_top);
+            return emit_unary_at_intrinsic(stream, src, out, p + 2, "((size_t)(uintptr_t)(", "))", ctx, fc, locals_head, cur_top, true);
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "int_to_ptr") != 0 {
             return emit_at_ptr_cast_intrinsic(stream, src, out, p, false, ctx, fc, locals_head, cur_top);
@@ -2849,7 +2855,7 @@ fn emit_at_builtin_ctx(
             return emit_heap_alloc_realloc(stream, src, out, p, ctx, fc, locals_head, cur_top, is_realloc);
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "heap_free") != 0 {
-            return emit_unary_at_intrinsic(stream, src, out, p + 2, "free((void *)(", "))", ctx, fc, locals_head, cur_top);
+            return emit_unary_at_intrinsic(stream, src, out, p + 2, "free((void *)(", "))", ctx, fc, locals_head, cur_top, false);
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "bytes_hash") != 0 {
             return emit_at_bytes_intrinsic(stream, src, out, p, false, ctx, fc, locals_head, cur_top);

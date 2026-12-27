@@ -3133,7 +3133,8 @@ fn try_emit_lib_str_arg(
     out: i64,
     ctx: i64, fc: i64,
     fn_name_pos: i64, arg_idx: i64,
-    p: i64
+    p: i64,
+    locals_head: i64, cur_top: i64
 ) -> i64 using (FFI) {
     if fc < 0 || ctx < 0 || fn_name_pos < 0 || !fc_module_lib_mode(fc) {
         return -1;
@@ -3152,7 +3153,10 @@ fn try_emit_lib_str_arg(
             emit_c_ident(stream, src, out, p);
             return p + 1;
         }
-        return -1;
+        fmx_str_push_cstr(out, "__fmx_lib_cstr_to_str(");
+        let wrap_end: i64 = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+        fmx_str_push_cstr(out, ")");
+        return wrap_end;
     }
     if fc_lib_str_marked(fc, stream, src, p) && ec_is_arg_end(stream, p + 1) {
         fmx_str_push_cstr(out, "(");

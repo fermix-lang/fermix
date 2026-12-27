@@ -89,6 +89,32 @@ pub export "C" fn hal_serial_puts(s: str) {
 }
 """
 
+PTR_CAST_AND_CSTR_CALL_SRC = """\
+export module os_str_ptr_cast;
+
+fn exception_mnemonic(v: i64) -> str {
+    if v == 0 {
+        return "ok";
+    }
+    return "err";
+}
+
+pub export "C" fn hal_serial_puts(s: str) using (Mem) {
+    var addr: usize = 0;
+    raw(Mem) {
+        addr = @ptr_to_int(s);
+    }
+    let p: usize = (s as uintptr_t) as usize;
+    if addr == 0 && p == 0 {
+        return;
+    }
+}
+
+pub export "C" fn probe(v: i64) using (Mem) {
+    hal_serial_puts(exception_mnemonic(v));
+}
+"""
+
 
 class AbiExportStrLiteralTests(Stage1TestCase):
     work_prefix = "fermix_abi_export_str_"
@@ -222,6 +248,39 @@ class AbiExportStrLiteralTests(Stage1TestCase):
                 0,
                 f"FMX_EXPORT fmx_str_t local bind failed C23 compile:\n{diag_bind}\n{c_bind}",
             )
+
+    def test_export_c_str_uintptr_cast_and_cstr_call_arg(self) -> None:
+        h_text, c_text, cc_rc, cc_diag = self._emit_and_compile_lib(
+            "os_str_ptr_cast", PTR_CAST_AND_CSTR_CALL_SRC
+        )
+        self.assertIn("FMX_EXPORT void hal_serial_puts(fmx_str_t s);", h_text)
+        self.assertIn("((size_t)(uintptr_t)(s.ptr))", c_text)
+        self.assertNotIn("((size_t)(uintptr_t)(s))", c_text)
+        self.assertIn("hal_serial_puts(__fmx_lib_cstr_to_str(exception_mnemonic(v)));", c_text)
+        self.assertEqual(
+            cc_rc,
+            0,
+            f"FMX_EXPORT fmx_str_t uintptr_t cast / cstr call arg failed C23 compile:\n{cc_diag}\n{c_text}",
+        )
+
+        fs_dir = self.work / "os_str_ptr_cast_fs"
+        fs_dir.mkdir(parents=True, exist_ok=True)
+        (fs_dir / "os_str_ptr_cast.fmx").write_text(PTR_CAST_AND_CSTR_CALL_SRC, encoding="utf-8")
+        r_fs = run_cmd(
+            [
+                str(self.stage1),
+                "emit",
+                "--lib",
+                "--profile=freestanding",
+                "os_str_ptr_cast.fmx",
+                "os_str_ptr_cast",
+            ],
+            cwd=fs_dir,
+        )
+        self.assertEqual(r_fs.returncode, 0, r_fs.stdout + r_fs.stderr)
+        fs_c = (fs_dir / "os_str_ptr_cast.c").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("__fmx_lib_cstr_to_str(", fs_c)
+        self.assertNotIn("#include <string.h>", fs_c)
 
 
 if __name__ == "__main__":
