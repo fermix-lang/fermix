@@ -241,6 +241,8 @@ LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
     "cty_skip_group",
     "ecb_is_kw",
     "ec_tok_eq_cstr",
+    "tv_find_top_tok",
+    "tv_find_top_tok_or_neg1",
 )
 
 LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
@@ -274,6 +276,10 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
         "core_skip_balanced": 29,
+    },
+    "bootstrap/stage1/src/emit_tv.fmx": {
+        "tv_find_top_tok": 2,
+        "tv_find_top_tok_or_neg1": 3,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
         "core_skip_balanced": 25,
@@ -575,6 +581,28 @@ def _extract_dict_literal(source_text: str, name: str) -> dict | None:
     return None
 
 
+def _extract_sequence_literal(source_text: str, name: str) -> tuple | list | None:
+    """Safely extract a top-level tuple/list literal assignment by name via ast.literal_eval."""
+    tree = ast.parse(source_text)
+    for node in tree.body:
+        target_name: str | None = None
+        value_node: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+            value_node = node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(
+            node.targets[0], ast.Name
+        ):
+            target_name = node.targets[0].id
+            value_node = node.value
+        if target_name == name and value_node is not None:
+            data = ast.literal_eval(value_node)
+            if not isinstance(data, (tuple, list)):
+                raise ValueError(f"{name} must be a tuple/list literal")
+            return data
+    return None
+
+
 def _extract_high_water_marks(source_text: str) -> dict[str, dict[str, int]]:
     """Safely extract HIGH_WATER_MARKS dict literal from a gate script via ast.literal_eval."""
     data = _extract_dict_literal(source_text, "HIGH_WATER_MARKS")
@@ -715,6 +743,15 @@ def check_anti_laundering_ratchet(
                         f"RATCHET VIOLATION: {rel_path} raised LEGACY_WRAPPER_CALL_LIMITS"
                         f"[{wrapper_name}] from {base_val} to {head_val} (+{head_val - base_val})."
                     )
+
+    base_names = _extract_sequence_literal(base_source, "LEGACY_TOKEN_SCAN_WRAPPER_NAMES")
+    if base_names is not None:
+        dropped_names = sorted(set(base_names) - set(LEGACY_TOKEN_SCAN_WRAPPER_NAMES))
+        if dropped_names:
+            errors.append(
+                "RATCHET VIOLATION: dropped tracked legacy wrapper name(s) "
+                f"{dropped_names} from LEGACY_TOKEN_SCAN_WRAPPER_NAMES."
+            )
 
     base_defs = _extract_dict_literal(base_source, "LEGACY_TOKEN_SCAN_WRAPPER_DEFS")
     if base_defs is not None:

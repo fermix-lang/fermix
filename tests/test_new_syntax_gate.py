@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = ROOT / "scripts" / "verify-new-syntax-gate.py"
@@ -34,6 +35,63 @@ class TestNewSyntaxGate(unittest.TestCase):
             self.assertIn(rel_path, measured)
             for helper, limit in limits.items():
                 self.assertLessEqual(measured[rel_path][helper], limit)
+
+    def test_tracks_grandfathered_tv_find_top_tok_wrappers(self) -> None:
+        tracked = ("tv_find_top_tok", "tv_find_top_tok_or_neg1")
+        for name in tracked:
+            self.assertIn(name, gate.LEGACY_TOKEN_SCAN_WRAPPER_NAMES)
+        emit_tv = (ROOT / "bootstrap/stage1/src/emit_tv.fmx").read_text(encoding="utf-8")
+        counts = gate.count_legacy_wrapper_calls(emit_tv)
+        limits = gate.LEGACY_WRAPPER_CALL_LIMITS["bootstrap/stage1/src/emit_tv.fmx"]
+        for name in tracked:
+            self.assertGreater(limits[name], 0)
+            self.assertEqual(counts[name], limits[name])
+        self.assertEqual(
+            gate.check_anti_laundering_for_file("bootstrap/stage1/src/emit_tv.fmx", emit_tv), []
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "emit_c23.fmx").write_text(
+                "fn scan(t: i64, p: i64, e: i64) -> i64 using (FFI) {\n"
+                "    return tv_find_top_tok(t, p, e, TOK_LPAREN);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            errors, _ = gate.check_new_syntax_gate(
+                root=root,
+                limits={
+                    "bootstrap/stage1/src/emit_c23.fmx": {
+                        "tok_is_kw": 1,
+                        "skip_balanced": 1,
+                        "tok_kind": 1,
+                        "desugar_passes": 0,
+                    }
+                },
+            )
+            self.assertTrue(
+                any(
+                    "emit_c23.fmx" in e
+                    and "legacy wrapper `tv_find_top_tok`" in e
+                    and "exceeds frozen limit 0" in e
+                    for e in errors
+                ),
+                errors,
+            )
+
+        base_source = SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertEqual(gate.check_anti_laundering_ratchet(base_source), [])
+        with mock.patch.object(gate, "LEGACY_TOKEN_SCAN_WRAPPER_NAMES", ("core_skip_balanced",)):
+            dropped_errs = gate.check_anti_laundering_ratchet(base_source)
+        self.assertTrue(
+            any(
+                "dropped tracked legacy wrapper name(s)" in e and "tv_find_top_tok" in e
+                for e in dropped_errs
+            ),
+            dropped_errs,
+        )
 
     def test_downstream_files_locked_and_frontend_excluded(self) -> None:
         discovered = set(gate.discover_gated_files(ROOT))
