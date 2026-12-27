@@ -1273,7 +1273,7 @@ fn emit_cast_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, l
                 is_cl_cast = true;
             }
         }
-        let unwrap_str_ptr: bool = p == pos + 1 && fc_lib_cast_unwraps_ptr(fc, stream, src, pos, p + 1);
+        let unwrap_str_ptr: bool = fc_lib_cast_unwraps_ptr(fc, stream, src, pos, p + 1);
         p = emit_c_type_subst(stream, src, ty_buf, p + 1, fc);
         let wrapped: i64 = fmx_str_new();
         fmx_str_push_cstr(wrapped, "((");
@@ -3064,17 +3064,58 @@ fn fc_lib_let_infer_str_bind(stream: i64, src: i64, fc: i64, p: i64) -> bool usi
     return fc_lib_str_rhs_single_ident(fc, stream, src, p + 1);
 }
 
+fn emit_lib_str_ptr_arg(stream: i64, src: i64, out: i64, fc: i64, a0: i64) -> i64 using (FFI) {
+    if tok_kind(stream, a0) != TOK_LPAREN {
+        return -1;
+    }
+    var q: i64 = a0 + 1;
+    while tok_kind(stream, q) == TOK_LPAREN {
+        q += 1;
+    }
+    if tok_kind(stream, q) != TOK_IDENT || !fc_lib_str_marked(fc, stream, src, q) {
+        return -1;
+    }
+    let opens: i64 = q - a0;
+    var closes: i64 = 0;
+    while closes < opens {
+        if tok_kind(stream, q + 1 + closes) != TOK_RPAREN {
+            return -1;
+        }
+        closes += 1;
+    }
+    fmx_str_push_cstr(out, "((size_t)(uintptr_t)((");
+    emit_c_ident(stream, src, out, q);
+    fmx_str_push_cstr(out, ").ptr))");
+    return q + 1 + opens;
+}
+
 fn fc_lib_cast_unwraps_ptr(fc: i64, stream: i64, src: i64, expr_pos: i64, ty_pos: i64) -> bool using (FFI) {
     if fc < 0 || !fc_lib_export(fc) {
         return false;
     }
-    if tok_kind(stream, expr_pos) != TOK_IDENT {
+    let as_pos: i64 = ty_pos - 1;
+    var q: i64 = expr_pos;
+    while tok_kind(stream, q) == TOK_LPAREN {
+        q += 1;
+    }
+    let opens: i64 = q - expr_pos;
+    if tok_kind(stream, q) != TOK_IDENT {
         return false;
+    }
+    if q + 1 + opens != as_pos {
+        return false;
+    }
+    var ci: i64 = 0;
+    while ci < opens {
+        if tok_kind(stream, q + 1 + ci) != TOK_RPAREN {
+            return false;
+        }
+        ci += 1;
     }
     if tok_is_kw(stream, src, ty_pos, "str") {
         return false;
     }
-    return fc_lib_str_marked(fc, stream, src, expr_pos);
+    return fc_lib_str_marked(fc, stream, src, q);
 }
 
 fn ctx_find_lib_fn_name_pos(ctx: i64, stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
@@ -3133,7 +3174,8 @@ fn try_emit_lib_str_arg(
     out: i64,
     ctx: i64, fc: i64,
     fn_name_pos: i64, arg_idx: i64,
-    p: i64
+    p: i64,
+    locals_head: i64, cur_top: i64
 ) -> i64 using (FFI) {
     if fc < 0 || ctx < 0 || fn_name_pos < 0 || !fc_module_lib_mode(fc) {
         return -1;
@@ -3151,6 +3193,31 @@ fn try_emit_lib_str_arg(
         if fc_lib_str_marked(fc, stream, src, p) && ec_is_arg_end(stream, p + 1) {
             emit_c_ident(stream, src, out, p);
             return p + 1;
+        }
+        if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_LPAREN {
+            let rt: i64 = ctx_find_fn_ret(ctx, stream, src, p);
+            if rt >= 0 && is_cstr_type_pos(stream, src, rt) && !fn_decl_is_lib_exported(ctx, stream, src, p) {
+                fmx_str_push_cstr(out, "({ const char *__fmx_cs_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, " = (");
+                let e: i64 = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+                fmx_str_push_cstr(out, "); size_t __fmx_cn_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, " = 0; if (__fmx_cs_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, " != NULL) { while (__fmx_cs_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, "[__fmx_cn_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, "] != '\\0') { __fmx_cn_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, " += 1; } } (fmx_str_t){ (const uint8_t *)__fmx_cs_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, ", __fmx_cn_");
+                fmx_str_push_i64(out, p);
+                fmx_str_push_cstr(out, " }; })");
+                return e;
+            }
         }
         return -1;
     }

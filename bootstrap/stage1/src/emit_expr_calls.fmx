@@ -888,7 +888,7 @@ fn emit_call_args_from(
             if sl_direct >= 0 {
                 p = sl_direct;
             } else {
-            let lib_str_p: i64 = try_emit_lib_str_arg(stream, src, out, ctx, fc, fn_name_pos, arg_idx, p);
+            let lib_str_p: i64 = try_emit_lib_str_arg(stream, src, out, ctx, fc, fn_name_pos, arg_idx, p, locals_head, cur_top);
             if lib_str_p >= 0 {
                 p = lib_str_p;
             } else {
@@ -2818,6 +2818,10 @@ fn emit_at_builtin_ctx(
             return lp;
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "ptr_to_int") != 0 {
+            let unwrapped: i64 = emit_lib_str_ptr_arg(stream, src, out, fc, p + 2);
+            if unwrapped >= 0 {
+                return unwrapped;
+            }
             return emit_unary_at_intrinsic(stream, src, out, p + 2, "((size_t)(uintptr_t)(", "))", ctx, fc, locals_head, cur_top);
         }
         if fmx_str_slice_eq_cstr(src, na, nlen, "int_to_ptr") != 0 {
