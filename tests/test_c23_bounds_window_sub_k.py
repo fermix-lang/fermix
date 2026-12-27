@@ -229,9 +229,23 @@ fn main() -> i32 {
             )
             if asm_proc.returncode == 0 and asm_path.is_file():
                 asm_text = asm_path.read_text(encoding="utf-8", errors="replace").lower()
+                # Under -O3, compilers either fuse scalar byte loads into bswap/movbe/rev
+                # or auto-vectorize the strided big-endian gather with SIMD shuffles/packs.
                 self.assertTrue(
-                    any(ins in asm_text for ins in ("bswap", "movbe", "\trev\t", "\trev ")),
-                    f"expected fused byte-swap load instruction (bswap/movbe/rev) under -O3:\n{asm_text[:2000]}",
+                    any(
+                        ins in asm_text
+                        for ins in (
+                            "bswap",
+                            "movbe",
+                            "\trev\t",
+                            "\trev ",
+                            "vpackuswb",
+                            "packuswb",
+                            "vpshufb",
+                            "pshufb",
+                        )
+                    ),
+                    f"expected fused byte-swap or SIMD gather under -O3:\n{asm_text[:2000]}",
                 )
 
     def test_negative_soundness_and_edge_oob(self) -> None:
