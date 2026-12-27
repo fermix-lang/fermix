@@ -705,10 +705,10 @@ fn emit_c_closure_typedefs_pruned(out: i64, h: i64) using (FFI) {
 // Assemble exact headers + portable macros + helper/typedef blocks for an
 // already-emitted C `body_buf` (Tier-2 exact body-driven dead-prelude pruning,
 // `#526`).
-fn emit_pruned_preamble_and_body(
+fn emit_pruned_preamble_only(
     out: i64,
     ctx: i64,
-    body_buf: i64,
+    scan_buf: i64,
     extra_m: i64,
     extra_h: i64,
     include_std_base: bool,
@@ -716,13 +716,13 @@ fn emit_pruned_preamble_and_body(
 ) using (FFI) {
     var m: i64 = extra_m;
     var h: i64 = extra_h;
-    scan_c_prelude_refs(body_buf, inout m, inout h);
+    scan_c_prelude_refs(scan_buf, inout m, inout h);
 
     var a_u: i64 = 0;
     var a_i0: i64 = 0;
     var a_i1: i64 = 0;
     if (h & PRL_H_ARITH) != 0 {
-        scan_c_arith_refs(body_buf, inout a_u, inout a_i0, inout a_i1);
+        scan_c_arith_refs(scan_buf, inout a_u, inout a_i0, inout a_i1);
     }
 
     let closure_buf: i64 = fmx_str_new();
@@ -789,9 +789,21 @@ fn emit_pruned_preamble_and_body(
     emit_portable_macros_pruned(out, ctx, rem_m, h, include_std_base);
     fmx_str_push_handle(out, closure_buf);
     fmx_str_push_handle(out, helpers_buf);
-    fmx_str_push_handle(out, body_buf);
     fmx_str_free(helpers_buf);
     fmx_str_free(closure_buf);
+}
+
+fn emit_pruned_preamble_and_body(
+    out: i64,
+    ctx: i64,
+    body_buf: i64,
+    extra_m: i64,
+    extra_h: i64,
+    include_std_base: bool,
+    lib_trap_shim: bool
+) using (FFI) {
+    emit_pruned_preamble_only(out, ctx, body_buf, extra_m, extra_h, include_std_base, lib_trap_shim);
+    fmx_str_push_handle(out, body_buf);
 }
 
 fn emit_c_module_pruned(
@@ -814,6 +826,358 @@ fn emit_c_module_pruned(
     emit_definitions_pass(stream, src, body_buf, ctx, v2, emit_os_args, false);
     emit_pruned_preamble_and_body(out, ctx, body_buf, extra_m, extra_h, true, false);
     fmx_str_free(body_buf);
+}
+
+fn split_push_slice(dst: i64, src: i64, start: i64, end_pos: i64) using (FFI) {
+    if end_pos > start {
+        let sl: i64 = fmx_str_slice(src, start, end_pos);
+        fmx_str_push_handle(dst, sl);
+        fmx_str_free(sl);
+    }
+}
+
+fn split_slice_has_pfx(buf: i64, start: i64, end_pos: i64, pfx: str, pfx_len: i64) -> bool using (FFI) {
+    if end_pos - start < pfx_len {
+        return false;
+    }
+    let p_h: i64 = fmx_str_from_cstr(pfx);
+    var ok: bool = true;
+    var i: i64 = 0;
+    while i < pfx_len {
+        if fmx_str_byte_at(buf, start + i) != fmx_str_byte_at(p_h, i) {
+            ok = false;
+            break;
+        }
+        i += 1;
+    }
+    fmx_str_free(p_h);
+    return ok;
+}
+
+fn split_slice_has_byte(buf: i64, start: i64, end_pos: i64, ch: i64) -> bool using (FFI) {
+    var i: i64 = start;
+    while i < end_pos {
+        if fmx_str_byte_at(buf, i) == ch {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn split_is_var_decl_line(buf: i64, start: i64, end_pos: i64) -> bool using (FFI) {
+    var i: i64 = start;
+    while i < end_pos {
+        let ch: i64 = fmx_str_byte_at(buf, i);
+        if ch == 61 {
+            return true;
+        }
+        if ch == 40 {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn split_transform_protos_buf(protos_buf: i64, hdr_out: i64, globals_out: i64) using (FFI) {
+    let n: i64 = fmx_str_len(protos_buf);
+    var pos: i64 = 0;
+    while pos < n {
+        var line_end: i64 = pos;
+        while line_end < n && fmx_str_byte_at(protos_buf, line_end) != 10 {
+            line_end += 1;
+        }
+        let next_pos: i64 = if line_end < n { line_end + 1 } else { line_end };
+        let is_var_line: bool = split_is_var_decl_line(protos_buf, pos, line_end);
+        // Keep compile-time/file-local static const scalars in header (not fns returning const*).
+        if split_slice_has_pfx(protos_buf, pos, line_end, "FMX_MAYBE_UNUSED static const ", 30) && is_var_line {
+            split_push_slice(hdr_out, protos_buf, pos, next_pos);
+        } else if split_slice_has_pfx(protos_buf, pos, line_end, "FMX_MAYBE_UNUSED static FMX_INLINE ", 35) {
+            fmx_str_push_cstr(hdr_out, "FMX_MAYBE_UNUSED ");
+            split_push_slice(hdr_out, protos_buf, pos + 35, next_pos);
+        } else if split_slice_has_pfx(protos_buf, pos, line_end, "FMX_MAYBE_UNUSED static ", 24) {
+            if !is_var_line {
+                // Function prototype: emit with external linkage so any TU can call it.
+                fmx_str_push_cstr(hdr_out, "FMX_MAYBE_UNUSED ");
+                split_push_slice(hdr_out, protos_buf, pos + 24, next_pos);
+            } else {
+                // Mutable global variable: declare extern in header, define once in tu_00.c.
+                var eq_pos: i64 = pos + 24;
+                while eq_pos < line_end && fmx_str_byte_at(protos_buf, eq_pos) != 61 {
+                    eq_pos += 1;
+                }
+                if eq_pos < line_end {
+                    var decl_end: i64 = eq_pos;
+                    while decl_end > pos + 24 && fmx_str_byte_at(protos_buf, decl_end - 1) == 32 {
+                        decl_end -= 1;
+                    }
+                    fmx_str_push_cstr(hdr_out, "extern ");
+                    split_push_slice(hdr_out, protos_buf, pos + 24, decl_end);
+                    fmx_str_push_cstr(hdr_out, ";\n");
+                } else {
+                    fmx_str_push_cstr(hdr_out, "extern ");
+                    split_push_slice(hdr_out, protos_buf, pos + 24, next_pos);
+                }
+                fmx_str_push_cstr(globals_out, "FMX_MAYBE_UNUSED ");
+                split_push_slice(globals_out, protos_buf, pos + 24, next_pos);
+            }
+        } else if split_slice_has_pfx(protos_buf, pos, line_end, "static const ", 13) && is_var_line {
+            split_push_slice(hdr_out, protos_buf, pos, next_pos);
+        } else if split_slice_has_pfx(protos_buf, pos, line_end, "static ", 7) {
+            if !is_var_line {
+                split_push_slice(hdr_out, protos_buf, pos + 7, next_pos);
+            } else {
+                var eq_pos2: i64 = pos + 7;
+                while eq_pos2 < line_end && fmx_str_byte_at(protos_buf, eq_pos2) != 61 {
+                    eq_pos2 += 1;
+                }
+                if eq_pos2 < line_end {
+                    var decl_end2: i64 = eq_pos2;
+                    while decl_end2 > pos + 7 && fmx_str_byte_at(protos_buf, decl_end2 - 1) == 32 {
+                        decl_end2 -= 1;
+                    }
+                    fmx_str_push_cstr(hdr_out, "extern ");
+                    split_push_slice(hdr_out, protos_buf, pos + 7, decl_end2);
+                    fmx_str_push_cstr(hdr_out, ";\n");
+                } else {
+                    fmx_str_push_cstr(hdr_out, "extern ");
+                    split_push_slice(hdr_out, protos_buf, pos + 7, next_pos);
+                }
+                split_push_slice(globals_out, protos_buf, pos + 7, next_pos);
+            }
+        } else {
+            split_push_slice(hdr_out, protos_buf, pos, next_pos);
+        }
+        pos = next_pos;
+    }
+}
+
+fn split_transform_def_chunk(dst: i64, defs_buf: i64, start: i64, end_pos: i64) using (FFI) {
+    var s: i64 = start;
+    while s < end_pos && fmx_str_byte_at(defs_buf, s) == 10 {
+        s += 1;
+    }
+    if s >= end_pos {
+        return;
+    }
+    var first_nl: i64 = s;
+    while first_nl < end_pos && fmx_str_byte_at(defs_buf, first_nl) != 10 {
+        first_nl += 1;
+    }
+    let first_is_var: bool = split_is_var_decl_line(defs_buf, s, first_nl);
+    if split_slice_has_pfx(defs_buf, s, end_pos, "FMX_MAYBE_UNUSED static const ", 30) && first_is_var {
+        split_push_slice(dst, defs_buf, s, end_pos);
+    } else if split_slice_has_pfx(defs_buf, s, end_pos, "FMX_MAYBE_UNUSED static FMX_INLINE ", 35) {
+        fmx_str_push_cstr(dst, "FMX_MAYBE_UNUSED ");
+        split_push_slice(dst, defs_buf, s + 35, end_pos);
+    } else if split_slice_has_pfx(defs_buf, s, end_pos, "FMX_MAYBE_UNUSED static ", 24) {
+        fmx_str_push_cstr(dst, "FMX_MAYBE_UNUSED ");
+        split_push_slice(dst, defs_buf, s + 24, end_pos);
+    } else if split_slice_has_pfx(defs_buf, s, end_pos, "static const ", 13) && first_is_var {
+        split_push_slice(dst, defs_buf, s, end_pos);
+    } else if split_slice_has_pfx(defs_buf, s, end_pos, "static ", 7) {
+        split_push_slice(dst, defs_buf, s + 7, end_pos);
+    } else {
+        split_push_slice(dst, defs_buf, s, end_pos);
+    }
+}
+
+fn split_push_tu_filename(out: i64, tu_idx: i64) using (FFI) {
+    fmx_str_push_cstr(out, "tu_");
+    if tu_idx < 10 {
+        fmx_str_push_cstr(out, "0");
+    }
+    fmx_str_push_i64(out, tu_idx);
+    fmx_str_push_cstr(out, ".c");
+}
+
+fn split_write_tu_file(dir_path: str, tu_idx: i64, tu_buf: i64, manifest_buf: i64) -> i32 using (FFI) {
+    let fname: i64 = fmx_str_new();
+    split_push_tu_filename(fname, tu_idx);
+    let full_path: i64 = fmx_str_new();
+    fmx_str_push_cstr(full_path, dir_path);
+    fmx_str_push_cstr(full_path, "/");
+    fmx_str_push_handle(full_path, fname);
+    let wr: i64 = fmx_file_write(fmx_str_as_cstr(full_path), tu_buf);
+    if wr == 0 {
+        fmx_str_push_handle(manifest_buf, fname);
+        fmx_str_push_cstr(manifest_buf, " ");
+        fmx_str_push_i64(manifest_buf, fmx_str_len(tu_buf));
+        fmx_str_push_cstr(manifest_buf, "\n");
+    }
+    fmx_str_free(full_path);
+    fmx_str_free(fname);
+    if wr != 0 {
+        return 4;
+    }
+    return 0;
+}
+
+fn emit_c_module_split_to_dir(
+    stream: i64,
+    src: i64,
+    out_dir: str,
+    ctx: i64,
+    v2: FcoreV2Module,
+    emit_os_args: bool,
+    extra_m: i64,
+    extra_h: i64,
+    target_tus: i64
+) -> i32 using (FFI) {
+    let mk_cmd: i64 = fmx_str_new();
+    fmx_str_push_cstr(mk_cmd, "mkdir -p \"");
+    fmx_str_push_cstr(mk_cmd, out_dir);
+    fmx_str_push_cstr(mk_cmd, "\"");
+    let mk_rc: i32 = fermix_os_exec(fmx_str_as_cstr(mk_cmd));
+    fmx_str_free(mk_cmd);
+    if mk_rc != 0 {
+        return 4;
+    }
+
+    let types_buf: i64 = fmx_str_new();
+    emit_range_in_helpers_if_used(stream, src, types_buf);
+    emit_simd_typedefs_v2(v2, types_buf);
+    emit_types_pass_v2(stream, src, types_buf, ctx, v2, true);
+    emit_checked_discriminant_helpers(stream, src, types_buf, ctx);
+
+    let protos_buf: i64 = fmx_str_new();
+    emit_protos_pass(stream, src, protos_buf, ctx, v2, false);
+
+    let closures_buf: i64 = fmx_str_new();
+    emit_lifted_closures_pass(stream, src, closures_buf, ctx, v2);
+
+    let defs_buf: i64 = fmx_str_new();
+    emit_definitions_pass(stream, src, defs_buf, ctx, v2, emit_os_args, false);
+
+    let scan_buf: i64 = fmx_str_new();
+    fmx_str_push_handle(scan_buf, types_buf);
+    fmx_str_push_handle(scan_buf, protos_buf);
+    fmx_str_push_handle(scan_buf, closures_buf);
+    fmx_str_push_handle(scan_buf, defs_buf);
+
+    let protos_hdr_buf: i64 = fmx_str_new();
+    let globals_def_buf: i64 = fmx_str_new();
+    split_transform_protos_buf(protos_buf, protos_hdr_buf, globals_def_buf);
+
+    let hdr_buf: i64 = fmx_str_new();
+    fmx_str_push_cstr(hdr_buf, "#ifndef FERMIX_SPLIT_INTERNAL_H\n#define FERMIX_SPLIT_INTERNAL_H\n");
+    emit_pruned_preamble_only(hdr_buf, ctx, scan_buf, extra_m, extra_h, true, false);
+    fmx_str_push_handle(hdr_buf, types_buf);
+    fmx_str_push_handle(hdr_buf, protos_hdr_buf);
+    if fmx_str_len(closures_buf) > 0 {
+        fmx_str_push_handle(hdr_buf, closures_buf);
+    }
+    fmx_str_push_cstr(hdr_buf, "#endif /* FERMIX_SPLIT_INTERNAL_H */\n");
+
+    let manifest_buf: i64 = fmx_str_new();
+    let hdr_path: i64 = fmx_str_new();
+    fmx_str_push_cstr(hdr_path, out_dir);
+    fmx_str_push_cstr(hdr_path, "/fermix_split_internal.h");
+    let hwr: i64 = fmx_file_write(fmx_str_as_cstr(hdr_path), hdr_buf);
+    fmx_str_free(hdr_path);
+    if hwr != 0 {
+        fmx_str_free(manifest_buf);
+        fmx_str_free(hdr_buf);
+        fmx_str_free(globals_def_buf);
+        fmx_str_free(protos_hdr_buf);
+        fmx_str_free(scan_buf);
+        fmx_str_free(defs_buf);
+        fmx_str_free(closures_buf);
+        fmx_str_free(protos_buf);
+        fmx_str_free(types_buf);
+        return 4;
+    }
+    fmx_str_push_cstr(manifest_buf, "fermix_split_internal.h ");
+    fmx_str_push_i64(manifest_buf, fmx_str_len(hdr_buf));
+    fmx_str_push_cstr(manifest_buf, "\n");
+
+    // Partition defs_buf at top-level "\n}\n\n" boundaries into balanced TUs.
+    let defs_len: i64 = fmx_str_len(defs_buf);
+    let tu_target_cnt: i64 = if target_tus > 0 { target_tus } else { 12 };
+    let target_bytes: i64 = if defs_len > tu_target_cnt { defs_len / tu_target_cnt } else { defs_len + 1 };
+
+    var tu_buf: i64 = fmx_str_new();
+    fmx_str_push_cstr(tu_buf, "#include \"fermix_split_internal.h\"\n\n");
+    if fmx_str_len(globals_def_buf) > 0 {
+        fmx_str_push_handle(tu_buf, globals_def_buf);
+        fmx_str_push_cstr(tu_buf, "\n");
+    }
+    var tu_idx: i64 = 0;
+    var tu_has_content: bool = fmx_str_len(globals_def_buf) > 0;
+    var tu_chunk_bytes: i64 = 0;
+    var write_rc: i32 = 0;
+
+    var chunk_start: i64 = 0;
+    var i: i64 = 0;
+    while i < defs_len {
+        let is_sep: bool = (i + 3 < defs_len
+            && fmx_str_byte_at(defs_buf, i) == 10
+            && fmx_str_byte_at(defs_buf, i + 1) == 125
+            && fmx_str_byte_at(defs_buf, i + 2) == 10
+            && fmx_str_byte_at(defs_buf, i + 3) == 10);
+        if is_sep {
+            let chunk_end: i64 = i + 4;
+            split_transform_def_chunk(tu_buf, defs_buf, chunk_start, chunk_end);
+            tu_has_content = true;
+            tu_chunk_bytes += (chunk_end - chunk_start);
+            chunk_start = chunk_end;
+            i = chunk_end;
+            if tu_chunk_bytes >= target_bytes && tu_idx + 1 < tu_target_cnt {
+                let wrc: i32 = split_write_tu_file(out_dir, tu_idx, tu_buf, manifest_buf);
+                if wrc != 0 {
+                    write_rc = wrc;
+                    break;
+                }
+                tu_idx += 1;
+                fmx_str_free(tu_buf);
+                tu_buf = fmx_str_new();
+                fmx_str_push_cstr(tu_buf, "#include \"fermix_split_internal.h\"\n\n");
+                tu_has_content = false;
+                tu_chunk_bytes = 0;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    if write_rc == 0 && chunk_start < defs_len {
+        var tail_s: i64 = chunk_start;
+        while tail_s < defs_len && (fmx_str_byte_at(defs_buf, tail_s) == 10 || fmx_str_byte_at(defs_buf, tail_s) == 32) {
+            tail_s += 1;
+        }
+        if tail_s < defs_len {
+            split_transform_def_chunk(tu_buf, defs_buf, chunk_start, defs_len);
+            tu_has_content = true;
+        }
+    }
+
+    if write_rc == 0 && tu_has_content {
+        write_rc = split_write_tu_file(out_dir, tu_idx, tu_buf, manifest_buf);
+    }
+
+    if write_rc == 0 {
+        let m_path: i64 = fmx_str_new();
+        fmx_str_push_cstr(m_path, out_dir);
+        fmx_str_push_cstr(m_path, "/manifest.txt");
+        let mwr: i64 = fmx_file_write(fmx_str_as_cstr(m_path), manifest_buf);
+        fmx_str_free(m_path);
+        if mwr != 0 {
+            write_rc = 4;
+        }
+    }
+
+    fmx_str_free(tu_buf);
+    fmx_str_free(manifest_buf);
+    fmx_str_free(hdr_buf);
+    fmx_str_free(globals_def_buf);
+    fmx_str_free(protos_hdr_buf);
+    fmx_str_free(scan_buf);
+    fmx_str_free(defs_buf);
+    fmx_str_free(closures_buf);
+    fmx_str_free(protos_buf);
+    fmx_str_free(types_buf);
+    return write_rc;
 }
 
 fn emit_checked_discriminant_helpers(stream: i64, src: i64, out: i64, ctx: i64) using (FFI) {

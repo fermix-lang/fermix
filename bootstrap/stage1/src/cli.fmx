@@ -275,7 +275,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "emit") {
-        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n       fermix emit --emit-split-dir <dir> [options] <in.fmx>\n\nEmit ISO C23/C11/C99/C89 source, library (.h + .c), multi-TU split C files, or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --emit-split-dir <dir>     Emit fermix_split_internal.h, balanced tu_XX.c files, and manifest.txt into <dir>\n  --split-tus <N>            Target translation unit count for --emit-split-dir (default: 12)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit-lean") {
@@ -571,6 +571,67 @@ fn compile_file_to_c_with_config(in_path: str, out_path: str, profile: i64, c_st
 
 fn compile_file_to_c(in_path: str, out_path: str) -> i32 using (FFI) {
     return compile_file_to_c_with_config(in_path, out_path, PROFILE_HOSTED, C_STD_C23);
+}
+
+fn compile_file_to_split_c_dir(in_path: str, out_dir: str, profile: i64, c_std: i64, fuel_limit: i64, target_tus: i64) -> i32 using (FFI) {
+    while true {
+    let entry_mod_h: i64 = fmx_str_new();
+    var src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
+    if src < 0 {
+        fmx_str_free(entry_mod_h);
+        return 3;
+    }
+
+    var toks: i64 = fmx_ast_new();
+    var tok_count: i64 = lex_source(src, toks);
+    var rc: i32 = 0;
+
+    if tok_count >= 0 {
+        var ctx: i64 = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+        ctx_set_entry_module(ctx, entry_mod_h);
+        var rw_errs: i64 = 0;
+        let rw_src: i64 = rewrite_dot_enum_selectors(toks, src, ctx, -1, inout rw_errs);
+        if rw_src != src {
+            free_ctx(ctx);
+            fmx_ast_free(toks);
+            fmx_str_free(src);
+            src = rw_src;
+            toks = fmx_ast_new();
+            tok_count = lex_source(src, toks);
+            ctx = prescan_module_with_path(toks, src, false, profile, c_std, in_path);
+            ctx_set_entry_module(ctx, entry_mod_h);
+        }
+        let mdiag: i64 = fmx_str_new();
+        if check_owned_closure_alloc_contract(toks, src, mdiag, ctx) > 0 {
+            eprint_str_handle(mdiag);
+            fmx_str_free(mdiag);
+            free_ctx(ctx);
+            fmx_ast_free(toks);
+            fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
+            return 1;
+        }
+        fmx_str_free(mdiag);
+        if !enforce_all_checker_passes_or_stderr(toks, src, in_path, fuel_limit, profile, c_std) {
+            free_ctx(ctx);
+            fmx_ast_free(toks);
+            fmx_str_free(src);
+            fmx_str_free(entry_mod_h);
+            return 1;
+        }
+        let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        let emit_os_args: bool = (v2.scan_flags & FC2_SCAN_OS_ARGS) != 0;
+        rc = emit_c_module_split_to_dir(toks, src, out_dir, ctx, v2, emit_os_args, 0, 0, target_tus);
+        fc2_module_free(v2);
+        free_ctx(ctx);
+    }
+
+    fmx_ast_free(toks);
+    fmx_str_free(src);
+    fmx_str_free(entry_mod_h);
+    return rc;
+    }
+    return 3;
 }
 
 fn emit_c_header(toks: i64, src: i64, h_out: i64, ctx: i64, include_internal: bool) using (FFI) {
@@ -1736,6 +1797,9 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
     var with_provenance: bool = false;
     var deny_unknown_attr: bool = false;
+    var split_dir: str = "";
+    var has_split_dir: bool = false;
+    var split_tus: i64 = 12;
     var in_path: str = "";
     var has_in: bool = false;
     var out_path: str = "";
@@ -1747,6 +1811,30 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
             print_subcmd_help("emit");
             return 0;
+        }
+        if cstr_eq(arg, "--emit-split-dir") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "emit");
+                return 2;
+            }
+            split_dir = fermix_os_argv(i + 1);
+            has_split_dir = true;
+            i += 2;
+            continue;
+        }
+        if cstr_eq(arg, "--split-tus") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "emit");
+                return 2;
+            }
+            let tv: i64 = parse_positive_i64_cstr(fermix_os_argv(i + 1));
+            if tv <= 0 || tv > 64 {
+                eprint_cli_err("invalid value for '--split-tus' (expected 1..64)", "", "", "emit");
+                return 2;
+            }
+            split_tus = tv;
+            i += 2;
+            continue;
         }
         if cstr_eq(arg, "--deny-unknown-attr") {
             deny_unknown_attr = true;
@@ -1933,6 +2021,16 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
         i += 1;
     }
 
+    if has_split_dir {
+        if !has_in {
+            eprint_cli_err("missing required argument <in.fmx> for 'emit --emit-split-dir'", "", "", "emit");
+            return 2;
+        }
+        if deny_unknown_attr && !check_file_deny_unknown_attr(in_path) {
+            return 1;
+        }
+        return compile_file_to_split_c_dir(in_path, split_dir, profile, c_std, fuel_limit, split_tus);
+    }
     if !has_in || !has_out {
         eprint_cli_err("missing required arguments <in.fmx> <out> for 'emit'", "", "", "emit");
         return 2;
