@@ -1014,7 +1014,8 @@ fn emit_operator_canonical_name(out: i64, op_kind: i64) using (FFI) {
     else { fmx_str_push_cstr(out, "op"); }
 }
 
-fn find_operator_impl_type_pos(toks: i64, src: i64, type_pos: i64, op_kind: i64) -> i64 using (FFI) {
+fn find_operator_impl_entry(toks: i64, src: i64, type_pos: i64, op_kind: i64, inout lparen_out: i64) -> i64 using (FFI) {
+    lparen_out = -1;
     if type_pos < 0 || tok_kind(toks, type_pos) != TOK_IDENT || op_kind == 0 {
         return -1;
     }
@@ -1036,6 +1037,7 @@ fn find_operator_impl_type_pos(toks: i64, src: i64, type_pos: i64, op_kind: i64)
                                 lparen = skip_balanced(toks, lparen, TOK_LBRACKET, TOK_RBRACKET);
                             }
                             if operator_method_op(toks, src, mname) == op_kind {
+                                lparen_out = lparen;
                                 return itype;
                             }
                             if tok_kind(toks, lparen) == TOK_LPAREN {
@@ -1059,6 +1061,11 @@ fn find_operator_impl_type_pos(toks: i64, src: i64, type_pos: i64, op_kind: i64)
         p += 1;
     }
     return -1;
+}
+
+fn find_operator_impl_type_pos(toks: i64, src: i64, type_pos: i64, op_kind: i64) -> i64 using (FFI) {
+    var lparen_out: i64 = -1;
+    return find_operator_impl_entry(toks, src, type_pos, op_kind, inout lparen_out);
 }
 
 // True when `toks[q]` is an identifier starting a generic turbofish call `name.[T, ...](...)`.

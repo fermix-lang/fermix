@@ -1221,7 +1221,7 @@ fn emit_unary_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
         let is_lit_neg: bool = next == pos + 2 && tok_kind(stream, pos + 1) == TOK_INT;
         if !is_primitive_value_type_name_tok(stream, src, operand_tp)
             && find_operator_impl_type_pos(stream, src, operand_tp, OP_KIND_NEG) >= 0 {
-            let wrapped: i64 = wrap_user_operator(stream, src, operand_tp, OP_KIND_NEG, tmp, -1);
+            let wrapped: i64 = wrap_user_operator(stream, src, ctx, fc, operand_tp, OP_KIND_NEG, tmp, -1);
             fmx_str_push_handle(out, wrapped);
             fmx_str_free(wrapped);
         } else if fc >= 0 && !is_lit_neg && signed_int_wrap_kind(stream, src, operand_tp) > 0 {
@@ -1612,16 +1612,39 @@ fn emit_bitset_method_sugar(
     return -1;
 }
 
-fn wrap_user_operator(stream: i64, src: i64, op_type: i64, op_kind: i64, lhs_buf: i64, rhs_buf: i64) -> i64 using (FFI) {
+fn push_op_arg_buf(stream: i64, src: i64, out: i64, arg_buf: i64, const_ptr_tp: i64, fc: i64) using (FFI) {
+    if const_ptr_tp >= 0 {
+        fmx_str_push_cstr(out, "(const ");
+        emit_c_type_subst(stream, src, out, const_ptr_tp, fc);
+        fmx_str_push_cstr(out, "[1]){ ");
+        fmx_str_push_handle(out, arg_buf);
+        fmx_str_push_cstr(out, " }");
+    } else {
+        fmx_str_push_handle(out, arg_buf);
+    }
+}
+
+fn wrap_user_operator(stream: i64, src: i64, ctx: i64, fc: i64, op_type: i64, op_kind: i64, lhs_buf: i64, rhs_buf: i64) -> i64 using (FFI) {
+    var lp_m: i64 = -1;
+    let _it: i64 = find_operator_impl_entry(stream, src, op_type, op_kind, inout lp_m);
+    var lhs_cp: i64 = if ctx >= 0 && lp_m >= 0 {
+        ctx_find_fn_param_const_ptr(ctx, stream, src, -(lp_m + 2), 0)
+    } else { -1 };
+    if lhs_cp < 0 && ctx >= 0 && ctx_is_large_struct(ctx, stream, src, op_type) {
+        lhs_cp = op_type;
+    }
+    let rhs_cp: i64 = if ctx >= 0 && lp_m >= 0 && rhs_buf >= 0 {
+        ctx_find_fn_param_const_ptr(ctx, stream, src, -(lp_m + 2), 1)
+    } else { -1 };
     let wrapped: i64 = fmx_str_new();
     emit_tok_text(stream, src, wrapped, op_type);
     fmx_str_push_cstr(wrapped, "_");
     emit_operator_canonical_name(wrapped, op_kind);
     fmx_str_push_cstr(wrapped, "(");
-    fmx_str_push_handle(wrapped, lhs_buf);
+    push_op_arg_buf(stream, src, wrapped, lhs_buf, lhs_cp, fc);
     if rhs_buf >= 0 {
         fmx_str_push_cstr(wrapped, ", ");
-        fmx_str_push_handle(wrapped, rhs_buf);
+        push_op_arg_buf(stream, src, wrapped, rhs_buf, rhs_cp, fc);
     }
     fmx_str_push_cstr(wrapped, ")");
     return wrapped;
@@ -1725,7 +1748,7 @@ fn emit_mul_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
             lhs_tp = stp;
         } else if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, k) >= 0 {
-            wrapped = wrap_user_operator(stream, src, lhs_tp, k, lhs_buf, rhs_buf);
+            wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, k, lhs_buf, rhs_buf);
         } else if fc >= 0 && !mul_safe_lit {
             let sk: i64 = choose_signed_wrap_kind(stream, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
             if sk > 0 {
@@ -1807,7 +1830,7 @@ fn emit_add_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
             lhs_tp = stp;
         } else if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, k) >= 0 {
-            wrapped = wrap_user_operator(stream, src, lhs_tp, k, lhs_buf, rhs_buf);
+            wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, k, lhs_buf, rhs_buf);
         } else if fc >= 0 && !add_safe_lit {
             let sk: i64 = choose_signed_wrap_kind(stream, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
             if sk > 0 {
@@ -1894,7 +1917,7 @@ fn emit_bitwise_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64
             wrapped = wrap_simd_binop(stream, src, simd_tp0, s_op, lhs_buf, rhs_buf);
         } else if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, op_tok) >= 0 {
-            wrapped = wrap_user_operator(stream, src, lhs_tp, op_tok, lhs_buf, rhs_buf);
+            wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, op_tok, lhs_buf, rhs_buf);
         } else {
             let c_op: str = if level == 0 { ") & (" } else if level == 1 { ") ^ (" } else { ") | (" };
             wrapped = fmx_str_new();
@@ -2197,7 +2220,7 @@ fn emit_rel_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
         var wrapped: i64 = -1;
         if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, k) >= 0 {
-            wrapped = wrap_user_operator(stream, src, lhs_tp, k, lhs_buf, rhs_buf);
+            wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, k, lhs_buf, rhs_buf);
         }
         if wrapped < 0 {
             wrapped = fmx_str_new();
@@ -2231,7 +2254,7 @@ fn emit_eq_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, loc
         var wrapped: i64 = -1;
         if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, k) >= 0 {
-            wrapped = wrap_user_operator(stream, src, lhs_tp, k, lhs_buf, rhs_buf);
+            wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, k, lhs_buf, rhs_buf);
         }
         if wrapped < 0 {
             wrapped = fmx_str_new();
