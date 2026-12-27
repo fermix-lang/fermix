@@ -107,6 +107,7 @@ Verified against `SPEC.md` §5 and `bootstrap/stage1/src/checker.fmx`.
 | :--- | :--- | :--- |
 | `E0101` | Parser | Expected token / syntax error *(Stage-0 only)* |
 | `E0401` | Comptime | Compile-time fuel exhausted (raise via `--comptime-fuel=<N>`) |
+| `E0402` | Comptime | Invalid `@fields[T]` target (unknown/non-struct/generic/`resilient struct`) or use outside `comptime for` field introspection |
 | `E1001` | MVS / Ownership | Struct field stores a bare reference |
 | `E1002` | MVS / Ownership | Use of value after `sink` move |
 | `E1003` | MVS / Ownership | Simultaneous mutable/shared aliasing violation |

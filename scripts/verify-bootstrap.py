@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import platform as platform_mod
 import shutil
 import subprocess
 import sys
@@ -51,11 +52,41 @@ from pathlib import Path
 
 FERMIX1_SIZE_LIMIT_BYTES: int = 8_388_608  # 8 MiB (v4 approved headroom for core fermix)
 
+VALID_OPT_LEVELS: tuple[str, ...] = ("O0", "O1", "O2")
+
 STAGE1_SIZE_COMPILE_FLAGS: tuple[str, ...] = (
     "-fno-asynchronous-unwind-tables",
     "-ffunction-sections",
     "-fdata-sections",
 )
+
+
+def _normalize_opt_level(opt_level: str) -> str:
+    norm = opt_level.lstrip("-")
+    if norm not in VALID_OPT_LEVELS:
+        raise ValueError(f"Unsupported optimization level {opt_level!r}; expected one of {VALID_OPT_LEVELS}")
+    return norm
+
+
+def resolve_opt_level(
+    requested: str = "auto",
+    *,
+    decoupled: bool = False,
+    refresh_seed: bool = False,
+) -> str:
+    """Resolve optimization level: auto uses O1 for --decoupled and O2 for seed/refresh."""
+    if requested != "auto":
+        return _normalize_opt_level(requested)
+    if decoupled and not refresh_seed:
+        return "O1"
+    return "O2"
+
+
+def _uses_gcc_or_clang(cc: str | None) -> bool:
+    if cc is None:
+        return True
+    name = Path(cc).name.lower()
+    return name not in ("cl", "cl.exe", "msvc", "msvc.exe")
 
 
 def detect_c23_std_flag(cc: str) -> str:
@@ -78,20 +109,26 @@ def stage1_build_flags(
     os_name: str | None = None,
     std_flag: str = "-std=c23",
     cc: str | None = None,
+    opt_level: str = "O2",
 ) -> list[str]:
     """Return size-efficient, zero-speed-loss C23 build flags for Stage-1 `fermix1`."""
     plat = sys.platform if platform is None else platform
     os_nm = os.name if os_name is None else os_name
     resolved_std = detect_c23_std_flag(cc) if cc is not None else std_flag
+    norm_opt = _normalize_opt_level(opt_level)
     flags: list[str] = [
         resolved_std,
-        "-O2",
+        f"-{norm_opt}",
         "-DFMX_SINGLE_THREADED",
         *STAGE1_SIZE_COMPILE_FLAGS,
+    ]
+    if _uses_gcc_or_clang(cc):
+        flags.append("-pipe")
+    flags.extend([
         "-Wall",
         "-Wextra",
         "-Werror",
-    ]
+    ])
     if plat == "darwin":
         flags.append("-Wl,-dead_strip")
     elif os_nm != "nt":
@@ -152,6 +189,65 @@ def check_binary_size(binary: Path, work: Path, limit_bytes: int = FERMIX1_SIZE_
     return 0
 
 
+def default_seed_cache_dir() -> Path:
+    """Resolve the local directory used to cache precompiled Stage-1 seed binaries."""
+    env_dir = os.environ.get("FERMIX_SEED_CACHE_DIR")
+    if env_dir:
+        return Path(env_dir)
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    if xdg_cache:
+        return Path(xdg_cache) / "fermix" / "seed"
+    return Path.home() / ".cache" / "fermix" / "seed"
+
+
+def get_compiler_version(cc: str) -> str:
+    """Return exact compiler identity/version output (`cc --version`)."""
+    try:
+        proc = subprocess.run(
+            [cc, "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return f"unavailable:{cc}:{exc}"
+    output = (proc.stdout or proc.stderr).strip()
+    return output or f"unknown:{cc}"
+
+
+def compute_seed_cache_key(
+    seed_c: Path,
+    std_c: Path,
+    std_h: Path,
+    compiler_version: str,
+    flags: list[str] | tuple[str, ...],
+    *,
+    system: str | None = None,
+    machine: str | None = None,
+) -> str:
+    """Compute SHA-256 key over seed/runtime bytes, compiler version, flags, and host platform/arch."""
+    sys_name = platform_mod.system() if system is None else system
+    mach_name = platform_mod.machine() if machine is None else machine
+    hasher = hashlib.sha256()
+    for part in (
+        b"seed_c",
+        seed_c.read_bytes(),
+        b"std_c",
+        std_c.read_bytes(),
+        b"std_h",
+        std_h.read_bytes(),
+        b"cc_version",
+        compiler_version.encode("utf-8"),
+        b"flags",
+        "\0".join(flags).encode("utf-8"),
+        b"platform",
+        f"{sys_name}\0{mach_name}".encode("utf-8"),
+    ):
+        hasher.update(len(part).to_bytes(8, "big"))
+        hasher.update(part)
+    return hasher.hexdigest()
+
+
 def _compile_stage1_c(
     cc: str,
     c_src: Path,
@@ -159,11 +255,13 @@ def _compile_stage1_c(
     std_inc: Path,
     out_bin: Path,
     root: Path,
+    *,
+    opt_level: str = "O2",
 ) -> None:
     subprocess.run(
         [
             cc,
-            *stage1_build_flags(cc=cc),
+            *stage1_build_flags(cc=cc, opt_level=opt_level),
             str(c_src),
             str(std_c),
             f"-I{std_inc}",
@@ -175,10 +273,11 @@ def _compile_stage1_c(
     )
 
 
-def _atomic_write_file(target: Path, data: bytes) -> None:
-    """Atomically replace `target` with `data`, preserving file mode."""
+def _atomic_write_file(target: Path, data: bytes, mode: int | None = None) -> None:
+    """Atomically replace `target` with `data`, preserving file mode unless specified."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    mode = target.stat().st_mode & 0o777 if target.exists() else 0o644
+    if mode is None:
+        mode = target.stat().st_mode & 0o777 if target.exists() else 0o644
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     tmp_path = Path(tmp_name)
     try:
@@ -193,6 +292,45 @@ def _atomic_write_file(target: Path, data: bytes) -> None:
         raise
 
 
+def _compile_seed_with_cache(
+    cc: str,
+    seed_c: Path,
+    std_c: Path,
+    std_inc: Path,
+    out_bin: Path,
+    root: Path,
+    *,
+    opt_level: str = "O2",
+    use_cache: bool = True,
+    cache_dir: Path | None = None,
+) -> bool:
+    """Compile the Stage-1 seed binary using the atomic local cache. Returns True on cache hit."""
+    if not use_cache:
+        _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+        return False
+
+    std_h = std_inc / "fermix_std.h"
+    if not std_h.is_file():
+        _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+        return False
+
+    flags = stage1_build_flags(cc=cc, opt_level=opt_level)
+    compiler_ver = get_compiler_version(cc)
+    key = compute_seed_cache_key(seed_c, std_c, std_h, compiler_ver, flags)
+    resolved_dir = default_seed_cache_dir() if cache_dir is None else cache_dir
+    cached_bin = resolved_dir / f"stage1_seed_{key}{out_bin.suffix}"
+
+    if cached_bin.is_file() and cached_bin.stat().st_size > 0:
+        _atomic_write_file(out_bin, cached_bin.read_bytes(), mode=0o755)
+        print(f"SEED CACHE HIT: {cached_bin.name} (-{opt_level})")
+        return True
+
+    print(f"SEED CACHE MISS: compiling {seed_c.name} -> {cached_bin.name} (-{opt_level})")
+    _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+    _atomic_write_file(cached_bin, out_bin.read_bytes(), mode=0o755)
+    return False
+
+
 def _run_decoupled_chain(
     root: Path,
     src: Path,
@@ -200,6 +338,10 @@ def _run_decoupled_chain(
     cc: str,
     exe: str,
     work: Path,
+    *,
+    opt_level: str = "O2",
+    use_cache: bool = False,
+    cache_dir: Path | None = None,
 ) -> tuple[Path, Path, str, str] | None:
     """Run stage1_old -> stage2.c -> stage2 -> stage3.c -> stage3 -> stage4.c and check fixed point."""
     std_c = root / "runtime" / "fermix_std.c"
@@ -212,10 +354,29 @@ def _run_decoupled_chain(
     stage3 = work / f"stage3{exe}"
     stage4_c = work / "stage4.c"
 
-    _compile_stage1_c(cc, seed, std_c, std_inc, stage1_old, root)
+    def _compile_stage(c_src: Path, out_bin: Path) -> None:
+        if opt_level == "O2":
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root)
+        else:
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level)
+
+    if use_cache:
+        _compile_seed_with_cache(
+            cc,
+            seed,
+            std_c,
+            std_inc,
+            stage1_old,
+            root,
+            opt_level=opt_level,
+            use_cache=True,
+            cache_dir=cache_dir,
+        )
+    else:
+        _compile_stage(seed, stage1_old)
     subprocess.run([str(stage1_old), str(src), str(stage2_c)], cwd=root, check=True)
 
-    _compile_stage1_c(cc, stage2_c, std_c, std_inc, stage2, root)
+    _compile_stage(stage2_c, stage2)
     subprocess.run([str(stage2), str(src), str(stage3_c)], cwd=root, check=True)
 
     h2 = sha256_file(stage2_c)
@@ -226,7 +387,7 @@ def _run_decoupled_chain(
         h_seed = sha256_file(seed)
         return stage2, stage2_c, h_seed, h2
 
-    _compile_stage1_c(cc, stage3_c, std_c, std_inc, stage3, root)
+    _compile_stage(stage3_c, stage3)
     subprocess.run([str(stage3), str(src), str(stage4_c)], cwd=root, check=True)
 
     h4 = sha256_file(stage4_c)
@@ -289,7 +450,17 @@ def verify_stage1_suite(root: Path, compiler: Path, cc: str, exe: str, work: Pat
         )
 
 
-def verify_from_seed(root: Path, src: Path, cc: str, exe: str, run_full_suite: bool = True, out_stage1: Path | None = None) -> int:
+def verify_from_seed(
+    root: Path,
+    src: Path,
+    cc: str,
+    exe: str,
+    run_full_suite: bool = True,
+    out_stage1: Path | None = None,
+    *,
+    opt_level: str = "O2",
+    use_cache: bool = True,
+) -> int:
     seed = root / "bootstrap" / "seed" / "fermix1.c"
     std_c = root / "runtime" / "fermix_std.c"
     std_inc = root / "runtime"
@@ -300,7 +471,16 @@ def verify_from_seed(root: Path, src: Path, cc: str, exe: str, run_full_suite: b
         work = Path(tmp)
         stage1 = work / f"stage1_seed{exe}"
         stage2_c = work / "stage2.c"
-        _compile_stage1_c(cc, seed, std_c, std_inc, stage1, root)
+        _compile_seed_with_cache(
+            cc,
+            seed,
+            std_c,
+            std_inc,
+            stage1,
+            root,
+            opt_level=opt_level,
+            use_cache=use_cache,
+        )
         if check_binary_size(stage1, work) != 0:
             return 1
         subprocess.run([str(stage1), str(src), str(stage2_c)], cwd=root, check=True)
@@ -329,6 +509,9 @@ def verify_decoupled(
     exe: str,
     run_full_suite: bool = True,
     out_stage1: Path | None = None,
+    *,
+    opt_level: str = "O1",
+    use_cache: bool = True,
 ) -> int:
     """Verify strict Stage-1 self-hosting fixed point without failing on seed drift."""
     seed = root / "bootstrap" / "seed" / "fermix1.c"
@@ -337,7 +520,16 @@ def verify_decoupled(
         return 1
     with tempfile.TemporaryDirectory(prefix="fermix_decoupled_boot_") as tmp:
         work = Path(tmp)
-        result = _run_decoupled_chain(root, src, seed, cc, exe, work)
+        result = _run_decoupled_chain(
+            root,
+            src,
+            seed,
+            cc,
+            exe,
+            work,
+            opt_level=opt_level,
+            use_cache=use_cache,
+        )
         if result is None:
             return 1
         stage3, stage3_c, h_seed, h3 = result
@@ -362,6 +554,9 @@ def refresh_seed(
     exe: str,
     run_full_suite: bool = True,
     out_stage1: Path | None = None,
+    *,
+    opt_level: str = "O2",
+    use_cache: bool = True,
 ) -> int:
     """Rebuild Stage-1 to fixed point, atomically refresh `bootstrap/seed/fermix1.c`, and verify."""
     seed = root / "bootstrap" / "seed" / "fermix1.c"
@@ -370,7 +565,16 @@ def refresh_seed(
         return 1
     with tempfile.TemporaryDirectory(prefix="fermix_refresh_seed_") as tmp:
         work = Path(tmp)
-        result = _run_decoupled_chain(root, src, seed, cc, exe, work)
+        result = _run_decoupled_chain(
+            root,
+            src,
+            seed,
+            cc,
+            exe,
+            work,
+            opt_level=opt_level,
+            use_cache=use_cache,
+        )
         if result is None:
             return 1
         _stage3, stage3_c, h_seed, h3 = result
@@ -383,7 +587,16 @@ def refresh_seed(
                 f"REFRESHED bootstrap/seed/fermix1.c ({len(stage3_bytes)} bytes, "
                 f"SHA-256: {h_seed[:12]}... -> {h3})"
             )
-    return verify_from_seed(root, src, cc, exe, run_full_suite=run_full_suite, out_stage1=out_stage1)
+    return verify_from_seed(
+        root,
+        src,
+        cc,
+        exe,
+        run_full_suite=run_full_suite,
+        out_stage1=out_stage1,
+        opt_level=opt_level,
+        use_cache=use_cache,
+    )
 
 
 def verify_with_stage0(root: Path, src: Path, cc: str, exe: str) -> int:
@@ -486,6 +699,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run legacy Stage-0 Rust -> Stage-1 -> Stage-2 fixed-point parity verification.",
     )
     parser.add_argument(
+        "--opt-level",
+        choices=("auto", "O0", "O1", "O2"),
+        default="auto",
+        help=(
+            "C compiler optimization level for Stage-1 bootstrap builds "
+            "(default: auto -> -O1 for --decoupled, -O2 for --from-seed/--refresh-seed)."
+        ),
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Bypass the local Stage-1 seed binary cache ($FERMIX_SEED_CACHE_DIR).",
+    )
+    parser.add_argument(
         "--out-stage1",
         type=Path,
         default=None,
@@ -504,13 +731,46 @@ def main(argv: list[str] | None = None) -> int:
 
     cc = find_c_compiler()
     exe = ".exe" if os.name == "nt" else ""
+    opt_level = resolve_opt_level(
+        args.opt_level,
+        decoupled=args.decoupled,
+        refresh_seed=args.refresh_seed,
+    )
+    use_cache = not args.no_cache
     if args.refresh_seed:
-        return refresh_seed(root, src, cc, exe, run_full_suite=True, out_stage1=args.out_stage1)
+        return refresh_seed(
+            root,
+            src,
+            cc,
+            exe,
+            run_full_suite=True,
+            out_stage1=args.out_stage1,
+            opt_level=opt_level,
+            use_cache=use_cache,
+        )
     if args.decoupled:
-        return verify_decoupled(root, src, cc, exe, run_full_suite=True, out_stage1=args.out_stage1)
+        return verify_decoupled(
+            root,
+            src,
+            cc,
+            exe,
+            run_full_suite=True,
+            out_stage1=args.out_stage1,
+            opt_level=opt_level,
+            use_cache=use_cache,
+        )
     if args.with_stage0:
         return verify_with_stage0(root, src, cc, exe)
-    return verify_from_seed(root, src, cc, exe, run_full_suite=True, out_stage1=args.out_stage1)
+    return verify_from_seed(
+        root,
+        src,
+        cc,
+        exe,
+        run_full_suite=True,
+        out_stage1=args.out_stage1,
+        opt_level=opt_level,
+        use_cache=use_cache,
+    )
 
 
 if __name__ == "__main__":

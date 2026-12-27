@@ -244,6 +244,10 @@ Functions that can fail declare `! ErrorType` immediately after the return type 
 ### 3.9 Compile-Time Evaluation (`comptime`)
 - `comptime fn`, `comptime const`, `comptime { ... }`, `comptime if`, `comptime for` execute deterministically under explicit fuel and recursion limits.
 - Stage-1 (`fermix`) defaults to a generous `1_000_000`-step compile-time fuel budget and accepts `--comptime-fuel=<N>` / `--comptime-fuel <N>` (positive integer) on `check`, `emit`, `build`, `run`, and `test`, emitting `E0401` (in both text and `--format=json` diagnostics) when exhausted.
+- **Bounded Compile-Time Struct Field Introspection (`comptime for f in @fields[T]`):** Reusing the reserved `@fields` intrinsic (§3.2) and existing `comptime for` syntax (zero new keywords, zero RTTI, zero hidden heap):
+  - **Descriptor properties & field access:** For a concrete `struct` type `T`, `comptime for f in @fields[T] { ... }` iterates `T`'s fields in declaration order. Inside the loop body, the compile-time descriptor `f` exposes `f.index` (`usize`, zero-based declaration order), `f.name` (compile-time `str` literal holding the field identifier), `f.offset` (`usize`, equivalent to `offsetof(T, field)`), and `f.size` (`usize`, equivalent to `sizeof(field_type)`). Field values are read with `@field(val, f)` and mutated with `@field(inout val, f) = expr` (normal MVS `inout` exclusivity/mutability rules apply: `E1003`/`E1008`; field type mismatches emit `E1006`).
+  - **Static safety & fuel bounds:** `T` MUST be a concrete, visible `struct` declaration (module-local or imported). Unknown types, non-`struct` types (enums, interfaces, primitives), generic type parameters, and opaque `resilient struct` types (to preserve `"FMX1"` ABI resilience) are hard-rejected by `fermix check` with `E0402`. Using `@fields` or descriptor properties outside a `comptime for` field-introspection loop is likewise rejected with `E0402`. Unrolling obeys the existing `comptime` fuel budget (`--comptime-fuel=<N>`, default `1_000_000`; exhaustion emits `E0401`); unbounded expansion is forbidden.
+  - **Zero runtime / ABI cost:** `@fields[T]` is fully expanded and constant-folded prior to codegen; it emits no RTTI metadata, performs no heap allocation, and does not change C23 codegen, struct layout, or the `"FMX1"` ABI in any way.
 
 ### 3.10 Memory Safety & Zero-Data-Race Concurrency (ADR-12, ADR-13)
 Fermix enforces spatial, temporal, and concurrency safety across three lines of defense without `'a` or `'static` lifetime annotations:
@@ -669,6 +673,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E0101` | Parser (`fermix-syntax`) | Expected token / syntax error (e.g. missing `;` after statement) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
 | `E04xx` | Comptime (`fermix-comptime`) | Compile-time evaluation error (fuel/recursion limit exceeded, invalid comptime operation, or monomorphization failure) |
 | `E0401` | Comptime (`fermix-comptime` / Stage-1) | Compile-time evaluation fuel budget exhausted (configurable via `--comptime-fuel=<N>`) |
+| `E0402` | Comptime (`fermix-comptime` / `fermix-check`) | Invalid `@fields[T]` compile-time field-introspection target (unknown, non-`struct`, generic, or opaque `resilient struct` type) or `@fields`/descriptor used outside a `comptime for` field-introspection loop |
 
 ### Static Checker Codes (`fermix-check`)
 
