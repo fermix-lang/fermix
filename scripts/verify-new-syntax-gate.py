@@ -103,9 +103,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_async.fmx": {
-        "tok_is_kw": 27,
-        "skip_balanced": 15,
-        "tok_kind": 68,
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 27,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23.fmx": {
@@ -169,9 +169,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
-        "tok_is_kw": 103,
-        "skip_balanced": 30,
-        "tok_kind": 189,
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 98,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
@@ -310,7 +310,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "prl_slice_eq_cstr": 140,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
-        "core_skip_balanced": 29,
+        "core_skip_balanced": 0,
         "lean_slice_eq": 71,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
