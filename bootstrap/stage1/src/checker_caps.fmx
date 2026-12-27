@@ -1672,6 +1672,82 @@ fn nu_chk_call_has_inout_arg(toks: i64, src: i64, args_s: i64, args_e: i64, var_
     return false;
 }
 
+fn nu_chk_type_span_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
+    var p: i64 = start;
+    var dp: i64 = 0;
+    var db: i64 = 0;
+    while p < limit {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_EOF {
+            break;
+        }
+        if tk == TOK_LPAREN {
+            dp += 1;
+        } else if tk == TOK_RPAREN {
+            if dp == 0 { break; }
+            dp -= 1;
+        } else if tk == TOK_LBRACKET {
+            db += 1;
+        } else if tk == TOK_RBRACKET {
+            if db == 0 { break; }
+            db -= 1;
+        } else if dp == 0 && db == 0 && (tk == TOK_COMMA || tk == TOK_EQ || tk == TOK_SEMI || tk == TOK_LBRACE || tk == TOK_RBRACE) {
+            break;
+        }
+        p += 1;
+    }
+    return p;
+}
+
+fn nu_chk_mark_type_using_caps_used(
+    toks: i64,
+    src: i64,
+    type_start: i64,
+    type_limit: i64,
+    env_pool: i64,
+    env_top: i64,
+    cur_fn_id: i64,
+    used_pool: i64,
+    inout used_head: i64
+) using (FFI) {
+    if type_start < 0 || cur_fn_id < 0 {
+        return;
+    }
+    var p: i64 = type_start;
+    while p < type_limit {
+        let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_EOF {
+            break;
+        }
+        if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            let after_u: i64 = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            let using_rp: i64 = after_u - 1;
+            if nu_chk_span_has_top_colon(toks, p + 2, using_rp) {
+                var it: i64 = p + 2;
+                while it < using_rp {
+                    let it_end: i64 = nu_chk_find_comma_or_end(toks, it, using_rp);
+                    if it_end > it && nu_chk_span_has_top_colon(toks, it, it_end) {
+                        var cs: i64 = it;
+                        if tok_is_kw(toks, src, cs, "inout") {
+                            cs += 1;
+                        }
+                        if tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_COLON {
+                            let env_node: i64 = nu_chk_env_lookup(env_pool, env_top, toks, src, cs);
+                            if env_node >= 0 && (fmx_ast_tag(env_pool, env_node) / 2) == 0 {
+                                nu_chk_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, cs);
+                            }
+                        }
+                    }
+                    it = it_end + 1;
+                }
+            }
+            p = after_u;
+            continue;
+        }
+        p += 1;
+    }
+}
+
 fn nu_chk_body(
     toks: i64,
     src: i64,
@@ -1836,8 +1912,34 @@ fn nu_chk_body(
                         is_method = true;
                     }
                 }
-                if !is_method {
+                if is_method {
+                    // Method call on a receiver whose type (e.g. `dyn Interface using (...)`)
+                    // carries named capabilities: the capabilities are implicitly threaded.
+                    if p - 2 >= start_tok && tok_kind(toks, p - 1) == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT {
+                        let recv_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p - 2);
+                        if recv_type >= 0 {
+                            let type_end: i64 = nu_chk_type_span_end(toks, recv_type, end_tok);
+                            nu_chk_mark_type_using_caps_used(
+                                toks, src, recv_type, type_end,
+                                env_pool, env_top, cur_fn_id,
+                                used_pool, inout used_head
+                            );
+                        }
+                    }
+                } else {
                     let fn_node: i64 = nu_chk_fn_lookup(fn_list, fn_head, toks, src, p);
+                    if fn_node < 0 {
+                        // Calling a value/parameter whose function type carries named capabilities.
+                        let var_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p);
+                        if var_type >= 0 {
+                            let type_end: i64 = nu_chk_type_span_end(toks, var_type, end_tok);
+                            nu_chk_mark_type_using_caps_used(
+                                toks, src, var_type, type_end,
+                                env_pool, env_top, cur_fn_id,
+                                used_pool, inout used_head
+                            );
+                        }
+                    }
                     if fn_node >= 0 {
                         let target_fn_id: i64 = fmx_ast_tag(fn_list, fn_node);
                         let after_cp: i64 = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);

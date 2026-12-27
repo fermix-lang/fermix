@@ -1183,6 +1183,7 @@ fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (
                 }
                 pidx += 1;
             }
+            emit_nu_c_params(stream, src, out, skip_fn_ret(stream, src, rp), -1, false, false, true);
             fmx_str_push_cstr(out, ");\n");
             p = skip_fn_ret(stream, src, rp);
             p = skip_using_clause(stream, src, p);
@@ -2286,5 +2287,82 @@ fn anf_call_ends_stmt(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool 
     let rp_end: i64 = skip_balanced(stream, call_start + 1, TOK_LPAREN, TOK_RPAREN);
     let nk: i64 = tok_kind(stream, rp_end);
     return nk == TOK_SEMI || nk == TOK_RBRACE || nk == TOK_EOF;
+}
+
+fn emit_nu_c_params(
+    stream: i64, src: i64,
+    out: i64,
+    using_pos: i64,
+    fc: i64,
+    use_restrict: bool,
+    with_names: bool,
+    has_prev_param: bool
+) using (FFI) {
+    let end_p: i64 = nu_clause_end(stream, src, using_pos);
+    if end_p < 0 {
+        return;
+    }
+    var up: i64 = using_pos + 2;
+    var first: bool = !has_prev_param;
+    while up < end_p {
+        var u_mode: i64 = 0;
+        var u_name: i64 = -1;
+        var u_type: i64 = -1;
+        let next_up: i64 = nu_next_item(stream, src, up, end_p, inout u_mode, inout u_name, inout u_type);
+        if u_mode != 0 {
+            let u_inout: bool = u_mode == 1 || u_mode == 4;
+            let u_in: bool = u_mode == 2 || u_mode == 5;
+            if !first {
+                fmx_str_push_cstr(out, ", ");
+            }
+            first = false;
+            if u_in {
+                fmx_str_push_cstr(out, "const ");
+            }
+            emit_c_type_subst(stream, src, out, u_type, fc);
+            if u_inout || u_in {
+                if use_restrict {
+                    fmx_str_push_cstr(out, " * FMX_RESTRICT");
+                } else {
+                    fmx_str_push_cstr(out, " *");
+                }
+            }
+            if with_names {
+                fmx_str_push_cstr(out, " ");
+                emit_c_ident(stream, src, out, u_name);
+            }
+        }
+        up = next_up;
+    }
+}
+
+fn emit_nu_c_args_fwd(
+    stream: i64, src: i64,
+    out: i64,
+    using_pos: i64,
+    emit_void_casts: bool
+) using (FFI) {
+    let end_p: i64 = nu_clause_end(stream, src, using_pos);
+    if end_p < 0 {
+        return;
+    }
+    var up: i64 = using_pos + 2;
+    while up < end_p {
+        var u_mode: i64 = 0;
+        var u_name: i64 = -1;
+        var u_type: i64 = -1;
+        let next_up: i64 = nu_next_item(stream, src, up, end_p, inout u_mode, inout u_name, inout u_type);
+        if u_mode != 0 {
+            if emit_void_casts {
+                fmx_str_push_cstr(out, "    (void)");
+                emit_c_ident(stream, src, out, u_name);
+                fmx_str_push_cstr(out, ";\n");
+            } else {
+                fmx_str_push_cstr(out, ", ");
+                emit_c_ident(stream, src, out, u_name);
+            }
+        }
+        up = next_up;
+    }
 }
 

@@ -140,6 +140,186 @@ fn skip_using_clause(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     return p;
 }
 
+// ---- Shared named `using(...)` signature query helpers (SSOT) ----
+// Mode codes: 0=anonymous cap, 1=`inout name: T`, 2=`in name: T`,
+// 3=`name: T`, 4=`name: inout T`, 5=`name: in T`.
+fn nu_classify_item(toks: i64, src: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
+    let is_inout0: bool = tok_is_kw(toks, src, pos, "inout");
+    let is_in0: bool = !is_inout0 && tok_is_kw(toks, src, pos, "in");
+    if (is_inout0 || is_in0)
+        && pos + 3 < end_pos
+        && tok_kind(toks, pos + 1) == TOK_IDENT
+        && tok_kind(toks, pos + 2) == TOK_COLON {
+        if is_inout0 { return 1; }
+        return 2;
+    }
+    if pos + 2 < end_pos && tok_kind(toks, pos) == TOK_IDENT && tok_kind(toks, pos + 1) == TOK_COLON {
+        if pos + 3 < end_pos && tok_is_kw(toks, src, pos + 2, "inout") {
+            return 4;
+        }
+        if pos + 3 < end_pos && tok_is_kw(toks, src, pos + 2, "in") {
+            return 5;
+        }
+        return 3;
+    }
+    return 0;
+}
+
+fn nu_skip_item_to_comma(toks: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    while p < end_pos {
+        let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF {
+            return p;
+        }
+        if k == TOK_COMMA {
+            return p + 1;
+        }
+        if k == TOK_LPAREN {
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        } else if k == TOK_LBRACKET {
+            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+        } else if k == TOK_LBRACE {
+            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        } else {
+            p += 1;
+        }
+    }
+    return p;
+}
+
+fn nu_clause_end(toks: i64, src: i64, using_pos: i64) -> i64 using (FFI) {
+    if using_pos < 0 || !tok_is_kw(toks, src, using_pos, "using") || tok_kind(toks, using_pos + 1) != TOK_LPAREN {
+        return -1;
+    }
+    return skip_balanced(toks, using_pos + 1, TOK_LPAREN, TOK_RPAREN) - 1;
+}
+
+fn nu_next_item(
+    toks: i64, src: i64,
+    pos: i64,
+    end_pos: i64,
+    inout u_mode: i64,
+    inout u_name: i64,
+    inout u_type: i64
+) -> i64 using (FFI) {
+    u_mode = 0;
+    u_name = -1;
+    u_type = -1;
+    if pos < 0 || pos >= end_pos || tok_kind(toks, pos) == TOK_EOF {
+        return end_pos;
+    }
+    let m: i64 = nu_classify_item(toks, src, pos, end_pos);
+    u_mode = m;
+    if m != 0 {
+        if m == 1 || m == 2 {
+            u_name = pos + 1;
+            u_type = pos + 3;
+        } else if m == 4 || m == 5 {
+            u_name = pos;
+            u_type = pos + 3;
+        } else {
+            u_name = pos;
+            u_type = pos + 2;
+        }
+        return nu_skip_item_to_comma(toks, u_type, end_pos);
+    }
+    return nu_skip_item_to_comma(toks, pos, end_pos);
+}
+
+fn nu_clause_has_named(toks: i64, src: i64, using_pos: i64) -> bool using (FFI) {
+    let end_p: i64 = nu_clause_end(toks, src, using_pos);
+    if end_p < 0 {
+        return false;
+    }
+    var up: i64 = using_pos + 2;
+    while up < end_p {
+        var u_mode: i64 = 0;
+        var u_name: i64 = -1;
+        var u_type: i64 = -1;
+        up = nu_next_item(toks, src, up, end_p, inout u_mode, inout u_name, inout u_type);
+        if u_mode != 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Locate `using(...)` on a `fn(...) [-> R] using(...)` type or closure literal.
+// Stops at `,`, `)`, `=`, `{`, `;`, `=>`, or `where` so surrounding param lists never bleed in.
+fn nu_fn_type_using_pos(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
+    if fn_pos < 0 || !tok_is_kw(toks, src, fn_pos, "fn") || tok_kind(toks, fn_pos + 1) != TOK_LPAREN {
+        return -1;
+    }
+    var p: i64 = skip_balanced(toks, fn_pos + 1, TOK_LPAREN, TOK_RPAREN);
+    if tok_kind(toks, p) == TOK_ARROW {
+        p += 1;
+        while true {
+            let k: i64 = tok_kind(toks, p);
+            if k == TOK_EOF || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_EQ || k == TOK_LBRACE || k == TOK_SEMI || is_expr_fn_arrow(toks, p) || tok_is_kw(toks, src, p, "where") {
+                return -1;
+            }
+            if tok_is_kw(toks, src, p, "using") {
+                if tok_kind(toks, p + 1) == TOK_LPAREN {
+                    return p;
+                }
+                return -1;
+            }
+            if k == TOK_LPAREN {
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            } else if k == TOK_LBRACKET {
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                p += 1;
+            }
+        }
+    }
+    if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        return p;
+    }
+    return -1;
+}
+
+fn nu_find_iface_method_lp(ctx: i64, toks: i64, src: i64, iface_pos: i64, method_pos: i64) -> i64 using (FFI) {
+    if ctx < 0 || iface_pos < 0 || method_pos < 0 {
+        return -1;
+    }
+    let arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    var ii: i64 = 0;
+    while ii < n {
+        let iname: i64 = fmx_ast_a(arr, ii);
+        if tok_eq_tok(toks, src, iname, iface_pos) {
+            let lb: i64 = fmx_ast_b(arr, ii);
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            var cur: i64 = lb + 1;
+            while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
+                if tok_is_kw(toks, src, cur, "fn") {
+                    let mname: i64 = cur + 1;
+                    let lp: i64 = mname + 1;
+                    if tok_kind(toks, mname) == TOK_IDENT && tok_kind(toks, lp) == TOK_LPAREN {
+                        if tok_eq_tok(toks, src, mname, method_pos) {
+                            return lp;
+                        }
+                        let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                        cur = skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, rp)));
+                        if tok_kind(toks, cur) == TOK_LBRACE {
+                            cur = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                        } else if tok_kind(toks, cur) == TOK_SEMI {
+                            cur += 1;
+                        }
+                        continue;
+                    }
+                }
+                cur += 1;
+            }
+            return -1;
+        }
+        ii += 1;
+    }
+    return -1;
+}
+
 fn is_expr_fn_unit_ret(toks: i64, src: i64, arrow_pos: i64) -> bool using (FFI) {
     let rt: i64 = arrow_pos + 1;
     let rk: i64 = tok_kind(toks, rt);
