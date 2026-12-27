@@ -227,7 +227,22 @@ int main(int argc, char **argv) {
         int64_t a = fmx_atomic_new(10);
         assert(fmx_atomic_fetch_add(a, 5) == 10);
         assert(fmx_atomic_load(a) == 15);
+        assert(fmx_atomic_fetch_sub(a, 5) == 15);
+        assert(fmx_atomic_load(a) == 10);
         fmx_atomic_free(a);
+
+        /* INT64_MIN delta must subtract via atomic fetch_sub without signed UB. */
+        int64_t edge = fmx_atomic_new(5);
+        assert(fmx_atomic_fetch_sub(edge, INT64_MIN) == 5);
+        assert(fmx_atomic_load(edge) == INT64_MIN + 5);
+        assert(fmx_atomic_fetch_sub(edge, INT64_MIN) == INT64_MIN + 5);
+        assert(fmx_atomic_load(edge) == 5);
+        fmx_atomic_free(edge);
+
+        int64_t min_edge = fmx_atomic_new(INT64_MIN);
+        assert(fmx_atomic_fetch_sub(min_edge, INT64_MIN) == INT64_MIN);
+        assert(fmx_atomic_load(min_edge) == 0);
+        fmx_atomic_free(min_edge);
 
         int64_t m = fmx_mutex_new(20);
         assert(fmx_mutex_with_add(m, 7) == 27);

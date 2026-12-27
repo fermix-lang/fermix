@@ -1888,6 +1888,11 @@ int64_t fmx_atomic_fetch_add(int64_t h, int64_t delta) {
     return atomic_fetch_add_explicit(&a->value, delta, memory_order_seq_cst);
 }
 
+int64_t fmx_atomic_fetch_sub(int64_t h, int64_t delta) {
+    FmxAtomicI64 *a = fmx_atomic_from_handle(h);
+    return atomic_fetch_sub_explicit(&a->value, delta, memory_order_seq_cst);
+}
+
 int64_t fmx_atomic_cas(int64_t h, int64_t expected, int64_t desired) {
     FmxAtomicI64 *a = fmx_atomic_from_handle(h);
     int64_t exp = expected;
