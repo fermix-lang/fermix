@@ -10,9 +10,7 @@ import argparse
 import importlib
 import importlib.util
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -65,9 +63,7 @@ def _cmd_pack(args: argparse.Namespace) -> int:
         public_header=header_path.read_bytes(),
         objects=objects,
     )
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(archive_bytes)
+    out_path = _atomic_write_bytes(Path(args.output), archive_bytes)
     print(f"packed {out_path} ({len(archive_bytes)} bytes, sha256={fmxlib.sha256_hex(archive_bytes)})")
     return 0
 
@@ -124,27 +120,7 @@ def _cmd_extract_obj(args: argparse.Namespace) -> int:
     return 0
 
 
-def _atomic_write_bytes(output_path: Path, data: bytes) -> Path:
-    """Atomically write ``data`` without following symlinks at ``output_path``."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{output_path.name}.",
-        suffix=".tmp",
-        dir=str(output_path.parent),
-    )
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, output_path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-    return output_path
+_atomic_write_bytes = fmxlib.atomic_write_bytes
 
 
 def _cmd_extract_header(args: argparse.Namespace) -> int:
@@ -183,8 +159,9 @@ def _cmd_lock(args: argparse.Namespace) -> int:
         print(f"ok: lockfile up to date: {lock_path}")
         return 0
     rendered = manifest.generate_lockfile(manifest_path)
-    lock_path.write_text(rendered, encoding="utf-8")
-    print(f"wrote {lock_path} ({len(rendered.encode('utf-8'))} bytes)")
+    rendered_bytes = rendered.encode("utf-8")
+    _atomic_write_bytes(lock_path, rendered_bytes)
+    print(f"wrote {lock_path} ({len(rendered_bytes)} bytes)")
     return 0
 
 
