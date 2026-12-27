@@ -760,6 +760,9 @@ fn main() -> i32 using (IO) {
         stream_file = self.work / "stream_writer.txt"
         drop_file = self.work / "drop_flush.txt"
         bytes_file = self.work / "raw_bytes.bin"
+        nul_checked_file = self.work / "nul_checked.bin"
+        nul_fmt_file = self.work / "nul_fmt.bin"
+        nul_stream_file = self.work / "nul_stream.bin"
         bad_dir_file = self.work / "nonexistent_dir_286" / "out.txt"
 
         src = """module test_fmt_io_e2e;
@@ -876,6 +879,36 @@ fn run_suite() -> i64 ! IoErr using (IO, Mem, FFI) {
         return 8;
     }
 
+    // 6. Embedded NUL payloads must keep explicit length across fmt/string/file writers
+    var nul_buf: FmtBuf = fmt_new();
+    fmt_str(inout nul_buf, "A");
+    fmt_char(inout nul_buf, 0);
+    fmt_str(inout nul_buf, "B");
+    var nul_s: SafeString = fmt_to_string(inout nul_buf);
+    if string_len(inout nul_s) != 3 {
+        return 9;
+    }
+    var nul_roundtrip: FmtBuf = fmt_new();
+    fmt_safe_str(inout nul_roundtrip, inout nul_s);
+    var nul_round_s: SafeString = fmt_to_string(inout nul_roundtrip);
+    if string_len(inout nul_round_s) != 3 || !string_eq(inout nul_s, inout nul_round_s) {
+        return 10;
+    }
+    let nul_checked_n: usize = write_file_checked("__NUL_CHECKED_FILE__", inout nul_s)?;
+    if nul_checked_n != 3 {
+        return 11;
+    }
+    let nul_fmt_n: usize = fmt_write_file(inout nul_buf, "__NUL_FMT_FILE__")?;
+    if nul_fmt_n != 3 {
+        return 12;
+    }
+    var nul_fw: FileWriter = file_writer_create("__NUL_STREAM_FILE__")?;
+    let nul_stream_n: usize = file_write_fmt(inout nul_fw, inout nul_buf)?;
+    let _nul_closed: bool = file_close(inout nul_fw)?;
+    if nul_stream_n != 3 {
+        return 13;
+    }
+
     let _p: usize = println_cstr("FMT_IO_E2E_OK")?;
     return 0;
 }
@@ -897,6 +930,9 @@ fn main() -> i32 using (IO, Mem, FFI) {
             .replace("__STREAM_FILE__", str(stream_file))
             .replace("__DROP_FILE__", str(drop_file))
             .replace("__BYTES_FILE__", str(bytes_file))
+            .replace("__NUL_CHECKED_FILE__", str(nul_checked_file))
+            .replace("__NUL_FMT_FILE__", str(nul_fmt_file))
+            .replace("__NUL_STREAM_FILE__", str(nul_stream_file))
             .replace("__BAD_DIR_FILE__", str(bad_dir_file))
         )
 
@@ -926,6 +962,9 @@ fn main() -> i32 using (IO, Mem, FFI) {
         self.assertEqual(stream_lines[-1], "row=199 val=1.25")
         self.assertEqual(drop_file.read_text(encoding="utf-8"), "auto-flushed-on-drop\n-42,3.14")
         self.assertEqual(bytes_file.read_bytes(), b"FMX!")
+        self.assertEqual(nul_checked_file.read_bytes(), b"A\x00B")
+        self.assertEqual(nul_fmt_file.read_bytes(), b"A\x00B")
+        self.assertEqual(nul_stream_file.read_bytes(), b"A\x00B")
 
     def test_stage1_build_command_with_std_wrappers(self) -> None:
         src = """module test_std_build;

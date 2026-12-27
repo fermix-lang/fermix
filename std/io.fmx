@@ -67,6 +67,14 @@ fn io_err_from_code(code: i32) -> IoErr {
     return IoErr.AlreadyClosed;
 }
 
+// Copy exactly `len` bytes (including embedded NULs) from a raw i8 span.
+fn io_push_i8_len(inout dst: FermixStr, data: *var i8, len: usize) using (IO, FFI) {
+    let p: *u8 = data as *u8;
+    raw(FFI) {
+        fermix_str_push_bytes(inout dst, p, len);
+    }
+}
+
 // =========================================================================
 // Existing Minimal File & Console Helpers (Backwards Compatible)
 // =========================================================================
@@ -184,8 +192,16 @@ pub fn fmt_str(inout b: FmtBuf, s: str) using (IO, FFI) {
 }
 
 pub fn fmt_safe_str(inout b: FmtBuf, inout s: SafeString) using (IO, FFI) {
-    let cstr: str = string_as_cstr(inout s);
-    fmt_str(inout b, cstr);
+    var raw_s: FermixStr = string_raw_view(inout s);
+    var tmp: FermixStr = FermixStr.{
+        data: b.data,
+        len: b.len,
+        cap: b.cap,
+    };
+    io_push_i8_len(inout tmp, raw_s.data, raw_s.len);
+    b.data = tmp.data;
+    b.len = tmp.len;
+    b.cap = tmp.cap;
 }
 
 pub fn fmt_bytes(inout b: FmtBuf, data: [u8]) using (IO, Mem, FFI) {
@@ -337,8 +353,9 @@ pub fn fmt_as_cstr(inout b: FmtBuf) -> str using (IO, FFI) {
 }
 
 pub fn fmt_to_string(inout b: FmtBuf) -> SafeString using (IO, FFI) {
-    let cstr: str = fmt_as_cstr(inout b);
-    return string_from_cstr(cstr);
+    var raw_s: FermixStr = raw(FFI) { fermix_str_new() };
+    io_push_i8_len(inout raw_s, b.data, b.len);
+    return string_from_raw(raw_s);
 }
 
 pub fn fmt_flush_stdout(inout b: FmtBuf) -> usize ! IoErr using (IO, FFI) {
@@ -750,18 +767,31 @@ pub fn file_write_f64_fixed(inout w: FileWriter, val: f64, decimals: u32) -> usi
     return added;
 }
 
-pub fn file_write_fmt(inout w: FileWriter, inout b: FmtBuf) -> usize ! IoErr using (IO, FFI) {
+fn file_write_span(inout w: FileWriter, data: *var i8, len: usize) -> usize ! IoErr using (IO, FFI) {
     if w.closed {
         fail IoErr.AlreadyClosed;
     }
-    let n: usize = b.len;
-    if n == 0 {
+    if len == 0 {
         let _f: usize = file_writer_flush_if_large(inout w)?;
         return 0;
     }
-    let cstr: str = fmt_as_cstr(inout b);
-    let _w: usize = file_write_str(inout w, cstr)?;
-    return n;
+    var buf: FermixStr = FermixStr.{
+        data: w.buf_data,
+        len: w.buf_len,
+        cap: w.buf_cap,
+    };
+    let before: usize = buf.len;
+    io_push_i8_len(inout buf, data, len);
+    let added: usize = buf.len - before;
+    w.buf_data = buf.data;
+    w.buf_len = buf.len;
+    w.buf_cap = buf.cap;
+    let _f: usize = file_writer_flush_if_large(inout w)?;
+    return added;
+}
+
+pub fn file_write_fmt(inout w: FileWriter, inout b: FmtBuf) -> usize ! IoErr using (IO, FFI) {
+    return file_write_span(inout w, b.data, b.len)?;
 }
 
 impl FileWriter {
@@ -812,8 +842,8 @@ impl FileWriter {
 
 pub fn write_file_checked(path: str, inout content: SafeString) -> usize ! IoErr using (IO, FFI) {
     var w: FileWriter = file_writer_create(path)?;
-    let cstr: str = string_as_cstr(inout content);
-    let n: usize = file_write_str(inout w, cstr)?;
+    var raw_s: FermixStr = string_raw_view(inout content);
+    let n: usize = file_write_span(inout w, raw_s.data, raw_s.len)?;
     let _closed: bool = file_close(inout w)?;
     return n;
 }
