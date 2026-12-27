@@ -62,7 +62,7 @@ fn vec_identity(v: Simd[f32, 4]) -> Simd[f32, 4] {
     return v;
 }
 
-export "C" fn inspect_point(in p: Point, inout h: OpaqueHandle, in v: Simd[f32, 4]) -> i64 {
+export "C" fn inspect_point(@byref p: Point, inout h: OpaqueHandle, @byref v: Simd[f32, 4]) -> i64 {
     return p.x;
 }
 
@@ -252,7 +252,7 @@ frozen struct FrozenVec {
     pub lanes: Simd[f32, 4],
 }
 
-export "C" fn ok_in(in v: Simd[f32, 4]) -> i32 { return 0; }
+export "C" fn ok_in(@byref v: Simd[f32, 4]) -> i32 { return 0; }
 export "C" fn ok_inout(inout v: Simd[f32, 4]) -> i32 { return 0; }
 export "C" fn ok_ptr(v: *Simd[f32, 4]) -> i32 { return 0; }
 export "C" fn ok_slice(v: [Simd[f32, 4]]) -> i32 { return 0; }

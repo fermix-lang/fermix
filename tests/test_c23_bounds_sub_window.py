@@ -90,7 +90,7 @@ class TestC23BoundsSubWindow(unittest.TestCase):
     def test_sub_window_contract_and_guard_eliminate_idx_checks(self) -> None:
         src = """module c23_bounds_sub_window_pos;
 
-export fn packet_batch_validate_req(in buf: Slice[u8]) -> u64
+export fn packet_batch_validate_req(buf: Slice[u8]) -> u64
     where requires buf.len >= 16
 {
     var acc: u64 = 0;
@@ -107,7 +107,7 @@ export fn packet_batch_validate_req(in buf: Slice[u8]) -> u64
     return acc;
 }
 
-export fn packet_batch_validate_guard(in buf: Slice[u8]) -> u64 {
+export fn packet_batch_validate_guard(buf: Slice[u8]) -> u64 {
     if buf.len < 16 {
         return 0;
     }
@@ -125,7 +125,7 @@ export fn packet_batch_validate_guard(in buf: Slice[u8]) -> u64 {
     return acc;
 }
 
-export fn packet_batch_validate_lt(in buf: Slice[u8]) -> u64
+export fn packet_batch_validate_lt(buf: Slice[u8]) -> u64
     where requires buf.len >= 16
 {
     var acc: u64 = 0;
@@ -153,9 +153,9 @@ fn main() -> i32 {
     data[18] = 1;
     data[19] = 0;
     let expected: u64 = 16909060 + 256;
-    let r1: u64 = packet_batch_validate_req(in data);
-    let r2: u64 = packet_batch_validate_guard(in data);
-    let r3: u64 = packet_batch_validate_lt(in data);
+    let r1: u64 = packet_batch_validate_req(data);
+    let r2: u64 = packet_batch_validate_guard(data);
+    let r3: u64 = packet_batch_validate_lt(data);
     if r1 == expected && r2 == expected && r3 == expected {
         return 0;
     }
@@ -183,7 +183,7 @@ fn main() -> i32 {
     def test_sub_window_soundness_negative_retains_idx_checks_and_traps(self) -> None:
         src = """module c23_bounds_sub_window_neg;
 
-export fn unguarded_sub_window(in buf: Slice[u8]) -> u32 {
+export fn unguarded_sub_window(buf: Slice[u8]) -> u32 {
     var acc: u32 = 0;
     var off: usize = 0;
     while off <= buf.len - 16 {
@@ -197,7 +197,7 @@ export fn unguarded_sub_window(in buf: Slice[u8]) -> u32 {
     return acc;
 }
 
-export fn past_window_oob(in buf: Slice[u8]) -> u8
+export fn past_window_oob(buf: Slice[u8]) -> u8
     where requires buf.len >= 16
 {
     var acc: u8 = 0;
@@ -211,7 +211,7 @@ export fn past_window_oob(in buf: Slice[u8]) -> u8
 
 fn main() -> i32 {
     var short_buf: [u8; 4] = [1, 2, 3, 4];
-    let _v: u32 = unguarded_sub_window(in short_buf);
+    let _v: u32 = unguarded_sub_window(short_buf);
     return 0;
 }
 """

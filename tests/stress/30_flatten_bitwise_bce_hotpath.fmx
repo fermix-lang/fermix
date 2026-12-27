@@ -5,7 +5,7 @@ module stress_30_flatten_bitwise_bce_hotpath;
 // checks under dominated interval BCE.
 
 @flatten
-fn bitmix_checksum(in buf: [u8], base: usize, n: usize) -> u64 {
+fn bitmix_checksum(buf: [u8], base: usize, n: usize) -> u64 {
     var acc: u64 = 0x1234_5678;
     if base <= buf.len && n <= buf.len - base {
         for i in 0..n {
@@ -20,7 +20,7 @@ fn bitmix_checksum(in buf: [u8], base: usize, n: usize) -> u64 {
 }
 
 @flatten
-fn bitmask_window_fold(in buf: [u8], mask: u8, n: usize) -> u64 {
+fn bitmask_window_fold(buf: [u8], mask: u8, n: usize) -> u64 {
     var acc: u64 = 0;
     if n <= buf.len && n <= 64 {
         for i in 0..n {
@@ -35,7 +35,7 @@ fn bitmask_window_fold(in buf: [u8], mask: u8, n: usize) -> u64 {
 }
 
 @flatten
-export "C" fn flatten_crc_like_scalar(in data: [u8], seed: u32, len: usize) -> u32 {
+export "C" fn flatten_crc_like_scalar(data: [u8], seed: u32, len: usize) -> u32 {
     var crc: u32 = seed;
     if len <= data.len {
         for i in 0..len {
@@ -48,7 +48,7 @@ export "C" fn flatten_crc_like_scalar(in data: [u8], seed: u32, len: usize) -> u
 }
 
 @flatten
-fn bounded_bit_scan(in buf: [u8], start: usize, end: usize) -> i64 {
+fn bounded_bit_scan(buf: [u8], start: usize, end: usize) -> i64 {
     var found: i64 = -1;
     if start <= end && end <= buf.len {
         for i in start..end {
@@ -61,7 +61,7 @@ fn bounded_bit_scan(in buf: [u8], start: usize, end: usize) -> i64 {
     return found;
 }
 
-fn ref_crc_like_scalar(in data: [u8], seed: u32, len: usize) -> u32 {
+fn ref_crc_like_scalar(data: [u8], seed: u32, len: usize) -> u32 {
     var crc: u32 = seed;
     if len <= data.len {
         for i in 0..len {
@@ -80,25 +80,25 @@ fn main() -> i32 using (IO) {
     }
     data[9] = 0x80;
 
-    let s1: u64 = bitmix_checksum(in data, 0, 16);
+    let s1: u64 = bitmix_checksum(data, 0, 16);
     @assert((s1 as i64) == -7487948590593764167);
     // Guard failures return the initial seed unchanged.
-    @assert(bitmix_checksum(in data, 0, 0) == 0x1234_5678);
-    @assert(bitmix_checksum(in data, 20, 4) == 0x1234_5678);
+    @assert(bitmix_checksum(data, 0, 0) == 0x1234_5678);
+    @assert(bitmix_checksum(data, 20, 4) == 0x1234_5678);
 
-    let w1: u64 = bitmask_window_fold(in data, 0x7F, 8);
-    let w2: u64 = bitmask_window_fold(in data, 0x7F, 8);
+    let w1: u64 = bitmask_window_fold(data, 0x7F, 8);
+    let w2: u64 = bitmask_window_fold(data, 0x7F, 8);
     @assert(w1 == w2);
-    @assert(bitmask_window_fold(in data, 0x7F, 100) == 0);
+    @assert(bitmask_window_fold(data, 0x7F, 100) == 0);
 
-    let crc_direct: u32 = flatten_crc_like_scalar(in data, 2166136261, 16);
-    let crc_ref: u32 = ref_crc_like_scalar(in data, 2166136261, 16);
+    let crc_direct: u32 = flatten_crc_like_scalar(data, 2166136261, 16);
+    let crc_ref: u32 = ref_crc_like_scalar(data, 2166136261, 16);
     @assert(crc_direct == crc_ref);
-    @assert(flatten_crc_like_scalar(in data, 7, 1000) == 7);
+    @assert(flatten_crc_like_scalar(data, 7, 1000) == 7);
 
-    @assert(bounded_bit_scan(in data, 0, 16) == 9);
-    @assert(bounded_bit_scan(in data, 0, 9) == -1);
-    @assert(bounded_bit_scan(in data, 5, 4) == -1);
+    @assert(bounded_bit_scan(data, 0, 16) == 9);
+    @assert(bounded_bit_scan(data, 0, 9) == -1);
+    @assert(bounded_bit_scan(data, 5, 4) == -1);
 
     @print_kv("stress_30_flatten_bitwise_ok", s1);
     return 0;

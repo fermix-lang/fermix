@@ -157,7 +157,7 @@ class EmitTvV3BackendWitnessTests(unittest.TestCase):
 
     def test_subk_bce_positive_and_underflow_tamper(self) -> None:
         src = (
-            "fn scan_win(in buf: Slice[u8]) -> u64 using (Simd) {\n"
+            "fn scan_win(buf: Slice[u8]) -> u64 using (Simd) {\n"
             "    if buf.len < 8 { return 0; }\n"
             "    var off: usize = 0;\n"
             "    var acc: u64 = 0;\n"

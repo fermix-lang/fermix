@@ -373,7 +373,7 @@ struct ArenaSlotI64 {
 }
 
 impl ArenaSlotI64 {
-    subscript at(in self, h: ArenaHandle) -> i64 {
+    subscript at(self, h: ArenaHandle) -> i64 {
         let i: i64 = h.index as i64;
         if i == 0 && self.gens[0] == h.gen {
             yield self.values[0];

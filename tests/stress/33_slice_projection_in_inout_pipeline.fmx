@@ -3,7 +3,7 @@ module stress_33_slice_projection_in_inout_pipeline;
 // Contract Stress Case 33: Slice projections with `in`, `inout`, and dynamic
 // sub-slices (`src[lo..hi]`) flowing through multi-stage pipeline helpers.
 
-fn forward_xor(in src: [u8], inout dst: [u8], key: u8) -> i64 {
+fn forward_xor(src: [u8], inout dst: [u8], key: u8) -> i64 {
     var n: usize = src.len;
     if dst.len < n {
         n = dst.len;
@@ -16,7 +16,7 @@ fn forward_xor(in src: [u8], inout dst: [u8], key: u8) -> i64 {
     return written;
 }
 
-fn reverse_read_sum(in src: [u8], base: usize, count: usize) -> u64 {
+fn reverse_read_sum(src: [u8], base: usize, count: usize) -> u64 {
     var acc: u64 = 0;
     if base <= src.len && count <= src.len - base {
         var i: usize = 0;
@@ -29,7 +29,7 @@ fn reverse_read_sum(in src: [u8], base: usize, count: usize) -> u64 {
     return acc;
 }
 
-fn project_and_scale(in src: [u8], lo: usize, hi: usize, inout dst: [u8], scale: u8) -> i64 {
+fn project_and_scale(src: [u8], lo: usize, hi: usize, inout dst: [u8], scale: u8) -> i64 {
     if lo <= hi && hi <= src.len {
         let view: [u8] = src[lo..hi];
         var n: usize = view.len;
@@ -60,27 +60,27 @@ fn main() -> i32 using (IO) {
     }
 
     var dst: [u8; 10] = [0; 10];
-    let written: i64 = forward_xor(in src, inout dst, 0x3C);
+    let written: i64 = forward_xor(src, inout dst, 0x3C);
     @assert(written == 10);
     @assert(dst[0] == ((1) ^ 0x3C));
     @assert(dst[9] == ((46) ^ 0x3C));
 
     // reverse_read_sum of dst[2..8] bytes: (11,16,21,26,31,36 xor 0x3C)
-    let rev_sum: u64 = reverse_read_sum(in dst, 2, 6);
+    let rev_sum: u64 = reverse_read_sum(dst, 2, 6);
     // dst[2..8] = 55,44,41,38,35,24 -> reversed sum = 237
     @assert(rev_sum == 237);
 
     // Project sub-slice src[3..8] into out and scale by 2.
     var out: [u8; 10] = [0; 10];
-    let projected: i64 = project_and_scale(in src, 3, 8, inout out, 2);
+    let projected: i64 = project_and_scale(src, 3, 8, inout out, 2);
     @assert(projected == 5);
     @assert(out[0] == ((3 * 5 + 1) * 2));
     @assert(out[4] == ((7 * 5 + 1) * 2));
-    @assert(project_and_scale(in src, 8, 3, inout out, 2) == -1);
-    @assert(project_and_scale(in src, 3, 11, inout out, 2) == -1);
+    @assert(project_and_scale(src, 8, 3, inout out, 2) == -1);
+    @assert(project_and_scale(src, 3, 11, inout out, 2) == -1);
 
     // Dynamic window reversal checksum across full slice.
-    let full_rev: u64 = reverse_read_sum(in src, 0, 10);
+    let full_rev: u64 = reverse_read_sum(src, 0, 10);
     @assert(full_rev == 235);
 
     // inout slice mutation on a sub-slice projection.

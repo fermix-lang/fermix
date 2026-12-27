@@ -99,7 +99,7 @@ class TestC23IfElseTernaryStore(unittest.TestCase):
     def test_sat_add_u8_folds_to_single_ternary_store_and_runs_exact(self) -> None:
         src = """module ternary_store_pos;
 
-fn sat_add_u8(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize)
+fn sat_add_u8(a: Slice[u8], b: Slice[u8], inout dst: Slice[u8], n: usize)
     where requires(n <= a.len && n <= b.len && n <= dst.len)
 {
     for i in 0..n {
@@ -126,7 +126,7 @@ fn main() -> i32 {
     var a: [u8; 8] = [0, 10, 200, 255, 128, 127, 50, 250];
     var b: [u8; 8] = [0, 20, 100, 1, 128, 128, 205, 10];
     var dst: [u8; 8] = [0; 8];
-    sat_add_u8(in a, in b, inout dst, 8);
+    sat_add_u8(a, b, inout dst, 8);
     let expected: [u8; 8] = [0, 30, 255, 255, 255, 255, 255, 255];
     for i in 0..8 {
         if dst[i] != expected[i] {
@@ -264,7 +264,7 @@ fn main() -> i32 {
     def test_sat_add_u8_variants_and_live_sum_fallback(self) -> None:
         src = """module ternary_store_sat_variants;
 
-fn sat_add_u8_le(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize)
+fn sat_add_u8_le(a: Slice[u8], b: Slice[u8], inout dst: Slice[u8], n: usize)
     where requires(n <= a.len && n <= b.len && n <= dst.len)
 {
     for i in 0..n {
@@ -277,7 +277,7 @@ fn sat_add_u8_le(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usiz
     }
 }
 
-fn sat_add_u8_inplace(inout a: Slice[u8], in b: Slice[u8], n: usize)
+fn sat_add_u8_inplace(inout a: Slice[u8], b: Slice[u8], n: usize)
     where requires(n <= a.len && n <= b.len)
 {
     for i in 0..n {
@@ -290,7 +290,7 @@ fn sat_add_u8_inplace(inout a: Slice[u8], in b: Slice[u8], n: usize)
     }
 }
 
-fn sat_add_u8_live_sum(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize) -> i32
+fn sat_add_u8_live_sum(a: Slice[u8], b: Slice[u8], inout dst: Slice[u8], n: usize) -> i32
     where requires(n <= a.len && n <= b.len && n <= dst.len)
 {
     var hi: i32 = 0;
@@ -314,14 +314,14 @@ fn main() -> i32 {
     let expected: [u8; 9] = [0, 255, 255, 255, 255, 255, 255, 255, 255];
     var dst: [u8; 9] = [0; 9];
 
-    sat_add_u8_le(in a, in b, inout dst, 9);
+    sat_add_u8_le(a, b, inout dst, 9);
     for i in 0..9 {
         if dst[i] != expected[i] {
             return 1;
         }
     }
 
-    let hi: i32 = sat_add_u8_live_sum(in a, in b, inout dst, 9);
+    let hi: i32 = sat_add_u8_live_sum(a, b, inout dst, 9);
     if hi != 1 {
         return 2;
     }
@@ -331,7 +331,7 @@ fn main() -> i32 {
         }
     }
 
-    sat_add_u8_inplace(inout a, in b, 9);
+    sat_add_u8_inplace(inout a, b, 9);
     for i in 0..9 {
         if a[i] != expected[i] {
             return 4;
@@ -373,7 +373,7 @@ fn main() -> i32 {
 
         src = """module ternary_store_vec;
 
-export fn sat_add_u8(in a: Slice[u8], in b: Slice[u8], inout dst: Slice[u8], n: usize)
+export fn sat_add_u8(a: Slice[u8], b: Slice[u8], inout dst: Slice[u8], n: usize)
     where requires(n <= a.len && n <= b.len && n <= dst.len)
 {
     for i in 0..n {

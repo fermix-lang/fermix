@@ -65,7 +65,7 @@ struct Holder {
     count: i64
 }
 
-fn sum_bytes(in data: [u8]) -> i64 {
+fn sum_bytes(data: [u8]) -> i64 {
     var total: i64 = 0;
     var i: usize = 0;
     while i < data.len {
@@ -75,13 +75,13 @@ fn sum_bytes(in data: [u8]) -> i64 {
     return total;
 }
 
-fn check_holder(in h: Holder) -> i64 {
-    return sum_bytes(in h.buf);
+fn check_holder(h: Holder) -> i64 {
+    return sum_bytes(h.buf);
 }
 
 fn main() -> i32 {
     var h = Holder.{ buf: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8], count: 8 };
-    let total = check_holder(in h);
+    let total = check_holder(h);
     if total != 36 {
         return 1;
     }
@@ -89,7 +89,7 @@ fn main() -> i32 {
 }
 """
         c_text = self._run_e2e_sanitized("in_struct_u8_to_in_slice", source, expected_rc=0)
-        self.assertIn("h->buf, (size_t)8", c_text)
+        self.assertIn("h.buf, (size_t)8", c_text)
         self.assertNotIn("&(h->buf)", c_text)
 
     def test_inout_struct_param_u8_array_field_to_inout_slice_mutates_in_place(self) -> None:
@@ -134,7 +134,7 @@ struct Holder {
     vals: [i64; 4]
 }
 
-fn sum_i64(in xs: [i64]) -> i64 {
+fn sum_i64(xs: [i64]) -> i64 {
     var s: i64 = 0;
     var i: usize = 0;
     while i < xs.len {
@@ -154,10 +154,10 @@ fn double_i64(inout xs: [i64]) {
 
 fn main() -> i32 {
     var h = Holder.{ vals: [10, 20, 30, 40] };
-    let before = sum_i64(in h.vals);
+    let before = sum_i64(h.vals);
     if before != 100 { return 1; }
     double_i64(inout h.vals);
-    let after = sum_i64(in h.vals);
+    let after = sum_i64(h.vals);
     if after != 200 { return 2; }
     if h.vals[3] != 80 { return 3; }
     return 0;
@@ -180,7 +180,7 @@ struct Outer {
     marker: i64
 }
 
-fn sum_bytes(in xs: [u8]) -> i64 {
+fn sum_bytes(xs: [u8]) -> i64 {
     var s: i64 = 0;
     var i: usize = 0;
     while i < xs.len {
@@ -198,8 +198,8 @@ fn bump_bytes(inout xs: [u8]) {
     }
 }
 
-fn read_outer(in a: Outer) -> i64 {
-    return sum_bytes(in a.b.arr);
+fn read_outer(a: Outer) -> i64 {
+    return sum_bytes(a.b.arr);
 }
 
 fn mutate_outer(inout a: Outer) {
@@ -208,10 +208,10 @@ fn mutate_outer(inout a: Outer) {
 
 fn main() -> i32 {
     var a = Outer.{ b: Inner.{ arr: [1u8, 2u8, 3u8, 4u8] }, marker: 9 };
-    if sum_bytes(in a.b.arr) != 10 { return 1; }
-    if read_outer(in a) != 10 { return 2; }
+    if sum_bytes(a.b.arr) != 10 { return 1; }
+    if read_outer(a) != 10 { return 2; }
     mutate_outer(inout a);
-    if read_outer(in a) != 14 { return 3; }
+    if read_outer(a) != 14 { return 3; }
     bump_bytes(inout a.b.arr);
     if a.b.arr[0] != 3u8 || a.b.arr[3] != 6u8 { return 4; }
     return 0;
@@ -235,13 +235,13 @@ fn mutate(inout xs: [u8]) {
     }
 }
 
-fn bad(in s: Holder) {
+fn bad(s: Holder) {
     mutate(inout s.buf);
 }
 
 fn main() -> i32 {
     var h = Holder.{ buf: [1u8, 2u8, 3u8, 4u8] };
-    bad(in h);
+    bad(h);
     return 0;
 }
 """

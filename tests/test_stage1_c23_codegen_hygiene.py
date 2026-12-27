@@ -143,6 +143,44 @@ fn main() -> i32 {
         )
         subprocess.run([str(kw_bin)], cwd=ROOT, check=True)
 
+    def test_readonly_struct_param_call_escapes_c_keyword_var(self) -> None:
+        ro_kw_fmx = self.work / "ro_struct_kw.fmx"
+        ro_kw_fmx.write_text(
+            """\
+module ro_struct_kw;
+
+struct FrameBuffer {
+    short: i32,
+    int: i32,
+    long: i64,
+    double: i32,
+}
+
+fn frame_total(fb: FrameBuffer) -> i64 {
+    return (fb.short as i64) + (fb.int as i64) + fb.long + (fb.double as i64);
+}
+
+fn main() -> i32 {
+    let short: FrameBuffer = FrameBuffer.{ short: 10, int: 20, long: 30, double: 40 };
+    if frame_total(short) != 100 { return 1; }
+    return 0;
+}
+""",
+            encoding="utf-8",
+        )
+        ro_kw_c = self.work / "ro_struct_kw.c"
+        ro_kw_bin = self.work / "ro_struct_kw_bin"
+        subprocess.run([str(self.stage1), "emit", str(ro_kw_fmx), str(ro_kw_c)], cwd=ROOT, check=True)
+        emitted = ro_kw_c.read_text(encoding="utf-8")
+        self.assertIn("&_fmx_short", emitted)
+        self.assertNotIn("&short", emitted)
+        subprocess.run(
+            [CC, "-std=c23", "-Wall", "-Wextra", "-Werror", str(ro_kw_c), "-o", str(ro_kw_bin)],
+            cwd=ROOT,
+            check=True,
+        )
+        subprocess.run([str(ro_kw_bin)], cwd=ROOT, check=True)
+
     def test_no_overlength_string_literals_in_stage1_c(self) -> None:
         overlength: list[tuple[int, str]] = []
         for match in re.finditer(r'"(?:\\.|[^"\\])*"', self.stage1_emitted_text):

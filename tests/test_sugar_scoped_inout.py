@@ -139,7 +139,7 @@ fn bump(inout n: i64) {
     n += 5;
 }
 
-fn read_val(in n: i64) -> i64 {
+fn read_val(n: i64) -> i64 {
     return n + 1;
 }
 
@@ -152,7 +152,7 @@ fn main() -> i32 {
         f = 40;
         f += 2;
         bump(inout f);
-        seen_x = read_val(in f);
+        seen_x = read_val(f);
     }
     {
         inout nested: i64 = s.inner.val;
@@ -220,7 +220,7 @@ struct Quad {
 }
 
 impl Quad {
-    subscript at(in self, idx: i64) -> i64 {
+    subscript at(self, idx: i64) -> i64 {
         if idx == 0 {
             yield self.a;
         } else if idx == 1 {

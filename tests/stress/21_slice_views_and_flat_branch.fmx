@@ -20,7 +20,7 @@ enum ParseErr {
 }
 
 @flatten
-export "C" fn slice_xor_checksum(in s: [u8]) -> u64 {
+export "C" fn slice_xor_checksum(s: [u8]) -> u64 {
     var acc: u64 = 0;
     var i: usize = 0;
     while i < s.len {
@@ -31,7 +31,7 @@ export "C" fn slice_xor_checksum(in s: [u8]) -> u64 {
 }
 
 @flatten
-export "C" fn slice_cursor_copy_xor(inout dst: [u8], in src: [u8], key: u8) -> usize {
+export "C" fn slice_cursor_copy_xor(inout dst: [u8], src: [u8], key: u8) -> usize {
     var pos: usize = 0;
     while pos + 4 <= src.len && pos + 4 <= dst.len {
         dst[pos] = src[pos] ^ key;
@@ -44,7 +44,7 @@ export "C" fn slice_cursor_copy_xor(inout dst: [u8], in src: [u8], key: u8) -> u
 }
 
 @flatten
-export "C" fn slice_window_sum(in s: [u8], base: usize, n: usize) -> u64 {
+export "C" fn slice_window_sum(s: [u8], base: usize, n: usize) -> u64 {
     var acc: u64 = 0;
     if base <= s.len && n <= s.len - base {
         for i in 0..n {
@@ -54,7 +54,7 @@ export "C" fn slice_window_sum(in s: [u8], base: usize, n: usize) -> u64 {
     return acc;
 }
 
-fn parse_header_magic(in frame: [u8]) -> u64 ! ParseErr {
+fn parse_header_magic(frame: [u8]) -> u64 ! ParseErr {
     if frame.len < 4 {
         fail ParseErr.TooShort;
     }
@@ -96,7 +96,7 @@ fn main() -> i32 using (IO) {
     }
 
     // 1. Direct zero-copy sub-slicing from fixed array [u8; 4096] into @flatten functions
-    let copied: usize = slice_cursor_copy_xor(inout out_buf[0..64], in backing[64..128], 0x5A);
+    let copied: usize = slice_cursor_copy_xor(inout out_buf[0..64], backing[64..128], 0x5A);
     @assert(copied == 64);
     @assert(out_buf[0] == (0x46 ^ 0x5A));
     @assert(out_buf[3] == (0x34 ^ 0x5A));
@@ -107,26 +107,26 @@ fn main() -> i32 using (IO) {
     @assert(frame_view.len == 64);
     @assert(sub_hdr.len == 4);
 
-    let chk_full: u64 = slice_xor_checksum(in frame_view);
-    let chk_sub: u64 = slice_xor_checksum(in frame_view[0..4]);
+    let chk_full: u64 = slice_xor_checksum(frame_view);
+    let chk_sub: u64 = slice_xor_checksum(frame_view[0..4]);
     @assert(chk_sub == (0x46 ^ 0x4D ^ 0x12 ^ 0x34));
     @assert(chk_full != 0);
 
     // 3. Mutable local slice view + zero-copy sub-slice mutation
     var mut_dst: [u8] = out_buf[128..192];
-    let copied2: usize = slice_cursor_copy_xor(inout mut_dst, in frame_view, 0xA5);
+    let copied2: usize = slice_cursor_copy_xor(inout mut_dst, frame_view, 0xA5);
     @assert(copied2 == 64);
     @assert(out_buf[128] == (0x46 ^ 0xA5));
 
     // 4. Dominated interval BCE on `in [u8]` slice view
-    let wsum: u64 = slice_window_sum(in sub_hdr, 0, 4);
+    let wsum: u64 = slice_window_sum(sub_hdr, 0, 4);
     @assert(wsum == (0x46 + 0x4D + 0x12 + 0x34));
 
     // 5. Fallible `catch =>` + payload enum `match` (flattened CORE_BRANCH + CORE_BIND)
-    let ok_val: u64 = parse_header_magic(in sub_hdr) catch _e => 999;
+    let ok_val: u64 = parse_header_magic(sub_hdr) catch _e => 999;
     @assert(ok_val == 0x1234);
 
-    let bad_val: u64 = parse_header_magic(in backing[0..2]) catch e => {
+    let bad_val: u64 = parse_header_magic(backing[0..2]) catch e => {
         var code: u64 = 0;
         match e {
             ParseErr.TooShort => { code = 777; }

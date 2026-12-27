@@ -26,7 +26,7 @@ frozen enum AbiEvent {
     Data(u32, u32),
 }
 
-export "C" fn abi_inspect_header(in hdr: PacketHeader) -> u64 {
+export "C" fn abi_inspect_header(@byref hdr: PacketHeader) -> u64 {
     return hdr.checksum + (hdr.length as u64);
 }
 

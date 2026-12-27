@@ -140,25 +140,25 @@ fn main() -> i32 using (IO) {
 
     def test_atomic_load_and_arc_atomic_load_accept_in_borrow(self) -> None:
         sync_text = (ROOT / "std" / "sync.fmx").read_text(encoding="utf-8")
-        self.assertIn("pub fn atomic_load(in a: AtomicI64) -> i64 using (FFI)", sync_text)
+        self.assertIn("pub fn atomic_load(a: AtomicI64) -> i64 using (FFI)", sync_text)
         self.assertIn(
-            "pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
+            "pub fn arc_atomic_load(a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
             sync_text,
         )
         sync_path = (ROOT / "std" / "sync.fmx").resolve().as_posix()
         src = f"""module t_atomic_load_in;
 import "{sync_path}";
 
-fn read_both(in a: AtomicI64, in arc_a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {{
-    let v1: i64 = atomic_load(in a);
-    let v2: i64 = arc_atomic_load(in arc_a);
+fn read_both(a: AtomicI64, arc_a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {{
+    let v1: i64 = atomic_load(a);
+    let v2: i64 = arc_atomic_load(arc_a);
     return v1 + v2;
 }}
 
 fn main() -> i32 using (Mem, FFI, Alloc) {{
     let a: AtomicI64 = atomic_new(7);
     let arc_a: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(13));
-    let total: i64 = read_both(in a, in arc_a);
+    let total: i64 = read_both(a, arc_a);
     if total != 20 {{
         return 1;
     }}
