@@ -104,7 +104,7 @@ fn main() -> i32 {
 }
 """
         c_text = self._run_c23("enum_struct_variant", src)
-        self.assertIn("Msg m = (Msg){ .tag = Msg_Tag_Move, .data.Move = { .x = 10, .y = 20 } };", c_text)
+        self.assertIn("Msg m = (Msg){ .tag = Msg_Tag_Move, .payload.Move = { .x = 10, .y = 20 } };", c_text)
 
     def test_monomorphized_generic_struct_and_local_field(self) -> None:
         src_lit = """\

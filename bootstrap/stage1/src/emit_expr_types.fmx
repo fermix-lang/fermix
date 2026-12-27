@@ -928,7 +928,7 @@ fn emit_payload_enum_ctors(stream: i64, src: i64, out: i64, name_pos: i64, lbrac
             emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, "_Tag_");
             emit_tok_text(stream, src, out, var_pos);
-            fmx_str_push_cstr(out, ", .data.");
+            fmx_str_push_cstr(out, ", .payload.");
             emit_tok_text(stream, src, out, var_pos);
             fmx_str_push_cstr(out, " = { ");
             var j: i64 = 0;
@@ -1099,7 +1099,7 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
             }
         }
 
-        fmx_str_push_cstr(out, "    } data;\n} ");
+        fmx_str_push_cstr(out, "    } payload;\n} ");
         emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, ";\n");
         if emit_ctors {
