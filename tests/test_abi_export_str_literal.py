@@ -184,9 +184,20 @@ class AbiExportStrLiteralTests(Stage1TestCase):
                 "KNOWN_FMX_STR_EXPORT_FAILURES to lock the fix permanently.",
             )
             self.assertIn(
-                "fmx_str_t",
-                diag_cast,
-                f"expected fmx_str_t struct-cast diagnostic, got:\n{diag_cast}\n{c_cast}",
+                "((size_t)(s))",
+                c_cast,
+                f"expected invalid struct-to-size_t cast in emitted C:\n{c_cast}",
+            )
+            self.assertTrue(
+                any(
+                    tok in diag_cast
+                    for tok in (
+                        "fmx_str_t",
+                        "aggregate value used where an integer was expected",
+                        "cannot convert",
+                    )
+                ),
+                f"expected fmx_str_t struct-cast diagnostic (GCC/Clang), got:\n{diag_cast}\n{c_cast}",
             )
         else:
             self.assertEqual(
