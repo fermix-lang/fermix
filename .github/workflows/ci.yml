@@ -381,11 +381,25 @@ jobs:
         run: |
           gcc --version
 
+      - name: Cache precompiled Stage-1 seed binary (Windows)
+        id: seed-cache-windows
+        if: runner.os == 'Windows' && (needs.route.outputs.compiler_bootstrap == 'true' || needs.route.outputs.abi_and_examples == 'true')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fermix.exe
+          key: fermix-seed-${{ runner.os }}-${{ hashFiles('bootstrap/seed/fermix1.c', 'runtime/**') }}
+
       - name: Build zero-Rust Stage-1 C23 seed & check Fermix examples (Windows)
         if: runner.os == 'Windows' && (needs.route.outputs.compiler_bootstrap == 'true' || needs.route.outputs.abi_and_examples == 'true')
         shell: pwsh
+        env:
+          SEED_CACHE_HIT: ${{ steps.seed-cache-windows.outputs.cache-hit }}
         run: |
-          gcc -std=c23 -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections "-Wl,--gc-sections" -Wall -Wextra -Werror -Iruntime bootstrap/seed/fermix1.c runtime/fermix_std.c -o fermix.exe
+          if ($env:SEED_CACHE_HIT -ne "true" -or -not (Test-Path .\fermix.exe)) {
+            gcc -std=c23 -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections "-Wl,--gc-sections" -Wall -Wextra -Werror -Iruntime bootstrap/seed/fermix1.c runtime/fermix_std.c -o fermix.exe
+          } else {
+            Write-Host "Reusing cached precompiled fermix.exe seed binary."
+          }
           .\fermix.exe version
           .\fermix.exe check examples\enum_match.fmx
           .\fermix.exe check examples\error_handling.fmx
@@ -395,12 +409,21 @@ jobs:
           .\fermix.exe check examples\static_contracts.fmx
           .\fermix.exe check examples\generic_bounds.fmx
 
+      - name: Cache precompiled Stage-1 seed binary (Linux)
+        id: seed-cache-linux
+        if: runner.os == 'Linux' && (needs.route.outputs.compiler_bootstrap == 'true' || needs.route.outputs.abi_and_examples == 'true' || needs.route.outputs.stress_and_asm == 'true')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fermix/seed
+          key: fermix-seed-${{ runner.os }}-${{ hashFiles('bootstrap/seed/fermix1.c', 'runtime/**') }}
+
       - name: Build zero-Rust Stage-1 bootstrap compiler (Linux)
         if: runner.os == 'Linux' && (needs.route.outputs.compiler_bootstrap == 'true' || needs.route.outputs.abi_and_examples == 'true' || needs.route.outputs.stress_and_asm == 'true')
         env:
           REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
+          export FERMIX_SEED_CACHE_DIR="$HOME/.cache/fermix/seed"
           if [ "$REF_TYPE" = "tag" ]; then
             python3 scripts/verify-bootstrap.py --out-stage1 /tmp/fermix1_ci
           else
