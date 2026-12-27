@@ -16,6 +16,7 @@ extern "C" fn fmx_atomic_new(init: i64) -> i64;
 extern "C" fn fmx_atomic_load(h: i64) -> i64;
 extern "C" fn fmx_atomic_store(h: i64, val: i64);
 extern "C" fn fmx_atomic_fetch_add(h: i64, delta: i64) -> i64;
+extern "C" fn fmx_atomic_fetch_sub(h: i64, delta: i64) -> i64;
 extern "C" fn fmx_atomic_cas(h: i64, expected: i64, desired: i64) -> i64;
 extern "C" fn fmx_atomic_free(h: i64);
 
@@ -81,7 +82,7 @@ impl AtomicI64 {
     fn fetch_sub(inout self: AtomicI64, delta: i64) -> i64 using (FFI) {
         var prev: i64 = 0;
         raw(FFI) {
-            prev = fmx_atomic_fetch_add(self.handle, 0 - delta);
+            prev = fmx_atomic_fetch_sub(self.handle, delta);
         }
         return prev;
     }
@@ -597,7 +598,7 @@ pub fn arc_atomic_fetch_sub(inout a: Arc[AtomicI64], delta: i64) -> i64 using (M
     }
     var prev: i64 = 0;
     raw(FFI) {
-        prev = fmx_atomic_fetch_add(h, 0 - delta);
+        prev = fmx_atomic_fetch_sub(h, delta);
     }
     return prev;
 }

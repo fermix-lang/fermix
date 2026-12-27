@@ -239,6 +239,7 @@ pub extern "C" fn fmx_atomic_new(init: i64) -> i64;
 pub extern "C" fn fmx_atomic_load(h: i64) -> i64;
 pub extern "C" fn fmx_atomic_store(h: i64, val: i64) -> unit;
 pub extern "C" fn fmx_atomic_fetch_add(h: i64, delta: i64) -> i64;
+pub extern "C" fn fmx_atomic_fetch_sub(h: i64, delta: i64) -> i64;
 pub extern "C" fn fmx_atomic_cas(h: i64, expected: i64, desired: i64) -> i64;
 pub extern "C" fn fmx_atomic_free(h: i64) -> unit;
 

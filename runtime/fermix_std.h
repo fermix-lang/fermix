@@ -345,6 +345,7 @@ int64_t fmx_atomic_new(int64_t init);
 int64_t fmx_atomic_load(int64_t h);
 void fmx_atomic_store(int64_t h, int64_t val);
 int64_t fmx_atomic_fetch_add(int64_t h, int64_t delta);
+int64_t fmx_atomic_fetch_sub(int64_t h, int64_t delta);
 int64_t fmx_atomic_cas(int64_t h, int64_t expected, int64_t desired);
 void fmx_atomic_free(int64_t h);
 

@@ -74,6 +74,11 @@ class StdlibMethodContractTests(unittest.TestCase):
         ):
             self.assertIn(required, sync_code, f"Missing in std/sync.fmx: {required}")
 
+        # fetch_sub must use the runtime atomic subtraction, never `0 - delta`
+        # (which would negate INT64_MIN with signed overflow UB in raw FFI).
+        self.assertIn("fmx_atomic_fetch_sub", sync_code)
+        self.assertNotIn("0 - delta", sync_code)
+
         # Hard boundaries: do not alter `arc_atomic_load` or `arc_chan_recv` signatures.
         self.assertIn(
             "pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
@@ -267,6 +272,17 @@ fn main() -> i32 using (Mem, FFI, IO) {
     let c_ro: AtomicI64 = atomic_new(7);
     let v_ro: i64 = c_ro.load();
     if v_ro != 7 || c_ro.load() != 7 { return 20; }
+
+    // fetch_sub with INT64_MIN delta must wrap without signed-overflow UB.
+    let i64_min: i64 = -9223372036854775807 - 1;
+    var edge: AtomicI64 = atomic_new(5);
+    if edge.inout.fetch_sub(i64_min) != 5 { return 21; }
+    if edge.load() != -9223372036854775803 { return 22; }
+    if edge.inout.fetch_sub(i64_min) != -9223372036854775803 { return 23; }
+    if edge.load() != 5 { return 24; }
+    var edge_arc: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(5));
+    if edge_arc.inout.fetch_sub(i64_min) != 5 { return 25; }
+    if arc_atomic_load(in edge_arc) != -9223372036854775803 { return 26; }
 
     // 2. Arc[T] generic UFCS + Arc[AtomicI64] helpers
     var ac: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(100));
