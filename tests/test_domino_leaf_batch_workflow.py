@@ -47,7 +47,7 @@ class DominoLeafBatchWorkflowTest(unittest.TestCase):
         if self.parsed is not None:
             on_block = self.parsed.get("on", self.parsed.get(True))
             self.assertIsInstance(on_block, dict)
-            self.assertIn("schedule", on_block)
+            self.assertNotIn("schedule", on_block)
             self.assertIn("workflow_dispatch", on_block)
             self.assertNotIn("pull_request_target", on_block)
             self.assertEqual(self.parsed.get("permissions"), {"contents": "read"})
@@ -84,7 +84,7 @@ class DominoLeafBatchWorkflowTest(unittest.TestCase):
             self.assertIn("ci_bot_token", secrets_block)
         else:
             # Stdlib fallback checks when PyYAML is not installed.
-            self.assertIn("schedule:", self.text)
+            self.assertNotIn("schedule:", self.text)
             self.assertIn("workflow_dispatch:", self.text)
             self.assertNotIn("pull_request_target", self.text)
             self.assertRegex(self.text, r"(?m)^permissions:\s*\n  contents: read\s*$")
