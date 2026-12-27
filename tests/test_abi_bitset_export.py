@@ -72,7 +72,7 @@ pub export "C" fn wide_mask_or(a: BitSet[WideFlag, u64], b: BitSet[WideFlag, u64
 
 
 # Strict monotonic ratchet: remove entries once `emit --lib` validates BitSet VALID_MASK on entry.
-KNOWN_MISSING_BITSET_GUARDS: frozenset[str] = frozenset({"export_c_bitset_valid_mask_trap"})
+KNOWN_MISSING_BITSET_GUARDS: frozenset[str] = frozenset()
 
 
 class AbiBitSetExportTests(Stage1TestCase):
@@ -204,8 +204,22 @@ class AbiBitSetExportTests(Stage1TestCase):
             """\
 #include "bitset_abi_rt.h"
 #include <stddef.h>
+#include <stdlib.h>
 
-int main(void) {
+FMX_NORETURN void fermix_trap_code(uint32_t trap_code) {
+    (void)trap_code;
+    exit(42);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && argv[1][0] == 'p') {
+        (void)policy_add_exec(0x8u);
+        return 9;
+    }
+    if (argc > 1 && argv[1][0] == 'w') {
+        (void)wide_mask_or(WideFlag_BIT_Low, (uint64_t)0x8u);
+        return 10;
+    }
     AccessPolicy pol = {
         .narrow = (uint8_t)(NarrowFlag_BIT_Alpha | NarrowFlag_BIT_Omega),
         .mid = (uint16_t)(MidFlag_BIT_First | MidFlag_BIT_Second),
@@ -248,11 +262,15 @@ int main(void) {
         self.assertEqual(cc_res.returncode, 0, cc_res.stdout + cc_res.stderr)
         run_res = _run([str(self.work / "bitset_host")])
         self.assertEqual(run_res.returncode, 0, run_res.stdout + run_res.stderr)
+        perm_trap = _run([str(self.work / "bitset_host"), "p"])
+        self.assertEqual(perm_trap.returncode, 42, perm_trap.stdout + perm_trap.stderr)
+        wide_trap = _run([str(self.work / "bitset_host"), "w"])
+        self.assertEqual(wide_trap.returncode, 42, wide_trap.stdout + wide_trap.stderr)
 
     def test_export_c_bitset_valid_mask_entry_guard_ratchet(self) -> None:
-        self.assertLessEqual(
+        self.assertEqual(
             len(KNOWN_MISSING_BITSET_GUARDS),
-            1,
+            0,
             "KNOWN_MISSING_BITSET_GUARDS ratchet may only shrink, never grow",
         )
         src = """\
@@ -284,6 +302,47 @@ pub export "C" fn has_exec(p: BitSet[Perm, u32]) -> bool {
                 has_guard,
                 f"export \"C\" BitSet entry MUST validate ~VALID_MASK:\n{c_text}",
             )
+            self.assertIn("if (FMX_UNLIKELY((p & ~(Perm_VALID_MASK)) != 0))", c_text)
+
+        guard_host = self.write_file(
+            "bitset_guard_host.c",
+            """\
+#include "bitset_guard_demo.h"
+#include <stdint.h>
+
+int main(int argc, char **argv) {
+    if (argc > 1 && argv[1][0] == 't') {
+        (void)has_exec(0x8u);
+        return 9;
+    }
+    if (!has_exec(Perm_BIT_Exec)) return 1;
+    if (has_exec(Perm_BIT_Read)) return 2;
+    return 0;
+}
+""",
+        )
+        guard_bin = self.work / "bitset_guard_host"
+        cc_flags = [
+            getattr(self, "c_std", "-std=c23"),
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *(["-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else ["-pthread"]),
+            "-I",
+            str(self.work),
+            str(self.work / "bitset_guard_demo.c"),
+            str(guard_host),
+            "-o",
+            str(guard_bin),
+        ]
+        cc_res = _run([self.cc, *cc_flags])
+        self.assertEqual(cc_res.returncode, 0, cc_res.stdout + cc_res.stderr)
+        guard_ok = _run([str(guard_bin)])
+        self.assertEqual(guard_ok.returncode, 0, guard_ok.stdout + guard_ok.stderr)
+        guard_trap = _run([str(guard_bin), "t"])
+        self.assertNotEqual(guard_trap.returncode, 0, "undefined BitSet high bits MUST trap")
+        self.assertNotEqual(guard_trap.returncode, 9, "guard must trap before executing the body")
 
 
 if __name__ == "__main__":
