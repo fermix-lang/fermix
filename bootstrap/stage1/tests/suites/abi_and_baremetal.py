@@ -1259,7 +1259,7 @@ def verify_os_primitives_p1_and_lib_headers(
     h_text = lib_h.read_text(encoding="utf-8")
     c_text = lib_c.read_text(encoding="utf-8")
     for expected in (
-        "typedef struct { void *fn; void *env; } FmxClosure;",
+        "typedef struct { uintptr_t fn; void *env; } FmxClosure;",
         "typedef uint64_t PhysAddr;",
         "typedef FmxClosure TransformFn;",
         "typedef PackedDesc* PackedDescPtr;",
@@ -1298,7 +1298,7 @@ int main(void) {
     if (lib_touch_statics(21u) != 42u) return 2;
     if (g_ext_hw_reg != 21u || g_lib_ticks != 21u) return 3;
     if (lib_run_lifted_closure(10, 32) != 42) return 4;
-    TransformFn cb = { (void *)(uintptr_t)double_cb, NULL };
+    TransformFn cb = { (uintptr_t)double_cb, NULL };
     if (lib_apply_direct_cb(21, cb) != 42) return 5;
     PackedDesc d = { 0x7Fu, (PhysAddr)0x1000u, 0x0003u };
     uint16_t old_f = lib_update_desc_flags(&d, 0x00AAu);

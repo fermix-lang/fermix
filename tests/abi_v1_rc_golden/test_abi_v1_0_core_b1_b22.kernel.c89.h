@@ -123,8 +123,8 @@ FMX_NORETURN void fermix_trap_code(uint32_t trap_code);
 
 #ifndef FMX_CLOSURE_DEFINED
 #define FMX_CLOSURE_DEFINED
-/* Type-erased callable code pointer (opaque word paired with env). Cast via uintptr_t to the exact callee signature before calling. */
-typedef struct { void *fn; void *env; } FmxClosure;
+/* Type-erased callable code address (integer word paired with env). Cast via uintptr_t to the exact callee signature before calling. */
+typedef struct { uintptr_t fn; void *env; } FmxClosure;
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), "closure pair must be 2 words");
 _Static_assert(offsetof(FmxClosure, fn) == 0, "FmxClosure fn offset");

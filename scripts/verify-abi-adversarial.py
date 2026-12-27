@@ -495,7 +495,7 @@ int main(int argc, char **argv) {
     /* C -> Fermix -> C closure callback round-trip */
     int64_t env_bias = 5;
     FmxClosure cb;
-    cb.fn = (void *)(uintptr_t)closure_trampoline;
+    cb.fn = (uintptr_t)closure_trampoline;
     cb.env = &env_bias;
     /* (18*2 + 5) + 1 = 42 */
     assert(fn_apply_closure(18, cb) == 42);

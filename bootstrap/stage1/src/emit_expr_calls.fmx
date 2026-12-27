@@ -949,7 +949,7 @@ fn emit_call_args_from(
                 } else if is_cl_expr {
                     p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
                 } else {
-                    fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)(");
+                    fmx_str_push_cstr(out, "((FmxClosure){ (uintptr_t)(");
                     p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, "), NULL })");
                 }
@@ -1345,12 +1345,12 @@ fn emit_closure_literal_ctx(stream: i64, src: i64, out: i64, p: i64, ctx: i64) -
                 fmx_str_push_i64(out, p);
                 fmx_str_push_cstr(out, "()");
             } else {
-                fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)__fmx_cl_");
+                fmx_str_push_cstr(out, "((FmxClosure){ (uintptr_t)__fmx_cl_");
                 fmx_str_push_i64(out, p);
                 fmx_str_push_cstr(out, ", NULL })");
             }
         } else {
-            fmx_str_push_cstr(out, "((FmxClosure){ (void *)(uintptr_t)__fmx_cl_");
+            fmx_str_push_cstr(out, "((FmxClosure){ (uintptr_t)__fmx_cl_");
             fmx_str_push_i64(out, p);
             fmx_str_push_cstr(out, ", &(__fmx_cenv_");
             fmx_str_push_i64(out, p);

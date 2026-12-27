@@ -300,7 +300,7 @@ fn emit_fcore_lifted_closure(
     if ctx_is_c89(ctx) && cap_n == 0 {
         fmx_str_push_cstr(out, "static FmxClosure __fmx_mkcl_");
         fmx_str_push_i64(out, cl_pos);
-        fmx_str_push_cstr(out, "(void) { FmxClosure c; c.fn = (void *)(uintptr_t)__fmx_cl_");
+        fmx_str_push_cstr(out, "(void) { FmxClosure c; c.fn = (uintptr_t)__fmx_cl_");
         fmx_str_push_i64(out, cl_pos);
         fmx_str_push_cstr(out, "; c.env = NULL; return c; }\n\n");
     }
@@ -715,7 +715,7 @@ fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64, a_u: i64, a_i0: i6
 
 fn emit_c_closure_typedefs_pruned(out: i64, h: i64) using (FFI) {
     if (h & PRL_H_CLOSURE) != 0 || (h & PRL_H_OWNED_CLOSURE) != 0 {
-        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\n/* Type-erased callable code pointer (opaque word paired with env). Cast via uintptr_t to the exact callee signature before calling. */\ntypedef struct { void *fn; void *env; } FmxClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n#endif\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\n/* Type-erased callable code address (integer word paired with env). Cast via uintptr_t to the exact callee signature before calling. */\ntypedef struct { uintptr_t fn; void *env; } FmxClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n#endif\n#endif\n\n");
     }
     if (h & PRL_H_OWNED_CLOSURE) != 0 {
         abi_emit_abi_header_typedef(out);

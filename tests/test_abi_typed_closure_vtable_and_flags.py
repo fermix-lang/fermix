@@ -140,8 +140,10 @@ fn main() -> i64 using (Alloc) {
 
         c_text = c_file.read_text(encoding="utf-8")
         self.assertNotIn("FmxClosureFn", c_text)
+        self.assertNotIn("(void *)(uintptr_t)", c_text)
         self.assertNotIn("env_size", c_text)
         self.assertNotIn("env_align", c_text)
+        self.assertIn("typedef struct { uintptr_t fn; void *env; } FmxClosure;", c_text)
         self.assertIn("typedef struct FmxClosureVTable_i64_i64", c_text)
         self.assertIn("typedef struct FmxClosureVTable_i64_unit", c_text)
         self.assertIn("sizeof(FmxClosureVTable_i64_i64) == 32", c_text)
