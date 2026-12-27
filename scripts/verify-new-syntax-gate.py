@@ -199,9 +199,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
-        "tok_is_kw": 34,
+        "tok_is_kw": 8,
         "skip_balanced": 0,
-        "tok_kind": 138,
+        "tok_kind": 1,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_intervals.fmx": {
@@ -325,7 +325,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "core_skip_balanced": 23,
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
-        "core_skip_balanced": 30,
+        "core_skip_balanced": 0,
     },
     "bootstrap/stage1/src/ir_intervals.fmx": {
         "core_skip_balanced": 32,
