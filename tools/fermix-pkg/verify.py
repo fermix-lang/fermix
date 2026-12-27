@@ -36,7 +36,7 @@ def main() -> int:
         str(TOOL_DIR / "tests"),
         "-v",
     ]
-    return subprocess.run(cmd, cwd=TOOL_DIR.parent.parent).returncode
+    return subprocess.run(cmd, cwd=TOOL_DIR.parent.parent, check=False).returncode
 
 
 if __name__ == "__main__":

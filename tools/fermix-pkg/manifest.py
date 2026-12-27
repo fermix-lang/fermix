@@ -153,14 +153,31 @@ def _sha256_file(path: Path) -> str:
 
 def _sha256_directory(root: Path) -> str:
     """Compute a deterministic SHA-256 digest over every regular file in ``root``."""
+    if root.is_symlink():
+        raise ManifestError(
+            f"fail-closed: symlink forbidden at path dependency root: {root}",
+            code="SYMLINK_FORBIDDEN",
+        )
     if not root.is_dir():
         raise ManifestError(f"path dependency directory not found: {root}")
     entries: list[tuple[str, Path]] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames.sort()
+        for dirname in dirnames:
+            dir_path = Path(dirpath) / dirname
+            if dir_path.is_symlink():
+                raise ManifestError(
+                    f"fail-closed: symlink directory forbidden in path dependency: {dir_path}",
+                    code="SYMLINK_FORBIDDEN",
+                )
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
-            if file_path.is_symlink() or not file_path.is_file():
+            if file_path.is_symlink():
+                raise ManifestError(
+                    f"fail-closed: symlink forbidden in path dependency: {file_path}",
+                    code="SYMLINK_FORBIDDEN",
+                )
+            if not file_path.is_file():
                 continue
             rel = file_path.relative_to(root).as_posix()
             entries.append((rel, file_path))
@@ -617,16 +634,10 @@ def _load_dependency_manifest(manifest_path: Path) -> FermixManifest:
 
 def _effective_dependency_alg_id(
     dep: DependencySpec,
-    manifest: FermixManifest,
-    inherited_alg_id: int | None,
     dep_manifest: FermixManifest | None,
 ) -> int | None:
     if dep.alg_id is not None:
         return dep.alg_id
-    if manifest.security.alg_id is not None:
-        return manifest.security.alg_id
-    if inherited_alg_id is not None:
-        return inherited_alg_id
     if dep_manifest is not None and dep_manifest.security.alg_id is not None:
         return dep_manifest.security.alg_id
     return None
@@ -636,7 +647,6 @@ def _validate_dependency_tree(
     manifest: FermixManifest,
     base_dir: Path,
     *,
-    inherited_alg_id: int | None,
     effective_allow_caps: tuple[str, ...] | None,
     effective_allow_deprecated: bool,
     stack: tuple[Path, ...],
@@ -655,6 +665,7 @@ def _validate_dependency_tree(
                 _archive, pkg_manifest = verify_archive(
                     artifact_path.read_bytes(),
                     expected_abi_version=dep.abi_version,
+                    allow_deprecated_legacy=effective_allow_deprecated,
                 )
             except FmxPkgError as exc:
                 raise ManifestError(f"{context}: invalid .fmxlib {dep.source!r}: {exc}") from exc
@@ -671,6 +682,11 @@ def _validate_dependency_tree(
             dep_caps = ()
             if dep.local_path is not None:
                 local = base_dir / dep.local_path
+                if local.is_symlink():
+                    raise ManifestError(
+                        f"{context}: fail-closed: symlink forbidden at wheel path {local}",
+                        code="SYMLINK_FORBIDDEN",
+                    )
                 if local.is_dir():
                     dep_dir = local.resolve()
                     try:
@@ -679,8 +695,22 @@ def _validate_dependency_tree(
                         raise ManifestError(f"{context}: {exc}") from exc
                     dep_manifest = _load_dependency_manifest(dep_manifest_path)
                     dep_caps = dep_manifest.package.capabilities
+                    if dep.sha256 is not None:
+                        actual_digest = _sha256_directory(local)
+                        if dep.sha256 != actual_digest:
+                            raise ManifestError(
+                                f"{context}: sha256 mismatch for {local}: "
+                                f"expected {dep.sha256}, got {actual_digest}"
+                            )
                 elif local.is_file():
                     raw = local.read_bytes()
+                    if dep.sha256 is not None:
+                        actual_digest = hashlib.sha256(raw).hexdigest()
+                        if dep.sha256 != actual_digest:
+                            raise ManifestError(
+                                f"{context}: sha256 mismatch for {local}: "
+                                f"expected {dep.sha256}, got {actual_digest}"
+                            )
                     if not raw.startswith(MAGIC):
                         raise ManifestError(
                             f"{context}: fail-closed: wheel artifact {dep.local_path!r} is not an "
@@ -690,6 +720,7 @@ def _validate_dependency_tree(
                         _archive, pkg_manifest = verify_archive(
                             raw,
                             expected_abi_version=dep.abi_version,
+                            allow_deprecated_legacy=effective_allow_deprecated,
                         )
                     except FmxPkgError as exc:
                         raise ManifestError(
@@ -706,9 +737,7 @@ def _validate_dependency_tree(
         else:
             raise ManifestError(f"unsupported dependency kind: {dep.kind!r}")
 
-        effective_alg_id = _effective_dependency_alg_id(
-            dep, manifest, inherited_alg_id, dep_manifest
-        )
+        effective_alg_id = _effective_dependency_alg_id(dep, dep_manifest)
         _enforce_capability_policy(
             dep_caps,
             effective_allow_caps,
@@ -724,15 +753,9 @@ def _validate_dependency_tree(
             child_allow_caps = _intersect_allow_caps(
                 effective_allow_caps, dep_manifest.security.allow_caps
             )
-            child_inherited_alg_id = (
-                manifest.security.alg_id
-                if manifest.security.alg_id is not None
-                else inherited_alg_id
-            )
             _validate_dependency_tree(
                 dep_manifest,
                 dep_dir,
-                inherited_alg_id=child_inherited_alg_id,
                 effective_allow_caps=child_allow_caps,
                 effective_allow_deprecated=(
                     effective_allow_deprecated
@@ -748,7 +771,6 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
     _validate_dependency_tree(
         manifest,
         base_dir,
-        inherited_alg_id=None,
         effective_allow_caps=manifest.security.allow_caps,
         effective_allow_deprecated=manifest.security.allow_deprecated_legacy,
         stack=(root_dir,),
@@ -814,16 +836,26 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
                 )
             )
         elif dep.kind == "wheel":
-            if dep.sha256 is not None:
-                digest = dep.sha256
-            elif dep.local_path is not None:
+            if dep.local_path is not None:
                 wheel_path = base_dir / dep.local_path
+                if wheel_path.is_symlink():
+                    raise ManifestError(
+                        f"dependency {dep.name!r}: fail-closed: symlink forbidden at wheel path {wheel_path}",
+                        code="SYMLINK_FORBIDDEN",
+                    )
                 if wheel_path.is_dir():
                     digest = _sha256_directory(wheel_path)
                 elif wheel_path.is_file():
                     digest = _sha256_file(wheel_path)
                 else:
                     raise ManifestError(f"dependency {dep.name!r}: wheel path not found at {wheel_path}")
+                if dep.sha256 is not None and dep.sha256 != digest:
+                    raise ManifestError(
+                        f"dependency {dep.name!r}: sha256 mismatch for {wheel_path}: "
+                        f"expected {dep.sha256}, got {digest}"
+                    )
+            elif dep.sha256 is not None:
+                digest = dep.sha256
             else:
                 raise ManifestError(
                     f"dependency {dep.name!r}: 'wheel' dependency must declare 'sha256' or local 'path' to lock"

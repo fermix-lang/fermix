@@ -5,7 +5,7 @@ module fermix_pkg_core;
 // - Pure-Fermix SHA-512 + RFC 8032 Ed25519 (aligned with fermix-wheels)
 // - Pure-Fermix IEEE CRC-32
 // - FMXPKG1 container structural validator & O(log N) TOC binary search
-// - 16-byte inline signature envelope (`<HHBBH8s` + sig_bytes)
+// - 24-byte inline signature envelope (`<HBBI16s` + sig_bytes)
 // - Fail-Closed #209 crypto policy table (0x0002-0x0009 PQ/Hybrid & 0x0101 disabled)
 // - Canonical `FMXSIG1\0` signing transcript & end-to-end sign/verify
 //
@@ -1624,7 +1624,7 @@ export "C" fn fmxpkg_ed25519_verify_32(pk: [u8], msg32: [u8], sig64: [u8]) -> i6
 export "C" fn fmxpkg_policy_check(
     alg_id: u16,
     hash_id: u8,
-    sig_len: u16,
+    sig_len: u32,
     has_ring0_or_bridge_cap: i32,
 ) -> i64 {
     if alg_id == ALG_ID_RESERVED {
@@ -1679,7 +1679,7 @@ export "C" fn fmxpkg_compute_transcript(
     cap_count: u32,
     inout out32: [u8],
 ) -> i64 {
-    if key_id.len < 8 || payload_digest.len < 32 || fmx1_abi_hash.len < 32 || out32.len < 32 {
+    if key_id.len < 16 || payload_digest.len < 32 || fmx1_abi_hash.len < 32 || out32.len < 32 {
         return FMXPKG_ERR_INVALID_ARG;
     }
     if caps_n > caps_packed.len {
@@ -1705,12 +1705,11 @@ export "C" fn fmxpkg_compute_transcript(
     sha256_update_byte(inout st, 49);  // '1'
     sha256_update_byte(inout st, 0);   // '\0'
 
-    // struct.pack("<HBBH8s", alg_id, hash_id, flags=0, reserved=0, key_bytes)
+    // struct.pack("<HBB16s", alg_id, hash_id, flags=0, key_bytes)
     sha256_update_u16_le(inout st, alg_id);
     sha256_update_byte(inout st, hash_id);
     sha256_update_byte(inout st, 0);
-    sha256_update_u16_le(inout st, 0);
-    sha256_update_slice(inout st, key_id, 0, 8);
+    sha256_update_slice(inout st, key_id, 0, 16);
 
     // payload_digest (32B) || fmx1_abi_hash (32B) || has_untrusted_asm (1B)
     sha256_update_slice(inout st, payload_digest, 0, 32);
@@ -1728,7 +1727,7 @@ export "C" fn fmxpkg_compute_transcript(
 }
 
 // ---------------------------------------------------------------------------
-// 16-Byte Inline Signature Envelope (`<HHBBH8s` + sig_bytes) Sign & Verify
+// 24-Byte Inline Signature Envelope (`<HBBI16s` + sig_bytes) Sign & Verify
 // ---------------------------------------------------------------------------
 
 @no_recursion
@@ -1750,7 +1749,7 @@ export "C" fn fmxpkg_sign_envelope(
     if pol != FMXPKG_OK {
         return pol;
     }
-    if out_env.len < 80 || seed.len < 32 || key_id.len < 8 {
+    if out_env.len < 88 || seed.len < 32 || key_id.len < 16 {
         return FMXPKG_ERR_INVALID_ARG;
     }
     var transcript: [u8; 32] = @zeroed();
@@ -1774,23 +1773,22 @@ export "C" fn fmxpkg_sign_envelope(
     if src != FMXPKG_OK {
         return src;
     }
-    // 16-byte header: alg_id(u16) | sig_len(u16) | hash_id(u8) | flags(u8=0) | reserved(u16=0) | key_id(8B)
+    // 24-byte header: alg_id(u16) | hash_id(u8) | flags(u8=0) | sig_len(u32) | key_id(16B)
     write_u16_le(inout out_env, 0, alg_id);
-    write_u16_le(inout out_env, 2, 64);
-    out_env[4] = hash_id;
-    out_env[5] = 0;
-    write_u16_le(inout out_env, 6, 0);
+    out_env[2] = hash_id;
+    out_env[3] = 0;
+    write_u32_le(inout out_env, 4, 64);
     var i: usize = 0;
-    while i < 8 {
+    while i < 16 {
         out_env[8 + i] = key_id[i];
         i = i + 1;
     }
     i = 0;
     while i < 64 {
-        out_env[16 + i] = sig64[i];
+        out_env[24 + i] = sig64[i];
         i = i + 1;
     }
-    return 80;
+    return 88;
 }
 
 @no_recursion
@@ -1806,35 +1804,33 @@ export "C" fn fmxpkg_verify_envelope(
     cap_count: u32,
     has_ring0_or_bridge_cap: i32,
 ) -> i64 {
-    if env_n > env.len || env_n < 16 || pk.len < 32 {
+    if env_n > env.len || env_n < 24 || pk.len < 32 {
         return FMXPKG_ERR_BAD_ENVELOPE;
     }
     let alg_id: u16 = read_u16_le(env, 0);
-    let sig_len: u16 = read_u16_le(env, 2);
-    let hash_id: u8 = env[4];
-    let flags: u8 = env[5];
-    let reserved: u16 = read_u16_le(env, 6);
-    if flags != 0 || reserved != 0 {
+    let hash_id: u8 = env[2];
+    let flags: u8 = env[3];
+    let sig_len: u32 = read_u32_le(env, 4);
+    if flags != 0 {
         return FMXPKG_ERR_NONZERO_RESERVED;
     }
     let pol: i64 = fmxpkg_policy_check(alg_id, hash_id, sig_len, has_ring0_or_bridge_cap);
     if pol != FMXPKG_OK {
         return pol;
     }
-    let expected_total: usize = 16 + (sig_len as usize);
-    if env_n != expected_total {
+    if (sig_len as usize) != env_n - 24 {
         return FMXPKG_ERR_BAD_ENVELOPE;
     }
-    var key_id: [u8; 8] = @zeroed();
+    var key_id: [u8; 16] = @zeroed();
     var i: usize = 0;
-    while i < 8 {
+    while i < 16 {
         key_id[i] = env[8 + i];
         i = i + 1;
     }
     var sig64: [u8; 64] = @zeroed();
     i = 0;
     while i < 64 {
-        sig64[i] = env[16 + i];
+        sig64[i] = env[24 + i];
         i = i + 1;
     }
     var transcript: [u8; 32] = @zeroed();

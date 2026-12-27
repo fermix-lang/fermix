@@ -183,7 +183,7 @@ class TestSigningEnvelopeValidation(unittest.TestCase):
     """Strict signing envelope validation, algorithm confusion, and tamper detection."""
 
     def setUp(self) -> None:
-        self.key_id = bytes.fromhex("0123456789abcdef")
+        self.key_id = bytes.fromhex("0123456789abcdef0123456789abcdef")
         self.payload = b"fermix-signed-package-body"
         self.abi_hash = hashlib.sha256(b"FMX1-ABI").hexdigest()
         self.sig_bytes = b"\xaa" * (64 + 3309)  # ed25519+ml-dsa-65
@@ -214,7 +214,7 @@ class TestSigningEnvelopeValidation(unittest.TestCase):
             declared_caps=["RING0_EXEC", "Alloc"],
             expected_alg_id=crypto_registry.ALG_ID_ED25519_ML_DSA_65,
             expected_hash_id=crypto_registry.HASH_ID_SHA256,
-            expected_key_id="0123456789abcdef",
+            expected_key_id="0123456789abcdef0123456789abcdef",
             expected_transcript_digest=self.transcript,
         )
         self.assertEqual(env.alg_id, crypto_registry.ALG_ID_ED25519_ML_DSA_65)
@@ -223,15 +223,35 @@ class TestSigningEnvelopeValidation(unittest.TestCase):
     def test_structured_envelope_dict_validation(self) -> None:
         valid_dict = {
             "alg_id": crypto_registry.ALG_ID_ML_DSA_65,
-            "sig_len": 3309,
             "hash_id": crypto_registry.HASH_ID_SHA256,
             "flags": 0,
-            "reserved": 0,
-            "key_id": "0123456789abcdef",
+            "sig_len": 3309,
+            "key_id": "0123456789abcdef0123456789abcdef",
             "sig_bytes": b"\x55" * 3309,
         }
         env = verify.validate_signing_envelope_dict(valid_dict)
         self.assertEqual(env.alg_id, crypto_registry.ALG_ID_ML_DSA_65)
+
+        # u32 sig_len (> 0xFFFF) is accepted by 24-byte header framing for extension alg_id
+        large_sig_dict = {
+            "alg_id": 0x8001,
+            "hash_id": crypto_registry.HASH_ID_SHA256,
+            "flags": 0,
+            "sig_len": 70000,
+            "key_id": "0123456789abcdef0123456789abcdef",
+            "sig_bytes": b"\x77" * 70000,
+        }
+        large_env = verify.validate_signing_envelope_dict(
+            large_sig_dict, allowed_extension_ids=(0x8001,)
+        )
+        self.assertEqual(large_env.sig_len, 70000)
+
+        # Old 'reserved' field is now rejected as unknown
+        with_reserved = dict(valid_dict)
+        with_reserved["reserved"] = 0
+        with self.assertRaises(crypto_registry.CryptoPolicyError) as ctx_r:
+            verify.validate_signing_envelope_dict(with_reserved)
+        self.assertEqual(ctx_r.exception.code, "ENVELOPE_UNKNOWN_FIELD")
 
         missing_field = dict(valid_dict)
         del missing_field["key_id"]
@@ -263,7 +283,7 @@ class TestSigningEnvelopeValidation(unittest.TestCase):
         with self.assertRaises(crypto_registry.CryptoPolicyError) as ctx_key:
             verify.verify_signing_envelope(
                 self.raw_env,
-                expected_key_id="fedcba9876543210",
+                expected_key_id="fedcba9876543210fedcba9876543210",
             )
         self.assertEqual(ctx_key.exception.code, "KEY_ID_MISMATCH")
 
@@ -291,14 +311,13 @@ class TestSigningEnvelopeValidation(unittest.TestCase):
         # Trailing garbage byte
         with self.assertRaises(crypto_registry.CryptoPolicyError):
             verify.verify_signing_envelope(self.raw_env + b"\x00")
-        # Non-zero reserved field
+        # Non-zero flags field
         bad_hdr = struct.pack(
-            "<HHBBH8s",
+            "<HBBI16s",
             crypto_registry.ALG_ID_SM2_SM3_RAW,
-            64,
             crypto_registry.HASH_ID_SM3,
-            0,
             1,
+            64,
             self.key_id,
         ) + (b"\x00" * 64)
         with self.assertRaises(crypto_registry.CryptoPolicyError):

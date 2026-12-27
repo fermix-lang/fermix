@@ -14,12 +14,17 @@ import stat
 import struct
 import tempfile
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .crypto_registry import CryptoPolicyError, parse_inline_envelope
+from .crypto_registry import (
+    CryptoPolicyError,
+    InlineSignatureEnvelope,
+    enforce_endorsement_policy,
+    parse_inline_envelope,
+)
 
 MAGIC = b"FMXPKG1\x00"
 FORMAT_VERSION = 1
@@ -330,10 +335,19 @@ def pack_fmxlib(
     return pack_entries(all_entries)
 
 
-def _validate_signature_envelope_bytes(payload: bytes) -> None:
+def _validate_signature_envelope_bytes(
+    payload: bytes,
+    *,
+    allowed_extension_ids: Collection[int] = (),
+    allow_deprecated_legacy: bool = False,
+) -> InlineSignatureEnvelope:
     """Validate an inline signature envelope reserved at ``meta/signature.fmxenv``."""
     try:
-        parse_inline_envelope(payload)
+        return parse_inline_envelope(
+            payload,
+            allowed_extension_ids=allowed_extension_ids,
+            allow_deprecated_legacy=allow_deprecated_legacy,
+        )
     except CryptoPolicyError as exc:
         raise FmxPkgError(f"invalid {SIGNATURE_ENVELOPE_ENTRY}: {exc}") from exc
 
@@ -536,8 +550,10 @@ def verify_archive(
     data: bytes,
     *,
     expected_target: str | None = None,
-    expected_abi_version: str | None = None,
+    expected_abi_version: str | None = DEFAULT_ABI_VERSION,
     allow_caps: Sequence[str] | None = None,
+    allowed_extension_ids: Collection[int] = (),
+    allow_deprecated_legacy: bool = False,
 ) -> tuple[FmxArchive, dict[str, Any]]:
     """Run full FMXPKG1 structural, CRC-32, manifest SHA-256, and pre-link checks."""
     archive = parse_archive(data)
@@ -550,7 +566,20 @@ def verify_archive(
         if entry.name == MANIFEST_ENTRY:
             continue
         if entry.name == SIGNATURE_ENVELOPE_ENTRY:
-            _validate_signature_envelope_bytes(payload)
+            env = _validate_signature_envelope_bytes(
+                payload,
+                allowed_extension_ids=allowed_extension_ids,
+                allow_deprecated_legacy=allow_deprecated_legacy,
+            )
+            try:
+                enforce_endorsement_policy(
+                    env.alg_id,
+                    manifest["capabilities"],
+                    allowed_extension_ids=allowed_extension_ids,
+                    allow_deprecated_legacy=allow_deprecated_legacy,
+                )
+            except CryptoPolicyError as exc:
+                raise FmxPkgError(f"invalid {SIGNATURE_ENVELOPE_ENTRY}: {exc}") from exc
             continue
         archive_non_manifest.add(entry.name)
         if entry.name not in manifest["entries"]:
@@ -575,10 +604,13 @@ def verify_archive(
         if archive.lookup_index(obj_name) is None:
             raise FmxPkgError(f"declared target object missing from archive: {obj_name!r}")
 
-    if expected_abi_version is not None and manifest["abi_version"] != expected_abi_version:
+    effective_abi_version = (
+        DEFAULT_ABI_VERSION if expected_abi_version is None else expected_abi_version
+    )
+    if manifest["abi_version"] != effective_abi_version:
         raise FmxPkgError(
             f"ABI version mismatch: archive has {manifest['abi_version']!r}, "
-            f"expected {expected_abi_version!r}"
+            f"expected {effective_abi_version!r}"
         )
 
     if expected_target is not None:
@@ -644,13 +676,17 @@ def extract_object(
     target: str,
     output_path: Path,
     *,
-    expected_abi_version: str | None = None,
+    expected_abi_version: str | None = DEFAULT_ABI_VERSION,
+    allowed_extension_ids: Collection[int] = (),
+    allow_deprecated_legacy: bool = False,
 ) -> Path:
     """Verify an ``.fmxlib`` archive and extract ``obj/{target}.o`` to ``output_path``."""
     archive, _manifest = verify_archive(
         data,
         expected_target=target,
         expected_abi_version=expected_abi_version,
+        allowed_extension_ids=allowed_extension_ids,
+        allow_deprecated_legacy=allow_deprecated_legacy,
     )
     obj_bytes = archive.read_entry(f"obj/{target}.o", verify_crc=True)
     return atomic_write_bytes(output_path, obj_bytes)

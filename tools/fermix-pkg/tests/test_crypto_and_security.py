@@ -142,7 +142,7 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
             crypto_registry.lookup_algorithm_by_name("ECDSA-P256-Raw")
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "deprecated"):
             crypto_registry.pack_inline_envelope(
-                alg_id=0x0101, hash_id=0x01, key_id=b"k" * 8, sig_bytes=b"\x00" * 64
+                alg_id=0x0101, hash_id=0x01, key_id=b"k" * 16, sig_bytes=b"\x00" * 64
             )
 
         for alg_id, name, needs_opt_in in (
@@ -312,15 +312,15 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
         # Packing with a mismatched fixed sig_len fails closed
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "invalid sig_len"):
             crypto_registry.pack_inline_envelope(
-                alg_id=0x0103, hash_id=0x02, key_id=b"k" * 8, sig_bytes=b"\x00" * 63
+                alg_id=0x0103, hash_id=0x02, key_id=b"k" * 16, sig_bytes=b"\x00" * 63
             )
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "does not permit"):
             crypto_registry.pack_inline_envelope(
-                alg_id=0x0103, hash_id=0x01, key_id=b"k" * 8, sig_bytes=b"\x00" * 64
+                alg_id=0x0103, hash_id=0x01, key_id=b"k" * 16, sig_bytes=b"\x00" * 64
             )
 
     def test_inline_signing_envelope_round_trip_and_transcript(self) -> None:
-        key_id = bytes.fromhex("0123456789abcdef")
+        key_id = bytes.fromhex("0123456789abcdef0123456789abcdef")
         sig_bytes = b"\xab" * 64
         raw = crypto_registry.pack_inline_envelope(
             alg_id=0x0103,
@@ -328,54 +328,53 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
             key_id=key_id,
             sig_bytes=sig_bytes,
         )
-        self.assertEqual(len(raw), 16 + len(sig_bytes))
+        self.assertEqual(len(raw), 24 + len(sig_bytes))
         env = crypto_registry.parse_inline_envelope(raw)
         self.assertEqual(env.alg_id, 0x0103)
         self.assertEqual(env.hash_id, 0x02)
         self.assertEqual(env.sig_len, len(sig_bytes))
         self.assertEqual(env.key_id, key_id)
-        self.assertEqual(env.key_id_hex, "0123456789abcdef")
+        self.assertEqual(env.key_id_hex, "0123456789abcdef0123456789abcdef")
         self.assertEqual(env.sig_bytes, sig_bytes)
 
         # Crafted envelope with unknown alg_id or unknown hash_id must fail closed
-        bad_alg_env = struct.pack("<HHBBH8s", 0x8042, 4, 0x01, 0, 0, key_id) + b"\x01\x02\x03\x04"
+        bad_alg_env = struct.pack("<HBBI16s", 0x8042, 0x01, 0, 4, key_id) + b"\x01\x02\x03\x04"
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "fail-closed"):
             crypto_registry.parse_inline_envelope(bad_alg_env)
 
-        bad_hash_env = struct.pack("<HHBBH8s", 0x0003, 4, 0x99, 0, 0, key_id) + b"\x01\x02\x03\x04"
+        bad_hash_env = struct.pack("<HBBI16s", 0x0003, 0x99, 0, 4, key_id) + b"\x01\x02\x03\x04"
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "fail-closed"):
             crypto_registry.parse_inline_envelope(bad_hash_env)
 
-        # Negative envelope framing tests
-        # Non-zero flags / reserved
-        for flags, reserved in ((1, 0), (0, 1), (0xFF, 0xFFFF)):
+        # Negative envelope framing tests: non-zero flags
+        for flags in (1, 0xFF):
             bad_fields = (
-                struct.pack("<HHBBH8s", 0x0103, 64, 0x02, flags, reserved, key_id)
+                struct.pack("<HBBI16s", 0x0103, 0x02, flags, 64, key_id)
                 + b"\x00" * 64
             )
             with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "non-zero"):
                 crypto_registry.parse_inline_envelope(bad_fields)
 
         # Zero-length signature
-        zero_len = struct.pack("<HHBBH8s", 0x0103, 0, 0x02, 0, 0, key_id)
+        zero_len = struct.pack("<HBBI16s", 0x0103, 0x02, 0, 0, key_id)
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "zero-length"):
             crypto_registry.parse_inline_envelope(zero_len)
 
         # Wrong fixed signature length for known alg_id
-        wrong_len = struct.pack("<HHBBH8s", 0x0103, 63, 0x02, 0, 0, key_id) + b"\x00" * 63
+        wrong_len = struct.pack("<HBBI16s", 0x0103, 0x02, 0, 63, key_id) + b"\x00" * 63
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "invalid sig_len"):
             crypto_registry.parse_inline_envelope(wrong_len)
 
         # Truncated buffer (header-only and header+partial signature)
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "too short"):
-            crypto_registry.parse_inline_envelope(raw[:8])
-        truncated = struct.pack("<HHBBH8s", 0x0103, 64, 0x02, 0, 0, key_id) + b"\x00" * 10
+            crypto_registry.parse_inline_envelope(raw[:16])
+        truncated = struct.pack("<HBBI16s", 0x0103, 0x02, 0, 64, key_id) + b"\x00" * 10
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "length mismatch"):
             crypto_registry.parse_inline_envelope(truncated)
 
         # Illegal (alg_id, hash_id) pair (SM3-only 0x0103 with SHA-256)
         bad_pair = (
-            struct.pack("<HHBBH8s", 0x0103, 64, 0x01, 0, 0, key_id) + b"\x00" * 64
+            struct.pack("<HBBI16s", 0x0103, 0x01, 0, 64, key_id) + b"\x00" * 64
         )
         with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "does not permit"):
             crypto_registry.parse_inline_envelope(bad_pair)
@@ -460,17 +459,60 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
             has_untrusted_asm=False,
             declared_caps=["Alloc", "Mem"],
             alg_id=0x0005,
-            key_id=bytes.fromhex("fedcba9876543210"),
+            key_id=bytes.fromhex("fedcba9876543210fedcba9876543210"),
             hash_id=0x02,
         )
         self.assertNotEqual(t_hybrid, t_key2)
         self.assertEqual(len(t_hybrid), 32)
 
-        # Non-zero flags/reserved and invalid key_id fail closed in transcript
+        # V4: allowed_extension_ids forwarded in compute_signing_transcript and verify_signing_envelope
+        with self.assertRaisesRegex(crypto_registry.CryptoPolicyError, "fail-closed"):
+            crypto_registry.compute_signing_transcript(
+                payload_digest=h1,
+                fmx1_abi_hash=h2,
+                has_untrusted_asm=False,
+                declared_caps=["Alloc"],
+                alg_id=0x8001,
+                key_id=key_id,
+                hash_id=0x01,
+            )
+        t_ext = crypto_registry.compute_signing_transcript(
+            payload_digest=h1,
+            fmx1_abi_hash=h2,
+            has_untrusted_asm=False,
+            declared_caps=["Alloc"],
+            alg_id=0x8001,
+            key_id=key_id,
+            hash_id=0x01,
+            allowed_extension_ids=(0x8001,),
+        )
+        self.assertEqual(len(t_ext), 32)
+        ext_env = crypto_registry.pack_inline_envelope(
+            alg_id=0x8001,
+            hash_id=0x01,
+            key_id=key_id,
+            sig_bytes=b"\xcd" * 64,
+            allowed_extension_ids=(0x8001,),
+        )
+        verified_ext = crypto_registry.verify_signing_envelope(
+            ext_env,
+            payload_digest=h1,
+            fmx1_abi_hash=h2,
+            has_untrusted_asm=False,
+            declared_caps=["Alloc"],
+            expected_alg_id=0x8001,
+            expected_hash_id=0x01,
+            expected_key_id=key_id,
+            expected_transcript_digest=t_ext,
+            allowed_extension_ids=(0x8001,),
+        )
+        self.assertEqual(verified_ext.alg_id, 0x8001)
+
+        # Non-zero flags and invalid key_id fail closed in transcript
         for kwargs in (
             {"flags": 1},
-            {"reserved": 1},
             {"key_id": b"short"},
+            {"key_id": "0123456789abcdef"},  # 16 hex chars (old 8B) rejected
             {"key_id": "not-hex"},
         ):
             args = {
@@ -516,12 +558,12 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
                 'hash_id = 2\n'
                 'sig_alg = "sm2(sm3)+ml-dsa-65"\n'
                 'alg_id = 5\n'
-                'key_id = "0123456789abcdef"\n'
+                'key_id = "0123456789abcdef0123456789abcdef"\n'
                 'allow_deprecated_legacy = true\n'
                 '\n'
                 '[dependencies]\n'
                 'codec = { fmxlib = "vendor/codec.fmxlib", abi_version = "1.0", '
-                'sig_alg = "ecdsa-p256-raw", key_id = "fedcba9876543210" }\n',
+                'sig_alg = "ecdsa-p256-raw", key_id = "fedcba9876543210fedcba9876543210" }\n',
                 encoding="utf-8",
             )
 
@@ -531,11 +573,11 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             self.assertEqual(parsed.security.hash_id, 0x02)
             self.assertEqual(parsed.security.sig_alg, "sm2(sm3)+ml-dsa-65")
             self.assertEqual(parsed.security.alg_id, 0x0005)
-            self.assertEqual(parsed.security.key_id, "0123456789abcdef")
+            self.assertEqual(parsed.security.key_id, "0123456789abcdef0123456789abcdef")
 
             lock_text = manifest.generate_lockfile(manifest_path)
             self.assertIn("alg_id = 257", lock_text)  # 0x0101
-            self.assertIn('key_id = "fedcba9876543210"', lock_text)
+            self.assertIn('key_id = "fedcba9876543210fedcba9876543210"', lock_text)
             self.assertIn('sig_alg = "ecdsa-p256-raw"', lock_text)
 
             lock_path = root / "fermix.lock"
@@ -659,11 +701,20 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             with self.assertRaisesRegex(manifest.ManifestError, "fail-closed"):
                 manifest.generate_lockfile(manifest_path)
 
-            # Dependency inherits the consumer [security] Core Mandatory policy.
+            # V1: Unsigned privileged dependency MUST fail closed even when consumer pins PQ sig_alg.
             manifest_path.write_text(
                 '[package]\nname = "app"\nversion = "0.1.0"\n'
                 '[security]\nsig_alg = "ed25519+ml-dsa-65"\n'
                 '[dependencies]\npriv_mod = { fmxlib = "priv.fmxlib" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "fail-closed"):
+                manifest.generate_lockfile(manifest_path)
+
+            # Explicitly pinning Core Mandatory PQ/Hybrid sig_alg on the dependency itself passes.
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\npriv_mod = { fmxlib = "priv.fmxlib", sig_alg = "ed25519+ml-dsa-65" }\n',
                 encoding="utf-8",
             )
             self.assertIn("priv_mod", manifest.generate_lockfile(manifest_path))
@@ -688,7 +739,7 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             with self.assertRaisesRegex(manifest.ManifestError, "ineligible"):
                 manifest.generate_lockfile(manifest_path)
 
-            # Path and wheel dependencies share the same fail-closed gate.
+            # Path and wheel dependencies share the same fail-closed V1 gate (no consumer inheritance).
             priv_dir = root / "priv_path"
             priv_dir.mkdir()
             (priv_dir / "fermix.toml").write_text(
@@ -709,6 +760,27 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
                 '[dependencies]\npriv_path = { path = "priv_path" }\n',
                 encoding="utf-8",
             )
+            with self.assertRaisesRegex(manifest.ManifestError, "fail-closed"):
+                manifest.generate_lockfile(manifest_path)
+
+            # Explicit dep.sig_alg or dep_manifest [security].sig_alg passes.
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\npriv_path = { path = "priv_path", sig_alg = "ed25519+ml-dsa-65" }\n',
+                encoding="utf-8",
+            )
+            self.assertIn("priv_path", manifest.generate_lockfile(manifest_path))
+
+            (priv_dir / "fermix.toml").write_text(
+                '[package]\nname = "priv_path"\nversion = "0.1.0"\ncapabilities = ["RING0_EXEC"]\n'
+                '[security]\nsig_alg = "ed25519+ml-dsa-65"\n',
+                encoding="utf-8",
+            )
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\npriv_path = { path = "priv_path" }\n',
+                encoding="utf-8",
+            )
             self.assertIn("priv_path", manifest.generate_lockfile(manifest_path))
 
             wheel_dir = root / "priv_wheel"
@@ -722,6 +794,14 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
                 '[package]\nname = "app"\nversion = "0.1.0"\n'
                 '[security]\nsig_alg = "ed25519+ml-dsa-65"\n'
                 '[dependencies]\npriv_wheel = { wheel = "priv_wheel", version = "0.1.0", path = "priv_wheel" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "fail-closed"):
+                manifest.generate_lockfile(manifest_path)
+
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\npriv_wheel = { wheel = "priv_wheel", version = "0.1.0", path = "priv_wheel", sig_alg = "ed25519+ml-dsa-65" }\n',
                 encoding="utf-8",
             )
             lock_text = manifest.generate_lockfile(manifest_path)
@@ -739,8 +819,8 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             # Wheel dependencies are subject to [security].allow_caps as well.
             manifest_path.write_text(
                 '[package]\nname = "app"\nversion = "0.1.0"\n'
-                '[security]\nallow_caps = ["Alloc"]\nsig_alg = "ed25519+ml-dsa-65"\n'
-                '[dependencies]\npriv_wheel = { wheel = "priv_wheel", version = "0.1.0", path = "priv_wheel" }\n',
+                '[security]\nallow_caps = ["Alloc"]\n'
+                '[dependencies]\npriv_wheel = { wheel = "priv_wheel", version = "0.1.0", path = "priv_wheel", sig_alg = "ed25519+ml-dsa-65" }\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(manifest.ManifestError, "not permitted by"):
@@ -806,6 +886,104 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             )
             with self.assertRaisesRegex(manifest.ManifestError, "fail-closed"):
                 manifest.generate_lockfile(manifest_path)
+
+    def test_v2_and_v3_symlinks_and_local_wheel_sha256(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # V3: Local wheel file SHA-256 verification
+            good_wheel = root / "good.fmxlib"
+            wheel_bytes = fmxlib.pack_fmxlib(
+                name="good_wheel",
+                version="0.1.0",
+                abi_version="1.0",
+                public_header=b"void ok(void);\n",
+                objects={"x86_64-unknown-linux-gnu": b"\x7fELFok"},
+            )
+            good_wheel.write_bytes(wheel_bytes)
+            good_sha = fmxlib.sha256_hex(wheel_bytes)
+            bad_sha = "0" * 64
+            manifest_path = root / "fermix.toml"
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'w = {{ wheel = "good_wheel", version = "0.1.0", path = "good.fmxlib", sha256 = "{bad_sha}" }}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "sha256 mismatch"):
+                manifest.generate_lockfile(manifest_path)
+
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'w = {{ wheel = "good_wheel", version = "0.1.0", path = "good.fmxlib", sha256 = "{good_sha}" }}\n',
+                encoding="utf-8",
+            )
+            self.assertIn(good_sha, manifest.generate_lockfile(manifest_path))
+
+            # V3: Local wheel directory SHA-256 verification
+            wheel_dir = root / "wheel_dir"
+            wheel_dir.mkdir()
+            (wheel_dir / "fermix.toml").write_text(
+                '[package]\nname = "wheel_dir"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            dir_sha = manifest._sha256_directory(wheel_dir)
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'w = {{ wheel = "wheel_dir", version = "0.1.0", path = "wheel_dir", sha256 = "{bad_sha}" }}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(manifest.ManifestError, "sha256 mismatch"):
+                manifest.generate_lockfile(manifest_path)
+
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                f'w = {{ wheel = "wheel_dir", version = "0.1.0", path = "wheel_dir", sha256 = "{dir_sha}" }}\n',
+                encoding="utf-8",
+            )
+            self.assertIn(dir_sha, manifest.generate_lockfile(manifest_path))
+
+            # V2 & V3: Symlinks fail closed (skip cleanly if OS forbids symlink creation)
+            outside = root / "outside.txt"
+            outside.write_text("secret", encoding="utf-8")
+            dep_dir = root / "symlink_dep"
+            dep_dir.mkdir()
+            (dep_dir / "fermix.toml").write_text(
+                '[package]\nname = "symdep"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            sym_file = dep_dir / "leak.txt"
+            try:
+                sym_file.symlink_to(outside)
+            except OSError:
+                self.skipTest("OS does not permit creating symlinks in this environment")
+
+            with self.assertRaises(manifest.ManifestError) as ctx_file:
+                manifest._sha256_directory(dep_dir)
+            self.assertEqual(ctx_file.exception.code, "SYMLINK_FORBIDDEN")
+
+            sym_file.unlink()
+            outside_dir = root / "outside_dir"
+            outside_dir.mkdir()
+            sym_dir = dep_dir / "sublink"
+            sym_dir.symlink_to(outside_dir)
+            with self.assertRaises(manifest.ManifestError) as ctx_dir:
+                manifest._sha256_directory(dep_dir)
+            self.assertEqual(ctx_dir.exception.code, "SYMLINK_FORBIDDEN")
+
+            sym_wheel = root / "sym.fmxlib"
+            sym_wheel.symlink_to(good_wheel)
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'w = { wheel = "sym_wheel", version = "0.1.0", path = "sym.fmxlib" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(manifest.ManifestError) as ctx_wheel:
+                manifest.generate_lockfile(manifest_path)
+            self.assertEqual(ctx_wheel.exception.code, "SYMLINK_FORBIDDEN")
 
     def test_manifest_rejects_excluded_and_unknown_sig_and_hash_algs(self) -> None:
         for bad_sec in (
