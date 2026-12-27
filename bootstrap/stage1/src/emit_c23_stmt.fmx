@@ -799,13 +799,13 @@ fn emit_assign_block_body(stream: i64, src: i64,
                     emit_indent(out, depth + 2);
                     fmx_str_push_cstr(out, "return __fmx_orelse_");
                     fmx_str_push_i64(out, try_id);
-                    fmx_str_push_cstr(out, ".data.Some.f0;\n");
+                    fmx_str_push_cstr(out, ".payload.Some.f0;\n");
                 } else {
                     emit_indent(out, depth + 2);
                     emit_assign_target_name(stream, src, out, assign_target);
                     fmx_str_push_cstr(out, " = __fmx_orelse_");
                     fmx_str_push_i64(out, try_id);
-                    fmx_str_push_cstr(out, ".data.Some.f0;\n");
+                    fmx_str_push_cstr(out, ".payload.Some.f0;\n");
                 }
                 emit_indent(out, depth + 1);
                 fmx_str_push_cstr(out, "}\n");
@@ -1408,7 +1408,7 @@ fn emit_match_chain_stmt(stream: i64, src: i64,
                                 emit_indent(bind_buf, depth + 2);
                                 fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED auto ");
                                 emit_tok_text(stream, src, bind_buf, bp);
-                                fmx_str_push_cstr(bind_buf, " = __fmx_match.data.");
+                                fmx_str_push_cstr(bind_buf, " = __fmx_match.payload.");
                                 emit_tok_text(stream, src, bind_buf, var_pos);
                                 fmx_str_push_cstr(bind_buf, ".f");
                                 fmx_str_push_i64(bind_buf, fidx);
@@ -1426,7 +1426,7 @@ fn emit_match_chain_stmt(stream: i64, src: i64,
                     let rb: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
                     if is_payload {
                         let base_buf: i64 = fmx_str_new();
-                        fmx_str_push_cstr(base_buf, "__fmx_match.data.");
+                        fmx_str_push_cstr(base_buf, "__fmx_match.payload.");
                         emit_tok_text(stream, src, base_buf, var_pos);
                         let sub_cond: i64 = fmx_str_new();
                         emit_struct_pat_checks(stream, src, sub_cond, bind_buf, base_buf, p, rb, depth + 2);
@@ -1647,7 +1647,7 @@ fn emit_match_stmt(stream: i64, src: i64,
                                 emit_indent(out, sw_depth + 2);
                                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
                                 emit_tok_text(stream, src, out, bp);
-                                fmx_str_push_cstr(out, " = __fmx_match.data.");
+                                fmx_str_push_cstr(out, " = __fmx_match.payload.");
                                 emit_tok_text(stream, src, out, var_pos);
                                 fmx_str_push_cstr(out, ".f");
                                 fmx_str_push_i64(out, fidx);
@@ -1680,7 +1680,7 @@ fn emit_match_stmt(stream: i64, src: i64,
                                 emit_indent(out, sw_depth + 2);
                                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
                                 emit_tok_text(stream, src, out, bind_pos);
-                                fmx_str_push_cstr(out, " = __fmx_match.data.");
+                                fmx_str_push_cstr(out, " = __fmx_match.payload.");
                                 emit_tok_text(stream, src, out, var_pos);
                                 fmx_str_push_cstr(out, ".");
                                 emit_tok_text(stream, src, out, field_pos);
@@ -2823,7 +2823,7 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             emit_c_ident(stream, src, out, name_pos);
             fmx_str_push_cstr(out, " = __fmx_orelse_");
             fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, ".data.Some.f0;\n");
+            fmx_str_push_cstr(out, ".payload.Some.f0;\n");
         } else {
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "auto __fmx_orelse_");
@@ -2868,7 +2868,7 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             emit_c_ident(stream, src, out, name_pos);
             fmx_str_push_cstr(out, " = __fmx_orelse_");
             fmx_str_push_i64(out, try_id);
-            fmx_str_push_cstr(out, ".data.Some.f0;\n");
+            fmx_str_push_cstr(out, ".payload.Some.f0;\n");
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "}\n");
             emit_indent(out, depth);
@@ -4536,7 +4536,7 @@ fn stmt_pb_emit_bindings(stream: i64, src: i64, out: i64, ctx: i64, pat_start: i
             emit_tok_text(stream, src, out, btok);
             fmx_str_push_cstr(out, " = __fmx_pb_s_");
             fmx_str_push_i64(out, scrut_id);
-            fmx_str_push_cstr(out, ".data.");
+            fmx_str_push_cstr(out, ".payload.");
             emit_tok_text(stream, src, out, var_pos);
             if bkind == 0 {
                 fmx_str_push_cstr(out, ".f");
