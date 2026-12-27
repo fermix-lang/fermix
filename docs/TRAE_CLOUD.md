@@ -23,3 +23,9 @@
 
 - 修改云端环境配置或安装命令后，必须**新建任务**生效，不要在已失败的旧会话点重试。
 - 若使用组织级通用 Node 24 云端镜像安装 pnpm 12，绕开 `corepack enable`，改用 `npm install -g pnpm@<ver> --force`。
+
+## 4. 快速本地验证（避免裸跑全量自举）
+
+- 验单模块改动时，不要裸跑全量 `scripts/run_tests_parallel.py`：未传 `FERMIX1_BIN` / `FERMIX_STAGE1_BIN` 时会先做一次完整 `seed -> stage2` 自举编译（未设 `CI=1` 或 `FERMIX_STAGE2_OPT` 时默认走最慢的 `-O2`），再单机跑完原本在 CI 上拆成 4 个分片的全部 `tests/test_*.py`。
+- **跳过重复自举与降档优化**：验证单模块优先传 `FERMIX_STAGE2_OPT=-O1` 并指定目标测试模块；若环境里已有编好的 `fermix1`，加上 `FERMIX1_BIN=<路径>` 直接跳过自举，通常几秒到几十秒出结果。
+- **避免静默重定向干等**：不要把测试输出全重定向进日志文件不看；若确需后台跑全量，随时另开终端用 `tail -n 30 <log_path>` 确认进程仍在推进。
