@@ -278,7 +278,7 @@ fn emit_enum_variant_expr_ctx(
         emit_tok_text(stream, src, out, enum_pos);
         fmx_str_push_cstr(out, "_Tag_");
         emit_tok_text(stream, src, out, var_pos);
-        fmx_str_push_cstr(out, ", .data.");
+        fmx_str_push_cstr(out, ", .payload.");
         emit_tok_text(stream, src, out, var_pos);
         fmx_str_push_cstr(out, " = { ");
         return emit_struct_lit_fields(stream, src, out, np + 2, ctx, fc, locals_head, cur_top, " } }");

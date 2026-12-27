@@ -377,7 +377,7 @@ fn main() {{
                 self.assertEqual(c_layout["VWT"], expected_vwt)
 
     def test_frozen_enum_lib_header_union_name_ratchet(self) -> None:
-        """Lock the known `export-h` (`.payload`) vs `emit --lib` (`.data`) mismatch on `frozen enum`."""
+        """Lock that `export-h`, `emit --lib`, and standalone C all use the canonical `payload` union."""
         src = (
             "export module fe_union_ratchet;\n"
             "pub frozen enum TaggedMsg {\n"
@@ -418,14 +418,14 @@ fn main() {{
             and "} data;" in c_text
             and "} payload;" not in c_text
         )
-        known_mismatch = True  # Flip to False once emit --lib & emit_c23 align `frozen enum` union field to `payload`.
+        known_mismatch = False
         if known_mismatch:
-            self.assertTrue(
-                has_mismatch,
-                "frozen enum union name now matches `export-h` (`payload`)! "
-                "Flip known_mismatch=False in test_frozen_enum_lib_header_union_name_ratchet.",
-            )
+            self.assertTrue(has_mismatch)
         else:
+            self.assertIn("} payload;", lib_h_text)
+            self.assertNotIn("} data;", lib_h_text)
+            self.assertIn("} payload;", c_text)
+            self.assertNotIn("} data;", c_text)
             self.assertFalse(has_mismatch, f"emit --lib / --profile=library diverged from export-h:\n{lib_h_text}\n{c_text}")
 
     def test_native_bitset_and_closure_parity(self) -> None:
