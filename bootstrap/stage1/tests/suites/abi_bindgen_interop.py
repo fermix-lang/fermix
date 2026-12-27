@@ -261,7 +261,7 @@ uint64_t use_both(CacheLineBox b, AlignedVec32 v) {
         )
 
         # R3: Raw pointer wrapper is `pub unsafe fn`; safe wrappers stay `pub fn`.
-        self.assertIn("pub unsafe fn touch_raw_ptrs(name: *const c_char, ptr: *mut u32) -> i64", rs_a_text)
+        self.assertIn("pub unsafe fn touch_raw_ptrs(name: fmx_str_t, ptr: *mut u32) -> i64", rs_a_text)
         self.assertIn("pub fn box_get(b: CacheLineBox) -> u64", rs_a_text)
         self.assertIn("pub fn slice_len_safe(data: &[u8]) -> usize", rs_a_text)
 

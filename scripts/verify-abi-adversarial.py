@@ -1233,12 +1233,7 @@ static const FmxPwt_sub_pwt_adv_IndexStore_v1_layout SUB_BUF_PWT_V1 = {
         },
         2u,
         0u,
-        {
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_0,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_1,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_2,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_3
-        },
+        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
         UINT64_C(0)
     },
     NULL,
@@ -1257,12 +1252,7 @@ static const FmxPwt_sub_pwt_adv_IndexStore SUB_BUF_PWT_V2 = {
         },
         3u,
         0u,
-        {
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_0,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_1,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_2,
-            FMX_PWT_HASH_sub_pwt_adv_IndexStore_3
-        },
+        FMX_PWT_HASH_sub_pwt_adv_IndexStore,
         UINT64_C(0)
     },
     NULL,
@@ -1318,14 +1308,15 @@ int main(void) {
     assert(pwt_v2->slot_count == 3u);
     assert(pwt_v1->_pad == 0u && pwt_v2->_pad == 0u);
     assert(pwt_v1->reserved == UINT64_C(0) && pwt_v2->reserved == UINT64_C(0));
-    assert(pwt_v1->interface_hash[0] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_0);
-    assert(pwt_v1->interface_hash[1] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_1);
-    assert(pwt_v1->interface_hash[2] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_2);
-    assert(pwt_v1->interface_hash[3] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_3);
-    assert(pwt_v2->interface_hash[0] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_0);
-    assert(pwt_v2->interface_hash[1] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_1);
-    assert(pwt_v2->interface_hash[2] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_2);
-    assert(pwt_v2->interface_hash[3] == FMX_PWT_HASH_sub_pwt_adv_IndexStore_3);
+    static const uint64_t expected_hash[4] = FMX_PWT_HASH_sub_pwt_adv_IndexStore;
+    assert(pwt_v1->interface_hash[0] == expected_hash[0]);
+    assert(pwt_v1->interface_hash[1] == expected_hash[1]);
+    assert(pwt_v1->interface_hash[2] == expected_hash[2]);
+    assert(pwt_v1->interface_hash[3] == expected_hash[3]);
+    assert(pwt_v2->interface_hash[0] == expected_hash[0]);
+    assert(pwt_v2->interface_hash[1] == expected_hash[1]);
+    assert(pwt_v2->interface_hash[2] == expected_hash[2]);
+    assert(pwt_v2->interface_hash[3] == expected_hash[3]);
 
     /* Reject malformed headers; accept monotonically enlarged struct_bytes. */
     FmxPwtHeader bad_magic = *pwt_v1;
@@ -1699,7 +1690,10 @@ const _: () = {{
     let ptr_sz = core::mem::size_of::<usize>();
     assert!(core::mem::size_of::<v1::FmxPwtHeader>() == 64);
     assert!(core::mem::size_of::<v2::FmxPwtHeader>() == 64);
-    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore);
+    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore[0] == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore[0]);
+    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore[1] == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore[1]);
+    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore[2] == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore[2]);
+    assert!(v1::FMX_PWT_HASH_sub_pwt_adv_IndexStore[3] == v2::FMX_PWT_HASH_sub_pwt_adv_IndexStore[3]);
     assert!(v1::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 2);
     assert!(v2::FMX_PWT_SLOTS_sub_pwt_adv_IndexStore == 3);
     assert!(core::mem::offset_of!(v1::FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 64);

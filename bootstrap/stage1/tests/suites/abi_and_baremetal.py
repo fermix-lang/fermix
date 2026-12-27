@@ -852,8 +852,8 @@ FMX_SA(
         raise AssertionError("PWT v1.1 header missing default fallback thunk for appended slot")
 
     # Verify identical interface_hash across v1.0 and v1.1
-    m0 = re.search(r"FMX_PWT_HASH_meter_Meter UINT64_C\((0x[0-9a-f]+)\)", h1_txt)
-    m1 = re.search(r"FMX_PWT_HASH_meter_Meter UINT64_C\((0x[0-9a-f]+)\)", h11_txt)
+    m0 = re.search(r"FMX_PWT_HASH_meter_Meter\s+(\{[^}]+\})", h1_txt)
+    m1 = re.search(r"FMX_PWT_HASH_meter_Meter\s+(\{[^}]+\})", h11_txt)
     if not m0 or not m1 or m0.group(1) != m1.group(1):
         raise AssertionError(f"PWT interface_hash drift between v1.0 and v1.1: {m0} vs {m1}")
 
@@ -1859,20 +1859,21 @@ export "C" fn str_len_abi(s: str) -> usize {
     h_text = abi_h.read_text(encoding="utf-8")
 
     required_asserts = [
-        'offsetof(fermix_vwt_t, magic) == 0',
-        'offsetof(fermix_vwt_t, vwt_size) == 4',
-        'offsetof(fermix_vwt_t, flags) == 8',
-        'offsetof(fermix_vwt_t, align) == 24',
-        'offsetof(fermix_vwt_t, stride) == 32',
-        'offsetof(fermix_vwt_t, proof_hash) == 40',
-        'offsetof(fermix_vwt_t, init_default) == 72',
-        'sizeof(fermix_vwt_t) == 72 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t)',
+        'offsetof(fermix_vwt_t, header) == 0',
+        'offsetof(fermix_vwt_t, proof_alg) == 16',
+        'offsetof(fermix_vwt_t, size) == 24',
+        'offsetof(fermix_vwt_t, align) == 32',
+        'offsetof(fermix_vwt_t, stride) == 40',
+        'offsetof(fermix_vwt_t, proof_hash) == 48',
+        'offsetof(fermix_vwt_t, init_default) == 80',
+        'sizeof(fermix_vwt_t) == 80 + 6 * sizeof(void (*)(void)) + 2 * sizeof(uint64_t)',
         '_Alignof(fermix_vwt_t) == _Alignof(uint64_t)',
-        'offsetof(FmxPwtHeader, abi_magic) == 0',
-        'offsetof(FmxPwtHeader, abi_major) == 4',
-        'offsetof(FmxPwtHeader, abi_minor) == 6',
-        'offsetof(FmxPwtHeader, slot_count) == 12',
-        'offsetof(FmxPwtHeader, reserved) == 24',
+        'sizeof(FmxPwtHeader) == 64',
+        'offsetof(FmxPwtHeader, header) == 0',
+        'offsetof(FmxPwtHeader, slot_count) == 16',
+        'offsetof(FmxPwtHeader, _pad) == 20',
+        'offsetof(FmxPwtHeader, interface_hash) == 24',
+        'offsetof(FmxPwtHeader, reserved) == 56',
         '_Alignof(FmxPwtHeader) == _Alignof(uint64_t)',
         'sizeof(fmx_str_t) == 2 * sizeof(size_t)',
         'offsetof(fmx_str_t, ptr) == 0',
