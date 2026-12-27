@@ -193,9 +193,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_const.fmx": {
-        "tok_is_kw": 46,
+        "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 105,
+        "tok_kind": 17,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
@@ -229,7 +229,6 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
 RAW_TOK_TAG_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/checker_syntax.fmx": 1,
     "bootstrap/stage1/src/emit_c23_bounds.fmx": 9,
-    "bootstrap/stage1/src/ir_const.fmx": 1,
 }
 
 # Frozen per-file `fmx_str_slice_eq_cstr(...)` call baselines on gated files.
@@ -247,7 +246,6 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_expr_types.fmx": 20,
     "bootstrap/stage1/src/emit_lean.fmx": 1,
     "bootstrap/stage1/src/emit_tv.fmx": 1,
-    "bootstrap/stage1/src/ir_const.fmx": 6,
     "bootstrap/stage1/src/ir_intervals.fmx": 47,
 }
 
@@ -322,7 +320,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "core_skip_balanced": 25,
     },
     "bootstrap/stage1/src/ir_const.fmx": {
-        "core_skip_balanced": 23,
+        "core_skip_balanced": 12,
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
         "core_skip_balanced": 30,
