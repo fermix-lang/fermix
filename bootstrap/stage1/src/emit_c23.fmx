@@ -300,7 +300,7 @@ fn emit_fcore_lifted_closure(
     if ctx_is_c89(ctx) && cap_n == 0 {
         fmx_str_push_cstr(out, "static FmxClosure __fmx_mkcl_");
         fmx_str_push_i64(out, cl_pos);
-        fmx_str_push_cstr(out, "(void) { FmxClosure c; c.fn = (FmxClosureFn)__fmx_cl_");
+        fmx_str_push_cstr(out, "(void) { FmxClosure c; c.fn = (uintptr_t)__fmx_cl_");
         fmx_str_push_i64(out, cl_pos);
         fmx_str_push_cstr(out, "; c.env = NULL; return c; }\n\n");
     }
@@ -338,26 +338,35 @@ fn emit_fcore_lifted_closure(
             }
             fmx_str_push_cstr(out, "}\n\n");
         }
-        fmx_str_push_cstr(out, "static const FmxClosureVTable __fmx_cl_vt_");
+        let vt_sig: i64 = fmx_str_new();
+        let vt_ret: i64 = fmx_str_new();
+        let vt_params: i64 = fmx_str_new();
+        emit_owned_closure_sig_from_fn_tp(stream, src, cl_pos, -1, vt_sig, vt_ret, vt_params);
+        emit_owned_closure_vtable_typedef_from_sig(out, vt_sig, vt_ret, vt_params);
+        fmx_str_push_cstr(out, "static const FmxClosureVTable_");
+        fmx_str_push_handle(out, vt_sig);
+        fmx_str_push_cstr(out, " __fmx_cl_vt_");
         fmx_str_push_i64(out, cl_pos);
-        fmx_str_push_cstr(out, " = { { FERMIX_ABI_MAGIC, FERMIX_ABI_MAJOR, 0U, (uint32_t)sizeof(FmxClosureVTable), 0U }, (FmxClosureFn)__fmx_cl_");
-        fmx_str_push_i64(out, cl_pos);
+        fmx_str_push_cstr(out, " = { { FERMIX_ABI_MAGIC, FERMIX_ABI_MAJOR, 0U, (uint32_t)sizeof(FmxClosureVTable_");
+        fmx_str_push_handle(out, vt_sig);
+        fmx_str_push_cstr(out, "), 0U }, ");
         if cap_n > 0 {
-            fmx_str_push_cstr(out, ", __fmx_cl_drop_");
+            fmx_str_push_cstr(out, "__fmx_cl_drop_");
             fmx_str_push_i64(out, cl_pos);
-            fmx_str_push_cstr(out, ", sizeof(__fmx_cenv_");
-            fmx_str_push_i64(out, cl_pos);
-            fmx_str_push_cstr(out, "), _Alignof(__fmx_cenv_");
-            fmx_str_push_i64(out, cl_pos);
-            fmx_str_push_cstr(out, ") };\n\n");
         } else {
-            fmx_str_push_cstr(out, ", NULL, 0, 0 };\n\n");
+            fmx_str_push_cstr(out, "NULL");
         }
+        fmx_str_push_cstr(out, ", __fmx_cl_");
+        fmx_str_push_i64(out, cl_pos);
+        fmx_str_push_cstr(out, " };\n\n");
+        fmx_str_free(vt_params);
+        fmx_str_free(vt_ret);
+        fmx_str_free(vt_sig);
         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE FmxOwnedClosure __fmx_mkocl_");
         fmx_str_push_i64(out, cl_pos);
         fmx_str_push_cstr(out, "(");
         if cap_n == 0 {
-            fmx_str_push_cstr(out, "void) { FmxOwnedClosure c = { NULL, &__fmx_cl_vt_");
+            fmx_str_push_cstr(out, "void) { FmxOwnedClosure c = { NULL, (const FmxClosureVTable *)&__fmx_cl_vt_");
             fmx_str_push_i64(out, cl_pos);
             fmx_str_push_cstr(out, " }; return c; }\n\n");
         } else {
@@ -389,7 +398,7 @@ fn emit_fcore_lifted_closure(
                     fmx_str_push_cstr(out, ";\n");
                     ci += 1;
                 }
-                fmx_str_push_cstr(out, "    __fmx_e->_fmx_heap_backed = true;\n    FmxOwnedClosure c = { __fmx_e, &__fmx_cl_vt_");
+                fmx_str_push_cstr(out, "    __fmx_e->_fmx_heap_backed = true;\n    FmxOwnedClosure c = { __fmx_e, (const FmxClosureVTable *)&__fmx_cl_vt_");
                 fmx_str_push_i64(out, cl_pos);
                 fmx_str_push_cstr(out, " };\n    return c;\n}\n\n");
             } else {
@@ -400,7 +409,7 @@ fn emit_fcore_lifted_closure(
                     fmx_str_push_cstr(out, ";\n");
                     ci += 1;
                 }
-                fmx_str_push_cstr(out, "    FmxOwnedClosure c = { NULL, &__fmx_cl_vt_");
+                fmx_str_push_cstr(out, "    FmxOwnedClosure c = { NULL, (const FmxClosureVTable *)&__fmx_cl_vt_");
                 fmx_str_push_i64(out, cl_pos);
                 fmx_str_push_cstr(out, " };\n    return c;\n}\n\n");
             }
@@ -416,6 +425,21 @@ fn emit_fcore_lifted_closure(
 }
 
 fn emit_lifted_closures_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module) using (FFI) {
+    // Emit guarded strongly-typed FmxClosureVTable_<sig> definitions for every owned closure type annotation.
+    var scan_p: i64 = 0;
+    while tok_kind(stream, scan_p) != TOK_EOF {
+        if is_owned_closure_type(stream, src, scan_p) {
+            let vt_sig: i64 = fmx_str_new();
+            let vt_ret: i64 = fmx_str_new();
+            let vt_params: i64 = fmx_str_new();
+            emit_owned_closure_sig_from_fn_tp(stream, src, scan_p + 1, -1, vt_sig, vt_ret, vt_params);
+            emit_owned_closure_vtable_typedef_from_sig(out, vt_sig, vt_ret, vt_params);
+            fmx_str_free(vt_params);
+            fmx_str_free(vt_ret);
+            fmx_str_free(vt_sig);
+        }
+        scan_p += 1;
+    }
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();
     let cl_ranges: i64 = fmx_ast_new();
@@ -691,11 +715,11 @@ fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64, a_u: i64, a_i0: i6
 
 fn emit_c_closure_typedefs_pruned(out: i64, h: i64) using (FFI) {
     if (h & PRL_H_CLOSURE) != 0 || (h & PRL_H_OWNED_CLOSURE) != 0 {
-        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\n/* Type-erased function pointer (C99/C23 6.3.2.3p8). Never invoke directly; cast back to the exact callee signature before calling. */\ntypedef void (*FmxClosureFn)(void);\ntypedef struct { FmxClosureFn fn; void *env; } FmxClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n#endif\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\n/* Type-erased callable code address (integer word paired with env). Cast via uintptr_t to the exact callee signature before calling. */\ntypedef struct { uintptr_t fn; void *env; } FmxClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n#endif\n#endif\n\n");
     }
     if (h & PRL_H_OWNED_CLOSURE) != 0 {
         abi_emit_abi_header_typedef(out);
-        fmx_str_push_cstr(out, "#ifndef FMX_OWNED_CLOSURE_DEFINED\n#define FMX_OWNED_CLOSURE_DEFINED\ntypedef struct FmxClosureVTable { FmxAbiHeader header; FmxClosureFn call; void (*drop)(void *env); size_t env_size; size_t env_align; } FmxClosureVTable;\ntypedef struct FmxOwnedClosure { void *env; const FmxClosureVTable *vtable; } FmxOwnedClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(offsetof(FmxClosureVTable, header) == 0, \"FmxClosureVTable header offset\");\n_Static_assert(offsetof(FmxClosureVTable, call) == 16, \"FmxClosureVTable call offset\");\n_Static_assert(sizeof(FmxOwnedClosure) == 2 * sizeof(void *), \"owned closure must be 2 words\");\n_Static_assert(offsetof(FmxOwnedClosure, env) == 0, \"FmxOwnedClosure env offset\");\n_Static_assert(offsetof(FmxOwnedClosure, vtable) == sizeof(void *), \"FmxOwnedClosure vtable offset\");\n_Static_assert(_Alignof(FmxOwnedClosure) == _Alignof(void *), \"FmxOwnedClosure align\");\n#endif\nFMX_MAYBE_UNUSED static FMX_INLINE void __fmx_ocl_drop(FmxOwnedClosure *c) { if (c != NULL && c->env != NULL && c->vtable != NULL && c->vtable->drop != NULL) { c->vtable->drop(c->env); } if (c != NULL) { c->env = NULL; } }\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_OWNED_CLOSURE_DEFINED\n#define FMX_OWNED_CLOSURE_DEFINED\ntypedef struct FmxClosureVTable { FmxAbiHeader header; void (*drop)(void *env); } FmxClosureVTable;\ntypedef struct FmxOwnedClosure { void *env; const FmxClosureVTable *vtable; } FmxOwnedClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(offsetof(FmxClosureVTable, header) == 0, \"FmxClosureVTable header offset\");\n_Static_assert(offsetof(FmxClosureVTable, drop) == 16, \"FmxClosureVTable drop offset\");\n_Static_assert(sizeof(FmxClosureVTable) == 16U + sizeof(void (*)(void *)), \"FmxClosureVTable base size\");\n_Static_assert(sizeof(FmxOwnedClosure) == 2 * sizeof(void *), \"owned closure must be 2 words\");\n_Static_assert(offsetof(FmxOwnedClosure, env) == 0, \"FmxOwnedClosure env offset\");\n_Static_assert(offsetof(FmxOwnedClosure, vtable) == sizeof(void *), \"FmxOwnedClosure vtable offset\");\n_Static_assert(_Alignof(FmxOwnedClosure) == _Alignof(void *), \"FmxOwnedClosure align\");\n#endif\nFMX_MAYBE_UNUSED static FMX_INLINE void __fmx_ocl_drop(FmxOwnedClosure *c) { if (c != NULL && c->env != NULL && c->vtable != NULL && c->vtable->drop != NULL) { c->vtable->drop(c->env); } if (c != NULL) { c->env = NULL; } }\n#endif\n\n");
     }
     if (h & PRL_H_FUTURE) != 0 {
         fmx_str_push_cstr(out, "#ifndef FMX_FUTURE_RUNTIME_DEFINED\n#define FMX_FUTURE_RUNTIME_DEFINED\ntypedef enum FmxPollTag { FMX_POLL_PENDING = 0, FMX_POLL_READY_OK = 1, FMX_POLL_READY_ERR = 2 } FmxPollTag;\ntypedef struct FmxPollI64 { FmxPollTag tag; int64_t value; int32_t err; } FmxPollI64;\ntypedef struct FmxContext { int poll_count; int step_ready_on_poll[16]; int step_err[16]; } FmxContext;\n#endif\n\n");
@@ -844,10 +868,12 @@ fn emit_checked_discriminant_helpers(stream: i64, src: i64, out: i64, ctx: i64) 
                         if tok_is_kw(stream, src, ep, "enum") && tok_kind(stream, ep + 1) == TOK_IDENT
                             && type_tok_eq(stream, src, ep + 1, tp) {
                             var bp: i64 = ep + 2;
-                            while tok_kind(stream, bp) != TOK_LBRACE && tok_kind(stream, bp) != TOK_SEMI && tok_kind(stream, bp) != TOK_EOF {
+                            var bpk: i64 = tok_kind(stream, bp);
+                            while bpk != TOK_LBRACE && bpk != TOK_SEMI && bpk != TOK_EOF {
                                 bp += 1;
+                                bpk = tok_kind(stream, bp);
                             }
-                            if tok_kind(stream, bp) == TOK_LBRACE {
+                            if bpk == TOK_LBRACE {
                                 enum_lb = bp;
                                 break;
                             }

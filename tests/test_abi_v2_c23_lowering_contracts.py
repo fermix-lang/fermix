@@ -315,10 +315,8 @@ static void owned_buf_drop(OwnedBuf *b) {
 
 /* 2-word owned escaping closure ABI: { void *env; const FmxClosureVTable *vtable; } */
 typedef struct FmxClosureVTableI64 {
-    int64_t (*call)(void *env, int64_t x);
     void (*drop)(void *env);
-    size_t env_size;
-    size_t env_align;
+    int64_t (*call)(void *env, int64_t x);
 } FmxClosureVTableI64;
 
 typedef struct FmxOwnedClosureI64 {
@@ -326,6 +324,7 @@ typedef struct FmxOwnedClosureI64 {
     const FmxClosureVTableI64 *vtable;
 } FmxOwnedClosureI64;
 
+static_assert(sizeof(FmxClosureVTableI64) == 2 * sizeof(void *), "Minimal 2-slot vtable body");
 static_assert(sizeof(FmxOwnedClosureI64) == 2 * sizeof(void *), "Owned closure must be 2 words");
 
 static inline int64_t fmx_closure_call(FmxOwnedClosureI64 c, int64_t x) {
@@ -371,10 +370,8 @@ static void closure_env1_drop(void *env_ptr) {
 }
 
 static const FmxClosureVTableI64 CLOSURE_ENV1_VTABLE = {
-    .call = closure_env1_call,
     .drop = closure_env1_drop,
-    .env_size = sizeof(ClosureEnv1),
-    .env_align = alignof(ClosureEnv1),
+    .call = closure_env1_call,
 };
 
 /* Factory returning an escaping closure after its own stack frame exits */

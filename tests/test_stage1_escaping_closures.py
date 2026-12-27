@@ -117,7 +117,7 @@ fn main() -> i64 {
         harness = """
 int fmx_double_drop_check(void) {
     FmxOwnedClosure c = make_cl(42);
-    int64_t v = ((int64_t (*)(void *, int64_t))c.vtable->call)(c.env, 8);
+    int64_t v = ((const FmxClosureVTable_i64_i64 *)c.vtable)->call(c.env, 8);
     if (v != 50) return 1;
     __fmx_ocl_drop(&c);
     __fmx_ocl_drop(&c);

@@ -239,12 +239,13 @@ static int64_t view_only_sum_i64_buf(const FmxGenericBufHandle *h, const fermix_
 typedef struct AdvClosureVTable {
     FmxAbiHeader header;
     void (*drop)(void *env);
-    size_t env_size;
-    size_t env_align;
     int64_t (*call)(void *env, int64_t x);
 } AdvClosureVTable;
 
 _Static_assert(offsetof(AdvClosureVTable, header) == 0, "AdvClosureVTable header offset must be 0");
+_Static_assert(offsetof(AdvClosureVTable, drop) == 16, "AdvClosureVTable drop offset must be 16");
+_Static_assert(offsetof(AdvClosureVTable, call) == 16U + sizeof(void (*)(void *)), "AdvClosureVTable call offset");
+_Static_assert(sizeof(AdvClosureVTable) == 16U + 2U * sizeof(void (*)(void *)), "AdvClosureVTable 2-slot minimal size");
 
 typedef struct AdvEscapingClosure {
     void *env;
@@ -297,8 +298,6 @@ static const AdvClosureVTable ADV_ESCAPING_VT = {
         0u
     },
     adv_escaping_drop,
-    sizeof(AdvEscapingEnv),
-    alignof(AdvEscapingEnv),
     adv_escaping_call
 };
 
@@ -496,7 +495,7 @@ int main(int argc, char **argv) {
     /* C -> Fermix -> C closure callback round-trip */
     int64_t env_bias = 5;
     FmxClosure cb;
-    cb.fn = (FmxClosureFn)closure_trampoline;
+    cb.fn = (uintptr_t)closure_trampoline;
     cb.env = &env_bias;
     /* (18*2 + 5) + 1 = 42 */
     assert(fn_apply_closure(18, cb) == 42);

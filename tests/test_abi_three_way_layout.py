@@ -271,7 +271,7 @@ int main(void) {
         .dword_flags = (uint32_t)(FlagDword_BIT_Alpha | FlagDword_BIT_Gamma),
         .qword_flags = (uint64_t)(FlagQword_BIT_Bit0 | FlagQword_BIT_Bit40),
     };
-    FmxClosure cb = { (FmxClosureFn)add_ten, NULL };
+    FmxClosure cb = { (uintptr_t)add_ten, NULL };
     if (abi_pair_sum(p) != 42) return 1;
     if (abi_wide_sum(w) != 60) return 2;
     if (abi_policy_mix(rec) != (uint64_t)(33 + 4098 + 5 + ((1ULL << 0) | (1ULL << 40)))) return 3;
