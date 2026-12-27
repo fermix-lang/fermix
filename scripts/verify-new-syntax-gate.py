@@ -133,9 +133,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "tok_is_kw": 56,
+        "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 137,
+        "tok_kind": 104,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
@@ -291,7 +291,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "ecb_is_kw": 34,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "core_skip_balanced": 39,
+        "core_skip_balanced": 1,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
         "core_skip_balanced": 18,
