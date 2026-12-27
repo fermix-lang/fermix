@@ -2194,12 +2194,22 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
     var errs: i64 = 0;
     var p: i64 = 0;
     while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
         if tok_is_kw(toks, src, p, "extern") {
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LBRACKET {
+        let fn_k: i64 = if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT { tok_kind(toks, p + 2) } else { -1 };
+        if fn_k == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET {
+            emit_diag_with_hint(diag_out, src, toks, p + 2, "E1005", -1,
+                "malformed generic function declaration `fn name.[T]`: call-site `.[T]` syntax is invalid at declaration site",
+                "help: declare generics before the parameter list as `fn identity[T](...)`");
+            errs += 1;
+            p += 3;
+            continue;
+        }
+        if fn_k == TOK_LBRACKET {
             let fn_pos: i64 = p + 1;
             let gb_lp: i64 = p + 2;
             let gb_rp: i64 = skip_balanced(toks, gb_lp, TOK_LBRACKET, TOK_RBRACKET);
@@ -2423,8 +2433,9 @@ fn chk_pb_parse_pat_eq(toks: i64, src: i64, pat_start: i64) -> i64 using (FFI) {
         if k1 == TOK_EQ {
             return p + 1;
         }
-        if (k1 == TOK_DOT && tok_kind(toks, p + 2) == TOK_IDENT)
-            || (k1 == TOK_COLON && tok_kind(toks, p + 2) == TOK_COLON && tok_kind(toks, p + 3) == TOK_IDENT) {
+        let k2: i64 = tok_kind(toks, p + 2);
+        if (k1 == TOK_DOT && k2 == TOK_IDENT)
+            || (k1 == TOK_COLON && k2 == TOK_COLON && tok_kind(toks, p + 3) == TOK_IDENT) {
             p = if k1 == TOK_DOT { p + 3 } else { p + 4 };
             let pk: i64 = tok_kind(toks, p);
             if pk == TOK_LPAREN || pk == TOK_LBRACE {

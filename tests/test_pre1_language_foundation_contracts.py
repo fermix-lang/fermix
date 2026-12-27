@@ -15,8 +15,6 @@ when fixed; NEVER add new entries or weaken assertions):
      parameter typed `fn(i64) -> i64 using (inout c: Ctx)` falsely reports `E2008`.
   4. `local_slice_binding_from_array_subslice` (`#549`): `let s: Slice[u8] = data[0..4];`
      emits a bare `const uint8_t *` instead of a fat slice pointer `{ ptr, len }`.
-  5. `fn_decl_rejects_dot_bracket_generics` (`#549`): malformed generic declaration
-     `fn identity.[T](x: T) -> T` passes `fermix check` exit 0 and emits broken C.
 """
 
 from __future__ import annotations
@@ -48,7 +46,6 @@ KNOWN_PRE1_BEHAVIOR_FAILURES: frozenset[str] = frozenset(
         "generic_turbofish_named_using_arg_threading",
         "dyn_interface_named_using_no_false_e2008",
         "stack_closure_named_using_no_false_e2008",
-        "fn_decl_rejects_dot_bracket_generics",
     }
 )
 
