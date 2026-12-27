@@ -145,9 +145,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
-        "tok_is_kw": 9,
+        "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 127,
+        "tok_kind": 75,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_contracts.fmx": {
@@ -242,7 +242,7 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/checker_types.fmx": 1,
     "bootstrap/stage1/src/emit_c23_bounds.fmx": 1,
     "bootstrap/stage1/src/emit_expr.fmx": 1,
-    "bootstrap/stage1/src/emit_expr_calls.fmx": 47,
+    "bootstrap/stage1/src/emit_expr_calls.fmx": 0,
     "bootstrap/stage1/src/emit_expr_infer.fmx": 2,
     "bootstrap/stage1/src/emit_expr_types.fmx": 20,
     "bootstrap/stage1/src/emit_lean.fmx": 1,
@@ -298,8 +298,8 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "ee_slice_eq": 87,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
-        "core_skip_balanced": 42,
-        "ec_tok_eq_cstr": 21,
+        "core_skip_balanced": 10,
+        "ec_tok_eq_cstr": 0,
     },
     "bootstrap/stage1/src/emit_expr_infer.fmx": {
         "core_skip_balanced": 27,
