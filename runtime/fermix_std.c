@@ -346,8 +346,23 @@ void fermix_str_push_cstr(FermixStr *s, const char *suffix) {
         }
         return;
     }
+    int aliased = 0;
+    size_t alias_off = 0;
+    if (s->data != FERMIX_NULLPTR) {
+        uintptr_t base = (uintptr_t)s->data;
+        uintptr_t src = (uintptr_t)suffix;
+        if (src >= base && (size_t)(src - base) < s->cap) {
+            aliased = 1;
+            alias_off = (size_t)(src - base);
+        }
+    }
     fermix_str_reserve(s, n);
-    memcpy(s->data + s->len, suffix, n);
+    if (aliased) {
+        suffix = s->data + alias_off;
+        memmove(s->data + s->len, suffix, n);
+    } else {
+        memcpy(s->data + s->len, suffix, n);
+    }
     s->len += n;
     s->data[s->len] = '\0';
 }
@@ -385,8 +400,23 @@ void fermix_str_push_bytes(FermixStr *s, const uint8_t *data, size_t len) {
     if (data == FERMIX_NULLPTR) {
         fermix_trap("null byte slice pointer");
     }
+    int aliased = 0;
+    size_t alias_off = 0;
+    if (s->data != FERMIX_NULLPTR) {
+        uintptr_t base = (uintptr_t)s->data;
+        uintptr_t src = (uintptr_t)data;
+        if (src >= base && (size_t)(src - base) < s->cap) {
+            aliased = 1;
+            alias_off = (size_t)(src - base);
+        }
+    }
     fermix_str_reserve(s, len);
-    memcpy(s->data + s->len, data, len);
+    if (aliased) {
+        data = (const uint8_t *)(s->data + alias_off);
+        memmove(s->data + s->len, data, len);
+    } else {
+        memcpy(s->data + s->len, data, len);
+    }
     s->len += len;
     s->data[s->len] = '\0';
 }
