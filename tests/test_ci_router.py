@@ -102,16 +102,17 @@ def _evaluate_org_ci_route_contract(
             (p for p in changed if not any(_match_pattern(p, pat) for pat in docs_patterns)),
             None,
         )
-        if non_doc is not None:
+        if non_doc is None:
+            return {
+                "mode": "merge-group-docs-only",
+                "lanes": {
+                    k: bool(cfg.get("always_run", False)) or bool(cfg.get("always", False))
+                    for k, cfg in lanes_cfg.items()
+                },
+                "reason": f"docs-only {event}",
+            }
+        if event in always_full_events:
             return {"mode": "full", "lanes": all_true, "reason": f"non-docs '{non_doc}'"}
-        return {
-            "mode": "merge-group-docs-only",
-            "lanes": {
-                k: bool(cfg.get("always_run", False)) or bool(cfg.get("always", False))
-                for k, cfg in lanes_cfg.items()
-            },
-            "reason": f"docs-only {event}",
-        }
 
     return {
         "mode": "pr-routed",
@@ -429,7 +430,6 @@ class TestCIManifestRouter(unittest.TestCase):
             ".github/ci-routes.json",
             ".github/workflows/ci.yml",
             "scripts/verify-governance.py",
-            "scripts/verify-new-syntax-gate.py",
             "scripts/run_tests_parallel.py",
             "scripts/verify_examples.py",
             "install.sh",
@@ -441,6 +441,20 @@ class TestCIManifestRouter(unittest.TestCase):
             )
             self.assertEqual(res["mode"], "full", f"{full_path} must force full mode")
             self.assertTrue(all(res["lanes"].values()))
+
+    def test_new_syntax_gate_script_routes_without_heavy_compiler_or_lean_lanes(self) -> None:
+        res = _evaluate_org_ci_route_contract(
+            self.manifest,
+            event="pull_request",
+            files=["scripts/verify-new-syntax-gate.py"],
+        )
+        self.assertEqual(res["mode"], "pr-routed")
+        self.assertTrue(res["lanes"]["governance"])
+        self.assertTrue(res["lanes"]["scripts_leaf"])
+        self.assertFalse(res["lanes"]["lean_formal"])
+        self.assertFalse(res["lanes"]["abi_and_examples"])
+        self.assertFalse(res["lanes"]["stress_and_asm"])
+        self.assertFalse(res["lanes"]["compiler_bootstrap"])
 
     def test_unknown_top_level_path_fails_closed_full(self) -> None:
         res = _evaluate_org_ci_route_contract(

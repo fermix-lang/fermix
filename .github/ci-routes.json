@@ -9,7 +9,6 @@
     ".github/ci-routes.json",
     ".github/workflows/ci.yml",
     "scripts/verify-governance.py",
-    "scripts/verify-new-syntax-gate.py",
     "scripts/run_tests_parallel.py",
     "scripts/verify_examples.py",
     "install.sh"
@@ -172,7 +171,8 @@
       "patterns": [
         "scripts/run_fuzz_perf.py",
         "scripts/trae_hook_guard.py",
-        "scripts/trae_hook_policy.json"
+        "scripts/trae_hook_policy.json",
+        "scripts/verify-new-syntax-gate.py"
       ]
     }
   }
