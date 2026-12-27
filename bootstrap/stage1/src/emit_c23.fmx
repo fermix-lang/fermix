@@ -1006,7 +1006,8 @@ fn emit_single_fn_body_2_lib(
     subst_from2: i64,
     subst_to2: i64,
     is_drop_method: bool,
-    lib_export: bool
+    lib_export: bool,
+    module_lib_mode: bool
 ) -> i64 using (FFI) {
     var lparen_pos: i64 = if tok_kind(stream, name_pos) == TOK_LPAREN { name_pos } else { name_pos + 1 };
     if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
@@ -1033,6 +1034,7 @@ fn emit_single_fn_body_2_lib(
     let locals: i64 = fmx_ast_new();
     let cleanups: i64 = fmx_ast_new();
     let fc: i64 = make_fn_ctx_core(subst_from, subst_to, subst_from2, subst_to2, res_ok, res_err, locals, cleanups, ret_tuple_pos, v2.matches, v2.n_matches);
+    fc_init_lib_ctx(stream, src, fc, lparen_pos, module_lib_mode, lib_export);
 
     let is_naked: bool = linkage != LINK_EXTERN && name_pos > 0 && decl_has_attr(stream, src, name_pos - 1, "naked");
     let allow_const_ptr: bool = linkage == LINK_STATIC && suffix_pos < 0 && suffix_pos2 < 0 && ctx >= 0;
@@ -1115,7 +1117,7 @@ fn emit_single_fn_body_2(
     subst_to2: i64,
     is_drop_method: bool
 ) -> i64 using (FFI) {
-    return emit_single_fn_body_2_lib(v2, stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, subst_from, subst_to, subst_from2, subst_to2, is_drop_method, false);
+    return emit_single_fn_body_2_lib(v2, stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, subst_from, subst_to, subst_from2, subst_to2, is_drop_method, false, false);
 }
 
 fn emit_single_fn_body(
@@ -1227,7 +1229,7 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                 let is_pub: bool = (df & FC2_DFLAG_PUB) != 0;
                 let is_export: bool = (df & FC2_DFLAG_EXPORT) != 0;
                 let link: i64 = if is_export || (lib_mode && is_pub) { LINK_EXPORT } else { LINK_STATIC };
-                emit_single_fn_body_2_lib(v2, stream, src, out, ctx, name_pos, link, -1, -1, -1, -1, -1, -1, -1, false, lib_mode && link == LINK_EXPORT);
+                emit_single_fn_body_2_lib(v2, stream, src, out, ctx, name_pos, link, -1, -1, -1, -1, -1, -1, -1, false, lib_mode && link == LINK_EXPORT, lib_mode);
             }
         }
         di_d += 1;

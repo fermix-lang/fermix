@@ -1273,6 +1273,7 @@ fn emit_cast_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, l
                 is_cl_cast = true;
             }
         }
+        let unwrap_str_ptr: bool = p == pos + 1 && fc_lib_cast_unwraps_ptr(fc, stream, src, pos, p + 1);
         p = emit_c_type_subst(stream, src, ty_buf, p + 1, fc);
         let wrapped: i64 = fmx_str_new();
         fmx_str_push_cstr(wrapped, "((");
@@ -1283,7 +1284,13 @@ fn emit_cast_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, l
             fmx_str_push_cstr(wrapped, ").fn))");
         } else {
             fmx_str_push_cstr(wrapped, ")(");
-            fmx_str_push_handle(wrapped, lhs_buf);
+            if unwrap_str_ptr {
+                fmx_str_push_cstr(wrapped, "(");
+                fmx_str_push_handle(wrapped, lhs_buf);
+                fmx_str_push_cstr(wrapped, ").ptr");
+            } else {
+                fmx_str_push_handle(wrapped, lhs_buf);
+            }
             fmx_str_push_cstr(wrapped, "))");
         }
         fmx_str_free(ty_buf);
@@ -2914,6 +2921,246 @@ fn anf_lhs_is_packed_member(
         p += 1;
     }
     return false;
+}
+
+
+// ---- `--lib` exported `str` (`fmx_str_t`) body lowering helpers ----
+// In `--lib` mode, exported functions substitute `str` params/results to
+// `fmx_str_t`. These helpers record that context on the `fc` handle and lower
+// body sites that previously assumed `str == const char *`.
+const FC_LIB_CTX_TAG: i64 = 780000001;
+const FC_LIB_STR_BIND_TAG: i64 = 780000002;
+
+fn fc_init_lib_ctx(
+    stream: i64, src: i64,
+    fc: i64,
+    params_lparen: i64,
+    module_lib_mode: bool,
+    lib_export: bool
+) using (FFI) {
+    if fc < 0 || !module_lib_mode {
+        return;
+    }
+    let mod_flag: i64 = if module_lib_mode { 1 } else { 0 };
+    let exp_flag: i64 = if lib_export { 1 } else { 0 };
+    fmx_ast_push(fc, FC_LIB_CTX_TAG, mod_flag, exp_flag, 0);
+    if !lib_export {
+        return;
+    }
+    var p: i64 = params_lparen;
+    if tok_kind(stream, p) == TOK_LPAREN {
+        p += 1;
+    }
+    var cur_k: i64 = tok_kind(stream, p);
+    while cur_k != TOK_RPAREN && cur_k != TOK_EOF {
+        let _pm: i64 = c23_param_mod_kind(stream, src, inout p);
+        let name_pos: i64 = p;
+        p += 1;
+        if tok_kind(stream, p) == TOK_COLON {
+            p += 1;
+        }
+        if tok_is_kw(stream, src, p, "str") {
+            fmx_ast_push(fc, FC_LIB_STR_BIND_TAG, name_pos, 0, 0);
+        }
+        while true {
+            let sk: i64 = tok_kind(stream, p);
+            if sk == TOK_COMMA || sk == TOK_RPAREN || sk == TOK_EOF {
+                break;
+            }
+            if sk == TOK_LPAREN {
+                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+            } else if sk == TOK_LBRACKET {
+                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
+            } else {
+                p += 1;
+            }
+        }
+        if tok_kind(stream, p) == TOK_COMMA {
+            p += 1;
+        }
+        cur_k = tok_kind(stream, p);
+    }
+}
+
+fn fc_lib_ctx_flag(fc: i64, which: i64) -> bool using (FFI) {
+    if fc < 0 {
+        return false;
+    }
+    var i: i64 = 3;
+    while fmx_ast_tag(fc, i) != -1 {
+        if fmx_ast_tag(fc, i) == FC_LIB_CTX_TAG {
+            if which == 0 {
+                return fmx_ast_a(fc, i) != 0;
+            }
+            return fmx_ast_b(fc, i) != 0;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn fc_module_lib_mode(fc: i64) -> bool using (FFI) {
+    return fc_lib_ctx_flag(fc, 0);
+}
+
+fn fc_lib_export(fc: i64) -> bool using (FFI) {
+    return fc_lib_ctx_flag(fc, 1);
+}
+
+fn fc_lib_str_marked(fc: i64, stream: i64, src: i64, tok_pos: i64) -> bool using (FFI) {
+    if fc < 0 || tok_pos < 0 {
+        return false;
+    }
+    var i: i64 = 3;
+    while fmx_ast_tag(fc, i) != -1 {
+        if fmx_ast_tag(fc, i) == FC_LIB_STR_BIND_TAG && tok_eq_tok(stream, src, tok_pos, fmx_ast_a(fc, i)) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn fc_mark_lib_str_binding(fc: i64, name_pos: i64) using (FFI) {
+    if fc < 0 {
+        return;
+    }
+    fmx_ast_push(fc, FC_LIB_STR_BIND_TAG, name_pos, 0, 0);
+}
+
+fn fc_lib_str_rhs_single_ident(fc: i64, stream: i64, src: i64, rhs: i64) -> bool using (FFI) {
+    if fc < 0 || !fc_lib_export(fc) {
+        return false;
+    }
+    if rhs < 0 || tok_kind(stream, rhs) != TOK_IDENT {
+        return false;
+    }
+    if find_infer_expr_end(stream, src, rhs) != rhs + 1 {
+        return false;
+    }
+    return fc_lib_str_marked(fc, stream, src, rhs);
+}
+
+fn fc_lib_let_colon_str_bind(stream: i64, src: i64, fc: i64, p: i64) -> bool using (FFI) {
+    if fc < 0 || !fc_lib_export(fc) {
+        return false;
+    }
+    if !tok_is_kw(stream, src, p, "str") {
+        return false;
+    }
+    if tok_kind(stream, p + 1) != TOK_EQ {
+        return false;
+    }
+    return fc_lib_str_rhs_single_ident(fc, stream, src, p + 2);
+}
+
+fn fc_lib_let_infer_str_bind(stream: i64, src: i64, fc: i64, p: i64) -> bool using (FFI) {
+    if fc < 0 || !fc_lib_export(fc) {
+        return false;
+    }
+    if tok_kind(stream, p) != TOK_EQ {
+        return false;
+    }
+    return fc_lib_str_rhs_single_ident(fc, stream, src, p + 1);
+}
+
+fn fc_lib_cast_unwraps_ptr(fc: i64, stream: i64, src: i64, expr_pos: i64, ty_pos: i64) -> bool using (FFI) {
+    if fc < 0 || !fc_lib_export(fc) {
+        return false;
+    }
+    if tok_kind(stream, expr_pos) != TOK_IDENT {
+        return false;
+    }
+    if tok_is_kw(stream, src, ty_pos, "str") {
+        return false;
+    }
+    return fc_lib_str_marked(fc, stream, src, expr_pos);
+}
+
+fn ctx_find_lib_fn_name_pos(ctx: i64, stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    if ctx < 0 || name_pos < 0 {
+        return -1;
+    }
+    let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
+    let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
+    var i: i64 = 0;
+    while i < n {
+        let pname: i64 = fmx_ast_a(arr, i);
+        if tok_eq_tok(stream, src, pname, name_pos) {
+            return pname;
+        }
+        i += 1;
+    }
+    return ctx_find_fn_def_name_pos(ctx, stream, src, name_pos);
+}
+
+fn fn_decl_is_lib_exported(ctx: i64, stream: i64, src: i64, fn_name_pos: i64) -> bool using (FFI) {
+    if ctx < 0 || fn_name_pos < 0 {
+        return false;
+    }
+    let def_pos: i64 = ctx_find_lib_fn_name_pos(ctx, stream, src, fn_name_pos);
+    if def_pos < 0 {
+        return false;
+    }
+    var q: i64 = def_pos;
+    var steps: i64 = 0;
+    while q > 0 && steps < 8 {
+        q -= 1;
+        steps += 1;
+        let k: i64 = tok_kind(stream, q);
+        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_SEMI {
+            break;
+        }
+        if tok_is_kw(stream, src, q, "pub") || tok_is_kw(stream, src, q, "export") {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn emit_fmx_str_lit_c23(stream: i64, src: i64, out: i64, lit_pos: i64) using (FFI) {
+    let sa: i64 = fmx_ast_a(stream, lit_pos);
+    let sb: i64 = fmx_ast_b(stream, lit_pos);
+    fmx_str_push_cstr(out, "(fmx_str_t){ (const uint8_t *)");
+    emit_str_lit_c23(src, out, sa, sb);
+    fmx_str_push_cstr(out, ", sizeof(");
+    emit_str_lit_c23(src, out, sa, sb);
+    fmx_str_push_cstr(out, ") - 1 }");
+}
+
+fn try_emit_lib_str_arg(
+    stream: i64, src: i64,
+    out: i64,
+    ctx: i64, fc: i64,
+    fn_name_pos: i64, arg_idx: i64,
+    p: i64
+) -> i64 using (FFI) {
+    if fc < 0 || ctx < 0 || fn_name_pos < 0 || !fc_module_lib_mode(fc) {
+        return -1;
+    }
+    let exp_tp: i64 = ctx_find_fn_param_type(ctx, stream, src, fn_name_pos, arg_idx);
+    if !is_cstr_type_pos(stream, src, exp_tp) {
+        return -1;
+    }
+    let callee_export: bool = fn_decl_is_lib_exported(ctx, stream, src, fn_name_pos);
+    if callee_export {
+        if tok_kind(stream, p) == TOK_STR && ec_is_arg_end(stream, p + 1) {
+            emit_fmx_str_lit_c23(stream, src, out, p);
+            return p + 1;
+        }
+        if fc_lib_str_marked(fc, stream, src, p) && ec_is_arg_end(stream, p + 1) {
+            emit_c_ident(stream, src, out, p);
+            return p + 1;
+        }
+        return -1;
+    }
+    if fc_lib_str_marked(fc, stream, src, p) && ec_is_arg_end(stream, p + 1) {
+        fmx_str_push_cstr(out, "(");
+        emit_c_ident(stream, src, out, p);
+        fmx_str_push_cstr(out, ").ptr");
+        return p + 1;
+    }
+    return -1;
 }
 
 
