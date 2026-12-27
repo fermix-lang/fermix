@@ -419,6 +419,57 @@ _FMX_SLICE_EQ_PASSTHROUGH_RE = re.compile(
     r"return\s+fmx_str_slice_eq_cstr\s*\([^;]*\)\s*(?:[!=]=\s*0\s*)?;"
 )
 
+# Anti-skinning / anti-pseudo-IR exemptions (genuine frontend/IR builders and non-keyword byte parsers).
+ANTI_SKINNING_EXEMPT_IR_BUILDERS: frozenset[str] = frozenset(
+    {
+        "bootstrap/stage1/src/fcore_v2.fmx",
+        "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+        "bootstrap/stage1/src/hir_cfg.fmx",
+        "bootstrap/stage1/src/lexer.fmx",
+    }
+)
+ANTI_SKINNING_EXEMPT_ASCII_FILES: frozenset[str] = frozenset(
+    {
+        "bootstrap/stage1/src/lexer.fmx",
+        "bootstrap/stage1/src/cli.fmx",
+        "bootstrap/stage1/src/import_h.fmx",
+    }
+)
+_ASCII_IDENT_BYTES: frozenset[int] = (
+    frozenset(range(48, 58)) | frozenset(range(65, 91)) | frozenset(range(97, 123)) | {95}
+)
+_SHADOW_IR_NAME_RE = re.compile(
+    r"^[A-Za-z_]\w*(?:_ir_build|_token_ir_build|_tok_table_build|_shadow_tok_\w*"
+    r"|_ir_kind|_ir_kw|_ir_mend|_facts_kind|_facts_kw|_facts_mend|_ir_tok_\w*)$"
+)
+_SHADOW_TOK_BIND_RE = re.compile(
+    r"\blet\s+([A-Za-z_]\w*)\s*(?::\s*i64\s*)?=\s*"
+    r"(?:tok_kind|fmx_ast_tag)\s*\(\s*(?:toks|stream|ts|tokens|tok_stream)\b"
+)
+_LOCAL_ARENA_BIND_RE = re.compile(
+    r"\blet\s+([A-Za-z_]\w*)\s*(?::\s*i64\s*)?=\s*fmx_ast_new\s*\(\s*\)"
+)
+_SHADOW_OFFSET_GETTER_RE = re.compile(
+    r"^(?:if\s+[A-Za-z_]\w*\s*<\s*[A-Za-z_]\w*\s*\{\s*return\s+[^;]+;\s*\}\s*)?"
+    r"return\s+fmx_ast_(?:tag|a|b)\s*\(\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*\s*-\s*[A-Za-z_]\w*\s*\)\s*;$"
+)
+_BYTE_VAR_BIND_RE = re.compile(
+    r"\blet\s+([A-Za-z_]\w*)\s*(?::\s*i64\s*)?=\s*fmx_str_byte_at\s*\("
+)
+_ASCII_BYTE_CHAIN_RE = re.compile(
+    r"(?:[A-Za-z_]\w*|fmx_str_byte_at\s*\([^)]*\))\s*==\s*(?:0[xX][0-9A-Fa-f]+|\d+)"
+    r"(?:\s*&&\s*(?:[A-Za-z_]\w*|fmx_str_byte_at\s*\([^)]*\))\s*==\s*(?:0[xX][0-9A-Fa-f]+|\d+))+"
+)
+_ASCII_BYTE_NE_RE = re.compile(r"\bfmx_str_byte_at\s*\([^)]*\)\s*!=\s*(0[xX][0-9A-Fa-f]+|\d+)")
+_DELIM_TOKENS: tuple[str, ...] = (
+    "TOK_LPAREN",
+    "TOK_RPAREN",
+    "TOK_LBRACKET",
+    "TOK_RBRACKET",
+    "TOK_LBRACE",
+    "TOK_RBRACE",
+)
+
 
 def strip_comments_and_strings(source_text: str) -> str:
     """Remove `//` line comments and double-quoted string literals."""
@@ -630,6 +681,150 @@ def check_anti_laundering_for_file(rel_path: str, source_text: str) -> list[str]
     return errors
 
 
+def detect_shadow_token_tables(source_text: str, rel_path: str = "") -> list[str]:
+    """Detect pseudo-IR shadow token table builders and offset-getter wrappers."""
+    if rel_path in ANTI_SKINNING_EXEMPT_IR_BUILDERS:
+        return []
+    code = strip_comments_and_strings(source_text)
+    violations: list[str] = []
+    guidance = (
+        "Consume real `FcoreV2Mod` / `ExprId` / `StmtId` nodes instead of building a "
+        "local token-mirror arena; if `FcoreV2` is missing a required node, record the "
+        "missing node and mark the issue `status:blocked` instead of creating a fake IR shell."
+    )
+
+    for name, _params_raw, body in _iter_functions(code):
+        compact = " ".join(body.split())
+
+        if _SHADOW_IR_NAME_RE.match(name):
+            violations.append(
+                f"{rel_path}: anti-skinning violation (shadow token table): `{name}` matches "
+                f"forbidden pseudo-IR mirror naming. {guidance}"
+            )
+            continue
+
+        local_arenas = set(_LOCAL_ARENA_BIND_RE.findall(body))
+        returns_local_arena = any(
+            re.search(rf"\breturn\s+{re.escape(arena)}\s*;", body) for arena in local_arenas
+        )
+
+        if local_arenas and returns_local_arena and "fmx_ast_push(" in body:
+            copied_var: str | None = None
+            for bm in _SHADOW_TOK_BIND_RE.finditer(body):
+                var = bm.group(1)
+                if re.search(rf"\bfmx_ast_push\s*\(\s*[A-Za-z_]\w*\s*,\s*{re.escape(var)}\b", body):
+                    copied_var = var
+                    break
+            if copied_var is not None:
+                violations.append(
+                    f"{rel_path}: anti-skinning violation (shadow token table): `{name}` copies "
+                    f"flat token kind `{copied_var}` via `tok_kind`/`fmx_ast_tag` into a local "
+                    f"`fmx_ast_new()` arena and returns it. {guidance}"
+                )
+                continue
+
+            if (
+                body.count("fmx_ast_new(") >= 3
+                and body.count("fmx_ast_push(") >= 5
+                and all(tok in body for tok in _DELIM_TOKENS)
+            ):
+                violations.append(
+                    f"{rel_path}: anti-skinning violation (shadow delimiter table): `{name}` "
+                    "allocates >=3 local `fmx_ast_new()` arenas to mirror delimiter match-ends "
+                    f"for all 6 bracket tokens and returns the mirror arena. {guidance}"
+                )
+                continue
+
+        if _SHADOW_OFFSET_GETTER_RE.fullmatch(compact):
+            violations.append(
+                f"{rel_path}: anti-skinning violation (shadow token getter): `{name}` is a thin "
+                f"`fmx_ast_{{tag,a,b}}(arena, pos - base)` token-mirror wrapper. {guidance}"
+            )
+
+    return violations
+
+
+def detect_ascii_byte_keywords(source_text: str, rel_path: str = "") -> list[str]:
+    """Detect handwritten `fmx_str_byte_at` ASCII keyword matching bypassing `tok_is_kw`."""
+    if rel_path in ANTI_SKINNING_EXEMPT_ASCII_FILES:
+        return []
+    code = strip_comments_and_strings(source_text)
+    violations: list[str] = []
+    guidance = (
+        "Do not bypass `tok_is_kw` with handwritten `fmx_str_byte_at` ASCII byte comparisons. "
+        "Consume real `FcoreV2Mod` / `ExprId` / `StmtId` nodes instead; if `FcoreV2` is missing "
+        "a required node, record the missing node and mark the issue `status:blocked`."
+    )
+
+    for name, _params_raw, body in _iter_functions(code):
+        if "fmx_str_byte_at(" not in body:
+            continue
+        byte_vars = set(_BYTE_VAR_BIND_RE.findall(body))
+        flagged = False
+
+        for cm in _ASCII_BYTE_CHAIN_RE.finditer(body):
+            expr = cm.group(0)
+            if "fmx_str_byte_at(" not in expr and not any(
+                re.search(rf"\b{re.escape(v)}\b", expr) for v in byte_vars
+            ):
+                continue
+            nums = [int(tok, 0) for tok in re.findall(r"==\s*(0[xX][0-9A-Fa-f]+|\d+)", expr)]
+            if len(nums) >= 3 and all(n in _ASCII_IDENT_BYTES for n in nums):
+                violations.append(
+                    f"{rel_path}: anti-skinning violation (ASCII byte keyword match): `{name}` "
+                    f"chains {len(nums)} `fmx_str_byte_at` comparisons ({nums}). {guidance}"
+                )
+                flagged = True
+                break
+            if (
+                len(nums) == 2
+                and all(n in _ASCII_IDENT_BYTES for n in nums)
+                and not (nums[0] == 48 and nums[1] in {120, 88, 98, 66})
+            ):
+                violations.append(
+                    f"{rel_path}: anti-skinning violation (ASCII byte keyword match): `{name}` "
+                    f"chains 2-byte `fmx_str_byte_at` keyword comparison ({nums}). {guidance}"
+                )
+                flagged = True
+                break
+
+        if flagged:
+            continue
+
+        ne_nums = [int(tok, 0) for tok in _ASCII_BYTE_NE_RE.findall(body)]
+        if len(ne_nums) >= 3 and all(n in _ASCII_IDENT_BYTES for n in ne_nums):
+            violations.append(
+                f"{rel_path}: anti-skinning violation (ASCII byte keyword match): `{name}` "
+                f"performs {len(ne_nums)} `fmx_str_byte_at != <ascii>` checks ({ne_nums}). "
+                f"{guidance}"
+            )
+
+    return violations
+
+
+def check_anti_skinning_for_file(rel_path: str, source_text: str) -> list[str]:
+    """Run shadow-token-table and ASCII-byte-keyword checks on a single Stage-1 file."""
+    return [
+        *detect_shadow_token_tables(source_text, rel_path=rel_path),
+        *detect_ascii_byte_keywords(source_text, rel_path=rel_path),
+    ]
+
+
+def check_anti_skinning_all_stage1(root: Path = ROOT) -> list[str]:
+    """Run anti-skinning checks across every `bootstrap/stage1/src/*.fmx` file."""
+    src_dir = root / STAGE1_SRC_REL
+    if not src_dir.is_dir():
+        return []
+    errors: list[str] = []
+    for path in sorted(src_dir.glob("*.fmx")):
+        if not path.is_file():
+            continue
+        rel_path = path.relative_to(root).as_posix()
+        source_text = path.read_text(encoding="utf-8")
+        errors.extend(check_anti_skinning_for_file(rel_path, source_text))
+    return errors
+
+
 def discover_gated_files(root: Path = ROOT) -> list[str]:
     """Return sorted repo-relative paths for all Stage-1 files covered by glob gates."""
     src_dir = root / STAGE1_SRC_REL
@@ -688,6 +883,8 @@ def check_new_syntax_gate(
                     "`FcoreV2Module`) with zero flat token-stream scans."
                 )
         errors.extend(check_anti_laundering_for_file(rel_path, source_text))
+
+    errors.extend(check_anti_skinning_all_stage1(root))
 
     return errors, measured
 

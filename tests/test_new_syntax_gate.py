@@ -507,6 +507,127 @@ class TestNewSyntaxGate(unittest.TestCase):
             self.assertEqual(len(errors), len(gate.HIGH_WATER_MARKS))
             self.assertTrue(all("missing gated Stage-1 source file" in e for e in errors))
 
+    def test_anti_skinning_blocks_shadow_token_tables_and_ascii_keywords(self) -> None:
+        # 1. Shadow token table builder (even under an innocuous name)
+        shadow_builder = (
+            "fn build_helper(toks: i64, base: i64, end: i64) -> i64 using (FFI) {\n"
+            "    let ir: i64 = fmx_ast_new();\n"
+            "    var p: i64 = base;\n"
+            "    while p < end {\n"
+            "        let k: i64 = tok_kind(toks, p);\n"
+            "        fmx_ast_push(ir, k, 0, p, 0);\n"
+            "        p += 1;\n"
+            "    }\n"
+            "    return ir;\n"
+            "}\n"
+        )
+        errs = gate.detect_shadow_token_tables(shadow_builder, "bootstrap/stage1/src/ir_const.fmx")
+        self.assertTrue(any("shadow token table" in e and "FcoreV2Mod" in e for e in errs), errs)
+
+        # 2. Named *_ir_build / *_ir_kind / *_ir_kw / *_ir_mend wrappers
+        named_wrappers = (
+            "fn core_facts_ir_build(toks: i64) -> i64 { return 0; }\n"
+            "fn core_facts_kind(ir: i64, base: i64, pos: i64) -> i64 {\n"
+            "    if pos < base { return -1; }\n"
+            "    return fmx_ast_tag(ir, pos - base);\n"
+            "}\n"
+            "fn demo_ir_kw(ir: i64, base: i64, pos: i64) -> i64 {\n"
+            "    return fmx_ast_a(ir, pos - base);\n"
+            "}\n"
+            "fn demo_ir_mend(ir: i64, base: i64, pos: i64) -> i64 {\n"
+            "    return fmx_ast_b(ir, pos - base);\n"
+            "}\n"
+        )
+        errs = gate.detect_shadow_token_tables(named_wrappers, "bootstrap/stage1/src/ir_facts.fmx")
+        self.assertEqual(len(errs), 4, errs)
+
+        # 3. 3-stack / 6-delimiter mirror arena builder
+        delim_mirror = (
+            "fn mirror_delims(n: i64) -> i64 using (FFI) {\n"
+            "    let ps: i64 = fmx_ast_new();\n"
+            "    let bs: i64 = fmx_ast_new();\n"
+            "    let cs: i64 = fmx_ast_new();\n"
+            "    fmx_ast_push(ps, TOK_LPAREN, 0, 0, 0);\n"
+            "    fmx_ast_push(ps, TOK_RPAREN, 0, 0, 0);\n"
+            "    fmx_ast_push(bs, TOK_LBRACKET, 0, 0, 0);\n"
+            "    fmx_ast_push(bs, TOK_RBRACKET, 0, 0, 0);\n"
+            "    fmx_ast_push(cs, TOK_LBRACE, TOK_RBRACE, 0, 0);\n"
+            "    return cs;\n"
+            "}\n"
+        )
+        errs = gate.detect_shadow_token_tables(delim_mirror, "bootstrap/stage1/src/ir_intervals.fmx")
+        self.assertTrue(any("shadow delimiter table" in e for e in errs), errs)
+
+        # 4. Handwritten ASCII byte keyword matchers (decimal, 2-byte, hex, != chain)
+        ascii_unit = (
+            "fn match_kw(src: i64, s: i64) -> i64 using (FFI) {\n"
+            "    let c0: i64 = fmx_str_byte_at(src, s + 0);\n"
+            "    let c1: i64 = fmx_str_byte_at(src, s + 1);\n"
+            "    let c2: i64 = fmx_str_byte_at(src, s + 2);\n"
+            "    let c3: i64 = fmx_str_byte_at(src, s + 3);\n"
+            "    if c0 == 117 && c1 == 110 && c2 == 105 && c3 == 116 { return 1; }\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        errs = gate.detect_ascii_byte_keywords(ascii_unit, "bootstrap/stage1/src/ir_const.fmx")
+        self.assertTrue(any("ASCII byte keyword match" in e for e in errs), errs)
+
+        ascii_u8 = (
+            "fn match_u8(src: i64, s: i64) -> i64 using (FFI) {\n"
+            "    let c0: i64 = fmx_str_byte_at(src, s + 0);\n"
+            "    let c1: i64 = fmx_str_byte_at(src, s + 1);\n"
+            "    if c0 == 117 && c1 == 56 { return 1; }\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        errs = gate.detect_ascii_byte_keywords(ascii_u8, "bootstrap/stage1/src/ir_intervals.fmx")
+        self.assertTrue(any("2-byte" in e for e in errs), errs)
+
+        ascii_hex = (
+            "fn match_hex_fn(src: i64, s: i64) -> i64 using (FFI) {\n"
+            "    let c0: i64 = fmx_str_byte_at(src, s + 0);\n"
+            "    let c1: i64 = fmx_str_byte_at(src, s + 1);\n"
+            "    if c0 == 0x66 && c1 == 0x6e { return 1; }\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        errs = gate.detect_ascii_byte_keywords(ascii_hex, "bootstrap/stage1/src/ir_const.fmx")
+        self.assertTrue(any("ASCII byte keyword match" in e for e in errs), errs)
+
+        ascii_ne = (
+            "fn match_ne(src: i64, s: i64) -> bool using (FFI) {\n"
+            "    if fmx_str_byte_at(src, s) != 117 { return false; }\n"
+            "    if fmx_str_byte_at(src, s + 1) != 110 { return false; }\n"
+            "    if fmx_str_byte_at(src, s + 2) != 105 { return false; }\n"
+            "    return true;\n"
+            "}\n"
+        )
+        errs = gate.detect_ascii_byte_keywords(ascii_ne, "bootstrap/stage1/src/ir_const.fmx")
+        self.assertTrue(any("ASCII byte keyword match" in e for e in errs), errs)
+
+        # 5. Positive cases: 0x/0b prefix, lexer/fcore_v2 exemptions, genuine FcoreV2 consumer
+        hex_prefix = (
+            "fn parse_num(src: i64, s: i64) -> i64 using (FFI) {\n"
+            "    let c0: i64 = fmx_str_byte_at(src, s);\n"
+            "    let c1: i64 = fmx_str_byte_at(src, s + 1);\n"
+            "    if c0 == 48 && c1 == 120 { return 16; }\n"
+            "    return 10;\n"
+            "}\n"
+        )
+        self.assertEqual(
+            gate.detect_ascii_byte_keywords(hex_prefix, "bootstrap/stage1/src/emit_lean.fmx"),
+            [],
+        )
+        self.assertEqual(
+            gate.detect_ascii_byte_keywords(ascii_unit, "bootstrap/stage1/src/lexer.fmx"),
+            [],
+        )
+        self.assertEqual(
+            gate.detect_shadow_token_tables(shadow_builder, "bootstrap/stage1/src/fcore_v2.fmx"),
+            [],
+        )
+        self.assertEqual(gate.check_anti_skinning_all_stage1(ROOT), [])
+
     def test_cli_json_output(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT_PATH), "--json"],
