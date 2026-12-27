@@ -205,9 +205,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_intervals.fmx": {
-        "tok_is_kw": 74,
+        "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 224,
+        "tok_kind": 18,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/loader.fmx": {
@@ -248,7 +248,6 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_lean.fmx": 1,
     "bootstrap/stage1/src/emit_tv.fmx": 1,
     "bootstrap/stage1/src/ir_const.fmx": 6,
-    "bootstrap/stage1/src/ir_intervals.fmx": 47,
 }
 
 # Frozen anti-laundering call-site limits for legacy token-scan wrapper helpers.
@@ -326,9 +325,6 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
         "core_skip_balanced": 30,
-    },
-    "bootstrap/stage1/src/ir_intervals.fmx": {
-        "core_skip_balanced": 32,
     },
 }
 
