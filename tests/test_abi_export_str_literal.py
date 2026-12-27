@@ -29,13 +29,7 @@ except ModuleNotFoundError:
 
 
 # Strict monotonic ratchet: remove entries as fixes land; NEVER add new ones.
-KNOWN_FMX_STR_EXPORT_FAILURES: frozenset[str] = frozenset(
-    {
-        "literal_to_fmx_str_t",
-        "fmx_str_t_cast_to_usize",
-        "local_bind_fmx_str_t",
-    }
-)
+KNOWN_FMX_STR_EXPORT_FAILURES: frozenset[str] = frozenset()
 MIN_EXPECTED_H_SIGNATURES = 3
 
 

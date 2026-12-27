@@ -888,6 +888,10 @@ fn emit_call_args_from(
             if sl_direct >= 0 {
                 p = sl_direct;
             } else {
+            let lib_str_p: i64 = try_emit_lib_str_arg(stream, src, out, ctx, fc, fn_name_pos, arg_idx, p);
+            if lib_str_p >= 0 {
+                p = lib_str_p;
+            } else {
             var is_fn_ptr_param: bool = false;
             var is_extern_cfn_param: bool = false;
             var arr_lit_elem_tp: i64 = -1;
@@ -985,6 +989,7 @@ fn emit_call_args_from(
                 p += 1;
             } else {
                 p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
+            }
             }
             }
         }
