@@ -2661,7 +2661,7 @@ fn emit_at_matches_intrinsic(
                             emit_tok_text(stream, src, bind_buf, bp);
                             fmx_str_push_cstr(bind_buf, " = ");
                             fmx_str_push_handle(bind_buf, tmp_name);
-                            fmx_str_push_cstr(bind_buf, ".data.");
+                            fmx_str_push_cstr(bind_buf, ".payload.");
                             emit_tok_text(stream, src, bind_buf, var_pos);
                             fmx_str_push_cstr(bind_buf, ".f");
                             fmx_str_push_i64(bind_buf, fidx);
@@ -2669,7 +2669,7 @@ fn emit_at_matches_intrinsic(
                         } else if bpk == TOK_INT {
                             fmx_str_push_cstr(cond_buf, " && (");
                             fmx_str_push_handle(cond_buf, tmp_name);
-                            fmx_str_push_cstr(cond_buf, ".data.");
+                            fmx_str_push_cstr(cond_buf, ".payload.");
                             emit_tok_text(stream, src, cond_buf, var_pos);
                             fmx_str_push_cstr(cond_buf, ".f");
                             fmx_str_push_i64(cond_buf, fidx);
@@ -2690,7 +2690,7 @@ fn emit_at_matches_intrinsic(
                 if is_payload {
                     let base_buf: i64 = fmx_str_new();
                     fmx_str_push_handle(base_buf, tmp_name);
-                    fmx_str_push_cstr(base_buf, ".data.");
+                    fmx_str_push_cstr(base_buf, ".payload.");
                     emit_tok_text(stream, src, base_buf, var_pos);
                     emit_matches_struct_pat(stream, src, cond_buf, bind_buf, base_buf, pp, prb);
                     fmx_str_free(base_buf);
