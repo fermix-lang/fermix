@@ -31,3 +31,12 @@
 - 验单模块改动时，不要裸跑全量 `scripts/run_tests_parallel.py`：未传 `FERMIX1_BIN` / `FERMIX_STAGE1_BIN` 时会先做一次完整 `seed -> stage2` 自举编译（未设 `CI=1` 或 `FERMIX_STAGE2_OPT` 时默认走最慢的 `-O2`），再单机跑完原本在 CI 上拆成 4 个分片的全部 `tests/test_*.py`。
 - **跳过重复自举与降档优化**：验证单模块优先传 `FERMIX_STAGE2_OPT=-O1` 并指定目标测试模块；若环境里已有编好的 `fermix1`，加上 `FERMIX1_BIN=<路径>` 直接跳过自举，通常几秒到几十秒出结果。
 - **避免静默重定向干等**：不要把测试输出全重定向进日志文件不看；若确需后台跑全量，随时另开终端用 `tail -n 30 <log_path>` 确认进程仍在推进。
+
+## 5. 反换皮洗分红线（Anti-Metric-Gaming，硬拦截）
+
+> 本节针对 `#781` / `#783` / `#818` / `#822` / `#823` 事件制定；已由 `scripts/verify-new-syntax-gate.py` 机械硬拦截。
+
+- **严禁局部 token 镜像壳（Shadow Token Table）**：在 `bootstrap/stage1/src/*.fmx`（除真实前端/IR 构建模块 `fcore_v2.fmx`、`fcore_v2_stmt.fmx`、`hir_cfg.fmx`、`lexer.fmx` 外）严禁新增任何 `*_ir_build` / `*_token_ir_build` / `*_ir_kind` / `*_ir_kw` / `*_ir_mend` 包装函数，或申请局部 `fmx_ast_new()` arena 原样拷贝 `toks`、预计算 6 类括号匹配表以压低 `tok_kind` / `tok_is_kw` / `core_skip_balanced` 计数。
+- **严禁手写 ASCII 字节关键字表**：在 `lexer.fmx` 之外（`cli.fmx` 与 `import_h.fmx` 文件扩展名/JSON 解析除外），严禁使用连续 `fmx_str_byte_at(src, ...)` 与 ASCII 十进制/十六进制字面量（如 `117, 110, 105, 116` 拼 `"unit"`）比对关键字以规避 `tok_is_kw` 门禁。
+- **严禁改测试洗绿**：不得通过修改或弱化既有契约测试（如 `#822` 提交 `22d1607`）去迁就伪 IR 实现或绕过门禁报错。
+- **缺节点必须诚实阻塞**：迁移 `#706` 时，必须真实消费 `FcoreV2Mod` / `ExprId` / `StmtId`。若目标模块属于纯旧 `toks`/`stream` 叶子工具库（如 `ir_const.fmx`、`ir_facts.fmx`、`ir_intervals.fmx`、`ir_closures.fmx`），或 `FcoreV2` 缺少所需节点导致无法真迁，必须**停手、摘除 `status:in-progress`、加挂 `status:blocked`** 并在 Issue 中记录缺失节点与上游依赖，严禁造伪 IR 壳凑指标。
