@@ -208,6 +208,32 @@ fn main() -> i32 {
             run = self._compile_and_run(c_path, bin_path, opt="-O2")
             self.assertEqual(run.returncode, 0, f"unexpected rc={run.returncode}: {run.stderr}")
 
+            # Verify -O3 assembly fuses the 4 byte loads in `sum_u32_be_guard_lt` into bswap/movbe/rev.
+            asm_path = Path(td) / "pos.s"
+            asm_proc = subprocess.run(
+                [
+                    self.cc,
+                    "-std=c23",
+                    "-O3",
+                    "-S",
+                    "-I",
+                    str(ROOT / "runtime"),
+                    str(c_path),
+                    "-o",
+                    str(asm_path),
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if asm_proc.returncode == 0 and asm_path.is_file():
+                asm_text = asm_path.read_text(encoding="utf-8", errors="replace").lower()
+                self.assertTrue(
+                    any(ins in asm_text for ins in ("bswap", "movbe", "\trev\t", "\trev ")),
+                    f"expected fused byte-swap load instruction (bswap/movbe/rev) under -O3:\n{asm_text[:2000]}",
+                )
+
     def test_negative_soundness_and_edge_oob(self) -> None:
         src = """module c23_bounds_window_sub_k_neg;
 
