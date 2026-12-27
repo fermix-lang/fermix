@@ -232,27 +232,59 @@ RAW_TOK_TAG_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_const.fmx": 1,
 }
 
+# Frozen per-file `fmx_str_slice_eq_cstr(...)` call baselines on gated files.
+# Any unlisted gated file defaults to 0 so agents cannot launder `tok_is_kw`
+# counts via raw `fmx_str_slice_eq_cstr` calls or local wrapper helpers (#774).
+RAW_SLICE_EQ_LIMITS: dict[str, int] = {
+    "bootstrap/stage1/src/checker_caps.fmx": 2,
+    "bootstrap/stage1/src/checker_effects.fmx": 1,
+    "bootstrap/stage1/src/checker_syntax.fmx": 1,
+    "bootstrap/stage1/src/checker_types.fmx": 1,
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": 1,
+    "bootstrap/stage1/src/emit_expr.fmx": 1,
+    "bootstrap/stage1/src/emit_expr_calls.fmx": 47,
+    "bootstrap/stage1/src/emit_expr_infer.fmx": 2,
+    "bootstrap/stage1/src/emit_expr_types.fmx": 20,
+    "bootstrap/stage1/src/emit_lean.fmx": 1,
+    "bootstrap/stage1/src/emit_tv.fmx": 1,
+    "bootstrap/stage1/src/ir_const.fmx": 6,
+    "bootstrap/stage1/src/ir_intervals.fmx": 47,
+}
+
 # Frozen anti-laundering call-site limits for legacy token-scan wrapper helpers.
 # Any (file, wrapper) pair not listed here has a strict limit of 0.
 LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
     "core_skip_balanced",
     "cap_is_kw",
+    "cap_slice_eq",
+    "ce_tok_slice_is",
     "cty_tok_is",
     "cty_skip_group",
+    "cty_slice_eq",
     "ecb_is_kw",
+    "ee_slice_eq",
     "ec_tok_eq_cstr",
+    "ei_slice_eq",
+    "prl_slice_eq_cstr",
+    "lean_slice_eq",
     "tv_find_top_tok",
     "tv_find_top_tok_or_neg1",
+    "tv_tok_slice_is",
 )
 
 LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/checker_caps.fmx": {
         "core_skip_balanced": 35,
         "cap_is_kw": 12,
+        "cap_slice_eq": 54,
+    },
+    "bootstrap/stage1/src/checker_effects.fmx": {
+        "ce_tok_slice_is": 75,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
         "cty_tok_is": 12,
         "cty_skip_group": 3,
+        "cty_slice_eq": 1,
     },
     "bootstrap/stage1/src/emit_c23_bounds.fmx": {
         "core_skip_balanced": 32,
@@ -263,6 +295,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
         "core_skip_balanced": 18,
+        "ee_slice_eq": 87,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
         "core_skip_balanced": 42,
@@ -270,16 +303,20 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     },
     "bootstrap/stage1/src/emit_expr_infer.fmx": {
         "core_skip_balanced": 27,
+        "ei_slice_eq": 50,
     },
     "bootstrap/stage1/src/emit_expr_types.fmx": {
         "core_skip_balanced": 19,
+        "prl_slice_eq_cstr": 140,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
         "core_skip_balanced": 29,
+        "lean_slice_eq": 71,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
         "tv_find_top_tok": 2,
         "tv_find_top_tok_or_neg1": 3,
+        "tv_tok_slice_is": 107,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
         "core_skip_balanced": 25,
@@ -297,11 +334,57 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
 
 # Exact grandfathered legacy wrapper function definitions (no new ones permitted).
 LEGACY_TOKEN_SCAN_WRAPPER_DEFS: dict[str, tuple[str, ...]] = {
-    "bootstrap/stage1/src/checker_caps.fmx": ("cap_is_kw",),
-    "bootstrap/stage1/src/checker_types.fmx": ("cty_tok_is", "cty_skip_group"),
+    "bootstrap/stage1/src/checker_caps.fmx": (
+        "cap_is_kw",
+        "cap_slice_eq",
+        "cap_is_fn_hdr_at",
+        "cap_is_named_using_item",
+    ),
+    "bootstrap/stage1/src/checker_effects.fmx": (
+        "ce_tok_slice_is",
+        "ce_is_let_or_var",
+        "ce_is_param_mod_kw",
+        "ce_is_bool_lit_kw",
+        "ce_is_asm_at",
+    ),
+    "bootstrap/stage1/src/checker_types.fmx": (
+        "cty_tok_is",
+        "cty_skip_group",
+        "cty_slice_eq",
+        "resolve_place_type_pos",
+    ),
     "bootstrap/stage1/src/emit_c23_bounds.fmx": ("ecb_is_kw",),
-    "bootstrap/stage1/src/emit_expr_calls.fmx": ("ec_tok_eq_cstr",),
-    "bootstrap/stage1/src/emit_tv.fmx": ("tv_find_top_tok",),
+    "bootstrap/stage1/src/emit_expr.fmx": (
+        "ee_slice_eq",
+        "signed_int_wrap_kind",
+        "is_unsigned_infer_type",
+        "is_float_infer_type",
+        "fc2_is_plain_i64_or_bool_type",
+        "anf_is_value_end_tok",
+    ),
+    "bootstrap/stage1/src/emit_expr_calls.fmx": (
+        "ec_tok_eq_cstr",
+        "ec_is_param_mod",
+        "emit_atomic_order",
+    ),
+    "bootstrap/stage1/src/emit_expr_infer.fmx": (
+        "ei_slice_eq",
+        "ei_skip_param_qual",
+        "is_fixed_arith_tok_or_infer",
+        "find_infer_expr_end",
+    ),
+    "bootstrap/stage1/src/emit_expr_types.fmx": ("prl_slice_eq_cstr",),
+    "bootstrap/stage1/src/emit_lean.fmx": (
+        "lean_slice_eq",
+        "lean_emit_ident",
+    ),
+    "bootstrap/stage1/src/emit_tv.fmx": (
+        "tv_find_top_tok",
+        "tv_tok_slice_is",
+        "tv_intrinsic_width",
+        "tv_count_surface_ops",
+        "tv_c23_is_type_bracket_ident",
+    ),
     "bootstrap/stage1/src/ir_const.fmx": ("core_skip_balanced",),
 }
 
@@ -331,6 +414,10 @@ _DIRECT_ALIAS_RETURN_RE = re.compile(
 _FMX_AST_TAG_PASSTHROUGH_RE = re.compile(
     r"return\s+fmx_ast_tag\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)\s*;"
 )
+_RAW_SLICE_EQ_RE = re.compile(r"\bfmx_str_slice_eq_cstr\s*\(")
+_FMX_SLICE_EQ_PASSTHROUGH_RE = re.compile(
+    r"return\s+fmx_str_slice_eq_cstr\s*\([^;]*\)\s*(?:[!=]=\s*0\s*)?;"
+)
 
 
 def strip_comments_and_strings(source_text: str) -> str:
@@ -348,6 +435,12 @@ def count_raw_tok_tag_calls(source_text: str) -> int:
     """Count direct `fmx_ast_tag(...)` reads on token streams or compared with `TOK_*`."""
     code = strip_comments_and_strings(source_text)
     return len(_RAW_TOK_TAG_RE.findall(code))
+
+
+def count_raw_slice_eq_calls(source_text: str) -> int:
+    """Count `fmx_str_slice_eq_cstr(...)` calls in stripped Fermix code."""
+    code = strip_comments_and_strings(source_text)
+    return len(_RAW_SLICE_EQ_RE.findall(code))
 
 
 def count_legacy_wrapper_calls(source_text: str) -> dict[str, int]:
@@ -395,9 +488,25 @@ def detect_token_scan_wrappers(source_text: str, rel_path: str = "") -> list[str
     """Detect newly introduced local token-scan wrapper/alias definitions (fail-closed)."""
     code = strip_comments_and_strings(source_text)
     allowed = set(LEGACY_TOKEN_SCAN_WRAPPER_DEFS.get(rel_path, ()))
+    functions = _iter_functions(code)
     violations: list[str] = []
 
-    for name, params_raw, body in _iter_functions(code):
+    # Collect local helpers that call `fmx_str_slice_eq_cstr` (directly or transitively)
+    # so 2-hop wrappers like `core_kw_slice_eq` -> `core_is_kw_at` are caught.
+    slice_eq_helpers: set[str] = {
+        fn_name for fn_name, _, fn_body in functions if "fmx_str_slice_eq_cstr(" in fn_body
+    }
+    changed = True
+    while changed:
+        changed = False
+        for fn_name, _, fn_body in functions:
+            if fn_name in slice_eq_helpers:
+                continue
+            if any(re.search(rf"\b{re.escape(h)}\s*\(", fn_body) for h in slice_eq_helpers):
+                slice_eq_helpers.add(fn_name)
+                changed = True
+
+    for name, params_raw, body in functions:
         if name in allowed:
             continue
         compact = " ".join(body.split())
@@ -422,6 +531,15 @@ def detect_token_scan_wrappers(source_text: str, rel_path: str = "") -> list[str
                 )
                 continue
 
+        # 1b. Thin `fmx_str_slice_eq_cstr(...)` passthrough wrapper (e.g. `core_kw_slice_eq`).
+        if _FMX_SLICE_EQ_PASSTHROUGH_RE.fullmatch(compact):
+            violations.append(
+                f"{rel_path}: anti-laundering violation: `{name}` is a thin "
+                "`fmx_str_slice_eq_cstr` wrapper/alias. Do not wrap string-slice "
+                "comparison primitives to launder `tok_is_kw` counts; consume Core IR instead."
+            )
+            continue
+
         # 2. Direct single-call passthrough alias of a gated helper.
         if _DIRECT_ALIAS_RETURN_RE.fullmatch(compact):
             violations.append(
@@ -431,19 +549,23 @@ def detect_token_scan_wrappers(source_text: str, rel_path: str = "") -> list[str
             )
             continue
 
-        # 3. Re-implemented `tok_is_kw` clone using `fmx_ast_a`/`fmx_ast_b` + `fmx_str_slice_eq_cstr`.
-        has_str_param = bool(re.search(r":\s*str\b", params_raw))
+        # 3. Re-implemented `tok_is_kw` clone (1-hop or multi-hop, with or without `: str` param)
+        # using `fmx_ast_a`/`fmx_ast_b` + `TOK_IDENT` + `fmx_str_slice_eq_cstr` (or a local wrapper).
+        calls_slice_eq = "fmx_str_slice_eq_cstr(" in compact or any(
+            h != name and re.search(rf"\b{re.escape(h)}\s*\(", compact)
+            for h in slice_eq_helpers
+        )
         if (
-            has_str_param
-            and len(compact) <= 450
-            and "fmx_str_slice_eq_cstr(" in compact
+            len(compact) <= 600
+            and calls_slice_eq
             and "fmx_ast_a(" in compact
             and "fmx_ast_b(" in compact
             and "TOK_IDENT" in compact
         ):
             violations.append(
                 f"{rel_path}: anti-laundering violation: `{name}` re-implements "
-                "`tok_is_kw` via `fmx_ast_a`/`fmx_ast_b`/`fmx_str_slice_eq_cstr`. "
+                "`tok_is_kw` via `fmx_ast_a`/`fmx_ast_b`/`fmx_str_slice_eq_cstr` "
+                "(directly or through a local slice-compare helper). "
                 "Route keyword checks through Core IR instead of cloning `tok_is_kw`."
             )
             continue
@@ -478,6 +600,17 @@ def check_anti_laundering_for_file(rel_path: str, source_text: str) -> list[str]
             f"{rel_path}: anti-laundering violation: raw token-stream `fmx_ast_tag` "
             f"count {raw_tag_actual} exceeds frozen limit {raw_tag_limit} (+{delta}). "
             "Do not replace `tok_kind` with raw `fmx_ast_tag` calls; route through Core IR."
+        )
+
+    raw_slice_eq_actual = count_raw_slice_eq_calls(source_text)
+    raw_slice_eq_limit = RAW_SLICE_EQ_LIMITS.get(rel_path, 0)
+    if raw_slice_eq_actual > raw_slice_eq_limit:
+        delta = raw_slice_eq_actual - raw_slice_eq_limit
+        errors.append(
+            f"{rel_path}: anti-laundering violation: `fmx_str_slice_eq_cstr` "
+            f"count {raw_slice_eq_actual} exceeds frozen limit {raw_slice_eq_limit} (+{delta}). "
+            "Do not bypass `tok_is_kw` with raw `fmx_str_slice_eq_cstr` calls or local wrappers; "
+            "route through Core IR."
         )
 
     wrapper_counts = count_legacy_wrapper_calls(source_text)
