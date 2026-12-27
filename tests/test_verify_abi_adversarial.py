@@ -146,5 +146,51 @@ class VerifyAbiAdversarialWorkflowTests(unittest.TestCase):
             self.assertIn(required_job_name, ci_text)
 
 
+class VerifyAbiAdversarialSubscriptPwtTests(unittest.TestCase):
+    def test_extract_pwt_hash_256_supports_macro_and_array_forms(self) -> None:
+        macro_text = (
+            "#define FMX_PWT_HASH_demo_0 UINT64_C(0x0123456789abcdef)\n"
+            "#define FMX_PWT_HASH_demo_1 UINT64_C(0x1111222233334444)\n"
+            "#define FMX_PWT_HASH_demo_2 UINT64_C(0x5555666677778888)\n"
+            "#define FMX_PWT_HASH_demo_3 UINT64_C(0x9999aaaabbbbcccc)\n"
+        )
+        expected = "0x0123456789abcdef111122223333444455556666777788889999aaaabbbbcccc"
+        self.assertEqual(adv_gate._extract_pwt_hash_256(macro_text, "FMX_PWT_HASH_demo"), expected)
+
+        arr_text = (
+            "pub const FMX_PWT_HASH_demo: [u64; 4] = "
+            "[0x0123456789abcdefu64, 0x1111222233334444u64, "
+            "0x5555666677778888u64, 0x9999aaaabbbbccccu64];"
+        )
+        self.assertEqual(adv_gate._extract_pwt_hash_256(arr_text, "FMX_PWT_HASH_demo"), expected)
+
+        with self.assertRaises(RuntimeError):
+            adv_gate._extract_pwt_hash_256("#define FMX_PWT_HASH_demo_0 0x1\n", "FMX_PWT_HASH_demo")
+
+    def test_subscript_pwt_host_locks_64b_header_and_adversarial_cases(self) -> None:
+        host = adv_gate.SUBSCRIPT_PWT_C_HOST
+        for required in (
+            "_Static_assert(sizeof(FmxPwtHeader) == 64",
+            "offsetof(FmxPwtHeader, header) == 0",
+            "offsetof(FmxPwtHeader, slot_count) == 16",
+            "offsetof(FmxPwtHeader, _pad) == 20",
+            "offsetof(FmxPwtHeader, interface_hash) == 24",
+            "offsetof(FmxPwtHeader, reserved) == 56",
+            "offsetof(FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 64",
+            "bad_magic.header.abi_magic ^= 1u;",
+            "bad_major.header.abi_major = 2u;",
+            "bad_flags.header.flags |= FERMIX_ABI_FLAG_INCOMPAT_MASK;",
+            "bad_hash.interface_hash[3] ^= 1u;",
+            "too_small.header.struct_bytes -=",
+            "larger_ok.header.struct_bytes +=",
+            "bad_pad._pad = 1u;",
+            "fmx_pwt_validate_sub_pwt_adv_IndexStore(NULL) == 0",
+        ):
+            self.assertIn(required, host, f"missing adversarial PWT assertion: {required!r}")
+        self.assertIn(adv_gate.PWT_PAD_NONZERO_RATCHET_EXPECT_VALID, (0, 1))
+        self.assertIn("subscript(in self", adv_gate.SUBSCRIPT_PWT_V1_FMX_SOURCE)
+        self.assertIn("subscript(inout self", adv_gate.SUBSCRIPT_PWT_V1_FMX_SOURCE)
+
+
 if __name__ == "__main__":
     unittest.main()

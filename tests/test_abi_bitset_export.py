@@ -71,6 +71,10 @@ pub export "C" fn wide_mask_or(a: BitSet[WideFlag, u64], b: BitSet[WideFlag, u64
 """
 
 
+# Strict monotonic ratchet: remove entries once `emit --lib` validates BitSet VALID_MASK on entry.
+KNOWN_MISSING_BITSET_GUARDS: frozenset[str] = frozenset({"export_c_bitset_valid_mask_trap"})
+
+
 class AbiBitSetExportTests(Stage1TestCase):
     work_prefix = "fermix_abi_bitset_"
 
@@ -96,6 +100,22 @@ class AbiBitSetExportTests(Stage1TestCase):
         self.assertEqual(h_text.count("#define Perm_BIT_Read"), 1, "bit-flag constants must be deduplicated")
         self.assertIn("#define WideFlag_BIT_Low ((uint64_t)UINT64_C(1) << 0)", h_text)
         self.assertIn("#define WideFlag_BIT_High ((uint64_t)UINT64_C(1) << 2)", h_text)
+        self.assertIn(
+            "#define NarrowFlag_VALID_MASK ((uint8_t)(NarrowFlag_BIT_Alpha | NarrowFlag_BIT_Gamma | NarrowFlag_BIT_Omega))",
+            h_text,
+        )
+        self.assertIn(
+            "#define MidFlag_VALID_MASK ((uint16_t)(MidFlag_BIT_First | MidFlag_BIT_Second))",
+            h_text,
+        )
+        self.assertIn(
+            "#define Perm_VALID_MASK ((uint32_t)(Perm_BIT_Read | Perm_BIT_Write | Perm_BIT_Exec))",
+            h_text,
+        )
+        self.assertIn(
+            "#define WideFlag_VALID_MASK ((uint64_t)(WideFlag_BIT_Low | WideFlag_BIT_Mid | WideFlag_BIT_High))",
+            h_text,
+        )
         self.assertIn("uint8_t narrow;", h_text)
         self.assertIn("uint16_t mid;", h_text)
         self.assertIn("uint32_t perms;", h_text)
@@ -116,6 +136,22 @@ class AbiBitSetExportTests(Stage1TestCase):
         self.assertIn("pub const Perm_BIT_Exec: u32 = 1u32 << 2;", rs_text)
         self.assertEqual(rs_text.count("pub const Perm_BIT_Read:"), 1, "Rust bit-flag constants must be deduplicated")
         self.assertIn("pub const WideFlag_BIT_High: u64 = 1u64 << 2;", rs_text)
+        self.assertIn(
+            "pub const NarrowFlag_VALID_MASK: u8 = NarrowFlag_BIT_Alpha | NarrowFlag_BIT_Gamma | NarrowFlag_BIT_Omega;",
+            rs_text,
+        )
+        self.assertIn(
+            "pub const MidFlag_VALID_MASK: u16 = MidFlag_BIT_First | MidFlag_BIT_Second;",
+            rs_text,
+        )
+        self.assertIn(
+            "pub const Perm_VALID_MASK: u32 = Perm_BIT_Read | Perm_BIT_Write | Perm_BIT_Exec;",
+            rs_text,
+        )
+        self.assertIn(
+            "pub const WideFlag_VALID_MASK: u64 = WideFlag_BIT_Low | WideFlag_BIT_Mid | WideFlag_BIT_High;",
+            rs_text,
+        )
         self.assertIn("pub narrow: u8,", rs_text)
         self.assertIn("pub mid: u16,", rs_text)
         self.assertIn("pub perms: u32,", rs_text)
@@ -185,6 +221,8 @@ int main(void) {
     if (combined != (uint64_t)(WideFlag_BIT_Low | WideFlag_BIT_Mid)) return 4;
     if (sizeof(pol.narrow) != 1 || sizeof(pol.mid) != 2 || sizeof(pol.perms) != 4 || sizeof(pol.flags) != 8) return 5;
     if (pol.narrow != 33u || pol.mid != 514u) return 6;
+    if (NarrowFlag_VALID_MASK != 37u || MidFlag_VALID_MASK != 514u) return 7;
+    if (Perm_VALID_MASK != 7u || WideFlag_VALID_MASK != 7u) return 8;
     return 0;
 }
 """,
@@ -210,6 +248,42 @@ int main(void) {
         self.assertEqual(cc_res.returncode, 0, cc_res.stdout + cc_res.stderr)
         run_res = _run([str(self.work / "bitset_host")])
         self.assertEqual(run_res.returncode, 0, run_res.stdout + run_res.stderr)
+
+    def test_export_c_bitset_valid_mask_entry_guard_ratchet(self) -> None:
+        self.assertLessEqual(
+            len(KNOWN_MISSING_BITSET_GUARDS),
+            1,
+            "KNOWN_MISSING_BITSET_GUARDS ratchet may only shrink, never grow",
+        )
+        src = """\
+export module bitset_guard_demo;
+pub enum Perm { Read = 0, Write = 1, Exec = 2 }
+pub export "C" fn has_exec(p: BitSet[Perm, u32]) -> bool {
+    return p.contains(Perm.Exec);
+}
+"""
+        (self.work / "bitset_guard_demo.fmx").write_text(src, encoding="utf-8")
+        r_emit = _run(
+            [str(self.stage1), "emit", "--lib", "bitset_guard_demo.fmx", "bitset_guard_demo"],
+            cwd=self.work,
+        )
+        self.assertEqual(r_emit.returncode, 0, r_emit.stdout + r_emit.stderr)
+        h_text = (self.work / "bitset_guard_demo.h").read_text(encoding="utf-8")
+        c_text = (self.work / "bitset_guard_demo.c").read_text(encoding="utf-8")
+        self.assertIn("Perm_VALID_MASK", h_text)
+
+        has_guard = "VALID_MASK" in c_text
+        if "export_c_bitset_valid_mask_trap" in KNOWN_MISSING_BITSET_GUARDS:
+            self.assertFalse(
+                has_guard,
+                "export_c_bitset_valid_mask_trap is now enforced in emit --lib! "
+                "Remove it from KNOWN_MISSING_BITSET_GUARDS and assert runtime trap.",
+            )
+        else:
+            self.assertTrue(
+                has_guard,
+                f"export \"C\" BitSet entry MUST validate ~VALID_MASK:\n{c_text}",
+            )
 
 
 if __name__ == "__main__":
