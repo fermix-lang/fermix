@@ -15,9 +15,10 @@
 - **开工第 1 步原子抢锁**：建分支或改代码前，优先直接用容器透传的 `gh` 凭据一步切标签完成认领：
   `gh issue edit <ISSUE_NUMBER> --remove-label agent:ready --add-label lane:agent-N --add-label status:in-progress`
   （无需额外发占位评论；GitHub Actions 的 `Allowlisted Claim & Status Label Controller` 退居兜底，在提 PR 时依据正文 `Lane: agent-N` 自动补齐标签）。
-- **无阻塞抢活循环（禁止 `--watch` 干等）**：单个独立分支 PR 提完、确认治理与 `Evaluate & Enable Auto-Merge` 未报红后，**立即切走**，严禁挂 `gh pr checks --watch` 干等（由 CI 与 Auto-Merge 自动收口）。按以下优先级继续推进：
+- **无阻塞抢活循环（有活禁等，仅空转时允许有界 `--watch` 等依赖 PR）**：单个独立分支 PR 提完、确认治理与 `Evaluate & Enable Auto-Merge` 未报红后，**只要队列中仍有其他零冲突可做任务，立即切走**（不要干等 CI）。按以下优先级继续推进：
   1. **先救红灯 / 冲突 PR**：扫一遍开放 PR（`gh pr list --state open --json number,headRefName,mergeStateStatus,statusCheckRollup,labels`），优先修复**本泳道**或无人认领的 `agent/` 分支中存在 `FAILURE` 或 `DIRTY` 冲突的 PR；绝不抢其他活跃泳道（`lane:agent-M`）正在处理的 PR。
   2. **无红灯即抢新 Issue**：若无可救的红灯/冲突 PR，立即按原子抢锁认领下一个与在途 PR 文件边界不重叠、不含 `human:architecture` / `status:in-progress` / `status:blocked` 且不触碰受保护路径的 `agent:ready` Issue 继续开工。
+  3. **空转兜底（允许有界等待依赖 PR 合入）**：仅当本泳道**已无任何其他可认领的零冲突任务**、且只剩前置依赖 PR 尚未合入时，允许使用带超时的有界等待（例如 `timeout 900 gh pr checks <DEP_PR> --watch` 或 `for` 循环检查 `gh pr view <DEP_PR> --json state,mergedAt`，每 30s 一次、最长 15 分钟）盯到依赖 PR 合并后，再 `git fetch origin main` 自动续接下一单；期间若依赖 PR 转红且属于本泳道，立即切回修复，仍严禁代理自行 merge `main`。
 - **阻塞交接**：遇上游依赖、规格歧义或受保护文件边界阻塞时，移除 `status:in-progress`、加挂 `status:blocked` 并写明阻塞原因，严禁强行绕过门禁。
 - **合入路由**：PR 自动打标采用 `review:fast`/`standard`/`deep` 与 `impact:abi`/`tcb`/`seed` 组合标签，由 CI Manifest Router 与 Domino 单头自动刷新 + Auto-Merge 收口；Agent 严禁直推或自行合并 `main`。
 

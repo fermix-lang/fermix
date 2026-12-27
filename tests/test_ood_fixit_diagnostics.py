@@ -88,7 +88,7 @@ class TestOodFixitDiagnostics(unittest.TestCase):
 
     def test_turbofish_emits_e1005_help_and_json_fix_id(self) -> None:
         src = """\
-fn id.[T](x: T) -> T {
+fn id[T](x: T) -> T {
     return x;
 }
 
@@ -246,7 +246,7 @@ impl Point {
     }
 }
 
-fn id.[T](x: T) -> T {
+fn id[T](x: T) -> T {
     return x;
 }
 
