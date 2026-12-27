@@ -31,6 +31,13 @@ REQUIRED_JSON_KEYS = {
     "fix_id",
 }
 
+# Strict monotonic ratchet: remove entries once fixed; NEVER add new ones.
+KNOWN_DOTLESS_STRUCT_HINT_FILES: frozenset[str] = frozenset(
+    {
+        "bootstrap/stage1/src/checker_effects.fmx",
+    }
+)
+
 
 def _find_stage1_bin() -> str:
     for env_var in ("FERMIX_STAGE1_BIN", "FERMIX1_BIN"):
@@ -265,6 +272,26 @@ fn main() -> i64 {
         proc = _run_check(self.compiler, src)
         combined = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, f"expected success, got:\n{combined}")
+
+    def test_no_diagnostic_suggests_dotless_struct_literal_ratchet(self) -> None:
+        self.assertLessEqual(
+            len(KNOWN_DOTLESS_STRUCT_HINT_FILES),
+            1,
+            "KNOWN_DOTLESS_STRUCT_HINT_FILES ratchet may only shrink, never grow",
+        )
+        src_dir = ROOT / "bootstrap" / "stage1" / "src"
+        offenders: set[str] = set()
+        for fmx_path in sorted(src_dir.glob("*.fmx")):
+            text = fmx_path.read_text(encoding="utf-8")
+            if "write `Type { field: value }`" in text:
+                offenders.add(fmx_path.relative_to(ROOT).as_posix())
+        self.assertEqual(
+            offenders,
+            set(KNOWN_DOTLESS_STRUCT_HINT_FILES),
+            f"Dotless struct-literal hint ratchet mismatch (actual={sorted(offenders)}, "
+            f"allowlist={sorted(KNOWN_DOTLESS_STRUCT_HINT_FILES)}). "
+            "Remove fixed entries from KNOWN_DOTLESS_STRUCT_HINT_FILES; never add new ones.",
+        )
 
 
 if __name__ == "__main__":
