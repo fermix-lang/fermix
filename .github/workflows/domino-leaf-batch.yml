@@ -2,8 +2,6 @@ name: CI · Domino v2.5 Leaf Batch
 run-name: CI Domino v2.5 Leaf Batch · ${{ github.sha }}
 
 on:
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
