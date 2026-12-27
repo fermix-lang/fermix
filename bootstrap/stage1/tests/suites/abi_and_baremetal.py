@@ -1897,9 +1897,10 @@ export "C" fn str_len_abi(s: str) -> usize {
 int main(void) {{
     uint64_t storage[2] = {{0, 0}};
     fermix_vwt_t vwt = {{0}};
-    vwt.magic = FERMIX_VWT_MAGIC;
-    vwt.vwt_size = (uint32_t)sizeof(fermix_vwt_t);
-    vwt.flags = FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE;
+    vwt.header.abi_magic = FERMIX_VWT_MAGIC;
+    vwt.header.abi_major = FERMIX_ABI_MAJOR;
+    vwt.header.struct_bytes = (uint32_t)sizeof(fermix_vwt_t);
+    vwt.header.flags = FERMIX_VWT_FLAG_TRIVIAL | FERMIX_VWT_FLAG_BITWISE_TAKABLE;
     vwt.size = sizeof(uint64_t);
     vwt.align = _Alignof(uint64_t);
     vwt.stride = sizeof(uint64_t);

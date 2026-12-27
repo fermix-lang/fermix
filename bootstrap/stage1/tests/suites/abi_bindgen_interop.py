@@ -208,8 +208,8 @@ export "C" fn probe_tag(v: AlignedVec32) -> u32 {
         self.assertIn("#endif /* FERMIX_ABI_DEMO_PROBE_ALIGN_H */", h_b_text)
 
         # #220: Header guards, Windows macros, endian guard, and library trap contract.
-        self.assertIn("#ifndef __FMX_RES_i64_CalcErr_DEFINED", h_a_text)
-        self.assertIn("#define __FMX_RES_i64_CalcErr_DEFINED", h_a_text)
+        self.assertIn("#ifndef FMX_RES_demo_rust_interop_i64_CalcErr_DEFINED", h_a_text)
+        self.assertIn("#define FMX_RES_demo_rust_interop_i64_CalcErr_DEFINED", h_a_text)
         self.assertIn("__ORDER_BIG_ENDIAN__", h_a_text)
         self.assertIn("#error", h_a_text)
         self.assertIn("#elif defined(_MSC_VER)", h_a_text)

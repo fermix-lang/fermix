@@ -905,7 +905,7 @@ def verify_fcore_resilient_ghost_contracts(
     run_cmd([str(stage1), "export-h", str(res_src), "-o", str(res_h)], cwd=root, env=env)
     h_txt = res_h.read_text(encoding="utf-8")
     for needle in (
-        "FERMIX_VWT_MAGIC UINT32_C(0x464D5831)",
+        "FERMIX_VWT_MAGIC FERMIX_ABI_MAGIC",
         "typedef struct fermix_vwt_t {",
         "typedef struct LedgerAccount LedgerAccount;",
         "typedef struct AuditEntry AuditEntry;",

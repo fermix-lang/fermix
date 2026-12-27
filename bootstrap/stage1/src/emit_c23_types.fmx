@@ -113,7 +113,15 @@ fn c23_emit_iface_method_ident(stream: i64, src: i64, out: i64, mname: i64, is_m
 }
 
 // ---- Function signature & top-level passes ----
-fn emit_inout_param_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, self_type_pos: i64) -> i64 using (FFI) {
+fn emit_c_type_subst_lib_export(stream: i64, src: i64, out: i64, pos: i64, fc: i64, lib_export: bool) -> i64 using (FFI) {
+    if lib_export && et_classify_prim(stream, src, pos) == ET_PRIM_STR {
+        fmx_str_push_cstr(out, "fmx_str_t");
+        return pos + 1;
+    }
+    return emit_c_type_subst(stream, src, out, pos, fc);
+}
+
+fn emit_inout_param_self_lib(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, self_type_pos: i64, lib_export: bool) -> i64 using (FFI) {
     var p: i64 = pos;
     let pm: i64 = c23_param_mod_kind(stream, src, inout p);
     let is_inout: bool = pm == 2;
@@ -184,7 +192,7 @@ fn emit_inout_param_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc
     if is_const_ptr {
         fmx_str_push_cstr(out, "const ");
     }
-    p = emit_c_type_subst(stream, src, out, p, fc);
+    p = emit_c_type_subst_lib_export(stream, src, out, p, fc, lib_export);
     if is_inout || is_const_ptr {
         fmx_str_push_cstr(out, " * FMX_RESTRICT ");
         emit_c_ident(stream, src, out, name_pos);
@@ -193,6 +201,10 @@ fn emit_inout_param_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc
         emit_c_ident(stream, src, out, name_pos);
     }
     return p;
+}
+
+fn emit_inout_param_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, self_type_pos: i64) -> i64 using (FFI) {
+    return emit_inout_param_self_lib(stream, src, out, pos, ctx, fc, allow_const_ptr, self_type_pos, false);
 }
 
 fn emit_inout_param(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool) -> i64 using (FFI) {
@@ -596,7 +608,7 @@ fn emit_named_using_params(
     }
 }
 
-fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, mark_unused: bool, self_type_pos: i64) -> i64 using (FFI) {
+fn emit_fn_params_opt_self_lib(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, mark_unused: bool, self_type_pos: i64, lib_export: bool) -> i64 using (FFI) {
     var p: i64 = pos;
     if tok_kind(stream, p) == TOK_LPAREN {
         p += 1;
@@ -644,7 +656,7 @@ fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, 
         if mark_unused || (self_type_pos >= 0 && is_self_param_tok(stream, src, p)) {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
         }
-        p = emit_inout_param_self(stream, src, out, p, ctx, fc, allow_const_ptr, self_type_pos);
+        p = emit_inout_param_self_lib(stream, src, out, p, ctx, fc, allow_const_ptr, self_type_pos, lib_export);
         pk = tok_kind(stream, p);
         if pk == TOK_COMMA {
             p += 1;
@@ -660,11 +672,15 @@ fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, 
     return p;
 }
 
+fn emit_fn_params_opt_self(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, mark_unused: bool, self_type_pos: i64) -> i64 using (FFI) {
+    return emit_fn_params_opt_self_lib(stream, src, out, pos, ctx, fc, allow_const_ptr, mark_unused, self_type_pos, false);
+}
+
 fn emit_fn_params_opt(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, mark_unused: bool) -> i64 using (FFI) {
     return emit_fn_params_opt_self(stream, src, out, pos, ctx, fc, allow_const_ptr, mark_unused, -1);
 }
 
-fn emit_fn_sig_full_2(
+fn emit_fn_sig_full_2_lib(
     stream: i64, src: i64,
     out: i64,
     ctx: i64,
@@ -673,7 +689,8 @@ fn emit_fn_sig_full_2(
     prefix_pos: i64,
     suffix_pos: i64,
     suffix_pos2: i64,
-    fc: i64
+    fc: i64,
+    lib_export: bool
 ) -> i64 using (FFI) {
     while true {
     var lparen_pos: i64 = name_pos;
@@ -726,7 +743,7 @@ fn emit_fn_sig_full_2(
         } else if tok_kind(stream, after_ok) == TOK_BANG {
             emit_res_type_name_subst(stream, src, out, after_params + 1, after_ok + 1, fc);
         } else {
-            emit_c_type_subst(stream, src, out, after_params + 1, fc);
+            emit_c_type_subst_lib_export(stream, src, out, after_params + 1, fc, lib_export);
         }
     } else {
         fmx_str_push_cstr(out, "void");
@@ -777,13 +794,13 @@ fn emit_fn_sig_full_2(
             p = lparen_pos + 2;
         } else {
             fmx_str_push_cstr(out, ", ");
-            p = emit_fn_params_opt_self(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
+            p = emit_fn_params_opt_self_lib(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos, lib_export);
         }
     } else if has_named_using && empty_params {
         p = lparen_pos + 2;
     } else {
         has_any_param = !empty_params;
-        p = emit_fn_params_opt_self(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos);
+        p = emit_fn_params_opt_self_lib(stream, src, out, lparen_pos, ctx, fc, allow_const_ptr, is_naked, prefix_pos, lib_export);
     }
     if has_named_using {
         emit_named_using_params(stream, src, out, using_pos_sig, ctx, fc, allow_const_ptr, has_any_param);
@@ -795,6 +812,20 @@ fn emit_fn_sig_full_2(
     return p;
     }
     return name_pos;
+}
+
+fn emit_fn_sig_full_2(
+    stream: i64, src: i64,
+    out: i64,
+    ctx: i64,
+    name_pos: i64,
+    linkage: i64,
+    prefix_pos: i64,
+    suffix_pos: i64,
+    suffix_pos2: i64,
+    fc: i64
+) -> i64 using (FFI) {
+    return emit_fn_sig_full_2_lib(stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc, false);
 }
 
 fn emit_fn_sig_full(

@@ -1405,12 +1405,20 @@ int main() {
 """
 
 
+def _strip_u64_suffix(token: str) -> str:
+    low = token.lower()
+    for suffix in ("_u64", "u64"):
+        if low.endswith(suffix):
+            return low[: -len(suffix)]
+    return low
+
+
 def _extract_pwt_hash(text: str, marker: str) -> str:
     for line in text.splitlines():
         if marker in line:
             for token in line.replace("(", " ").replace(")", " ").replace(";", " ").split():
                 if token.startswith(("0x", "0X")):
-                    return token.rstrip("_uU64").lower()
+                    return _strip_u64_suffix(token)
     raise RuntimeError(f"Could not find hex hash after marker {marker!r}")
 
 
@@ -1429,7 +1437,7 @@ def _extract_pwt_hash_256(text: str, prefix: str) -> str:
             for ch in ("(", ")", ";", "[", "]", "{", "}", ","):
                 cleaned = cleaned.replace(ch, " ")
             hex_tokens = [
-                tok.rstrip("_uU64").lower()[2:].zfill(16)
+                _strip_u64_suffix(tok)[2:].zfill(16)
                 for tok in cleaned.split()
                 if tok.startswith(("0x", "0X"))
             ]
