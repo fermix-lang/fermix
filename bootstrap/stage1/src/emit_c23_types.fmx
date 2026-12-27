@@ -2523,26 +2523,22 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                     while true {
                         let mpk: i64 = tok_kind(stream, mp);
                         if mpk == TOK_RBRACE || mpk == TOK_EOF { break; }
-                        if tok_is_kw(stream, src, mp, "fn") {
+                        if abi_is_pwt_member_kw(stream, src, mp) {
                             let mname: i64 = mp + 1;
-                            let rp: i64 = core_skip_balanced(stream, mname + 1, TOK_LPAREN, TOK_RPAREN);
+                            let lp: i64 = if tok_kind(stream, mname) == TOK_LPAREN { mname } else { mname + 1 };
+                            let rp: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+                            let ret_is_inout: bool = c23_ret_is_inout(stream, src, rp);
                             fmx_str_push_cstr(out, ",\n    ");
                             if impl_block_has_method(stream, src, impl_lb, impl_rb, mname) {
                                 emit_tok_text(stream, src, out, trait_pos);
                                 fmx_str_push_cstr(out, "_for_");
                                 emit_tok_text(stream, src, out, type_pos);
                                 fmx_str_push_cstr(out, "_");
-                                emit_tok_text(stream, src, out, mname);
+                                abi_pwt_emit_member_name(stream, src, mname, ret_is_inout, out);
                             } else {
                                 fmx_str_push_cstr(out, "NULL");
                             }
-                            mp = skip_where_clause(stream, src, skip_using_clause(stream, src, skip_fn_ret(stream, src, rp)));
-                            let after_mpk: i64 = tok_kind(stream, mp);
-                            if after_mpk == TOK_LBRACE {
-                                mp = core_skip_balanced(stream, mp, TOK_LBRACE, TOK_RBRACE);
-                            } else if after_mpk == TOK_SEMI {
-                                mp += 1;
-                            }
+                            mp = abi_pwt_skip_after_sig(stream, skip_where_clause(stream, src, skip_using_clause(stream, src, skip_fn_ret(stream, src, rp))));
                             continue;
                         }
                         mp += 1;
