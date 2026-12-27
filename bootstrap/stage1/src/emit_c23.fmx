@@ -163,6 +163,8 @@ fn emit_fcore_lifted_closure(
     } else {
         fmx_str_push_cstr(out, "void");
     }
+    let cl_using_pos: i64 = nu_fn_type_using_pos(stream, src, cl_pos);
+    let cl_has_nu: bool = using_clause_has_named_params(stream, src, cl_using_pos);
     fmx_str_push_cstr(out, " __fmx_cl_");
     fmx_str_push_i64(out, cl_pos);
     fmx_str_push_cstr(out, "(void *__fmx_env_raw");
@@ -178,6 +180,9 @@ fn emit_fcore_lifted_closure(
         emit_tok_text(stream, src, out, cp_name);
         pi += 1;
     }
+    if cl_has_nu {
+        emit_named_using_params(stream, src, out, cl_using_pos, ctx, -1, true, true);
+    }
     fmx_str_push_cstr(out, ") {\n");
 
     let cl_locals: i64 = fmx_ast_new();
@@ -190,6 +195,9 @@ fn emit_fcore_lifted_closure(
         let pt: i64 = fmx_ast_b(cl_params_all, p_start + pi);
         cl_lhead = fmx_ast_push(cl_locals, encode_local_tag(pt, PARAM_VAL), fmx_ast_a(stream, pn), fmx_ast_b(stream, pn), cl_lhead);
         pi += 1;
+    }
+    if cl_has_nu {
+        cl_lhead = register_named_using_locals(stream, src, cl_using_pos, cl_locals, cl_lhead, -1);
     }
     if cap_n > 0 {
         fmx_str_push_cstr(out, "    const __fmx_cenv_");
@@ -253,7 +261,7 @@ fn emit_fcore_lifted_closure(
         fmx_str_push_cstr(out, " __fmx_cfn_cl_");
         fmx_str_push_i64(out, cl_pos);
         fmx_str_push_cstr(out, "(");
-        if cp_n == 0 {
+        if cp_n == 0 && !cl_has_nu {
             fmx_str_push_cstr(out, "void");
         } else {
             var wi: i64 = 0;
@@ -265,6 +273,9 @@ fn emit_fcore_lifted_closure(
                 fmx_str_push_cstr(out, " ");
                 emit_tok_text(stream, src, out, fmx_ast_a(cl_params_all, p_start + wi));
                 wi += 1;
+            }
+            if cl_has_nu {
+                emit_named_using_params(stream, src, out, cl_using_pos, ctx, -1, true, cp_n > 0);
             }
         }
         fmx_str_push_cstr(out, ") { ");
@@ -279,6 +290,9 @@ fn emit_fcore_lifted_closure(
             fmx_str_push_cstr(out, ", ");
             emit_tok_text(stream, src, out, fmx_ast_a(cl_params_all, p_start + ai));
             ai += 1;
+        }
+        if cl_has_nu {
+            emit_nu_c_args_fwd(stream, src, out, cl_using_pos, false);
         }
         fmx_str_push_cstr(out, "); }\n\n");
     }

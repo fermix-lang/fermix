@@ -543,6 +543,7 @@ fn emit_direct_method_call_ctx(
         fmx_str_push_cstr(out, "(*");
     }
     if ctx >= 0 && is_dyn_iface_type(stream, src, recv_tp) {
+        method_lp = nu_find_iface_method_lp(ctx, stream, src, recv_tp + 1, method_pos);
         fmx_str_push_cstr(out, "fmx_pwt_call_");
         abi_pwt_emit_prefix(stream, src, ctx, recv_tp + 1, out);
         fmx_str_push_cstr(out, "_");

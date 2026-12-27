@@ -1662,8 +1662,10 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "const void *");
                     }
                     abi_pwt_emit_c_params(toks, src, lp, rp, out, false);
+                    let nu_slot_p: i64 = skip_fn_ret(toks, src, rp);
+                    emit_nu_c_params(toks, src, out, nu_slot_p, -1, false, false, true);
                     fmx_str_push_cstr(out, ");\n");
-                    p = abi_pwt_skip_after_sig(toks, skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, rp))));
+                    p = abi_pwt_skip_after_sig(toks, skip_where_clause(toks, src, skip_using_clause(toks, src, nu_slot_p)));
                     continue;
                 }
                 p += 1;
@@ -1696,7 +1698,8 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                     let has_ret: bool = tok_kind(toks, rp) == TOK_ARROW;
                     let ret_is_inout: bool = is_sub && has_ret && tok_is_kw(toks, src, rp + 1, "inout");
-                    let after_sig: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, rp)));
+                    let nu_mem_p: i64 = skip_fn_ret(toks, src, rp);
+                    let after_sig: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, nu_mem_p));
                     let has_body: bool = tok_kind(toks, after_sig) == TOK_LBRACE;
                     let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
 
@@ -1723,8 +1726,10 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "const void *self");
                     }
                     abi_pwt_emit_c_params(toks, src, lp, rp, out, true);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, true, true, true);
                     fmx_str_push_cstr(out, ") {\n    (void)self;\n");
                     abi_pwt_emit_c_args(toks, src, lp, rp, out, true);
+                    emit_nu_c_args_fwd(toks, src, out, nu_mem_p, true);
                     if !has_body {
                         fmx_str_push_cstr(out, "    FMX_PWT_MISSING_SLOT_TRAP();\n#if !(defined(FMX_PWT_USE_RUNTIME_TRAP) && defined(FMX_TRAP_DECLARED)) && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)\n    for (;;) {}\n#endif\n");
                     } else if has_ret {
@@ -1773,6 +1778,7 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "const void *self");
                     }
                     abi_pwt_emit_c_params(toks, src, lp, rp, out, true);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, true, true, true);
                     fmx_str_push_cstr(out, ") {\n    if (pwt != NULL && ");
                     fmx_str_push_i64(out, sidx);
                     fmx_str_push_cstr(out, "U < pwt->slot_count) {\n        typedef ");
@@ -1793,16 +1799,19 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                         fmx_str_push_cstr(out, "const void *");
                     }
                     abi_pwt_emit_c_params(toks, src, lp, rp, out, false);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, false, false, true);
                     fmx_str_push_cstr(out, ");\n        __fmx_slot_fn_t __fn = NULL;\n        const unsigned char *__s = ((const unsigned char *)pwt) + FERMIX_PWT_HEADER_BYTES + ((size_t)");
                     fmx_str_push_i64(out, sidx);
                     fmx_str_push_cstr(out, "U + 1U) * sizeof(void (*)(void));\n        unsigned char *__d = (unsigned char *)&__fn;\n        size_t __k;\n        for (__k = 0; __k < sizeof(__fn); ++__k) { __d[__k] = __s[__k]; }\n        if (__fn != NULL) {\n            ");
                     if has_ret {
                         fmx_str_push_cstr(out, "return __fn(self");
                         abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                        emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
                         fmx_str_push_cstr(out, ");\n");
                     } else {
                         fmx_str_push_cstr(out, "__fn(self");
                         abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                        emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
                         fmx_str_push_cstr(out, ");\n            return;\n");
                     }
                     fmx_str_push_cstr(out, "        }\n    }\n    ");
@@ -1815,6 +1824,7 @@ fn abi_emit_pwt_c_decls_mode(toks: i64, src: i64, ctx: i64, out: i64, emit_exter
                     abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
                     fmx_str_push_cstr(out, "(self");
                     abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                    emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
                     fmx_str_push_cstr(out, ");\n}\n");
 
                     sidx += 1;

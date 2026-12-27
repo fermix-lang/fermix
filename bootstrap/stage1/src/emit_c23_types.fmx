@@ -507,40 +507,40 @@ fn register_param_locals_self(stream: i64, src: i64, params_lparen: i64, ctx: i6
         p += 1;
     }
     let using_p: i64 = skip_fn_ret(stream, src, p);
-    if tok_is_kw(stream, src, using_p, "using") && tok_kind(stream, using_p + 1) == TOK_LPAREN {
-        let urp: i64 = core_skip_balanced(stream, using_p + 1, TOK_LPAREN, TOK_RPAREN);
-        var up: i64 = using_p + 2;
-        while up < urp - 1 && tok_kind(stream, up) != TOK_EOF {
-            let u_mode: i64 = classify_named_using_item(stream, src, up, urp - 1);
-            if u_mode != 0 {
-                var u_name: i64 = up;
-                var u_type: i64 = up + 2;
-                if u_mode == 1 || u_mode == 2 {
-                    u_name = up + 1;
-                    u_type = up + 3;
-                } else if u_mode == 4 || u_mode == 5 {
-                    u_type = up + 3;
-                }
-                let u_inout: bool = u_mode == 1 || u_mode == 4;
-                let u_in: bool = u_mode == 2 || u_mode == 5;
-                var u_eff_tp: i64 = -1;
-                var u_kind: i64 = PARAM_VAL;
-                if u_type < urp - 1 && tok_kind(stream, u_type) == TOK_IDENT {
-                    u_eff_tp = resolve_type_pos(stream, src, fc, u_type);
-                }
-                if u_inout {
-                    u_kind = PARAM_INOUT;
-                } else if u_in {
-                    u_kind = PARAM_CONST_PTR;
-                }
-                if u_eff_tp >= 0 || u_kind == PARAM_INOUT || u_kind == PARAM_CONST_PTR {
-                    head = fmx_ast_push(locals, encode_local_tag(u_eff_tp, u_kind), fmx_ast_a(stream, u_name), fmx_ast_b(stream, u_name), head);
-                }
-                up = skip_using_item_to_comma(stream, u_type, urp - 1);
-                continue;
+    head = register_named_using_locals(stream, src, using_p, locals, head, fc);
+    return head;
+}
+
+fn register_named_using_locals(stream: i64, src: i64, using_p: i64, locals: i64, head_in: i64, fc: i64) -> i64 using (FFI) {
+    var head: i64 = head_in;
+    let end_p: i64 = nu_clause_end(stream, src, using_p);
+    if end_p < 0 {
+        return head;
+    }
+    var up: i64 = using_p + 2;
+    while up < end_p {
+        var u_mode: i64 = 0;
+        var u_name: i64 = -1;
+        var u_type: i64 = -1;
+        let next_up: i64 = nu_next_item(stream, src, up, end_p, inout u_mode, inout u_name, inout u_type);
+        if u_mode != 0 {
+            let u_inout: bool = u_mode == 1 || u_mode == 4;
+            let u_in: bool = u_mode == 2 || u_mode == 5;
+            var u_eff_tp: i64 = -1;
+            var u_kind: i64 = PARAM_VAL;
+            if u_type < end_p && tok_kind(stream, u_type) == TOK_IDENT {
+                u_eff_tp = resolve_type_pos(stream, src, fc, u_type);
             }
-            up = skip_using_item_to_comma(stream, up, urp - 1);
+            if u_inout {
+                u_kind = PARAM_INOUT;
+            } else if u_in {
+                u_kind = PARAM_CONST_PTR;
+            }
+            if u_eff_tp >= 0 || u_kind == PARAM_INOUT || u_kind == PARAM_CONST_PTR {
+                head = fmx_ast_push(locals, encode_local_tag(u_eff_tp, u_kind), fmx_ast_a(stream, u_name), fmx_ast_b(stream, u_name), head);
+            }
         }
+        up = next_up;
     }
     return head;
 }
@@ -549,53 +549,16 @@ fn register_param_locals(stream: i64, src: i64, params_lparen: i64, ctx: i64, fc
     return register_param_locals_self(stream, src, params_lparen, ctx, fc, allow_const_ptr, -1);
 }
 
-// Returns 0 = not a named capability param (e.g. anonymous permission tag),
-// 1 = canonical prefix `inout name: T`, 2 = legacy prefix `in name: T`,
-// 3 = Route A read-only `name: T`,
-// 4 = legacy postfix `name: inout T`, 5 = legacy postfix `name: in T`.
 fn classify_named_using_item(stream: i64, src: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
-    let is_inout0: bool = tok_is_kw(stream, src, pos, "inout");
-    let is_in0: bool = !is_inout0 && tok_is_kw(stream, src, pos, "in");
-    if (is_inout0 || is_in0)
-        && pos + 3 < end_pos
-        && tok_kind(stream, pos + 1) == TOK_IDENT
-        && tok_kind(stream, pos + 2) == TOK_COLON {
-        if is_inout0 { return 1; }
-        return 2;
-    }
-    if pos + 2 < end_pos && tok_kind(stream, pos) == TOK_IDENT && tok_kind(stream, pos + 1) == TOK_COLON {
-        if pos + 3 < end_pos && tok_is_kw(stream, src, pos + 2, "inout") {
-            return 4;
-        }
-        if pos + 3 < end_pos && tok_is_kw(stream, src, pos + 2, "in") {
-            return 5;
-        }
-        return 3;
-    }
-    return 0;
+    return nu_classify_item(stream, src, pos, end_pos);
 }
 
 fn skip_using_item_to_comma(stream: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
-    let up: i64 = c23_scan_balanced_until(stream, pos, end_pos, TOK_COMMA);
-    if up < end_pos && tok_kind(stream, up) == TOK_COMMA {
-        return up + 1;
-    }
-    return up;
+    return nu_skip_item_to_comma(stream, pos, end_pos);
 }
 
 fn using_clause_has_named_params(stream: i64, src: i64, using_pos: i64) -> bool using (FFI) {
-    if !tok_is_kw(stream, src, using_pos, "using") || tok_kind(stream, using_pos + 1) != TOK_LPAREN {
-        return false;
-    }
-    let urp: i64 = core_skip_balanced(stream, using_pos + 1, TOK_LPAREN, TOK_RPAREN);
-    var up: i64 = using_pos + 2;
-    while up < urp - 1 && tok_kind(stream, up) != TOK_EOF {
-        if classify_named_using_item(stream, src, up, urp - 1) != 0 {
-            return true;
-        }
-        up = skip_using_item_to_comma(stream, up, urp - 1);
-    }
-    return false;
+    return nu_clause_has_named(stream, src, using_pos);
 }
 
 fn emit_named_using_params(
@@ -607,48 +570,7 @@ fn emit_named_using_params(
     allow_const_ptr: bool,
     has_prev_param: bool
 ) using (FFI) {
-    if !tok_is_kw(stream, src, using_pos, "using") || tok_kind(stream, using_pos + 1) != TOK_LPAREN {
-        return;
-    }
-    let urp: i64 = core_skip_balanced(stream, using_pos + 1, TOK_LPAREN, TOK_RPAREN);
-    var up: i64 = using_pos + 2;
-    var first: bool = !has_prev_param;
-    while up < urp - 1 && tok_kind(stream, up) != TOK_EOF {
-        let u_mode: i64 = classify_named_using_item(stream, src, up, urp - 1);
-        if u_mode != 0 {
-            var u_name: i64 = up;
-            var u_type: i64 = up + 2;
-            if u_mode == 1 || u_mode == 2 {
-                u_name = up + 1;
-                u_type = up + 3;
-            } else if u_mode == 4 || u_mode == 5 {
-                u_type = up + 3;
-            }
-            let u_inout: bool = u_mode == 1 || u_mode == 4;
-            let u_in: bool = u_mode == 2 || u_mode == 5;
-            if !first {
-                fmx_str_push_cstr(out, ", ");
-            }
-            first = false;
-            if u_in {
-                fmx_str_push_cstr(out, "const ");
-            }
-            up = emit_c_type_subst(stream, src, out, u_type, fc);
-            if u_inout || u_in {
-                if allow_const_ptr && ctx >= 0 {
-                    fmx_str_push_cstr(out, " * FMX_RESTRICT ");
-                } else {
-                    fmx_str_push_cstr(out, " * ");
-                }
-            } else {
-                fmx_str_push_cstr(out, " ");
-            }
-            emit_c_ident(stream, src, out, u_name);
-            up = skip_using_item_to_comma(stream, up, urp - 1);
-            continue;
-        }
-        up = skip_using_item_to_comma(stream, up, urp - 1);
-    }
+    emit_nu_c_params(stream, src, out, using_pos, fc, allow_const_ptr && ctx >= 0, true, has_prev_param);
 }
 
 fn emit_fn_params_opt_self_lib(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, allow_const_ptr: bool, mark_unused: bool, self_type_pos: i64, lib_export: bool, record_guard: bool, guard_fn_pos: i64) -> i64 using (FFI) {
@@ -1434,6 +1356,8 @@ fn emit_iface_method_trampoline(
         }
         pidx += 1;
     }
+    let nu_tramp_p: i64 = skip_fn_ret(stream, src, rp);
+    emit_nu_c_params(stream, src, out, nu_tramp_p, fc, true, true, true);
     fmx_str_push_cstr(out, ") {\n    ");
     if ret_is_arrow {
         fmx_str_push_cstr(out, "return ");
@@ -1482,6 +1406,7 @@ fn emit_iface_method_trampoline(
         }
         pidx += 1;
     }
+    emit_nu_c_args_fwd(stream, src, out, nu_tramp_p, false);
     fmx_str_push_cstr(out, ");\n}\n");
 }
 
