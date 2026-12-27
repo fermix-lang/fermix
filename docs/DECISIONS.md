@@ -105,3 +105,9 @@
 - **决定**：将向量长度无关（VLA）SIMD 确立为 Fermix 的一等可移植向量抽象（Refs: `#639`，详见 `SPEC.md` 第 3.14 节与 [CORE_IR.md](CORE_IR.md) 第 12 节）：（1）**无尺寸纯寄存器隔离**：VLA 向量值为无静态尺寸、仅驻留寄存器的临时值，禁止出现在 `struct` 字段、`sizeof`/布局查询以及 C ABI / `"FMX1"` 跨边界签名中（扩展既有 `E6002`）；（2）**显式 `vsetvl(rem)` 活跃通道切片绑定**：将 `vsetvl(rem)` 显式绑定到剩余切片长度（`1 <= vl <= rem`），实现 `FMX_TRAP_OOB` 安全的零尾部循环与位宽无关的 Lean 4（`fermix-formal`）标量-向量等价性归约；（3）**能力格解耦与分级 lowering**：将能力格从 x86 专用的 `Avx2` 解耦为架构无关的 `Simd`（`@cpu_has(...)` 仅保留用于目标微架构特化与标量回退），按 RVV 1.0 / ARM SVE2 原生 VLA、x86 AVX2/AVX10 与 ARM NEON 定宽掩码/尾部循环、以及 Tier 1 ISO C23 可读 `FMX_RESTRICT` 切片循环三级降低；定宽 `Simd[T, N]` 作为 1.0 前的目标特化子集被 VLA 取代，但继续保留 `E6002` ABI 隔离约束。
 - **原因**：定宽 `Simd[T, N]` 与 `using(Avx2)` 将可移植语言语义与特定 ISA 位宽及厂商指令集耦合，既无法在 RVV 1.0 / SVE2 等可变长向量架构上实现单二进制零尾部扩展，也会把位宽参数暴露给布局/ABI 边界与形式化验证；VLA + `vsetvl(rem)` + `Simd` 能力格同时收敛了跨架构性能可移植性、`FMX_TRAP_OOB` 内存安全与与硬件位宽无关的形式化等价证明。
 - **禁止回退的方案**：禁止允许 VLA 向量值进入 `struct` 字段、`sizeof`/布局查询或 C ABI / `"FMX1"` 边界（绕过 `E6002`），禁止将能力格重新绑定回 x86 专用的 `Avx2`，也禁止在 1.0 前将定宽 `Simd[T, N]` 恢复为默认可移植向量抽象。
+
+## ADR-17：锁定受限编译期结构体字段遍历 `comptime for f in @fields[T]`（`#401` 方案 B · Step 0） {#adr-17}
+
+- **决定**：复用已预留的 `@fields` 内建（`SPEC.md` §3.2）与既有 `comptime for` 语法，锁定 `comptime for f in @fields[T] { ... }` 的编译期结构体字段遍历契约（详见 [SPEC.md](../SPEC.md) §3.9）：`T` 必须为具体可见的 `struct`，循环体内描述符暴露 `f.index`（`usize`）、`f.name`（编译期 `str` 字面量）、`f.offset`（`usize`，等价 `offsetof`）、`f.size`（`usize`，等价 `sizeof`），字段读写使用 `@field(val, f)` / `@field(inout val, f)`；未知类型、非 `struct`、泛型参数及不透明 `resilient struct` 在 `fermix check` 以 `E0402` 硬拒绝，展开受既有 `comptime` fuel 上限约束（耗尽报 `E0401`）。
+- **原因**：序列化、GUI 胶水、FFI 边界桥接与审计工具普遍需要对结构体字段做零运行时开销的受限反射，而全量 RTTI 或运行期描述符会破坏 Fermix 的零隐藏堆、零 ABI 负担与 `resilient struct` 的弹性布局承诺；以编译期展开 + 显式安全边界提供最小可用字段内省，能在不引入新关键字和新运行时机制的前提下关闭该类样板代码。
+- **禁止回退的方案**：禁止将 `@fields[T]` 放宽到未知类型、非 `struct`、泛型参数或 `resilient struct`，禁止在展开中引入 RTTI 元数据、堆分配或任何 C23 / `"FMX1"` ABI 变更，也禁止绕过 `comptime` fuel 上限进行无界展开。
