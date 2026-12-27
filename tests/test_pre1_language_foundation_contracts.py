@@ -48,7 +48,6 @@ KNOWN_PRE1_BEHAVIOR_FAILURES: frozenset[str] = frozenset(
         "generic_turbofish_named_using_arg_threading",
         "dyn_interface_named_using_no_false_e2008",
         "stack_closure_named_using_no_false_e2008",
-        "local_slice_binding_from_array_subslice",
         "fn_decl_rejects_dot_bracket_generics",
     }
 )
