@@ -89,19 +89,65 @@ pub export "C" fn hal_serial_puts(s: str) {
 }
 """
 
+PTR_CAST_SRC = """\
+export module os_str_ptr_cast;
+
+pub export "C" fn hal_serial_puts(s: str) using (Mem) {
+    let addr: usize = raw(Mem) { @ptr_to_int(s) };
+    let nested: usize = (s as uintptr_t) as usize;
+    let parenthesized: usize = (s) as uintptr_t;
+    if addr == 0 {
+        return;
+    }
+    if nested == 0 {
+        return;
+    }
+    if parenthesized == 0 {
+        return;
+    }
+}
+"""
+
+CSTR_HELPER_SRC = """\
+export module os_str_cstr_arg;
+
+fn exception_mnemonic(vec: u32) -> str {
+    if vec == 0 {
+        return "#DE";
+    }
+    return "#GP";
+}
+
+pub export "C" fn hal_serial_puts(s: str) {
+    let _copy: str = s;
+    let _ = _copy;
+}
+
+pub export "C" fn kernel_trap(vec: u32) {
+    hal_serial_puts(exception_mnemonic(vec));
+}
+"""
+
 
 class AbiExportStrLiteralTests(Stage1TestCase):
     work_prefix = "fermix_abi_export_str_"
 
-    def _emit_and_compile_lib(self, name: str, src: str) -> tuple[str, str, int, str]:
+    def _emit_and_compile_lib(
+        self, name: str, src: str, profile: str | None = None
+    ) -> tuple[str, str, int, str]:
         fmx_name = f"{name}.fmx"
         (self.work / fmx_name).write_text(src, encoding="utf-8")
-        r_emit = run_cmd([str(self.stage1), "emit", "--lib", fmx_name, name], cwd=self.work)
+        emit_args = [str(self.stage1), "emit", "--lib"]
+        if profile is not None:
+            emit_args.append(f"--profile={profile}")
+        emit_args.extend([fmx_name, name])
+        r_emit = run_cmd(emit_args, cwd=self.work)
         self.assertEqual(r_emit.returncode, 0, r_emit.stdout + r_emit.stderr)
         h_text = (self.work / f"{name}.h").read_text(encoding="utf-8", errors="replace")
         c_text = (self.work / f"{name}.c").read_text(encoding="utf-8", errors="replace")
         cc_flags = [
             getattr(self, "c_std", "-std=c23"),
+            *(["-ffreestanding"] if profile in ("freestanding", "kernel") else []),
             "-O2",
             "-Wall",
             "-Wextra",
@@ -222,6 +268,43 @@ class AbiExportStrLiteralTests(Stage1TestCase):
                 0,
                 f"FMX_EXPORT fmx_str_t local bind failed C23 compile:\n{diag_bind}\n{c_bind}",
             )
+
+    def test_export_c_str_uintptr_cast_and_cstr_helper_arg(self) -> None:
+        # Case 4: @ptr_to_int / nested uintptr_t casts unwrap the marked
+        # export "C" str parameter to its .ptr field.
+        h_ptr, c_ptr, rc_ptr, diag_ptr = self._emit_and_compile_lib("os_str_ptr_cast", PTR_CAST_SRC)
+        self.assertIn("FMX_EXPORT void hal_serial_puts(fmx_str_t s);", h_ptr)
+        self.assertEqual(
+            rc_ptr,
+            0,
+            f"FMX_EXPORT fmx_str_t uintptr_t casts failed C23 compile:\n{diag_ptr}\n{c_ptr}",
+        )
+        self.assertIn("(uintptr_t)((s).ptr)", c_ptr)
+        self.assertNotIn("uintptr_t)((s))", c_ptr)
+
+        # Case 5: passing a const char *-returning helper call into an
+        # FMX_EXPORT fmx_str_t parameter wraps it with a freestanding-safe
+        # length scan (no <string.h>).
+        h_cs, c_cs, rc_cs, diag_cs = self._emit_and_compile_lib("os_str_cstr_arg", CSTR_HELPER_SRC)
+        self.assertIn("FMX_EXPORT void hal_serial_puts(fmx_str_t s);", h_cs)
+        self.assertEqual(
+            rc_cs,
+            0,
+            f"FMX_EXPORT fmx_str_t cstr helper arg failed C23 compile:\n{diag_cs}\n{c_cs}",
+        )
+        self.assertIn("(fmx_str_t){", c_cs)
+        self.assertNotIn("<string.h>", c_cs + h_cs)
+
+        h_fs, c_fs, rc_fs, diag_fs = self._emit_and_compile_lib(
+            "os_str_cstr_arg_fs", CSTR_HELPER_SRC, profile="freestanding"
+        )
+        self.assertIn("FMX_EXPORT void hal_serial_puts(fmx_str_t s);", h_fs)
+        self.assertEqual(
+            rc_fs,
+            0,
+            f"FMX_EXPORT fmx_str_t cstr helper arg failed freestanding compile:\n{diag_fs}\n{c_fs}",
+        )
+        self.assertNotIn("<string.h>", c_fs + h_fs)
 
 
 if __name__ == "__main__":
