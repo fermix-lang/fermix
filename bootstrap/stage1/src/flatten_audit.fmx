@@ -62,7 +62,7 @@ struct FlattenSpan {
 fn flatten_strip_parens(toks: i64, raw_s: i64, raw_e: i64) -> FlattenSpan using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, s) == e {
         s += 1;
         e -= 1;
     }
@@ -82,7 +82,7 @@ fn flatten_find_top_sep(toks: i64, start_p: i64, end_p: i64, sep_op: i64) -> i64
     return p;
 }
 
-fn flatten_skip_type_to_sep(toks: i64, p_in: i64, limit: i64) -> i64 using (FFI) {
+fn flatten_skip_type_to_sep(toks: i64, src: i64, p_in: i64, limit: i64) -> i64 using (FFI) {
     var p: i64 = p_in;
     while limit < 0 || p < limit {
         let k: i64 = tok_kind(toks, p);
@@ -90,9 +90,9 @@ fn flatten_skip_type_to_sep(toks: i64, p_in: i64, limit: i64) -> i64 using (FFI)
             break;
         }
         if k == TOK_LPAREN {
-            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+            p = prescan_dot_enum_closure_rp_end(toks, p);
         } else if k == TOK_LBRACKET {
-            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
+            p = skip_slice_type(toks, src, p);
         } else {
             p += 1;
         }
@@ -135,15 +135,15 @@ fn flatten_match_cursor_inc(toks: i64, src: i64, q: i64, var_tok: i64, inout del
         return 0;
     }
     let nk: i64 = tok_kind(toks, q + 1);
+    let k2: i64 = tok_kind(toks, q + 2);
+    let k3: i64 = tok_kind(toks, q + 3);
     if nk == TOK_PLUS_EQ {
-        if tok_kind(toks, q + 2) == TOK_INT && fmx_ast_c(toks, q + 2) >= 0 && tok_kind(toks, q + 3) == TOK_SEMI {
+        if k2 == TOK_INT && fmx_ast_c(toks, q + 2) >= 0 && k3 == TOK_SEMI {
             delta = fmx_ast_c(toks, q + 2);
             return q + 4;
         }
         return -1;
     } else if nk == TOK_EQ {
-        let k2: i64 = tok_kind(toks, q + 2);
-        let k3: i64 = tok_kind(toks, q + 3);
         let k4: i64 = tok_kind(toks, q + 4);
         let k5: i64 = tok_kind(toks, q + 5);
         if k3 == TOK_PLUS && k5 == TOK_SEMI {
@@ -168,14 +168,15 @@ fn flatten_prev_attr_name(toks: i64, cur: i64) -> i64 using (FFI) {
     if cur <= 0 {
         return -1;
     }
-    if tok_kind(toks, cur - 1) == TOK_RPAREN {
+    let km1: i64 = tok_kind(toks, cur - 1);
+    if km1 == TOK_RPAREN {
         let q: i64 = flatten_skip_back_attr_parens(toks, cur - 1);
         if q >= 2 && tok_kind(toks, q - 2) == TOK_AT && tok_kind(toks, q - 1) == TOK_IDENT {
             return q - 1;
         }
         return -1;
     }
-    if cur >= 2 && tok_kind(toks, cur - 2) == TOK_AT && tok_kind(toks, cur - 1) == TOK_IDENT {
+    if cur >= 2 && tok_kind(toks, cur - 2) == TOK_AT && km1 == TOK_IDENT {
         return cur - 1;
     }
     return -1;
@@ -184,19 +185,20 @@ fn flatten_prev_attr_name(toks: i64, cur: i64) -> i64 using (FFI) {
 fn flatten_fn_has_attr(toks: i64, src: i64, fn_kw_pos: i64) -> bool using (FFI) {
     var p: i64 = fn_kw_pos;
     while p > 0 {
-        if p >= 2 && tok_kind(toks, p - 2) == TOK_AT { break; }
+        let k2: i64 = if p >= 2 { tok_kind(toks, p - 2) } else { -1 };
+        if k2 == TOK_AT { break; }
         let k1: i64 = tok_kind(toks, p - 1);
-        if tok_is_kw(toks, src, p - 1, "pub")
-            || tok_is_kw(toks, src, p - 1, "export")
-            || tok_is_kw(toks, src, p - 1, "extern")
-            || tok_is_kw(toks, src, p - 1, "frozen")
-            || tok_is_kw(toks, src, p - 1, "resilient") {
+        if prescan_is_kw_str(toks, src, p - 1, "pub")
+            || prescan_is_kw_str(toks, src, p - 1, "export")
+            || prescan_is_kw_str(toks, src, p - 1, "extern")
+            || prescan_is_kw_str(toks, src, p - 1, "frozen")
+            || prescan_is_kw_str(toks, src, p - 1, "resilient") {
             p -= 1;
         } else if p >= 2 && k1 == TOK_STR
-            && (tok_is_kw(toks, src, p - 2, "export") || tok_is_kw(toks, src, p - 2, "extern")) {
+            && (prescan_is_kw_str(toks, src, p - 2, "export") || prescan_is_kw_str(toks, src, p - 2, "extern")) {
             p -= 2;
-        } else if p >= 4 && k1 == TOK_RPAREN && tok_kind(toks, p - 2) == TOK_STR
-            && tok_kind(toks, p - 3) == TOK_LPAREN && tok_is_kw(toks, src, p - 4, "abi") {
+        } else if p >= 4 && k1 == TOK_RPAREN && k2 == TOK_STR
+            && tok_kind(toks, p - 3) == TOK_LPAREN && prescan_is_kw_str(toks, src, p - 4, "abi") {
             p -= 4;
         } else {
             break;
@@ -208,7 +210,7 @@ fn flatten_fn_has_attr(toks: i64, src: i64, fn_kw_pos: i64) -> bool using (FFI) 
         if an < 0 {
             break;
         }
-        if tok_is_kw(toks, src, an, "flatten") {
+        if prescan_is_kw_str(toks, src, an, "flatten") {
             return true;
         }
         cur = an - 1;
@@ -225,15 +227,15 @@ fn flatten_collect_extern_fns(toks: i64, src: i64, ext_arr: i64) -> i64 using (F
             break;
         }
         if pk == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            p = prescan_skip_lbrace_tok(toks, p);
             continue;
         }
-        if tok_is_kw(toks, src, p, "extern") {
+        if prescan_is_kw_str(toks, src, p, "extern") {
             var q: i64 = p + 1;
             if tok_kind(toks, q) == TOK_STR {
                 q += 1;
             }
-            if tok_is_kw(toks, src, q, "fn") && tok_kind(toks, q + 1) == TOK_IDENT {
+            if prescan_is_kw_str(toks, src, q, "fn") && tok_kind(toks, q + 1) == TOK_IDENT {
                 fmx_ast_push(ext_arr, q + 1, 0, 0, 0);
                 count += 1;
             }
@@ -289,26 +291,26 @@ fn flatten_raise_esc(inout fa: FlattenAudit, sym_id: i64, level: i64, tok_pos: i
 
 fn flatten_parse_extra_using_mask(toks: i64, src: i64, using_pos: i64) -> i64 using (FFI) {
     var mask: i64 = parse_using_flags(toks, src, using_pos);
-    if !tok_is_kw(toks, src, using_pos, "using") {
+    if !prescan_is_kw_str(toks, src, using_pos, "using") {
         return mask;
     }
     var p: i64 = using_pos + 1;
     let pk: i64 = tok_kind(toks, p);
     if pk == TOK_LPAREN {
-        let ep: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+        let ep: i64 = prescan_dot_enum_closure_rp_end(toks, p);
         p += 1;
         while p < ep - 1 {
-            if tok_is_kw(toks, src, p, "IO") {
+            if prescan_is_kw_str(toks, src, p, "IO") {
                 mask = mask | 16;
-            } else if tok_is_kw(toks, src, p, "Alloc") {
+            } else if prescan_is_kw_str(toks, src, p, "Alloc") {
                 mask = mask | 32;
             }
             p += 1;
         }
     } else if pk == TOK_IDENT {
-        if tok_is_kw(toks, src, p, "IO") {
+        if prescan_is_kw_str(toks, src, p, "IO") {
             mask = mask | 16;
-        } else if tok_is_kw(toks, src, p, "Alloc") {
+        } else if prescan_is_kw_str(toks, src, p, "Alloc") {
             mask = mask | 32;
         }
     }
@@ -316,11 +318,10 @@ fn flatten_parse_extra_using_mask(toks: i64, src: i64, using_pos: i64) -> i64 us
 }
 
 fn flatten_fixed_array_len(toks: i64, src: i64, arr_type_tok: i64) -> i64 using (FFI) {
-    let _unused_src: i64 = src;
     if arr_type_tok < 0 || tok_kind(toks, arr_type_tok) != TOK_LBRACKET {
         return -1;
     }
-    let rb: i64 = skip_balanced(toks, arr_type_tok, TOK_LBRACKET, TOK_RBRACKET);
+    let rb: i64 = skip_slice_type(toks, src, arr_type_tok);
     var q: i64 = arr_type_tok + 1;
     var depth: i64 = 0;
     while q < rb - 1 {
@@ -358,13 +359,12 @@ fn flatten_guards_prove_var_le_int(toks: i64, src: i64, pos_tok: i64, var_tok: i
             while p + 2 < ge {
                 let k0: i64 = tok_kind(toks, p);
                 let k2: i64 = tok_kind(toks, p + 2);
+                let op: i64 = tok_kind(toks, p + 1);
                 if k0 == TOK_IDENT && k2 == TOK_INT && tok_eq_tok(toks, src, p, var_tok) {
-                    let op: i64 = tok_kind(toks, p + 1);
                     let cv: i64 = fmx_ast_c(toks, p + 2);
                     if (op == TOK_GT || op == TOK_LE) && cv <= k_max { return true; }
                     if (op == TOK_GE || op == TOK_LT) && cv - 1 <= k_max { return true; }
                 } else if k0 == TOK_INT && k2 == TOK_IDENT && tok_eq_tok(toks, src, p + 2, var_tok) {
-                    let op: i64 = tok_kind(toks, p + 1);
                     let cv: i64 = fmx_ast_c(toks, p);
                     if (op == TOK_LT || op == TOK_GE) && cv <= k_max { return true; }
                     if (op == TOK_LE || op == TOK_GT) && cv - 1 <= k_max { return true; }
@@ -392,7 +392,7 @@ fn flatten_range_has_slice_len(toks: i64, src: i64, start_p: i64, end_p: i64, ar
     var q: i64 = start_p;
     while q + 2 < end_p {
         if tok_kind(toks, q) == TOK_IDENT && tok_eq_tok(toks, src, q, arr_tok)
-            && tok_kind(toks, q + 1) == TOK_DOT && tok_is_kw(toks, src, q + 2, "len") {
+            && tok_kind(toks, q + 1) == TOK_DOT && prescan_is_kw_str(toks, src, q + 2, "len") {
             return true;
         }
         q += 1;
@@ -418,11 +418,11 @@ fn flatten_var_mutated_in_range(toks: i64, src: i64, start_p: i64, end_p: i64, i
 fn flatten_block_always_returns(toks: i64, src: i64, lb: i64, rb_end: i64) -> bool using (FFI) {
     var q: i64 = lb + 1;
     while q < rb_end - 1 {
-        if tok_kind(toks, q) == TOK_LBRACE {
-            q = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+        if prescan_is_lbrace_tok(toks, q) {
+            q = prescan_skip_lbrace_tok(toks, q);
             continue;
         }
-        if tok_is_kw(toks, src, q, "return") || tok_is_kw(toks, src, q, "fail") {
+        if prescan_is_kw_str(toks, src, q, "return") || prescan_is_kw_str(toks, src, q, "fail") {
             return true;
         }
         q += 1;
@@ -431,16 +431,16 @@ fn flatten_block_always_returns(toks: i64, src: i64, lb: i64, rb_end: i64) -> bo
 }
 
 fn flatten_is_call_keyword(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_is_kw(toks, src, pos, "if")
-        || tok_is_kw(toks, src, pos, "while")
-        || tok_is_kw(toks, src, pos, "for")
-        || tok_is_kw(toks, src, pos, "match")
-        || tok_is_kw(toks, src, pos, "return")
-        || tok_is_kw(toks, src, pos, "raw")
-        || tok_is_kw(toks, src, pos, "using")
-        || tok_is_kw(toks, src, pos, "loop")
-        || tok_is_kw(toks, src, pos, "fn")
-        || tok_is_kw(toks, src, pos, "where");
+    return prescan_is_kw_str(toks, src, pos, "if")
+        || prescan_is_kw_str(toks, src, pos, "while")
+        || prescan_is_kw_str(toks, src, pos, "for")
+        || prescan_is_kw_str(toks, src, pos, "match")
+        || prescan_is_kw_str(toks, src, pos, "return")
+        || prescan_is_kw_str(toks, src, pos, "raw")
+        || prescan_is_kw_str(toks, src, pos, "using")
+        || prescan_is_kw_str(toks, src, pos, "loop")
+        || prescan_is_kw_str(toks, src, pos, "fn")
+        || prescan_is_kw_str(toks, src, pos, "where");
 }
 
 fn flatten_tok_is_expr_prefix(tk: i64) -> bool {
@@ -454,10 +454,10 @@ fn flatten_tok_is_expr_prefix(tk: i64) -> bool {
 
 fn flatten_match_slice_len(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
     var sp: FlattenSpan = flatten_strip_parens(toks, raw_s, raw_e);
-    if sp.e - sp.s >= 5 && tok_is_kw(toks, src, sp.e - 2, "as") {
+    if sp.e - sp.s >= 5 && prescan_is_kw_str(toks, src, sp.e - 2, "as") {
         sp = flatten_strip_parens(toks, sp.s, sp.e - 2);
     }
-    if sp.e - sp.s == 3 && tok_kind(toks, sp.s) == TOK_IDENT && tok_kind(toks, sp.s + 1) == TOK_DOT && tok_is_kw(toks, src, sp.s + 2, "len") {
+    if sp.e - sp.s == 3 && tok_kind(toks, sp.s) == TOK_IDENT && tok_kind(toks, sp.s + 1) == TOK_DOT && prescan_is_kw_str(toks, src, sp.s + 2, "len") {
         return sp.s;
     }
     return -1;
@@ -467,11 +467,11 @@ fn flatten_is_unsigned_type_tok(toks: i64, src: i64, tp: i64) -> bool using (FFI
     if tp < 0 || tok_kind(toks, tp) != TOK_IDENT {
         return false;
     }
-    return tok_is_kw(toks, src, tp, "usize")
-        || tok_is_kw(toks, src, tp, "u8")
-        || tok_is_kw(toks, src, tp, "u16")
-        || tok_is_kw(toks, src, tp, "u32")
-        || tok_is_kw(toks, src, tp, "u64");
+    return prescan_is_kw_str(toks, src, tp, "usize")
+        || prescan_is_kw_str(toks, src, tp, "u8")
+        || prescan_is_kw_str(toks, src, tp, "u16")
+        || prescan_is_kw_str(toks, src, tp, "u32")
+        || prescan_is_kw_str(toks, src, tp, "u64");
 }
 
 fn flatten_cond_has_nonneg(toks: i64, src: i64, start_p: i64, end_p: i64, var_tok: i64) -> bool using (FFI) {
@@ -501,15 +501,16 @@ fn flatten_var_nonneg_monotonic(toks: i64, src: i64, body_lb: i64, scope_lb: i64
     var has_init: bool = false;
     var q: i64 = body_lb + 1;
     while q < scope_end && tok_kind(toks, q) != TOK_EOF {
-        if (tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var"))
+        if (prescan_is_kw_str(toks, src, q, "let") || prescan_is_kw_str(toks, src, q, "var"))
             && tok_kind(toks, q + 1) == TOK_IDENT && tok_eq_tok(toks, src, q + 1, var_tok) {
             var ep: i64 = q + 2;
+            var epk: i64 = -1;
             while ep < scope_end {
-                let epk: i64 = tok_kind(toks, ep);
+                epk = tok_kind(toks, ep);
                 if epk == TOK_EQ || epk == TOK_SEMI { break; }
                 ep += 1;
             }
-            if q < scope_lb && ep < scope_end && tok_kind(toks, ep) == TOK_EQ
+            if q < scope_lb && ep < scope_end && epk == TOK_EQ
                 && tok_kind(toks, ep + 1) == TOK_INT && fmx_ast_c(toks, ep + 1) >= 0
                 && tok_kind(toks, ep + 2) == TOK_SEMI {
                 has_init = true;
@@ -518,7 +519,7 @@ fn flatten_var_nonneg_monotonic(toks: i64, src: i64, body_lb: i64, scope_lb: i64
             }
             return false;
         }
-        if tok_is_kw(toks, src, q, "inout") && tok_kind(toks, q + 1) == TOK_IDENT && tok_eq_tok(toks, src, q + 1, var_tok) {
+        if prescan_is_kw_str(toks, src, q, "inout") && tok_kind(toks, q + 1) == TOK_IDENT && tok_eq_tok(toks, src, q + 1, var_tok) {
             return false;
         }
         var delta: i64 = 0;
@@ -625,7 +626,7 @@ fn flatten_pos_le_slice_len_dominated(
     if seg > all_s && flatten_cond_pos_le_slice_len_mode(toks, src, all_s, seg - 1, pos_tok, sl_tok, false) {
         return true;
     }
-    let is_while: bool = cond_s > 0 && tok_is_kw(toks, src, cond_s - 1, "while");
+    let is_while: bool = cond_s > 0 && prescan_is_kw_str(toks, src, cond_s - 1, "while");
     let mut_end: i64 = if is_while { scope_end } else { cond_s };
     var gi: i64 = 0;
     while gi < n_guards {
@@ -822,7 +823,7 @@ fn flatten_cursor_eff_window(toks: i64, src: i64, scope_lb: i64, access_q: i64, 
             break;
         }
         if pk == TOK_LBRACE {
-            let sub_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            let sub_end: i64 = prescan_skip_lbrace_tok(toks, p);
             if access_q < sub_end {
                 p += 1;
                 continue;
@@ -833,7 +834,7 @@ fn flatten_cursor_eff_window(toks: i64, src: i64, scope_lb: i64, access_q: i64, 
             p = sub_end;
             continue;
         }
-        if tok_is_kw(toks, src, p, "inout") && tok_kind(toks, p + 1) == TOK_IDENT && tok_eq_tok(toks, src, p + 1, pos_tok) {
+        if prescan_is_kw_str(toks, src, p, "inout") && tok_kind(toks, p + 1) == TOK_IDENT && tok_eq_tok(toks, src, p + 1, pos_tok) {
             return -1;
         }
         var delta: i64 = 0;
@@ -1221,7 +1222,7 @@ fn flatten_collect_param_type_intervals(toks: i64, src: i64, fn_kw_pos: i64, iv:
     var n_iv: i64 = 0;
     var lp: i64 = fn_kw_pos + 2;
     if tok_kind(toks, lp) == TOK_LBRACKET {
-        lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
+        lp = skip_slice_type(toks, src, lp);
     }
     if tok_kind(toks, lp) != TOK_LPAREN {
         return 0;
@@ -1232,28 +1233,29 @@ fn flatten_collect_param_type_intervals(toks: i64, src: i64, fn_kw_pos: i64, iv:
         if pk == TOK_RPAREN || pk == TOK_EOF {
             break;
         }
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "own") || tok_is_kw(toks, src, p, "move") || tok_is_kw(toks, src, p, "var") {
+        if prescan_is_kw_str(toks, src, p, "inout") || prescan_is_kw_str(toks, src, p, "own") || prescan_is_kw_str(toks, src, p, "move") || prescan_is_kw_str(toks, src, p, "var") {
             p += 1;
+            continue;
         }
-        if tok_kind(toks, p) == TOK_IDENT && tok_kind(toks, p + 1) == TOK_COLON {
+        if pk == TOK_IDENT && tok_kind(toks, p + 1) == TOK_COLON {
             let pname: i64 = p;
             let tp: i64 = p + 2;
-            if tok_is_kw(toks, src, tp, "u8") {
+            if prescan_is_kw_str(toks, src, tp, "u8") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, 0, true, 255, 0);
-            } else if tok_is_kw(toks, src, tp, "u16") {
+            } else if prescan_is_kw_str(toks, src, tp, "u16") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, 0, true, 65535, 0);
-            } else if tok_is_kw(toks, src, tp, "u32") {
+            } else if prescan_is_kw_str(toks, src, tp, "u32") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, 0, true, 4294967295, 0);
-            } else if tok_is_kw(toks, src, tp, "u64") || tok_is_kw(toks, src, tp, "usize") {
+            } else if prescan_is_kw_str(toks, src, tp, "u64") || prescan_is_kw_str(toks, src, tp, "usize") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, 0, false, 0, 0);
-            } else if tok_is_kw(toks, src, tp, "i8") {
+            } else if prescan_is_kw_str(toks, src, tp, "i8") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, -128, true, 127, 0);
-            } else if tok_is_kw(toks, src, tp, "i16") {
+            } else if prescan_is_kw_str(toks, src, tp, "i16") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, -32768, true, 32767, 0);
-            } else if tok_is_kw(toks, src, tp, "i32") {
+            } else if prescan_is_kw_str(toks, src, tp, "i32") {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, pname, true, -2147483648, true, 2147483647, 0);
             }
-            p = flatten_skip_type_to_sep(toks, tp, -1);
+            p = flatten_skip_type_to_sep(toks, src, tp, -1);
             if tok_kind(toks, p) == TOK_COMMA { p += 1; }
         } else {
             p += 1;
@@ -1269,7 +1271,7 @@ fn flatten_eval_const_cmp_atom(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> b
     if s >= e {
         return false;
     }
-    if e - s == 1 && tok_is_kw(toks, src, s, "true") {
+    if e - s == 1 && prescan_is_kw_str(toks, src, s, "true") {
         return true;
     }
     var op_pos: i64 = -1;
@@ -1277,8 +1279,8 @@ fn flatten_eval_const_cmp_atom(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> b
     var p: i64 = s;
     while p < e {
         let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_LPAREN { p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); }
-        else if tk == TOK_LBRACKET { p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET); }
+        if tk == TOK_LPAREN { p = prescan_dot_enum_closure_rp_end(toks, p); }
+        else if tk == TOK_LBRACKET { p = skip_slice_type(toks, src, p); }
         else if tk == TOK_ANDAND || tk == TOK_OROR { return false; }
         else if tk == TOK_EQEQ || tk == TOK_NE || tk == TOK_LT || tk == TOK_LE || tk == TOK_GT || tk == TOK_GE {
             if op_pos >= 0 { return false; }
@@ -1318,10 +1320,12 @@ fn flatten_pred_is_statically_proven(toks: i64, src: i64, raw_s: i64, raw_e: i64
     var seg_s: i64 = s;
     while seg_s < e {
         var seg_e: i64 = seg_s;
+        var last_tk: i64 = -1;
         while seg_e < e {
             let tk: i64 = tok_kind(toks, seg_e);
-            if tk == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
-            else if tk == TOK_LBRACKET { seg_e = skip_balanced(toks, seg_e, TOK_LBRACKET, TOK_RBRACKET); }
+            last_tk = tk;
+            if tk == TOK_LPAREN { seg_e = prescan_dot_enum_closure_rp_end(toks, seg_e); }
+            else if tk == TOK_LBRACKET { seg_e = skip_slice_type(toks, src, seg_e); }
             else if tk == TOK_ANDAND { break; }
             else { seg_e += 1; }
         }
@@ -1333,7 +1337,7 @@ fn flatten_pred_is_statically_proven(toks: i64, src: i64, raw_s: i64, raw_e: i64
         if st != CORE_PROOF_PROVEN && !flatten_eval_const_cmp_atom(toks, src, seg_s, seg_e) {
             return false;
         }
-        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
+        if seg_e < e && last_tk == TOK_ANDAND {
             seg_s = seg_e + 1;
         } else {
             break;
@@ -1379,15 +1383,15 @@ fn flatten_skip_to_semi(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) 
 }
 
 fn flatten_skip_ghost_or_observe(toks: i64, src: i64, q: i64, limit: i64, include_observe: bool) -> i64 using (FFI) {
-    if tok_is_kw(toks, src, q, "ghost") {
-        if tok_kind(toks, q + 1) == TOK_LBRACE {
-            return skip_balanced(toks, q + 1, TOK_LBRACE, TOK_RBRACE);
+    if prescan_is_kw_str(toks, src, q, "ghost") {
+        if prescan_is_lbrace_tok(toks, q + 1) {
+            return prescan_skip_lbrace_tok(toks, q + 1);
         }
-        if tok_is_kw(toks, src, q + 1, "assert") {
+        if prescan_is_kw_str(toks, src, q + 1, "assert") {
             return flatten_skip_to_semi(toks, q + 2, limit);
         }
     }
-    if include_observe && tok_is_kw(toks, src, q, "observe") {
+    if include_observe && prescan_is_kw_str(toks, src, q, "observe") {
         return flatten_skip_to_semi(toks, q + 1, limit);
     }
     return -1;
@@ -1401,7 +1405,7 @@ fn flatten_find_top_level_comma(toks: i64, start_p: i64, limit: i64) -> i64 usin
             break;
         }
         if ck == TOK_LPAREN {
-            ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN);
+            ce = prescan_dot_enum_closure_rp_end(toks, ce);
         } else {
             ce += 1;
         }
@@ -1421,7 +1425,7 @@ fn flatten_find_cond_end(toks: i64, src: i64, start_p: i64, limit: i64, stop_on_
         } else if pd == 0 && tk == TOK_LBRACE {
             break;
         } else if pd == 0 && stop_on_contract
-            && (tok_is_kw(toks, src, cp, "where") || tok_is_kw(toks, src, cp, "invariant")) {
+            && (prescan_is_kw_str(toks, src, cp, "where") || prescan_is_kw_str(toks, src, cp, "invariant")) {
             break;
         }
         cp += 1;
@@ -1430,9 +1434,9 @@ fn flatten_find_cond_end(toks: i64, src: i64, start_p: i64, limit: i64, stop_on_
 }
 
 fn flatten_is_wrap_intrinsic(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_is_kw(toks, src, pos, "wrap_add")
-        || tok_is_kw(toks, src, pos, "wrap_sub")
-        || tok_is_kw(toks, src, pos, "wrap_mul");
+    return prescan_is_kw_str(toks, src, pos, "wrap_add")
+        || prescan_is_kw_str(toks, src, pos, "wrap_sub")
+        || prescan_is_kw_str(toks, src, pos, "wrap_mul");
 }
 
 fn flatten_find_subslice_dotdot(toks: i64, idx_s: i64, idx_e: i64) -> i64 using (FFI) {
@@ -1466,11 +1470,11 @@ fn flatten_analyze_where_clauses(
     }
     var wp: i64 = where_pos;
     while wp < body_lb {
-        if tok_is_kw(toks, src, wp, "requires") && (wp == where_pos || !tok_is_kw(toks, src, wp - 1, "static")) {
+        if prescan_is_kw_str(toks, src, wp, "requires") && (wp == where_pos || !prescan_is_kw_str(toks, src, wp - 1, "static")) {
             var cs: i64 = wp + 1;
             var ce: i64 = cs;
             if tok_kind(toks, cs) == TOK_LPAREN {
-                let after_p: i64 = skip_balanced(toks, cs, TOK_LPAREN, TOK_RPAREN);
+                let after_p: i64 = prescan_dot_enum_closure_rp_end(toks, cs);
                 cs = cs + 1;
                 ce = after_p - 1;
             } else {
@@ -1485,17 +1489,17 @@ fn flatten_analyze_where_clauses(
 }
 
 fn flatten_analyze_raw_block(toks: i64, src: i64, q: i64, inout fa: FlattenAudit) -> i64 using (FFI) {
-    let rp: i64 = skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
+    let rp: i64 = prescan_dot_enum_closure_rp_end(toks, q + 1);
     var rmask: i64 = 0;
     var cp: i64 = q + 2;
     while cp < rp - 1 {
-        if tok_is_kw(toks, src, cp, "FFI") { rmask = rmask | 1; }
-        else if tok_is_kw(toks, src, cp, "Mem") {
+        if prescan_is_kw_str(toks, src, cp, "FFI") { rmask = rmask | 1; }
+        else if prescan_is_kw_str(toks, src, cp, "Mem") {
             rmask = rmask | 2;
             flatten_record_alias(inout fa, q);
-        } else if tok_is_kw(toks, src, cp, "Asm") { rmask = rmask | 4; }
-        else if tok_is_kw(toks, src, cp, "Spawn") { rmask = rmask | 8; }
-        else if tok_is_kw(toks, src, cp, "IO") { rmask = rmask | 16; }
+        } else if prescan_is_kw_str(toks, src, cp, "Asm") { rmask = rmask | 4; }
+        else if prescan_is_kw_str(toks, src, cp, "Spawn") { rmask = rmask | 8; }
+        else if prescan_is_kw_str(toks, src, cp, "IO") { rmask = rmask | 16; }
         cp += 1;
     }
     if rmask == 0 {
@@ -1543,10 +1547,11 @@ fn flatten_analyze_at_intrinsic(
 ) -> bool using (FFI) {
     let toks: i64 = g.toks;
     let src: i64 = g.src;
-    if tok_is_kw(toks, src, q + 1, "assert") {
+    let q2k: i64 = tok_kind(toks, q + 2);
+    if prescan_is_kw_str(toks, src, q + 1, "assert") {
         var is_proven: bool = false;
-        if tok_kind(toks, q + 2) == TOK_LPAREN {
-            let after_ap: i64 = skip_balanced(toks, q + 2, TOK_LPAREN, TOK_RPAREN);
+        if q2k == TOK_LPAREN {
+            let after_ap: i64 = prescan_dot_enum_closure_rp_end(toks, q + 2);
             let cs: i64 = q + 3;
             let ce: i64 = flatten_find_top_level_comma(toks, cs, after_ap - 1);
             is_proven = flatten_pred_is_statically_proven(toks, src, cs, ce, fn_iv, fn_n_iv);
@@ -1556,26 +1561,26 @@ fn flatten_analyze_at_intrinsic(
         }
         return true;
     }
-    if tok_is_kw(toks, src, q + 1, "panic") {
+    if prescan_is_kw_str(toks, src, q + 1, "panic") {
         flatten_record_assert(inout fa, q);
         return true;
     }
-    if tok_is_kw(toks, src, q + 1, "print") || tok_is_kw(toks, src, q + 1, "print_kv") || tok_is_kw(toks, src, q + 1, "println") {
+    if prescan_is_kw_str(toks, src, q + 1, "print") || prescan_is_kw_str(toks, src, q + 1, "print_kv") || prescan_is_kw_str(toks, src, q + 1, "println") {
         flatten_record_effect(inout fa, 16, q);
         return true;
     }
-    if tok_is_kw(toks, src, q + 1, "asm") {
+    if prescan_is_kw_str(toks, src, q + 1, "asm") {
         flatten_record_effect(inout fa, 4, q);
         return true;
     }
-    let is_ptr_to_int: bool = tok_is_kw(toks, src, q + 1, "ptr_to_int");
+    let is_ptr_to_int: bool = prescan_is_kw_str(toks, src, q + 1, "ptr_to_int");
     if is_ptr_to_int
-        || tok_is_kw(toks, src, q + 1, "ptr_of")
-        || tok_is_kw(toks, src, q + 1, "ptr_mut") {
+        || prescan_is_kw_str(toks, src, q + 1, "ptr_of")
+        || prescan_is_kw_str(toks, src, q + 1, "ptr_mut") {
         var target_sym: i64 = -1;
-        if tok_kind(toks, q + 2) == TOK_LPAREN {
+        if q2k == TOK_LPAREN {
             var ap: i64 = q + 3;
-            if tok_is_kw(toks, src, ap, "inout") || tok_is_kw(toks, src, ap, "let") {
+            if prescan_is_kw_str(toks, src, ap, "inout") || prescan_is_kw_str(toks, src, ap, "let") {
                 ap += 1;
             }
             if tok_kind(toks, ap) == TOK_IDENT {
@@ -1583,17 +1588,17 @@ fn flatten_analyze_at_intrinsic(
             }
         }
         var lvl: i64 = FLATTEN_ESC_ARG;
-        if is_ptr_to_int || (q > body_lb && tok_is_kw(toks, src, q - 1, "return")) {
+        if is_ptr_to_int || (q > body_lb && prescan_is_kw_str(toks, src, q - 1, "return")) {
             lvl = FLATTEN_ESC_GLOBAL;
         }
         flatten_raise_esc(inout fa, target_sym, lvl, q);
         return true;
     }
-    let is_mmio: bool = tok_is_kw(toks, src, q + 1, "mmio_read") || tok_is_kw(toks, src, q + 1, "mmio_write");
+    let is_mmio: bool = prescan_is_kw_str(toks, src, q + 1, "mmio_read") || prescan_is_kw_str(toks, src, q + 1, "mmio_write");
     if is_mmio
-        || tok_is_kw(toks, src, q + 1, "ptr_read")
-        || tok_is_kw(toks, src, q + 1, "ptr_write")
-        || tok_is_kw(toks, src, q + 1, "int_to_ptr") {
+        || prescan_is_kw_str(toks, src, q + 1, "ptr_read")
+        || prescan_is_kw_str(toks, src, q + 1, "ptr_write")
+        || prescan_is_kw_str(toks, src, q + 1, "int_to_ptr") {
         flatten_record_alias(inout fa, q);
         if is_mmio {
             flatten_record_effect(inout fa, 2, q);
@@ -1646,7 +1651,7 @@ fn flatten_analyze_call_site(
             flatten_record_indirect(inout fa, q);
         } else if flatten_is_extern_fn(toks, src, ext_arr, ext_count, q) {
             flatten_record_effect(inout fa, 1, q);
-            let rp: i64 = skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
+            let rp: i64 = prescan_dot_enum_closure_rp_end(toks, q + 1);
             var ap: i64 = q + 2;
             while ap < rp - 1 {
                 if tok_kind(toks, ap) == TOK_IDENT {
@@ -1657,17 +1662,17 @@ fn flatten_analyze_call_site(
                 }
                 ap += 1;
             }
-        } else if tok_is_kw(toks, src, q, "spawn")
-            || tok_is_kw(toks, src, q, "scoped_spawn")
-            || tok_is_kw(toks, src, q, "fmx_thread_spawn_i64") {
+        } else if prescan_is_kw_str(toks, src, q, "spawn")
+            || prescan_is_kw_str(toks, src, q, "scoped_spawn")
+            || prescan_is_kw_str(toks, src, q, "fmx_thread_spawn_i64") {
             flatten_record_effect(inout fa, 8, q);
         }
     } else if is_method && q >= body_lb + 2 && tok_kind(toks, q - 2) == TOK_IDENT {
         let recv_sym: i64 = flatten_find_sym(g, q - 2);
         if recv_sym >= 0 {
             let rtt: i64 = fmx_ast_b(g.syms, recv_sym);
-            if rtt >= 0 && (tok_is_kw(toks, src, rtt, "dyn")
-                || (rtt > 0 && tok_is_kw(toks, src, rtt - 1, "dyn"))) {
+            if rtt >= 0 && (prescan_is_kw_str(toks, src, rtt, "dyn")
+                || (rtt > 0 && prescan_is_kw_str(toks, src, rtt - 1, "dyn"))) {
                 flatten_record_indirect(inout fa, q);
             }
         }
@@ -1687,12 +1692,12 @@ fn flatten_analyze_if_stmt(
     let toks: i64 = g.toks;
     let src: i64 = g.src;
     let cp: i64 = flatten_find_cond_end(toks, src, q + 1, body_end - 1, false);
-    if cp < body_end - 1 && tok_kind(toks, cp) == TOK_LBRACE {
-        let if_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+    if cp < body_end - 1 && prescan_is_lbrace_tok(toks, cp) {
+        let if_end: i64 = prescan_skip_lbrace_tok(toks, cp);
         fmx_ast_push(guards, q + 1, cp, cp, if_end);
         n_guards += 1;
         flatten_extract_cursor_windows(g, body_lb, q + 1, cp, cp, if_end, guards, n_guards, cwins, inout n_cwins);
-        if flatten_block_always_returns(toks, src, cp, if_end) && !tok_is_kw(toks, src, if_end, "else") {
+        if flatten_block_always_returns(toks, src, cp, if_end) && !prescan_is_kw_str(toks, src, if_end, "else") {
             fmx_ast_push(guards, q + 1, cp, if_end, body_end);
             n_guards += 1;
         }
@@ -1707,7 +1712,7 @@ fn flatten_analyze_for_stmt(
     loops: i64,
     inout n_loops: i64
 ) using (FFI) {
-    if tok_kind(toks, q + 1) != TOK_IDENT || !tok_is_kw(toks, src, q + 2, "in") {
+    if tok_kind(toks, q + 1) != TOK_IDENT || !prescan_is_kw_str(toks, src, q + 2, "in") {
         return;
     }
     let iv_tok: i64 = q + 1;
@@ -1717,7 +1722,7 @@ fn flatten_analyze_for_stmt(
         let lk: i64 = tok_kind(toks, lp);
         if lk == TOK_LBRACE {
             if bound_tok >= 0 {
-                let l_end: i64 = skip_balanced(toks, lp, TOK_LBRACE, TOK_RBRACE);
+                let l_end: i64 = prescan_skip_lbrace_tok(toks, lp);
                 fmx_ast_push(loops, iv_tok, bound_tok, lp, l_end);
                 n_loops += 1;
             }
@@ -1747,8 +1752,8 @@ fn flatten_analyze_while_stmt(
     let src: i64 = g.src;
     let w_ce: i64 = flatten_find_cond_end(toks, src, q + 1, body_end - 1, true);
     let lp: i64 = flatten_skip_to_brace(toks, w_ce, body_end - 1, false);
-    if lp < body_end - 1 && tok_kind(toks, lp) == TOK_LBRACE {
-        let l_end: i64 = skip_balanced(toks, lp, TOK_LBRACE, TOK_RBRACE);
+    if lp < body_end - 1 && prescan_is_lbrace_tok(toks, lp) {
+        let l_end: i64 = prescan_skip_lbrace_tok(toks, lp);
         if tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LT {
             fmx_ast_push(loops, q + 1, q + 3, lp, l_end);
             n_loops += 1;
@@ -1824,6 +1829,7 @@ fn flatten_index_proven_by_loop(
     n_guards: i64
 ) -> bool using (FFI) {
     var li: i64 = 0;
+    let idx_sk: i64 = tok_kind(toks, idx_s);
     while li < n_loops {
         let iv_t: i64 = fmx_ast_tag(loops, li);
         let bnd_t: i64 = fmx_ast_a(loops, li);
@@ -1831,8 +1837,8 @@ fn flatten_index_proven_by_loop(
         let l_end: i64 = fmx_ast_c(loops, li);
         if q > l_lb && q < l_end {
             let bnd_k: i64 = tok_kind(toks, bnd_t);
-            if idx_s + 1 == idx_e && tok_kind(toks, idx_s) == TOK_IDENT && tok_eq_tok(toks, src, idx_s, iv_t) {
-                if tok_eq_tok(toks, src, bnd_t, q) && tok_kind(toks, bnd_t + 1) == TOK_DOT && tok_is_kw(toks, src, bnd_t + 2, "len") {
+            if idx_s + 1 == idx_e && idx_sk == TOK_IDENT && tok_eq_tok(toks, src, idx_s, iv_t) {
+                if tok_eq_tok(toks, src, bnd_t, q) && tok_kind(toks, bnd_t + 1) == TOK_DOT && prescan_is_kw_str(toks, src, bnd_t + 2, "len") {
                     return true;
                 }
                 if fixed_n > 0 && bnd_k == TOK_INT && fmx_ast_c(toks, bnd_t) <= fixed_n {
@@ -1845,7 +1851,7 @@ fn flatten_index_proven_by_loop(
                 }
             }
             if idx_s + 3 == idx_e && tok_kind(toks, idx_s + 1) == TOK_PLUS
-                && tok_kind(toks, idx_s) == TOK_IDENT && tok_kind(toks, idx_s + 2) == TOK_IDENT {
+                && idx_sk == TOK_IDENT && tok_kind(toks, idx_s + 2) == TOK_IDENT {
                 var base_t: i64 = -1;
                 if tok_eq_tok(toks, src, idx_s + 2, iv_t) {
                     base_t = idx_s;
@@ -1965,7 +1971,8 @@ fn flatten_index_is_proven(
     if sub_dd >= 0 {
         return flatten_subslice_proven(g, body_lb, q, fixed_n, idx_s, sub_dd, idx_e, guards, n_guards, cwins, n_cwins);
     }
-    if idx_s + 1 == idx_e && tok_kind(toks, idx_s) == TOK_INT {
+    let idx_sk: i64 = tok_kind(toks, idx_s);
+    if idx_s + 1 == idx_e && idx_sk == TOK_INT {
         let kv: i64 = fmx_ast_c(toks, idx_s);
         if kv >= 0 {
             if fixed_n > 0 && kv < fixed_n {
@@ -1983,7 +1990,7 @@ fn flatten_index_is_proven(
         }
     }
     // Bug #8: Guarded unsigned subtraction `x - k` requires BOTH lower bound `lo(x) >= k` AND upper bound `x <= fixed_n + k - 1`
-    if idx_s + 3 == idx_e && tok_kind(toks, idx_s) == TOK_IDENT && tok_kind(toks, idx_s + 1) == TOK_MINUS && tok_kind(toks, idx_s + 2) == TOK_INT {
+    if idx_s + 3 == idx_e && idx_sk == TOK_IDENT && tok_kind(toks, idx_s + 1) == TOK_MINUS && tok_kind(toks, idx_s + 2) == TOK_INT {
         let kv: i64 = fmx_ast_c(toks, idx_s + 2);
         if kv > 0 {
             let lo_ok: bool = flatten_guards_prove_var_ge_int(toks, src, q, idx_s, kv, guards, n_guards);
@@ -2107,11 +2114,11 @@ fn flatten_analyze_fn(
             continue;
         }
         let qp1: i64 = tok_kind(toks, q + 1);
-        if tok_is_kw(toks, src, q, "raw") && qp1 == TOK_LPAREN {
+        if prescan_is_kw_str(toks, src, q, "raw") && qp1 == TOK_LPAREN {
             q = flatten_analyze_raw_block(toks, src, q, inout fa);
             continue;
         }
-        if tok_is_kw(toks, src, q, "parallel") && qp1 == TOK_LBRACE {
+        if prescan_is_kw_str(toks, src, q, "parallel") && qp1 == TOK_LBRACE {
             flatten_record_effect(inout fa, 8, q);
             q += 1;
             continue;
@@ -2122,7 +2129,7 @@ fn flatten_analyze_fn(
                 continue;
             }
         }
-        if tok_is_kw(toks, src, q, "return") && qp1 == TOK_IDENT {
+        if prescan_is_kw_str(toks, src, q, "return") && qp1 == TOK_IDENT {
             let rsym: i64 = flatten_find_sym(g, q + 1);
             if flatten_sym_is_raw_ptr(g, rsym) {
                 flatten_raise_esc(inout fa, rsym, FLATTEN_ESC_GLOBAL, q + 1);
@@ -2130,20 +2137,20 @@ fn flatten_analyze_fn(
         }
         if qk == TOK_STAR && qp1 == TOK_IDENT {
             let prev_tk: i64 = tok_kind(toks, q - 1);
-            if flatten_tok_is_expr_prefix(prev_tk) || tok_is_kw(toks, src, q - 1, "return") {
+            if flatten_tok_is_expr_prefix(prev_tk) || prescan_is_kw_str(toks, src, q - 1, "return") {
                 if flatten_sym_is_raw_ptr(g, flatten_find_sym(g, q + 1)) {
                     flatten_record_alias(inout fa, q);
                 }
             }
         }
         flatten_analyze_call_site(g, body_lb, q, ext_arr, ext_count, inout fa);
-        if tok_is_kw(toks, src, q, "if") {
+        if prescan_is_kw_str(toks, src, q, "if") {
             flatten_analyze_if_stmt(g, body_lb, body_end, q, guards, inout n_guards, cwins, inout n_cwins);
         }
-        if tok_is_kw(toks, src, q, "for") {
+        if prescan_is_kw_str(toks, src, q, "for") {
             flatten_analyze_for_stmt(toks, src, body_end, q, loops, inout n_loops);
         }
-        if tok_is_kw(toks, src, q, "while") {
+        if prescan_is_kw_str(toks, src, q, "while") {
             flatten_analyze_while_stmt(g, body_lb, body_end, q, guards, n_guards, loops, inout n_loops, cwins, inout n_cwins);
         }
         q += 1;
@@ -2162,7 +2169,7 @@ fn flatten_analyze_fn(
             continue;
         }
         if qk == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LBRACKET {
-            let rb: i64 = skip_balanced(toks, q + 1, TOK_LBRACKET, TOK_RBRACKET);
+            let rb: i64 = skip_slice_type(toks, src, q + 1);
             flatten_analyze_index_access(g, body_lb, q, rb, guards, n_guards, loops, n_loops, wrap_vars, n_wrap, cwins, n_cwins, inout fa);
             q = rb;
             continue;
@@ -2193,18 +2200,19 @@ fn flatten_fn_is_static_linkage(toks: i64, src: i64, ctx: i64, fn_kw_pos: i64) -
     }
     var p: i64 = fn_kw_pos;
     while p > 0 {
-        if p >= 2 && tok_kind(toks, p - 2) == TOK_AT { break; }
+        let k2: i64 = if p >= 2 { tok_kind(toks, p - 2) } else { -1 };
+        if k2 == TOK_AT { break; }
         // `pub` is conservatively excluded because `check` has no `--lib` flag and
         // `emit --lib` invokes `check_module_with_profile_and_fuel` with `lib_mode=false`,
         // while `emit_definitions_pass(..., lib_mode=true)` exports `pub fn` by value.
         let k1: i64 = tok_kind(toks, p - 1);
-        if tok_is_kw(toks, src, p - 1, "extern") || tok_is_kw(toks, src, p - 1, "export") || tok_is_kw(toks, src, p - 1, "pub") {
+        if prescan_is_kw_str(toks, src, p - 1, "extern") || prescan_is_kw_str(toks, src, p - 1, "export") || prescan_is_kw_str(toks, src, p - 1, "pub") {
             return false;
         } else if p >= 2 && k1 == TOK_STR
-            && (tok_is_kw(toks, src, p - 2, "export") || tok_is_kw(toks, src, p - 2, "extern")) {
+            && (prescan_is_kw_str(toks, src, p - 2, "export") || prescan_is_kw_str(toks, src, p - 2, "extern")) {
             return false;
-        } else if p >= 4 && k1 == TOK_RPAREN && tok_kind(toks, p - 2) == TOK_STR
-            && tok_kind(toks, p - 3) == TOK_LPAREN && tok_is_kw(toks, src, p - 4, "abi") {
+        } else if p >= 4 && k1 == TOK_RPAREN && k2 == TOK_STR
+            && tok_kind(toks, p - 3) == TOK_LPAREN && prescan_is_kw_str(toks, src, p - 4, "abi") {
             return false;
         } else {
             break;
@@ -2212,18 +2220,18 @@ fn flatten_fn_is_static_linkage(toks: i64, src: i64, ctx: i64, fn_kw_pos: i64) -
     }
     var cur: i64 = p;
     while cur > 0 {
-        if tok_is_kw(toks, src, cur - 1, "pub") || tok_is_kw(toks, src, cur - 1, "export") || tok_is_kw(toks, src, cur - 1, "extern") {
+        if prescan_is_kw_str(toks, src, cur - 1, "pub") || prescan_is_kw_str(toks, src, cur - 1, "export") || prescan_is_kw_str(toks, src, cur - 1, "extern") {
             return false;
         }
         if cur >= 2 && tok_kind(toks, cur - 1) == TOK_STR
-            && (tok_is_kw(toks, src, cur - 2, "export") || tok_is_kw(toks, src, cur - 2, "extern")) {
+            && (prescan_is_kw_str(toks, src, cur - 2, "export") || prescan_is_kw_str(toks, src, cur - 2, "extern")) {
             return false;
         }
         let an: i64 = flatten_prev_attr_name(toks, cur);
         if an < 0 {
             break;
         }
-        if tok_is_kw(toks, src, an, "export") {
+        if prescan_is_kw_str(toks, src, an, "export") {
             return false;
         }
         cur = an - 1;
@@ -2236,7 +2244,7 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
     if tok_kind(toks, lparen_pos) != TOK_LPAREN {
         return 0;
     }
-    let rparen_end: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    let rparen_end: i64 = prescan_dot_enum_closure_rp_end(toks, lparen_pos);
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 {
         let pk: i64 = tok_kind(toks, p);
@@ -2245,13 +2253,13 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
         }
         var is_borrowed: bool = false;
         var is_mut_or_sink: bool = false;
-        if tok_is_kw(toks, src, p, "inout") || tok_is_kw(toks, src, p, "in") {
+        if prescan_is_kw_str(toks, src, p, "inout") || prescan_is_kw_str(toks, src, p, "in") {
             is_borrowed = true;
             p += 1;
-        } else if tok_is_kw(toks, src, p, "sink") || tok_is_kw(toks, src, p, "var") {
+        } else if prescan_is_kw_str(toks, src, p, "sink") || prescan_is_kw_str(toks, src, p, "var") {
             is_mut_or_sink = true;
             p += 1;
-        } else if tok_is_kw(toks, src, p, "let") {
+        } else if prescan_is_kw_str(toks, src, p, "let") {
             p += 1;
         }
         let pname_pos: i64 = p;
@@ -2266,7 +2274,7 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
             let tpk: i64 = tok_kind(toks, tp_pos);
             let is_slice: bool = is_slice_type(toks, src, tp_pos);
             let is_ptr: bool = tpk == TOK_STAR;
-            let is_fn: bool = tok_is_kw(toks, src, tp_pos, "fn") && tok_kind(toks, tp_pos + 1) == TOK_LPAREN;
+            let is_fn: bool = prescan_is_kw_str(toks, src, tp_pos, "fn") && tok_kind(toks, tp_pos + 1) == TOK_LPAREN;
             if !is_slice && !is_ptr && !is_fn {
                 let is_arr: bool = core_is_fixed_array_type(toks, src, tp_pos);
                 let is_struct: bool = ctx >= 0 && tpk == TOK_IDENT && ctx_find_struct_lbrace(ctx, toks, src, tp_pos) >= 0;
@@ -2286,7 +2294,7 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
                 }
             }
         }
-        p = flatten_skip_type_to_sep(toks, p, rparen_end - 1);
+        p = flatten_skip_type_to_sep(toks, src, p, rparen_end - 1);
         if p < rparen_end - 1 && tok_kind(toks, p) == TOK_COMMA {
             p += 1;
         }
@@ -2306,7 +2314,7 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
             break;
         }
         if egk == TOK_LBRACE {
-            egp = skip_balanced(toks, egp, TOK_LBRACE, TOK_RBRACE);
+            egp = prescan_skip_lbrace_tok(toks, egp);
             continue;
         }
         if fn_is_export_generic(toks, src, egp) {
@@ -2326,20 +2334,20 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
             impl_end = -1;
             impl_is_generic = false;
         }
-        if tok_is_kw(toks, src, p, "extern") {
+        if prescan_is_kw_str(toks, src, p, "extern") {
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
-        if impl_end < 0 && (tok_is_kw(toks, src, p, "impl") || tok_is_kw(toks, src, p, "interface")) {
-            impl_is_generic = tok_is_kw(toks, src, p, "interface") || tok_kind(toks, p + 1) == TOK_LBRACKET;
+        if impl_end < 0 && (prescan_is_kw_str(toks, src, p, "impl") || prescan_is_kw_str(toks, src, p, "interface")) {
+            impl_is_generic = prescan_is_kw_str(toks, src, p, "interface") || tok_kind(toks, p + 1) == TOK_LBRACKET;
             let qi: i64 = flatten_skip_to_brace(toks, p + 1, -1, true);
-            if tok_kind(toks, qi) == TOK_LBRACE {
-                impl_end = skip_balanced(toks, qi, TOK_LBRACE, TOK_RBRACE);
+            if prescan_is_lbrace_tok(toks, qi) {
+                impl_end = prescan_skip_lbrace_tok(toks, qi);
             }
             p += 1;
             continue;
         }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if prescan_is_kw_str(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
             let fn_kw_pos: i64 = p;
             let name_pos: i64 = p + 1;
             let is_flat: bool = flatten_fn_has_attr(toks, src, fn_kw_pos);
@@ -2347,7 +2355,7 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
             var lpk: i64 = tok_kind(toks, lparen_pos);
             let is_generic: bool = lpk == TOK_LBRACKET;
             if is_generic {
-                lparen_pos = skip_balanced(toks, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
+                lparen_pos = skip_slice_type(toks, src, lparen_pos);
                 lpk = tok_kind(toks, lparen_pos);
             }
             let in_impl: bool = impl_end >= 0 && p < impl_end;
@@ -2356,14 +2364,14 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                 p += 1;
                 continue;
             }
-            var q: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+            var q: i64 = prescan_dot_enum_closure_rp_end(toks, lparen_pos);
             q = skip_fn_ret(toks, src, q);
             let using_pos: i64 = q;
             q = skip_using_clause(toks, src, q);
             let where_pos: i64 = q;
             q = skip_where_clause(toks, src, q);
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            if prescan_is_lbrace_tok(toks, q) {
+                let body_end: i64 = prescan_skip_lbrace_tok(toks, q);
                 if is_flat {
                     var g: HirCfg = HirCfg.{
                         toks: toks,
@@ -2499,32 +2507,32 @@ fn emit_flatten_audit_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: s
     var first_fn: bool = true;
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
+        if prescan_is_kw_str(toks, src, p, "extern") {
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if prescan_is_kw_str(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
             let fn_kw_pos: i64 = p;
             let name_pos: i64 = p + 1;
             let is_flat: bool = flatten_fn_has_attr(toks, src, fn_kw_pos);
             var lparen_pos: i64 = name_pos + 1;
             var lpk: i64 = tok_kind(toks, lparen_pos);
             if lpk == TOK_LBRACKET {
-                lparen_pos = skip_balanced(toks, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
+                lparen_pos = skip_slice_type(toks, src, lparen_pos);
                 lpk = tok_kind(toks, lparen_pos);
             }
             if lpk != TOK_LPAREN {
                 p += 1;
                 continue;
             }
-            var q: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+            var q: i64 = prescan_dot_enum_closure_rp_end(toks, lparen_pos);
             q = skip_fn_ret(toks, src, q);
             let using_pos: i64 = q;
             q = skip_using_clause(toks, src, q);
             let where_pos: i64 = q;
             q = skip_where_clause(toks, src, q);
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            if prescan_is_lbrace_tok(toks, q) {
+                let body_end: i64 = prescan_skip_lbrace_tok(toks, q);
                 var g: HirCfg = HirCfg.{
                     toks: toks,
                     src: src,
