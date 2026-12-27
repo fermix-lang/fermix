@@ -324,6 +324,48 @@ class TestNewSyntaxGate(unittest.TestCase):
             self.assertTrue(any("`core_skip_balanced`" in e for e in errors), errors)
             self.assertTrue(any("raw token-stream `fmx_ast_tag`" in e for e in errors), errors)
 
+    def test_anti_laundering_blocks_two_hop_slice_eq_and_hardcoded_kw_clones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            # Reproduces #774-style 2-hop laundering: thin `fmx_str_slice_eq_cstr` wrapper
+            # + 2-hop `tok_is_kw` clone + hardcoded keyword-set clone without `: str` param.
+            (src_dir / "ir_closures.fmx").write_text(
+                """
+                fn core_kw_slice_eq(src: i64, start: i64, length: i64, kw: str) -> bool using (FFI) {
+                    return fmx_str_slice_eq_cstr(src, start, length, kw) != 0;
+                }
+                fn core_is_kw_at(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
+                    if tok_kind(toks, pos) != TOK_IDENT { return false; }
+                    let s: i64 = fmx_ast_a(toks, pos);
+                    let e: i64 = fmx_ast_b(toks, pos);
+                    return core_kw_slice_eq(src, s, e - s, kw);
+                }
+                fn core_is_param_mode_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+                    if tok_kind(toks, pos) != TOK_IDENT { return false; }
+                    let s: i64 = fmx_ast_a(toks, pos);
+                    let e: i64 = fmx_ast_b(toks, pos);
+                    return core_kw_slice_eq(src, s, e - s, "inout")
+                        || core_kw_slice_eq(src, s, e - s, "move");
+                }
+                """,
+                encoding="utf-8",
+            )
+            limits = {
+                "bootstrap/stage1/src/ir_closures.fmx": {
+                    "tok_is_kw": 0,
+                    "skip_balanced": 0,
+                    "tok_kind": 10,
+                    "desugar_passes": 0,
+                },
+            }
+            errors, _ = gate.check_new_syntax_gate(root=root, limits=limits)
+            self.assertTrue(any("`core_kw_slice_eq`" in e for e in errors), errors)
+            self.assertTrue(any("`core_is_kw_at`" in e for e in errors), errors)
+            self.assertTrue(any("`core_is_param_mode_kw`" in e for e in errors), errors)
+            self.assertTrue(any("`fmx_str_slice_eq_cstr`" in e and "frozen limit 0" in e for e in errors), errors)
+
     def test_anti_laundering_allows_legitimate_ir_ast_tag_getter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
