@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import unittest
-from pathlib import Path
 
 from tests._stage1_harness import REPO_ROOT, RUNTIME_C, RUNTIME_DIR, Stage1TestCase
 
@@ -41,6 +40,12 @@ class TypedIrHandlesTests(Stage1TestCase):
         emit_src = EMIT_C23_FMX.read_text(encoding="utf-8")
         self.assertIn("fc2_find_fn_id(v2, stream, src, sym_id_new(name_pos))", emit_src)
         self.assertIn("tid: TypeId", emit_src)
+
+        self.assertIn("fn fc2_expr_is_ident_tok(m: FcoreV2Module, eid: ExprId,", fcore_src)
+        self.assertIn("fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: ExprId,", fcore_src)
+        self.assertNotIn("fn fc2_expr_is_ident_tok(m: FcoreV2Module, eid: i64,", fcore_src)
+        self.assertNotIn("fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: i64,", fcore_src)
+        self.assertNotIn("eid: i64,", fcore_src)
 
     def test_typed_handles_compile_and_run_via_c23(self) -> None:
         src_path = self.write_file(
@@ -92,6 +97,7 @@ fn main() -> i32 {
 
         emit = subprocess.run(
             [str(self.fermix1), str(src_path), str(c_path)],
+            check=False,
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -114,13 +120,14 @@ fn main() -> i32 {
                 "-o",
                 str(bin_path),
             ],
+            check=False,
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
         )
         self.assertEqual(cc_proc.returncode, 0, msg=cc_proc.stderr or cc_proc.stdout)
 
-        run_proc = subprocess.run([str(bin_path)], capture_output=True, text=True)
+        run_proc = subprocess.run([str(bin_path)], check=False, capture_output=True, text=True)
         self.assertEqual(run_proc.returncode, 0, msg=run_proc.stderr or run_proc.stdout)
 
     def test_mismatched_handle_category_rejected_at_compile_time(self) -> None:
@@ -149,6 +156,7 @@ fn main() -> i32 {
         bin_path = self.work / "typed_handles_mismatch"
         build = subprocess.run(
             [str(self.fermix1), "build", str(src_path), "-o", str(bin_path)],
+            check=False,
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,

@@ -5214,22 +5214,22 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
     }
 }
 
-fn fc2_expr_is_ident_tok(m: FcoreV2Module, eid: i64, toks: i64, src: i64, want_tok: i64) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs || want_tok < 0 {
+fn fc2_expr_is_ident_tok(m: FcoreV2Module, eid: ExprId, toks: i64, src: i64, want_tok: i64) -> bool using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs || want_tok < 0 {
         return false;
     }
-    if fmx_ast_tag(m.exprs, eid) != FC2_EXPR_IDENT {
+    if fmx_ast_tag(m.exprs, eid.idx) != FC2_EXPR_IDENT {
         return false;
     }
-    let id_tok: i64 = fmx_ast_tag(m.expr_aux, eid);
+    let id_tok: i64 = fmx_ast_tag(m.expr_aux, eid.idx);
     return id_tok >= 0 && tok_eq_tok(toks, src, id_tok, want_tok);
 }
 
-fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: i64, toks: i64, src: i64, want_var_tok: i64, inout out_c: i64) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs || want_var_tok < 0 {
+fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: ExprId, toks: i64, src: i64, want_var_tok: i64, inout out_c: i64) -> bool using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs || want_var_tok < 0 {
         return false;
     }
-    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let op: i64 = fmx_ast_tag(m.exprs, eid.idx);
     if op == FC2_EXPR_IDENT {
         if fc2_expr_is_ident_tok(m, eid, toks, src, want_var_tok) {
             out_c = 0;
@@ -5237,16 +5237,16 @@ fn fc2_expr_var_plus_const(m: FcoreV2Module, eid: i64, toks: i64, src: i64, want
         }
         return false;
     }
-    if op == FC2_EXPR_BINOP && fmx_ast_tag(m.expr_aux, eid) == TOK_PLUS {
-        let lhs: i64 = fmx_ast_b(m.exprs, eid);
-        let rhs: i64 = fmx_ast_c(m.exprs, eid);
-        if lhs >= 0 && rhs >= 0 {
-            if fmx_ast_tag(m.exprs, rhs) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, lhs, toks, src, want_var_tok) {
-                out_c = fmx_ast_tag(m.expr_aux, rhs);
+    if op == FC2_EXPR_BINOP && fmx_ast_tag(m.expr_aux, eid.idx) == TOK_PLUS {
+        let lhs: ExprId = expr_id_new(fmx_ast_b(m.exprs, eid.idx));
+        let rhs: ExprId = expr_id_new(fmx_ast_c(m.exprs, eid.idx));
+        if lhs.idx >= 0 && rhs.idx >= 0 {
+            if fmx_ast_tag(m.exprs, rhs.idx) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, lhs, toks, src, want_var_tok) {
+                out_c = fmx_ast_tag(m.expr_aux, rhs.idx);
                 return true;
             }
-            if fmx_ast_tag(m.exprs, lhs) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, rhs, toks, src, want_var_tok) {
-                out_c = fmx_ast_tag(m.expr_aux, lhs);
+            if fmx_ast_tag(m.exprs, lhs.idx) == FC2_EXPR_CONST_INT && fc2_expr_is_ident_tok(m, rhs, toks, src, want_var_tok) {
+                out_c = fmx_ast_tag(m.expr_aux, lhs.idx);
                 return true;
             }
         }
@@ -5310,16 +5310,16 @@ fn fc2_apply_interval_bce(inout m: FcoreV2Module, inout cmod: Fc2Body, toks: i64
                     let nn: i64 = fmx_ast_c(m.interval_extras, iex);
                     var proved: bool = false;
                     if sl_t >= 0 && load_sl_tok >= 0 {
-                        let sl_ok: bool = fc2_expr_is_ident_tok(m, base_id, toks, src, sl_t)
+                        let sl_ok: bool = fc2_expr_is_ident_tok(m, expr_id_new(base_id), toks, src, sl_t)
                             || fc2_slice_le_step(m, fn_idx, toks, src, sl_t, load_sl_tok, 0);
                         if sl_ok {
                             if gk == CORE_BCE_WINDOW && bs_t >= 0 && ln_t > 0 && nn != 0 {
                                 var off_c: i64 = 0;
-                                if fc2_expr_var_plus_const(m, off_id, toks, src, bs_t, inout off_c) && off_c >= 0 && off_c < ln_t {
+                                if fc2_expr_var_plus_const(m, expr_id_new(off_id), toks, src, bs_t, inout off_c) && off_c >= 0 && off_c < ln_t {
                                     proved = true;
                                 }
                             } else if gk == CORE_BCE_IDX_LT && bs_t >= 0 && nn != 0 {
-                                if fc2_expr_is_ident_tok(m, off_id, toks, src, bs_t) {
+                                if fc2_expr_is_ident_tok(m, expr_id_new(off_id), toks, src, bs_t) {
                                     proved = true;
                                 }
                             } else if gk == CORE_BCE_MIN_LEN && ln_t > 0 {
