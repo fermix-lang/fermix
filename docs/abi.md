@@ -3,7 +3,7 @@
 > **Note / 说明** *(last synced at commit `e6b38ce` / 最后同步基线：`e6b38ce`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-> **Status: Pre-Freeze Overhaul Specification (`1.0.0-beta.2` pre-freeze line)** — This specification locks the updated **Fermix ABI 1.0 (`"FMX1"`)** binary contract prior to the final `1.0` freeze: a shared 16-byte **`FmxAbiHeader`** prefix at offset `0` of `fermix_vwt_t` (`144 B` LP64 / `120 B` ILP32), `FmxPwtHeader` (`64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`, `drop_fn` at offset `64`), and `FmxClosureVTable`; caller-owned/view-only `FmxGenericBufHandle` (`24 B`); per-signature strongly-typed closure structs; module/hash-scoped `FMX_RES_*` result guards with padding zeroing; `BitSet[E, U]` entry `VALID_MASK` validation; paired `FMX_PACKED_BEGIN`/`FMX_PACKED_END`; and the 24-byte inline signing envelope (`<HBBI16s`).
+> **Status: Pre-Freeze Overhaul Specification (`1.0.0-beta.3` pre-freeze line)** — This specification locks the updated **Fermix ABI 1.0 (`"FMX1"`)** binary contract prior to the final `1.0` freeze: a shared 16-byte **`FmxAbiHeader`** prefix at offset `0` of `fermix_vwt_t` (`144 B` LP64 / `120 B` ILP32), `FmxPwtHeader` (`64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`, `drop_fn` at offset `64`), and `FmxClosureVTable`; caller-owned/view-only `FmxGenericBufHandle` (`24 B`); per-signature strongly-typed closure structs; module/hash-scoped `FMX_RES_*` result guards with padding zeroing; `BitSet[E, U]` entry `VALID_MASK` validation; paired `FMX_PACKED_BEGIN`/`FMX_PACKED_END`; and the 24-byte inline signing envelope (`<HBBI16s`).
 >
 > **Normative vs. Informative (RFC 2119 / RFC 8174):** The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in all capitals. Sections specifying binary layouts, calling conventions, registries, and compatibility rules are **Normative**; rationale, examples, and roadmap notes are **Informative**.
 >
@@ -13,8 +13,8 @@
 
 | Surface | Value / Rule |
 | --- | --- |
-| Compiler release | `1.0.0-beta.2` (pre-freeze overhaul on `main`; `1.0.0-beta.<N>` before GA) |
-| ABI version string | `1.0.0-beta.2` (pre-freeze overhaul; shared 16-byte `"FMX1"` `FmxAbiHeader`) |
+| Compiler release | `1.0.0-beta.3` (pre-freeze overhaul on `main`; `1.0.0-beta.<N>` before GA) |
+| ABI version string | `1.0.0-beta.3` (pre-freeze overhaul; shared 16-byte `"FMX1"` `FmxAbiHeader`) |
 | Wire protocol magic | `"FMX1"` (`0x464D5831`), `abi_major = 1` via shared 16-byte `FmxAbiHeader` at offset `0` of `fermix_vwt_t`, `FmxPwtHeader`, and `FmxClosureVTable` |
 | `.fmxi` header | `// fermix-module-interface v1.0`, `abi_version = "FMX1";` |
 | `meta/manifest.json` `abi_version` | ABI line string `"1.0"` (major.minor; pre-GA beta suffix is not encoded). Pre-link consumers MUST compare it for exact equality against the accepted ABI line `A` and reject mismatches. |
@@ -37,7 +37,7 @@
 | `frozen enum` `.payload` union (`#789`) | `export-h`, `emit --lib` / `--profile=library`, and standalone C emission all spell the payload union `} payload;` (enum constructors and match/field access use `.payload.<Variant>`), matching `bindgen-rust`'s `_payload` union. `tests/test_abi_three_way_layout.py` locks three-way parity with `known_mismatch = False`. | None tracked. |
 | `interface subscript` cross-DLL verification | `scripts/verify-abi-adversarial.py` validates `__subscript` / `__subscript_mut` monotonic-prefix dispatch across a real shared-library boundary on Linux ELF `.so` (C23 host with ASan+UBSan), plus C++23 hosts and Rust `#![no_std]` bindings. | Native Win64 `.dll` runtime execution of `CI-1f` is host-gated (`os.name == "nt"`) and is not exercised in the Linux CI lane. |
 
-This document specifies the authoritative **Fermix ABI 1.0.0-beta.2** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
+This document specifies the authoritative **Fermix ABI 1.0.0-beta.3** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
 
 **Header & Table Contract:** Fermix ABI 1.0 unifies all witness table headers under the canonical **16-byte `FmxAbiHeader`** (`"FMX1"`, `0x464D5831`, `abi_major = 1U`, `struct_bytes`, `flags`) placed at offset `0` of Value Witness Tables (`fermix_vwt_t`: `144 B` LP64 / `120 B` ILP32), Protocol Witness Tables (`FmxPwtHeader`: `64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`), and escaping closure vtables (`FmxClosureVTable`), consolidating dynamic polymorphism (`dyn Interface`), escaping `sink fn` closures, non-binding `async fn`/`.await` state machines and `Simd[T, N]` boundaries, `--profile=library` / `--trap=hook` zero-`stdio` host contracts, provenance/drift tooling, `FMXPKG1` `.fmxlib` containers with 24-byte crypto-agile inline signing envelopes, and L1–L5 monotonic capability attenuation.
 
@@ -91,11 +91,11 @@ _Static_assert(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset")
   } FmxClosure_i64_to_i64;
   ```
   `bindgen-rust` projects the identical 16-byte (LP64) / 8-byte (ILP32) layout as `#[repr(C)] pub struct FmxClosure_<sig> { pub fn_ptr: Option<unsafe extern "C" fn(*mut c_void, ...) -> ...>, pub env: *mut c_void }`. Escaping owned `sink fn` closures use `FmxClosureVTable` with the 16-byte `FmxAbiHeader` at offset `0` (see below).
-- **No-Unwind Contract (B21)**: Fermix never unwinds stacks across FFI boundaries (no C++ exceptions, no DWARF unwinding). Recoverable errors return a `T ! E` result struct (returned in two registers when `sizeof(result) <= 16`, otherwise via the platform's hidden `sret` pointer); unrecoverable faults call `FMX_NORETURN void fermix_trap_code(uint32_t trap_code);`.
+- **No-Unwind Contract (B21)**: Fermix never unwinds stacks across FFI boundaries (no C++ exceptions, no DWARF unwinding). Recoverable errors return a `T ! E` result struct following the target platform's standard C ABI aggregate return classification (e.g., up to two registers per field class on SysV AMD64 / AAPCS64 when `sizeof(result) <= 16`, or `{1, 2, 4, 8}`-byte scalar registers on Win64 MSVC with all other sizes via hidden `sret` pointer; authoritative rules in `AbiClassifier.lean`); unrecoverable faults call `FMX_NORETURN void fermix_trap_code(uint32_t trap_code);`.
 
 ## Calling Convention, Parameters & Tagged Types (B1–B2, B5, B7–B8, B19, B22)
 
-- **Fallible Return `T ! E` (B1)**: Lowered to a compact union struct returned in two registers on SysV AMD64 / AAPCS64 when `sizeof(struct) <= 16`; larger result structs are returned through the standard hidden `sret` pointer. Producers MUST zero-initialize the entire result struct (e.g., `memset(&res, 0, sizeof(res))` or C designated-initializer zero-fill) before writing `is_ok` and the active union member so **all padding bytes are deterministically zeroed** across FFI boundaries (preventing uninitialized-memory leakage and ensuring deterministic comparison/hashing):
+- **Fallible Return `T ! E` (B1)**: Lowered to a compact C `struct` returned strictly according to the target platform's standard C ABI aggregate return classification (`AbiClassifier.lean`: e.g., on SysV AMD64 / AAPCS64 structs `<= 16` bytes follow per-eightbyte INTEGER/SSE register classification, while on Win64 MSVC only `{1, 2, 4, 8}`-byte aggregates return by register and all other sizes use the hidden `sret` pointer). Producers MUST zero-initialize the entire result struct (e.g., `memset(&res, 0, sizeof(res))` or C designated-initializer zero-fill) before writing `is_ok` and the active union member so **all padding bytes are deterministically zeroed** across FFI boundaries (preventing uninitialized-memory leakage and ensuring deterministic comparison/hashing):
   ```c
   typedef struct fmx_res_<mod>_T_E {
       uint8_t is_ok;
@@ -226,7 +226,7 @@ For dynamically dispatched resilient interfaces across shared-library boundaries
       FmxAbiHeader header;        /* offset  0..16 (16 B): shared "FMX1" prefix (struct_bytes >= 64 + (1 + slot_count) * sizeof(void (*)(void))) */
       uint32_t slot_count;        /* offset 16..20 ( 4 B): populated trailing method witness slots */
       uint32_t _pad;              /* offset 20..24 ( 4 B): MUST be zero-initialized (0U) */
-      uint64_t interface_hash[4]; /* offset 24..56 (32 B): full 256-bit SHA-256(<pkg>::<module>::<Interface> + canonical prefix slot signatures) */
+      uint64_t interface_hash[4]; /* offset 24..56 (32 B): full 256-bit SHA-256(<pkg>::<module>::<Interface> + frozen v1.0 root-prefix slot signatures) */
       uint64_t reserved;          /* offset 56..64 ( 8 B): MUST be zero-initialized (UINT64_C(0)) */
   } FmxPwtHeader;
   typedef FmxPwtHeader fermix_pwt_t;
@@ -247,7 +247,7 @@ For dynamically dispatched resilient interfaces across shared-library boundaries
   - **Append-Only Slots**: Minor interface upgrades (`v1.x -> v1.(x+1)`) may ONLY append new method witness slots at the tail (`index >= old_slot_count`), and every appended method MUST provide a static default-implementation fallback thunk so newer callers remain binary-compatible with older providers.
   - **Forbidden Mutations (Hard ABI Break)**: Reordering existing slots, deleting or truncating any existing slot, changing an existing slot's parameter/return ABI signature or calling convention, or changing `interface_hash` / `abi_major` within the same major ABI line is a hard ABI break.
   - **Prefix Subtyping**: Provider table `P_new` is a monotonic-prefix subtype of `P_old` iff `header.abi_magic == 0x464D5831`, `header.abi_major` and all four limbs of `interface_hash[4]` match, `P_new.slot_count >= P_old.slot_count`, `P_new.header.struct_bytes >= 64 + (1 + P_new.slot_count) * sizeof(void (*)(void))`, and every prefix slot `i < P_old.slot_count` preserves its exact index and ABI signature.
-  - **256-Bit Interface Hash**: `interface_hash[4]` (Rust `[u64; 4]`, `.fmxi` `0x<64-hex>`) is the full 256-bit `SHA-256(<pkg>::<module>::<Interface> + canonical prefix slot signatures)` digest encoded as four `uint64_t` limbs in canonical big-endian digest order. Because it hashes the prefix canonical signatures together with package/module/interface identity, additive trailing slot appends MUST keep `interface_hash[4]` unchanged; any drift is a hard ABI break.
+  - **256-Bit Root-Prefix Interface Hash**: `interface_hash[4]` (Rust `[u64; 4]`, `.fmxi` `0x<64-hex>`) is the full 256-bit `SHA-256(<pkg>::<module>::<Interface> + frozen v1.0 root-prefix canonical slot signatures)` digest encoded as four `uint64_t` limbs in canonical big-endian digest order. The hash anchor is frozen at the interface's initial `v1.0` root-prefix slots so additive trailing slot appends in `v1.1+` (`index >= v1.0 base_slot_count`) MUST keep `interface_hash[4]` unchanged; any drift in the root prefix is a hard ABI break. Signature consistency of appended `v1.1+` trailing slots is enforced statically prior to release via `.fmxi` monotonic-prefix diffing and `abi_minor` increments (while the zero-initialized 8-byte `reserved` field at offset `56..64` remains reserved for an optional future runtime extension hash without altering the 64-byte header).
 - **PWT Validation Split — Load/Bind-Time Full Header Check vs. Hot Call-Site `i < slot_count` Check**:
   - **Load/Bind-Time One-Time Validation (Cold Path)**: When resolving or binding a provider PWT (`const FmxPwtHeader *pwt`, e.g., coercing to `dyn Interface` or loading a shared-library provider), the caller MUST validate the complete `FmxPwtHeader` once: `pwt->header.abi_magic == FERMIX_ABI_MAGIC` (`0x464D5831`), `pwt->header.abi_major == FERMIX_ABI_MAJOR`, all four limbs `pwt->interface_hash[0..3] == EXPECTED_HASH[0..3]`, `pwt->_pad == 0U`, and `pwt->header.struct_bytes >= FERMIX_PWT_HEADER_BYTES + ((size_t)pwt->slot_count + 1U) * sizeof(void (*)(void))` (the 64-byte header plus the fixed `drop_fn` slot and all `slot_count` method slots). An invalid header MUST fail binding/load closed before any witness call is dispatched.
   - **High-Frequency Call Site (Hot Path)**: Once a PWT has passed load/bind-time validation, every dispatch to slot `i` (`0`-indexed) through `const FmxPwtHeader *pwt` MUST perform only the lightweight slot-bounds check `i < pwt->slot_count`; it MUST NOT repeat per-call `abi_magic` / `abi_major` / `interface_hash` / `struct_bytes` header checks. If `i < pwt->slot_count` and the slot pointer at byte offset `64 + (1 + i) * sizeof(void (*)(void))` is non-NULL, the caller invokes the provider's witness slot directly.
@@ -329,7 +329,7 @@ For cross-library generic APIs whose type parameters may be instantiated with `r
 
 ## Dynamic Polymorphism (`dyn Interface`), Escaping `sink fn` Closures, Async Non-Binding & SIMD Boundary (`#98`, `#197`, `#203`, `#206`)
 
-Fermix ABI 1.0.0-beta.2 consolidates the shipped Stage-1 lowering contracts for `#98` (see `docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md` for full grammar and F-Core v2 details):
+Fermix ABI 1.0.0-beta.3 consolidates the shipped Stage-1 lowering contracts for `#98` (see `docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md` for full grammar and F-Core v2 details):
 
 - **`dyn Interface` 2-Word Fat Pointer (`#197`)**:
   - Every `dyn Interface` value lowers to an exact 2-word fat pointer (`16` bytes on `LP64`, `8` bytes on `ILP32`): `{ void *data; const FmxPwtHeader *vtable; }` anchored directly to the 64-byte `"FMX1"` `FmxPwtHeader` (followed by an optional `drop_fn` at offset `64` and monotonic-prefix method slots at `64 + (1 + i) * sizeof(void (*)(void))`).
@@ -337,15 +337,22 @@ Fermix ABI 1.0.0-beta.2 consolidates the shipped Stage-1 lowering contracts for 
   - Effect subtyping is strictly **contravariant**: a concrete `impl` may require at most the `using(...)` capabilities declared by the interface method (and `dyn Interface using(...)`), rejecting capability escalation at coercion time (`E2001`/`E3006`).
 - **Escaping Owned Closures (`sink fn`, `#203`)**:
   - Coexists with non-escaping stack closures (per-signature strongly-typed closure structs, `E1004`). An escaping `sink fn` lowers to a concrete value-owned capture environment `FmxEnv_<id>` paired with a 2-word fat pointer `{ void *env; const FmxClosureVTable *vtable; }`.
-  - `FmxClosureVTable` carries the shared 16-byte **`FmxAbiHeader`** at offset `0` (`header.abi_magic == FERMIX_ABI_MAGIC`, `header.abi_major == FERMIX_ABI_MAJOR`, `header.struct_bytes >= sizeof(FmxClosureVTable)`), followed by strongly-typed `call`, `drop`, `env_size`, and `env_align`:
+  - `FmxClosureVTable` carries the shared 16-byte **`FmxAbiHeader`** at offset `0` (`header.abi_magic == FERMIX_ABI_MAGIC`, `header.abi_major == FERMIX_ABI_MAJOR`, `header.struct_bytes >= sizeof(FmxClosureVTable)`), followed by `drop`, `env_size`, `env_align` (`40 B` on `LP64`/`LLP64`, `28 B` on `ILP32`, zero implicit padding), and the per-signature strongly-typed `call` slot in concrete `FmxClosureVTable_<sig>` subclasses (at offset `40` on `LP64`/`LLP64` or `28` on `ILP32`):
     ```c
     typedef struct FmxClosureVTable {
         FmxAbiHeader header;       /* offset  0..16 (16 B): shared "FMX1" prefix */
-        void (*drop)(void *env);   /* typed capture-env destructor */
-        size_t env_size;
-        size_t env_align;
-        /* per-signature typed `call` pointer in concrete FmxClosureVTable_<sig> */
+        void (*drop)(void *env);   /* offset 16..24 (LP64) / 16..20 (ILP32): typed capture-env destructor */
+        size_t env_size;           /* offset 24..32 (LP64) / 20..24 (ILP32): capture-env byte size */
+        size_t env_align;          /* offset 32..40 (LP64) / 24..28 (ILP32): capture-env alignment */
+        /* offset 40 (LP64) / 28 (ILP32): per-signature typed `call` pointer in concrete FmxClosureVTable_<sig> */
     } FmxClosureVTable;
+    #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+    _Static_assert(sizeof(FmxClosureVTable) == 16U + 3U * sizeof(size_t), "FmxClosureVTable header size");
+    _Static_assert(offsetof(FmxClosureVTable, header) == 0, "FmxClosureVTable header offset");
+    _Static_assert(offsetof(FmxClosureVTable, drop) == 16, "FmxClosureVTable drop offset");
+    _Static_assert(offsetof(FmxClosureVTable, env_size) == 16U + sizeof(void (*)(void *)), "FmxClosureVTable env_size offset");
+    _Static_assert(offsetof(FmxClosureVTable, env_align) == 16U + sizeof(void (*)(void *)) + sizeof(size_t), "FmxClosureVTable env_align offset");
+    #endif
     ```
   - Captures transfer by `sink` ownership move (use-after-`sink` emits `E1002`; capturing `inout` or non-escaping slices is forbidden with `E1004` — zero `'a` lifetime annotations). Auto-`Send` is derived from captured fields (`E5001` on cross-thread escape of non-`Send` captures).
   - `vtable->drop(env)` runs destructors of captured `Drop` fields in strict LIFO order and zeroes `env = NULL` for idempotent double-drop safety, with zero implicit heap allocation unless explicitly boxed under `using(Alloc)`.
