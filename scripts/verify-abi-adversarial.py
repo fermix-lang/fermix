@@ -1283,6 +1283,17 @@ SUBSCRIPT_PWT_C_HOST = r"""#include "sub_pwt_v2.h"
 #include <stddef.h>
 #include <stdint.h>
 
+_Static_assert(sizeof(FmxPwtHeader) == 64, "FmxPwtHeader must be 64 bytes");
+_Static_assert(offsetof(FmxPwtHeader, header) == 0, "FmxPwtHeader.header offset");
+_Static_assert(offsetof(FmxPwtHeader, slot_count) == 16, "FmxPwtHeader.slot_count offset");
+_Static_assert(offsetof(FmxPwtHeader, _pad) == 20, "FmxPwtHeader._pad offset");
+_Static_assert(offsetof(FmxPwtHeader, interface_hash) == 24, "FmxPwtHeader.interface_hash offset");
+_Static_assert(offsetof(FmxPwtHeader, reserved) == 56, "FmxPwtHeader.reserved offset");
+_Static_assert(offsetof(FmxPwt_sub_pwt_adv_IndexStore, drop_fn) == 64, "drop_fn offset");
+_Static_assert(offsetof(FmxPwt_sub_pwt_adv_IndexStore, __subscript) == 64 + sizeof(void (*)(void)), "__subscript offset");
+_Static_assert(offsetof(FmxPwt_sub_pwt_adv_IndexStore, __subscript_mut) == 64 + 2 * sizeof(void (*)(void)), "__subscript_mut offset");
+_Static_assert(offsetof(FmxPwt_sub_pwt_adv_IndexStore, len) == 64 + 3 * sizeof(void (*)(void)), "len offset");
+
 #if defined(_WIN32)
 #define SUB_PWT_IMPORT __declspec(dllimport)
 #else
@@ -1322,6 +1333,12 @@ int main(void) {
     FmxPwtHeader bad_magic = *pwt_v1;
     bad_magic.header.abi_magic ^= 1u;
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_magic) == 0);
+    FmxPwtHeader bad_major = *pwt_v1;
+    bad_major.header.abi_major = 2u;
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_major) == 0);
+    FmxPwtHeader bad_flags = *pwt_v1;
+    bad_flags.header.flags |= FERMIX_ABI_FLAG_INCOMPAT_MASK;
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_flags) == 0);
     FmxPwtHeader bad_hash = *pwt_v1;
     bad_hash.interface_hash[3] ^= 1u;
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_hash) == 0);
@@ -1332,6 +1349,10 @@ int main(void) {
     larger_ok.header.struct_bytes += (uint32_t)sizeof(void (*)(void));
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&larger_ok) == 1);
     assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(NULL) == 0);
+    /* Monotonic ratchet: docs/abi.md requires rejecting non-zero _pad in cold validation. */
+    FmxPwtHeader bad_pad = *pwt_v1;
+    bad_pad._pad = 1u;
+    assert(fmx_pwt_validate_sub_pwt_adv_IndexStore(&bad_pad) == FMX_PWT_EXPECT_PAD_VALID);
 
     SubBuf buf = { { 10, 20, 30, 40 } };
 
@@ -1394,6 +1415,10 @@ int main() {
     return 0;
 }
 """
+
+
+# Monotonic ratchet: flip to 0 once `fmx_pwt_header_is_valid` enforces `pwt->_pad == 0U` (docs/abi.md).
+PWT_PAD_NONZERO_RATCHET_EXPECT_VALID = 1
 
 
 def _strip_u64_suffix(token: str) -> str:
@@ -1533,7 +1558,13 @@ def run_interface_subscript_pwt_adversarial_gate(
         provider_c = sub_dir / "sub_pwt_provider.c"
         provider_c.write_text(SUBSCRIPT_PWT_PROVIDER_C, encoding="utf-8")
         host_c = sub_dir / "sub_pwt_host.c"
-        host_c.write_text(SUBSCRIPT_PWT_C_HOST, encoding="utf-8")
+        host_c.write_text(
+            SUBSCRIPT_PWT_C_HOST.replace(
+                "FMX_PWT_EXPECT_PAD_VALID",
+                str(PWT_PAD_NONZERO_RATCHET_EXPECT_VALID),
+            ),
+            encoding="utf-8",
+        )
 
         if os.name == "nt":
             provider_dll = sub_dir / "sub_pwt_provider.dll"

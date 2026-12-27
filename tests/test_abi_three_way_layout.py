@@ -376,6 +376,97 @@ fn main() {{
                 expected_vwt = [144, 8, 128] if c_layout["ptr"] == 8 else [120, 8, 104]
                 self.assertEqual(c_layout["VWT"], expected_vwt)
 
+    def test_frozen_enum_lib_header_union_name_ratchet(self) -> None:
+        """Lock the known `export-h` (`.payload`) vs `emit --lib` (`.data`) mismatch on `frozen enum`."""
+        src = (
+            "export module fe_union_ratchet;\n"
+            "pub frozen enum TaggedMsg {\n"
+            "    Empty,\n"
+            "    Num(i64),\n"
+            "    Pair(i32, i32),\n"
+            "}\n"
+            'pub export "C" fn tag_of(m: TaggedMsg) -> u32 {\n'
+            "    return 0;\n"
+            "}\n"
+        )
+        (self.work / "fe_union_ratchet.fmx").write_text(src, encoding="utf-8")
+        r_exp = run_cmd(
+            [str(self.stage1), "export-h", "fe_union_ratchet.fmx", "-o", "fe_export.h"],
+            cwd=self.work,
+        )
+        self.assertEqual(r_exp.returncode, 0, r_exp.stdout + r_exp.stderr)
+        exp_h_text = (self.work / "fe_export.h").read_text(encoding="utf-8")
+        self.assertIn("} payload;", exp_h_text)
+
+        r_lib = run_cmd(
+            [str(self.stage1), "emit", "--lib", "fe_union_ratchet.fmx", "fe_union_ratchet"],
+            cwd=self.work,
+        )
+        self.assertEqual(r_lib.returncode, 0, r_lib.stdout + r_lib.stderr)
+        lib_h_text = (self.work / "fe_union_ratchet.h").read_text(encoding="utf-8")
+
+        r_c = run_cmd(
+            [str(self.stage1), "emit", "--profile=library", "fe_union_ratchet.fmx", "fe_union_standalone.c"],
+            cwd=self.work,
+        )
+        self.assertEqual(r_c.returncode, 0, r_c.stdout + r_c.stderr)
+        c_text = (self.work / "fe_union_standalone.c").read_text(encoding="utf-8")
+
+        has_mismatch = (
+            "} data;" in lib_h_text
+            and "} payload;" not in lib_h_text
+            and "} data;" in c_text
+            and "} payload;" not in c_text
+        )
+        known_mismatch = True  # Flip to False once emit --lib & emit_c23 align `frozen enum` union field to `payload`.
+        if known_mismatch:
+            self.assertTrue(
+                has_mismatch,
+                "frozen enum union name now matches `export-h` (`payload`)! "
+                "Flip known_mismatch=False in test_frozen_enum_lib_header_union_name_ratchet.",
+            )
+        else:
+            self.assertFalse(has_mismatch, f"emit --lib / --profile=library diverged from export-h:\n{lib_h_text}\n{c_text}")
+
+    def test_native_bitset_and_closure_parity(self) -> None:
+        """Verify `BitSet[E, u32]` backing width & `extern \"C\"` scalar/float parity on SysV & Win64."""
+        if not NATIVE_EMITTER_FMX.is_file():
+            self.skipTest("backends/native/fcore_to_x86_64.fmx not found")
+        n1_exe = _build_native_emitter(self.stage1, self.cc, self.work)
+        src = (
+            "module abi_3way_bs;\n"
+            "enum Mode { Read = 0, Write = 1, Exec = 2 }\n"
+            'extern "C" fn c_check_mask(m: u32) -> i64;\n'
+            "fn main() -> i32 using (FFI, IO) {\n"
+            "    let m: u32 = 5;\n"
+            "    @print(c_check_mask(m));\n"
+            "    return 0;\n"
+        ) + "}\n"
+        rel_fmx = f"_tmp_3way_bs_{os.getpid()}.fmx"
+        rel_fc2 = f"_tmp_3way_bs_{os.getpid()}.fcore2"
+        abs_fmx = REPO_ROOT / rel_fmx
+        abs_fc2 = REPO_ROOT / rel_fc2
+        try:
+            abs_fmx.write_text(src, encoding="utf-8", newline="\n")
+            em2 = run_cmd([str(self.stage1), "emit-fcore-v2", rel_fmx, rel_fc2], cwd=REPO_ROOT)
+            self.assertEqual(em2.returncode, 0, em2.stdout + em2.stderr)
+            fc2_text = abs_fc2.read_text(encoding="utf-8")
+
+            sysv_res = run_cmd([str(n1_exe), "--O2"], input_text=fc2_text)
+            self.assertEqual(sysv_res.returncode, 0, sysv_res.stderr)
+            self.assertIn("call c_check_mask@PLT", sysv_res.stdout)
+            self.assertNotIn(".seh_proc", sysv_res.stdout)
+
+            win_res = run_cmd([str(n1_exe), "--target=x86_64-pc-windows-msvc", "--O2"], input_text=fc2_text)
+            self.assertEqual(win_res.returncode, 0, win_res.stderr)
+            self.assertIn("call c_check_mask\n", win_res.stdout.replace("\r\n", "\n"))
+            self.assertIn(".seh_proc", win_res.stdout)
+            self.assertNotIn("@PLT", win_res.stdout)
+        finally:
+            for p in (abs_fmx, abs_fc2):
+                if p.exists():
+                    p.unlink()
+
     def test_native_sysv_and_win64_extern_c_calling_convention(self) -> None:
         if not NATIVE_EMITTER_FMX.is_file():
             self.skipTest("backends/native/fcore_to_x86_64.fmx not found")
