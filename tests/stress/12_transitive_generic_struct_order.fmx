@@ -26,9 +26,9 @@ fn main() -> i32 using (Mem) {
     };
     vec_push.[i64](inout w.outer.inner.data, 42);
     vec_push.[i64](inout w.outer.inner.data, 99);
-    @assert(w.outer.inner.data.len() == 2);
-    let v0: i64 = w.outer.inner.data.get(0) catch -1;
-    let v1: i64 = w.outer.inner.data.get(1) catch -1;
+    @assert(vec_len(w.outer.inner.data) == 2);
+    let v0: i64 = vec_get(w.outer.inner.data, 0) catch -1;
+    let v1: i64 = vec_get(w.outer.inner.data, 1) catch -1;
     @assert(v0 == 42);
     @assert(v1 == 99);
     @assert(w.tag == 7);

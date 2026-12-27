@@ -25,11 +25,11 @@ fn main() -> i32 using (Mem) {
     vec_push.[i64](inout h.v, 1);
     vec_push.[i64](inout h.v, 2);
     // Overwrite Drop-owning field using a RHS that reads the old field first:
-    h.v = make_seeded(h.v.len() + 10);
+    h.v = make_seeded(vec_len(h.v) + 10);
     vec_push.[i64](inout h.v, 3);
-    @assert(h.v.len() == 2);
-    let h0: i64 = h.v.get(0) catch -1;
-    let h1: i64 = h.v.get(1) catch -1;
+    @assert(vec_len(h.v) == 2);
+    let h0: i64 = vec_get(h.v, 0) catch -1;
+    let h1: i64 = vec_get(h.v, 1) catch -1;
     @assert(h0 == 12);
     @assert(h1 == 3);
 
@@ -38,8 +38,8 @@ fn main() -> i32 using (Mem) {
     vec_push.[i64](inout o.h.v, 100);
     o.h.v = vec_new.[i64]();
     vec_push.[i64](inout o.h.v, 200);
-    @assert(o.h.v.len() == 1);
-    let o0: i64 = o.h.v.get(0) catch -1;
+    @assert(vec_len(o.h.v) == 1);
+    let o0: i64 = vec_get(o.h.v, 0) catch -1;
     @assert(o0 == 200);
     return 0;
 }

@@ -124,9 +124,11 @@ module repro_slice;
 
 struct Ctx { n: i64 }
 
-fn ctx_touch(inout c: Ctx, inout buf: [u32], v: u32) -> i64 {
-    if buf.len > 0 { buf[0] = v; }
-    return c.n + (buf.len as i64);
+impl Ctx {
+    fn touch(inout self: Ctx, inout buf: [u32], v: u32) -> i64 {
+        if buf.len > 0 { buf[0] = v; }
+        return self.n + (buf.len as i64);
+    }
 }
 
 fn main() -> i32 {
@@ -138,7 +140,7 @@ fn main() -> i32 {
 """
         # Expected: r = 1 + 4 = 5; buf[0] = 7; total = 12
         emitted = self._run_e2e("issue_190_inout_fixed_array_slice", source, expected_rc=12)
-        self.assertIn("ctx_touch(&(c), buf, (size_t)4, 7)", emitted)
+        self.assertIn("Ctx_touch(&c, buf, (size_t)4, 7)", emitted)
 
     def test_method_sugar_slice_variants_inout_readonly_and_subslice(self) -> None:
         """Issue #190 bug 2 matrix: existing `[T]` slice, read-only `[T]`, subslice, and plain `.method`."""
@@ -149,22 +151,24 @@ struct Acc {
     bias: i64
 }
 
-fn acc_bump(inout a: Acc, inout dst: [u32], src: [u32], delta: u32) -> i64 {
-    if dst.len > 0 && src.len > 0 {
-        dst[0] = src[0] + delta;
+impl Acc {
+    fn bump(inout self: Acc, inout dst: [u32], src: [u32], delta: u32) -> i64 {
+        if dst.len > 0 && src.len > 0 {
+            dst[0] = src[0] + delta;
+        }
+        self.bias = self.bias + (dst.len as i64) + (src.len as i64);
+        return self.bias;
     }
-    a.bias = a.bias + (dst.len as i64) + (src.len as i64);
-    return a.bias;
-}
 
-fn acc_sum(a: Acc, xs: [u32]) -> i64 {
-    var total: i64 = a.bias;
-    var i: usize = 0;
-    while i < xs.len {
-        total = total + (xs[i] as i64);
-        i = i + 1;
+    fn sum(self: Acc, xs: [u32]) -> i64 {
+        var total: i64 = self.bias;
+        var i: usize = 0;
+        while i < xs.len {
+            total = total + (xs[i] as i64);
+            i = i + 1;
+        }
+        return total;
     }
-    return total;
 }
 
 fn forward_slices(inout a: Acc, inout dst: [u32], src: [u32]) -> i64 {

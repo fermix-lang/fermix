@@ -206,7 +206,7 @@ fn main() -> i32 using (Mem, FFI, Spawn, Alloc, IO) {
     var counter: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(0));
     var c1: Arc[AtomicI64] = arc_clone.[AtomicI64](inout counter);
     let worker1: sink fn(i64) -> unit = sink [c1] fn(n: i64) {
-        let _p: i64 = c1.inout.fetch_add(n);
+        let _p: i64 = arc_atomic_fetch_add(inout c1, n);
     };
     var scope: ThreadScope = thread_scope();
     scope.inout.spawn(sink worker1, 17);
@@ -218,7 +218,7 @@ fn main() -> i32 using (Mem, FFI, Spawn, Alloc, IO) {
     // 3. JoinHandle.inout.join
     var c2: Arc[AtomicI64] = arc_clone.[AtomicI64](inout counter);
     let worker2: sink fn(i64) -> unit = sink [c2] fn(n: i64) {
-        let _p: i64 = c2.inout.fetch_add(n);
+        let _p: i64 = arc_atomic_fetch_add(inout c2, n);
     };
     var jh: JoinHandle = spawn(sink worker2, 25);
     let _rc: i64 = jh.inout.join();

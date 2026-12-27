@@ -42,7 +42,7 @@ fn make_shard(id: i64) -> Shard using (Mem) {
 }
 
 fn shard_record(inout s: Shard, key: i64, val: i64, tag: u8) -> i64 using (Mem) {
-    let idx: i64 = s.metrics.len();
+    let idx: i64 = vec_len(s.metrics);
     let m: Metric = Metric.{
         id: key,
         value: val,
@@ -67,24 +67,24 @@ fn cluster_ingest(inout c: Cluster, use_backup: bool, key: i64, val: i64, tag: u
     return shard_record(inout c.primary, key, val, tag);
 }
 
-fn cluster_lookup(inout c: Cluster, use_backup: bool, key: i64) -> i64 {
+fn cluster_lookup(inout c: Cluster, use_backup: bool, key: i64) -> i64 using (Mem) {
     if use_backup {
-        let idx: i64 = c.backup.index.get(key) catch _e => -1;
+        let idx: i64 = hashmap_get(c.backup.index, key) catch _e => -1;
         if idx < 0 {
             return -1;
         }
-        let m: Metric = c.backup.metrics.get(idx) catch _e => Metric.{
+        let m: Metric = vec_get(c.backup.metrics, idx) catch _e => Metric.{
             id: -1,
             value: -1,
             info: TagInfo.{ code: 0, weight: 0 },
         };
         return m.value + m.info.weight;
     }
-    let idx: i64 = c.primary.index.get(key) catch _e => -1;
+    let idx: i64 = hashmap_get(c.primary.index, key) catch _e => -1;
     if idx < 0 {
         return -1;
     }
-    let m: Metric = c.primary.metrics.get(idx) catch _e => Metric.{
+    let m: Metric = vec_get(c.primary.metrics, idx) catch _e => Metric.{
         id: -1,
         value: -1,
         info: TagInfo.{ code: 0, weight: 0 },
@@ -115,16 +115,16 @@ fn stress_early_return_raii(trigger_early: bool) -> i64 using (Mem) {
     let _s1: i64 = shard_record(inout scratch, 1, 100, 7);
     scratch = make_shard(99);
     let _s2: i64 = shard_record(inout scratch, 2, 200, 9);
-    @assert(scratch.metrics.len() == 1);
+    @assert(vec_len(scratch.metrics) == 1);
 
     let p_check: i64 = cluster_lookup(inout c, false, 15 * 13 + 1);
     let b_check: i64 = cluster_lookup(inout c, true, 15 * 17 + 3);
     @assert(p_check == (15 * 100 + 7) * 3);
     @assert(b_check == (15 * 200 + 9) * 3);
     @assert(c.epoch == 80);
-    @assert(c.audit_keys.len() == 80);
-    @assert(c.primary.metrics.len() == 40);
-    @assert(c.backup.metrics.len() == 40);
+    @assert(vec_len(c.audit_keys) == 80);
+    @assert(vec_len(c.primary.metrics) == 40);
+    @assert(vec_len(c.backup.metrics) == 40);
     return c.epoch;
 }
 

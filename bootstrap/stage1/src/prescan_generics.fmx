@@ -415,6 +415,39 @@ fn tok_ident_ends_with_ident(toks: i64, src: i64, name_pos: i64, suffix_pos: i64
     return true;
 }
 
+fn prescan_method_recv_is_generic_param_or_iface(ctx: i64, toks: i64, src: i64, fn_pos: i64, rbase: i64) -> bool using (FFI) {
+    if rbase < 0 {
+        return false;
+    }
+    if is_dyn_iface_type(toks, src, rbase) || ctx_is_interface(ctx, toks, src, rbase) {
+        return true;
+    }
+    let glp: i64 = fn_pos + 2;
+    if tok_kind(toks, glp) != TOK_LBRACKET {
+        return false;
+    }
+    let grp: i64 = skip_balanced(toks, glp, TOK_LBRACKET, TOK_RBRACKET);
+    var gp: i64 = glp + 1;
+    var at_param_start: bool = true;
+    while gp < grp - 1 {
+        let gk: i64 = tok_kind(toks, gp);
+        if gk == TOK_EOF { break; }
+        if gk == TOK_COMMA {
+            at_param_start = true;
+            gp += 1;
+            continue;
+        }
+        if at_param_start {
+            if gk == TOK_IDENT && tok_eq_tok(toks, src, gp, rbase) {
+                return true;
+            }
+            at_param_start = false;
+        }
+        gp += 1;
+    }
+    return false;
+}
+
 fn prescan_find_method_free_fn(ctx: i64, toks: i64, src: i64, recv_tp: i64, method_pos: i64) -> i64 using (FFI) {
     if ctx < 0 {
         return -1;

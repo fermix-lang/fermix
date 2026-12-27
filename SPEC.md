@@ -172,19 +172,19 @@ fn submit_read(
 - **Escaping `sink fn` Capture Boxing & Contravariant Capabilities (`E2001`):** Escaping `sink fn` closures with captures are heap-boxed only when the enclosing function declares `using(Alloc)` (including `IO`, `FsCap`, and `NetCap` capability tracking); missing `Alloc` is rejected in hosted and freestanding profiles rather than silently dropping captures. Capabilities required by `sink` parameters/local `Drop` values, closure-level `using(...)` clauses, and generic `impl` methods dispatched through `dyn Interface` must be declared by the enclosing function or covered contravariantly by the interface method or `dyn Interface using(...)` clause.
 - **Unified Closures (Non-Escaping Stack & Escaping `sink fn`, E2):** Both stack closures and escaping owned closures share one unified syntax: `fn(params) [-> R] [using(...)] (=> expr | { ... })` for non-escaping stack closures and `sink [captures] fn(params) [-> R] [using(...)] (=> expr | { ... })` for escaping owned closures. Empty parameter lists are written `fn()`, single-expression bodies use `=> expr`, block bodies use `{ ... }`, and omitting `-> R` is equivalent to `-> unit` (`-> ()` accepted as an empty-tuple compatibility spelling). Non-escaping stack closures (including arbitrarily nested closures lowered in post-order through F-Core) capture outer locals and enclosing closure parameters by MVS value snapshot into a stack-allocated environment fat pointer (`FmxClosure`) with zero heap allocation and zero `'a` lifetime annotations; returning a stack closure, storing `fn(...)` in a `struct` field, or capturing `inout`/slice/fixed-array bindings by value is rejected with `E1004`. Malformed closure expressions and unsupported pipe closures (`|x| ...`) are rejected at `check` time with `E1007`.
 
-### 3.5.1 Postfix Method-Call Sugar (`.inout.` / `.sink.`, E2 Option A)
-Fermix supports strictly left-associative postfix method-call sugar on receiver expressions, desugared in the frontend directly to existing free-function calls (zero C23 backend or ABI overhead):
+### 3.5.1 Method-Call Syntax (`.inout.` / `.sink.`, E2 Option A)
+Fermix supports strictly left-associative postfix method-call syntax on receiver expressions. Method calls bind **exclusively** to methods declared by an `impl` block or an `interface` (including generic `where T: Interface` and `dyn Interface` dispatch); they never fall back to free-function name concatenation (zero C23 backend or ABI overhead):
 
-| Syntax | Receiver mode | Desugaring | Canonical C23/ABI effect |
+| Syntax | Receiver mode | Binding | Canonical C23/ABI effect |
 | :--- | :--- | :--- | :--- |
-| `expr.method(args...)` | read-only borrow | `type_method(expr, args...)` | Passes receiver by read-only value; no hidden mutation. |
-| `expr.inout.method(args...)` | exclusive mutable borrow | `type_method(inout expr, args...)` | Explicit call-site `inout` pointer/reference; preserves MVS auditability. |
-| `expr.sink.method(args...)` | ownership transfer | `type_method(sink expr, args...)` | Explicit ownership move; source binding becomes uninitialized. |
+| `expr.method(args...)` | read-only borrow | `impl` / interface method | Passes receiver by read-only value; no hidden mutation. |
+| `expr.inout.method(args...)` | exclusive mutable borrow | `impl` / interface method with `inout` receiver | Explicit call-site `inout` pointer/reference; preserves MVS auditability. |
+| `expr.sink.method(args...)` | ownership transfer | `impl` / interface method with `sink` receiver | Explicit ownership move; source binding becomes uninitialized. |
 
-- Arbitrary left-associative receiver chains are supported before the method suffix (e.g., `a.items[i].inout.push(m)` desugars to `vec_push(inout a.items[i], m)`).
-- Method resolution is type-directed: `method` on receiver type `T` binds to the unique free function `<type>_<method>` whose first parameter has receiver type `T` (e.g., `Vec[T]` + `push` -> `vec_push`, `HashMap[K, V]` + `put` -> `hashmap_put`, `StrView` + `len` -> `strview_len`).
+- Arbitrary left-associative receiver chains are supported before the method suffix (e.g., `a.items[i].inout.bump(m)` invoking an `impl`/interface method).
+- **Legacy `<type>_<method>` free-function concat sugar is retired (`#833`):** a method call whose receiver has no matching `impl`/interface method is rejected at `check` time with `E1007` (`legacy \`<Type>_<method>\` concatenated free-function method-call sugar is retired`) and a `help:` fix-it hint naming the `impl <Type> { fn <method>(...) }` declaration or direct free-function call. The former `Vec[T]` + `push` -> `vec_push`, `HashMap[K, V]` + `put` -> `hashmap_put`, `StrView` + `len` -> `strview_len` fallback is removed; call the free functions directly (e.g., `vec_push(inout v, x)`, `vec_len(v)`, `hashmap_get(m, k)`) or declare an `impl`/`interface` method.
 - Omitting a required `.inout.` or `.sink.` receiver mode on a mutating/consuming method, or supplying `.inout.` / `.sink.` to a method whose receiver parameter is not `inout` / `sink`, is rejected with a deterministic `E1007` diagnostic.
-- Existing `impl` / interface method calls (`expr.method(args...)` where a bound interface or `impl` defines the method) remain unchanged.
+- Generic type-parameter receivers bound by an interface (`where T: Interface`) and `dyn Interface` receivers dispatch through interface vtables and are unaffected by the concat retirement.
 
 ### 3.6 Register Error Returns (`! ErrorType`)
 Functions that can fail declare `! ErrorType` immediately after the return type (canonically `-> unit ! ErrorType`, or after the parameter list when returning `unit`; `-> () ! ErrorType` is accepted as an empty-tuple compatibility spelling for ABI v1.0.0-beta.2):

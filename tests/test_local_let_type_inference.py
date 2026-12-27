@@ -2,8 +2,8 @@
 """Issue #549 Phase 2 (P1 Expressiveness) regression tests for local `let`/`var`
 type inference in Stage-1:
 
-1. Method-call receiver inference without hanging (`let x = p.sum();` for both
-   free-function UFCS methods and `impl` block methods).
+1. Method-call receiver inference without hanging (`let x = p.sum();` for
+   `impl` block methods).
 2. Enum struct-variant literal inference and valid C23 emission
    (`let m = Msg.Move.{ x: 10, y: 20 };`).
 3. Monomorphized generic struct inference (`inf_tp <= -100`) emitted with the
@@ -54,21 +54,7 @@ class LocalLetTypeInferenceTests(Stage1TestCase):
         )
         return combined
 
-    def test_method_call_free_fn_and_impl(self) -> None:
-        src_free = """\
-module let_infer_method_free;
-struct Point { x: i64, y: i64 }
-fn Point_sum(p: Point) -> i64 { return p.x + p.y; }
-fn main() -> i32 {
-    let p = Point.{ x: 3, y: 4 };
-    let x = p.sum();
-    if x == 7 { return 0; }
-    return 1;
-}
-"""
-        c_free = self._run_c23("method_free", src_free)
-        self.assertIn("int64_t x = Point_sum(p);", c_free)
-
+    def test_method_call_impl(self) -> None:
         src_impl = """\
 module let_infer_method_impl;
 struct Point { x: i64, y: i64 }

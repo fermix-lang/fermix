@@ -620,30 +620,11 @@ fn infer_method_call_type_end(
             }
         }
     }
-    let free_fn: i64 = prescan_find_method_free_fn(ctx, stream, src, recv_tp, method_pos);
-    if free_fn < 0 {
-        let impl_rtp: i64 = find_impl_method_ret_type_pos(stream, src, recv_tp, method_pos);
-        if impl_rtp >= 0 {
-            return resolve_type_pos(stream, src, fc, impl_rtp);
-        }
-        return -1;
+    let impl_rtp: i64 = find_impl_method_ret_type_pos(stream, src, recv_tp, method_pos);
+    if impl_rtp >= 0 {
+        return resolve_type_pos(stream, src, fc, impl_rtp);
     }
-    let gi: i64 = ctx_find_generic_fn_idx(ctx, stream, src, free_fn);
-    if gi < 0 {
-        return ctx_find_fn_ret(ctx, stream, src, free_fn);
-    }
-    let arg_tps: i64 = fmx_ast_new();
-    fmx_ast_push(arg_tps, recv_tp, 0, 0, 0);
-    var arg_n: i64 = 1;
-    ei_collect_call_arg_types(stream, src, lparen, rp_end, ctx, fc, locals_head, arg_tps, inout arg_n);
-    var ta1: i64 = -1;
-    var ta2: i64 = -1;
-    let ok: bool = deduce_generic_type_args(ctx, stream, src, free_fn, arg_tps, arg_n, -1, -1, -1, -1, inout ta1, inout ta2);
-    fmx_ast_free(arg_tps);
-    if !ok {
-        return -1;
-    }
-    return infer_generic_ret_tp(stream, src, ctx, free_fn, ta1, ta2);
+    return -1;
 }
 
 fn infer_match_arm_bind_type(ctx: i64, stream: i64, src: i64, enum_p: i64, var_p: i64, pay_p: i64, pay_end: i64, bind_ident_p: i64) -> i64 using (FFI) {

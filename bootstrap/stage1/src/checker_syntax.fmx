@@ -1233,10 +1233,35 @@ fn check_method_call_modes(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 
                                 var is_sink: bool = false;
                                 var declared: i64 = find_impl_method_param0_mode(toks, src, recv_tp, mpos, inout is_sink);
                                 if declared < 0 {
-                                    let free_fn: i64 = prescan_find_method_free_fn(ctx, toks, src, recv_tp, mpos);
+                                    let recv_base: i64 = if recv_tp >= 0 { ctx_type_base_tok(ctx, toks, src, recv_tp) } else { -1 };
+                                    let skip_concat: bool = prescan_method_recv_is_generic_param_or_iface(ctx, toks, src, p, recv_base);
+                                    var free_fn: i64 = -1;
+                                    if !skip_concat {
+                                        free_fn = prescan_find_method_free_fn(ctx, toks, src, recv_tp, mpos);
+                                    }
                                     if free_fn >= 0 {
-                                        declared = ctx_find_fn_param_mode(ctx, toks, src, free_fn, 0);
-                                        is_sink = ctx_fn_param_is_sink(ctx, toks, src, free_fn, 0);
+                                        let rbase: i64 = recv_base;
+                                        let help_buf: i64 = fmx_str_new();
+                                        fmx_str_push_cstr(help_buf, "help: declare `impl ");
+                                        if rbase >= 0 {
+                                            emit_tok_text(toks, src, help_buf, rbase);
+                                        } else {
+                                            fmx_str_push_cstr(help_buf, "Type");
+                                        }
+                                        fmx_str_push_cstr(help_buf, " { fn ");
+                                        emit_tok_text(toks, src, help_buf, mpos);
+                                        fmx_str_push_cstr(help_buf, "(self: ");
+                                        if rbase >= 0 {
+                                            emit_tok_text(toks, src, help_buf, rbase);
+                                        } else {
+                                            fmx_str_push_cstr(help_buf, "Type");
+                                        }
+                                        fmx_str_push_cstr(help_buf, ", ...) }` or call `");
+                                        emit_tok_text(toks, src, help_buf, free_fn);
+                                        fmx_str_push_cstr(help_buf, "(...)` directly");
+                                        emit_diag_core(diag_out, src, toks, q, "error", "E1007", name_pos, "legacy `<Type>_<method>` concatenated free-function method-call sugar is retired", -1, "", "", help_buf);
+                                        fmx_str_free(help_buf);
+                                        errs += 1;
                                     }
                                 }
                                 if declared >= 0 {

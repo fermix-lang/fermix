@@ -61,16 +61,16 @@ let h = Header.{ tag: 1, len: 16 };        // canonical dot-brace literal
 ```
 
 ### Slices `[T]`, Parameter Modes & `.inout.` / `.sink.` Sugar
-- Read-only borrow (default): `fn f(x: T)` — call as `f(x)` or `x.f()`
-- Exclusive mutable borrow: `fn f(inout x: T)` — call as `f(inout x)` or `x.inout.f()`
-- Ownership move: `fn f(sink x: T)` — call as `f(sink x)` or `x.sink.f()`
+- Read-only borrow (default): `fn f(x: T)` — call as `f(x)` (or `x.f()` only when an `impl T` / interface declares `f`)
+- Exclusive mutable borrow: `fn f(inout x: T)` — call as `f(inout x)` or `x.inout.f()` (with `inout` receiver method)
+- Ownership move: `fn f(sink x: T)` — call as `f(sink x)` or `x.sink.f()` (with `sink` receiver method)
 - Slices & projections: `[T]` / `Slice[T]` / `Slice[var T]`; `subscript` + `yield` (non-escaping, **`E1004`** / **`E1009`**).
 
 ```fermix
-a.items[i].inout.push(m);              // desugars to: vec_push(inout a.items[i], m)
-let view = buf.sink.freeze();          // desugars to: buf_freeze(sink buf); `buf` moved (E1002 if reused)
+vec_push(inout a.items[i], m);         // direct free-function call; legacy `<type>_<method>` concat sugar is retired
+buf_freeze(sink buf);                  // `buf` moved (E1002 if reused)
 ```
-Omitting `.inout.` / `.sink.` for a mutating/consuming receiver (or adding it when not required) emits **`E1007`**.
+Method calls bind only to `impl` / interface methods; a `.method()` with no matching `impl`/interface method is rejected with **`E1007`**. Omitting `.inout.` / `.sink.` for a mutating/consuming method (or adding it when not required) also emits **`E1007`**.
 
 ### `interface`, `dyn Interface` & Object Safety (`E1011`)
 ```fermix

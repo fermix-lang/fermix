@@ -349,9 +349,9 @@ impl[T] Drop for Arc[T] {
 }
 
 // Note: Stage-1 currently skips generic inherent `impl[T] Arc[T] { ... }`
-// blocks (only `impl[T] Drop for Arc[T]` is monomorphized). The generic free
-// functions below are already callable via Stage-1 UFCS method sugar:
-//   `a.inout.clone()`, `a.inout.addr()`, `a.inout.ptr()`, `a.inout.get()`.
+// blocks (only `impl[T] Drop for Arc[T]` is monomorphized). Call the generic
+// helpers below directly, e.g. `arc_clone(inout a)` / `arc_get(inout a)`; the
+// legacy `<type>_<method>` concatenated method-call sugar is retired.
 pub fn arc_new[T](value: T) -> Arc[T] using (Mem) {
     var p: *var ArcCell[T] = @null_ptr.[ArcCell[T]]();
     raw(Mem) {
@@ -366,7 +366,7 @@ pub fn arc_new[T](value: T) -> Arc[T] using (Mem) {
     return Arc.[T].{ addr: addr };
 }
 
-// Deprecated: prefer `a.inout.clone()`.
+// Call directly as `arc_clone(inout a)`.
 pub fn arc_clone[T](inout a: Arc[T]) -> Arc[T] using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -385,12 +385,12 @@ pub fn arc_clone[T](inout a: Arc[T]) -> Arc[T] using (Mem, FFI) {
     return Arc.[T].{ addr: a.addr };
 }
 
-// Deprecated: prefer `a.inout.addr()`.
+// Call directly as `arc_addr(inout a)`.
 pub fn arc_addr[T](inout a: Arc[T]) -> i64 {
     return a.addr;
 }
 
-// Deprecated: prefer `a.inout.ptr()`.
+// Call directly as `arc_ptr(inout a)`.
 pub fn arc_ptr[T](inout a: Arc[T]) -> *var T using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -406,7 +406,7 @@ pub fn arc_ptr[T](inout a: Arc[T]) -> *var T using (Mem, FFI) {
     return q;
 }
 
-// Deprecated: prefer `a.inout.get()`.
+// Call directly as `arc_get(inout a)`.
 pub fn arc_get[T](inout a: Arc[T]) -> T using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -563,7 +563,7 @@ pub fn arc_atomic_load(a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
     return v;
 }
 
-// Deprecated: prefer `a.inout.fetch_add(delta)`.
+// Call directly as `arc_atomic_fetch_add(inout a, delta)`.
 pub fn arc_atomic_fetch_add(inout a: Arc[AtomicI64], delta: i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -583,7 +583,7 @@ pub fn arc_atomic_fetch_add(inout a: Arc[AtomicI64], delta: i64) -> i64 using (M
     return prev;
 }
 
-// Callable via UFCS as `a.inout.fetch_sub(delta)`.
+// Call directly as `arc_atomic_fetch_sub(inout a, delta)`.
 pub fn arc_atomic_fetch_sub(inout a: Arc[AtomicI64], delta: i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -603,7 +603,7 @@ pub fn arc_atomic_fetch_sub(inout a: Arc[AtomicI64], delta: i64) -> i64 using (M
     return prev;
 }
 
-// Callable via UFCS as `a.inout.store(val)`.
+// Call directly as `arc_atomic_store(inout a, val)`.
 pub fn arc_atomic_store(inout a: Arc[AtomicI64], val: i64) using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -621,7 +621,7 @@ pub fn arc_atomic_store(inout a: Arc[AtomicI64], val: i64) using (Mem, FFI) {
     }
 }
 
-// Callable via UFCS as `a.inout.cas(expected, desired)`.
+// Call directly as `arc_atomic_cas(inout a, expected, desired)`.
 pub fn arc_atomic_cas(inout a: Arc[AtomicI64], expected: i64, desired: i64) -> bool using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -641,7 +641,7 @@ pub fn arc_atomic_cas(inout a: Arc[AtomicI64], expected: i64, desired: i64) -> b
     return ok != 0;
 }
 
-// Deprecated: prefer `a.inout.with_lock(f)`.
+// Call directly as `arc_mutex_with_lock(inout a, f)`.
 pub fn arc_mutex_with(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -665,7 +665,7 @@ pub fn arc_mutex_with(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (M
     return next;
 }
 
-// Callable via UFCS as `a.inout.with_lock(f)`.
+// Call directly as `arc_mutex_with_lock(inout a, f)`.
 pub fn arc_mutex_with_lock(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -689,7 +689,7 @@ pub fn arc_mutex_with_lock(inout a: Arc[MutexI64], f: fn(i64) -> i64) -> i64 usi
     return next;
 }
 
-// Deprecated: prefer `a.inout.with_add(delta)`.
+// Call directly as `arc_mutex_with_add(inout a, delta)`.
 pub fn arc_mutex_with_add(inout a: Arc[MutexI64], delta: i64) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -709,7 +709,7 @@ pub fn arc_mutex_with_add(inout a: Arc[MutexI64], delta: i64) -> i64 using (Mem,
     return next;
 }
 
-// Deprecated: prefer `a.inout.send(val)`.
+// Call directly as `arc_chan_send(inout a, val)`.
 pub fn arc_chan_send(inout a: Arc[ChannelI64], val: i64) -> bool using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
@@ -752,7 +752,7 @@ pub fn arc_chan_recv(inout a: Arc[ChannelI64]) -> OptionI64 using (Mem, FFI) {
     return OptionI64.None;
 }
 
-// Deprecated: prefer `a.inout.close()`.
+// Call directly as `arc_chan_close(inout a)`.
 pub fn arc_chan_close(inout a: Arc[ChannelI64]) using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {

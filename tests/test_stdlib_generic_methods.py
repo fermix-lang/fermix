@@ -1,4 +1,4 @@
-"""Contract and end-to-end tests for stdlib `impl` methods and UFCS dispatch (`Refs: #549`)."""
+"""Contract and end-to-end tests for stdlib `impl` methods and free-function dispatch (`Refs: #549`)."""
 
 from __future__ import annotations
 
@@ -256,7 +256,7 @@ class StdlibMethodE2ETests(unittest.TestCase):
 import "__SYNC_PATH__";
 
 fn main() -> i32 using (Mem, FFI, IO) {
-    // 1. AtomicI64 inherent impl + UFCS + legacy flat aliases
+    // 1. AtomicI64 inherent impl methods + legacy flat aliases
     var counter: AtomicI64 = atomic_new(10);
     let p1: i64 = counter.inout.fetch_add(5);
     let p2: i64 = counter.inout.fetch_sub(2);
@@ -281,21 +281,21 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if edge.inout.fetch_sub(i64_min) != -9223372036854775803 { return 23; }
     if edge.load() != 5 { return 24; }
     var edge_arc: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(5));
-    if edge_arc.inout.fetch_sub(i64_min) != 5 { return 25; }
+    if arc_atomic_fetch_sub(inout edge_arc, i64_min) != 5 { return 25; }
     if arc_atomic_load(edge_arc) != -9223372036854775803 { return 26; }
 
-    // 2. Arc[T] generic UFCS + Arc[AtomicI64] helpers
+    // 2. Arc[T] free helper calls + Arc[AtomicI64] helpers
     var ac: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(100));
-    var ac2: Arc[AtomicI64] = ac.inout.clone();
-    if ac.inout.addr() == 0 || ac.inout.addr() != ac2.inout.addr() { return 8; }
-    if ac.inout.fetch_add(10) != 100 { return 9; }
-    if ac2.inout.fetch_sub(3) != 110 { return 10; }
-    ac.inout.store(50);
-    if !ac2.inout.cas(50, 77) { return 11; }
+    var ac2: Arc[AtomicI64] = arc_clone(inout ac);
+    if arc_addr(inout ac) == 0 || arc_addr(inout ac) != arc_addr(inout ac2) { return 8; }
+    if arc_atomic_fetch_add(inout ac, 10) != 100 { return 9; }
+    if arc_atomic_fetch_sub(inout ac2, 3) != 110 { return 10; }
+    arc_atomic_store(inout ac, 50);
+    if !arc_atomic_cas(inout ac2, 50, 77) { return 11; }
     if arc_atomic_load(ac) != 77 { return 12; }
     if arc_atomic_fetch_add(inout ac2, 3) != 77 || arc_atomic_load(ac) != 80 { return 13; }
 
-    // 3. MutexI64 inherent impl + UFCS + Arc[MutexI64] + legacy flat aliases
+    // 3. MutexI64 inherent impl methods + Arc[MutexI64] free helpers + legacy flat aliases
     var m: MutexI64 = mutex_new(10);
     let m1: i64 = m.inout.with_lock(fn(v: i64) -> i64 => v + 5);
     let m2: i64 = m.inout.with_add(2);
@@ -304,13 +304,13 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if m1 != 15 || m2 != 17 || m3 != 34 || m4 != 35 { return 14; }
 
     var am: Arc[MutexI64] = arc_new.[MutexI64](mutex_new(4));
-    let am1: i64 = am.inout.with_lock(fn(v: i64) -> i64 => v + 6);
-    let am2: i64 = am.inout.with_add(5);
+    let am1: i64 = arc_mutex_with_lock(inout am, fn(v: i64) -> i64 => v + 6);
+    let am2: i64 = arc_mutex_with_add(inout am, 5);
     let am3: i64 = arc_mutex_with(inout am, fn(v: i64) -> i64 => v - 3);
     let am4: i64 = arc_mutex_with_add(inout am, 1);
     if am1 != 10 || am2 != 15 || am3 != 12 || am4 != 13 { return 15; }
 
-    // 4. ChannelI64 send/close via UFCS + legacy flat aliases (`recv` deferred to #549 1A)
+    // 4. ChannelI64 send/close via impl methods + legacy flat aliases (`recv` deferred to #549 1A)
     var ch: ChannelI64 = chan_new(4);
     if !ch.inout.send(42) || !chan_send(inout ch, 43) { return 16; }
     let r1: bool = match chan_recv(inout ch) {
@@ -326,7 +326,7 @@ fn main() -> i32 using (Mem, FFI, IO) {
     chan_close(inout ch);
 
     var ach: Arc[ChannelI64] = arc_new.[ChannelI64](chan_new(4));
-    if !ach.inout.send(99) || !arc_chan_send(inout ach, 100) { return 18; }
+    if !arc_chan_send(inout ach, 99) || !arc_chan_send(inout ach, 100) { return 18; }
     let ar1: bool = match arc_chan_recv(inout ach) {
         OptionI64.Some(v) => v == 99,
         OptionI64.None => false,
@@ -336,7 +336,7 @@ fn main() -> i32 using (Mem, FFI, IO) {
         OptionI64.None => false,
     };
     if !ar1 || !ar2 { return 19; }
-    ach.inout.close();
+    arc_chan_close(inout ach);
     arc_chan_close(inout ach);
 
     @print("SYNC_METHODS_OK");

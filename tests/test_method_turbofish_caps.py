@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contract tests for method call turbofish `obj.method.[T](...)` capability propagation (Refs: #639)."""
+"""Contract tests for generic turbofish `name.[T](...)` capability propagation (free functions and `impl` methods)."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ class MethodTurbofishCapsTests(Stage1TestCase):
             f"expected exit 0 for {name}, got {run_res.returncode}:\n{run_res.stdout}\n{run_res.stderr}",
         )
 
-    def test_simd_method_turbofish_with_using_simd_compiles_and_runs(self) -> None:
+    def test_generic_call_turbofish_with_using_simd_compiles_and_runs(self) -> None:
         src = """module method_tf_simd_ok;
 
 struct Buf {
@@ -76,7 +76,7 @@ fn buf_simd_op[T](b: Buf, x: T) -> T using (Simd) {
 }
 
 fn caller_ok(b: Buf) -> i64 using (Simd) {
-    return b.simd_op.[i64](42);
+    return buf_simd_op.[i64](b, 42);
 }
 
 fn main() -> i32 using (Simd) {
@@ -89,7 +89,7 @@ fn main() -> i32 using (Simd) {
 """
         self._build_and_run("method_tf_simd_ok", src)
 
-    def test_simd_method_turbofish_cpu_has_guard_and_modes_compile_and_run(self) -> None:
+    def test_generic_call_turbofish_cpu_has_guard_and_modes_compile_and_run(self) -> None:
         src_guarded = """module method_tf_guarded_ok;
 
 struct Buf {
@@ -116,9 +116,9 @@ fn buf_pair_op[T, U](b: Buf, x: T, y: U) -> i64 using (Simd) {
 
 fn caller_guarded(inout b: Buf) -> i64 {
     if @cpu_has(Avx2) {
-        let a: i64 = b.simd_op.[i64](10);
-        let c: i64 = b.inout.mut_op.[i64](20);
-        let d: i64 = b.pair_op.[i64, u32](3, 4u32);
+        let a: i64 = buf_simd_op.[i64](b, 10);
+        let c: i64 = buf_mut_op.[i64](inout b, 20);
+        let d: i64 = buf_pair_op.[i64, u32](b, 3, 4u32);
         return a + c + d;
     }
     return 0;
@@ -175,14 +175,14 @@ fn buf_pair_op[T, U](b: Buf, x: T, y: U) -> i64 using (Simd) {
 }
 
 fn caller_modes(inout b: Buf) -> i64 using (Simd) {
-    let a: i64 = b.simd_op.[i64](10);
-    let c: i64 = b.inout.mut_op.[i64](20);
-    let d: i64 = b.pair_op.[i64, u32](3, 4u32);
+    let a: i64 = buf_simd_op.[i64](b, 10);
+    let c: i64 = buf_mut_op.[i64](inout b, 20);
+    let d: i64 = buf_pair_op.[i64, u32](b, 3, 4u32);
     return a + c + d;
 }
 
 fn caller_sink(b: Buf) -> i64 using (Simd) {
-    return b.sink.take_op.[i64](7);
+    return buf_take_op.[i64](sink b, 7);
 }
 
 fn main() -> i32 using (Simd) {
@@ -198,12 +198,12 @@ fn main() -> i32 using (Simd) {
 """
         self._build_and_run("method_tf_modes_run", src_run)
 
-    def test_simd_method_turbofish_missing_cap_emits_e2007(self) -> None:
+    def test_generic_call_turbofish_missing_cap_emits_e2007(self) -> None:
         cases = (
-            ("plain", "return b.simd_op.[i64](42);", "simd_op"),
-            ("inout", "return b.inout.mut_op.[i64](42);", "mut_op"),
-            ("sink", "return b.sink.take_op.[i64](42);", "take_op"),
-            ("pair", "return b.pair_op.[i64, u32](1, 2u32);", "pair_op"),
+            ("plain", "return buf_simd_op.[i64](b, 42);", "simd_op"),
+            ("inout", "return buf_mut_op.[i64](inout b, 42);", "mut_op"),
+            ("sink", "return buf_take_op.[i64](sink b, 42);", "take_op"),
+            ("pair", "return buf_pair_op.[i64, u32](b, 1, 2u32);", "pair_op"),
         )
         for label, call_stmt, expected_name in cases:
             with self.subTest(case=label):
@@ -250,7 +250,7 @@ fn main() -> i32 {{
                 self.assertIn("E2007", combined)
                 self.assertIn(expected_name, combined)
 
-    def test_pure_method_turbofish_does_not_consume_using_simd(self) -> None:
+    def test_pure_generic_call_turbofish_does_not_consume_using_simd(self) -> None:
         src = """module method_tf_pure_unused;
 
 struct Buf {
@@ -263,7 +263,7 @@ fn buf_pure_op[T](b: Buf, x: T) -> T {
 }
 
 fn caller_unused(b: Buf) -> i64 using (Simd) {
-    return b.pure_op.[i64](42);
+    return buf_pure_op.[i64](b, 42);
 }
 
 fn main() -> i32 {
@@ -274,7 +274,7 @@ fn main() -> i32 {
         self.assertNotEqual(res.returncode, 0, "pure method turbofish must not consume Simd")
         self.assertIn("E2008", res.stdout + res.stderr)
 
-    def test_non_call_method_turbofish_does_not_consume_using_simd(self) -> None:
+    def test_non_call_generic_turbofish_does_not_consume_using_simd(self) -> None:
         src = """module method_tf_noncall_unused;
 
 struct Buf {
@@ -288,7 +288,7 @@ fn buf_simd_op[T](b: Buf, x: T) -> T using (Simd) {
 }
 
 fn caller_noncall(b: Buf) using (Simd) {
-    let f = b.simd_op.[i64];
+    let f = buf_simd_op.[i64];
     let _ = f;
 }
 
@@ -300,7 +300,7 @@ fn main() -> i32 {
         self.assertNotEqual(res.returncode, 0, "non-call method .[i64] must not consume Simd")
         self.assertIn("E2008", res.stdout + res.stderr)
 
-    def test_all_effect_caps_method_turbofish_propagation(self) -> None:
+    def test_all_effect_caps_generic_turbofish_propagation(self) -> None:
         cases = (
             ("io", "IO", "E2007", "", "let _ = b; return x as i64;"),
             ("alloc", "Alloc", "E2007", "", "let _ = b; return x as i64;"),
@@ -322,7 +322,7 @@ fn box_{label}_op[T](b: Box, x: T) -> i64 using ({cap}) {{
 }}
 
 fn caller_ok(b: Box) -> i64 using ({cap}) {{
-    return b.{label}_op.[i64](1);
+    return box_{label}_op.[i64](b, 1);
 }}
 
 fn main() -> i32 {{
@@ -348,7 +348,7 @@ fn box_{label}_op[T](b: Box, x: T) -> i64 using ({cap}) {{
 }}
 
 fn caller_bad(b: Box) -> i64 {{
-    return b.{label}_op.[i64](1);
+    return box_{label}_op.[i64](b, 1);
 }}
 
 fn main() -> i32 {{
