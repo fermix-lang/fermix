@@ -2000,7 +2000,7 @@ fn check_core_lowering_and_exprs(toks: i64, src: i64, diag_out: i64) -> i64 usin
                 emit_diag_with_hint(
                     diag_out, src, toks, epos, "E1007", fn_pos,
                     "malformed struct literal; fields must use explicit `field: expr` initializers",
-                    "write `Type { field: value }` or `Type.{ field: value }`"
+                    "write `Type.{ field: value }`"
                 );
             } else if ekind == CORE_ERR_INVALID_ARRAY_PARAM {
                 emit_diag_with_hint(
