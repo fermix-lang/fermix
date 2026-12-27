@@ -16,12 +16,12 @@ For multi-target precompiled distribution (`tools/fermix-pkg/`, full bit-level s
   - Standard layout: `abi/public.h` (required exported C ABI header compatible with [docs/abi.md](abi.md)), `meta/manifest.json` (required canonical JSON metadata with `abi_version`, `capabilities`, `entries` SHA-256 map, `name`, `targets`, `version`), and one `obj/{target}.o` per declared target triple.
   - Pre-link verification MUST validate the container header and CRC-32, TOC ordering and path safety, per-entry IEEE CRC-32, manifest schema and per-entry SHA-256, exact `abi_version` line match, target object presence, `[security].allow_caps` capability whitelists, and signing-envelope policy (fail closed on unknown or disallowed IDs).
 
-## 16-Byte Inline Crypto-Agile Signing Envelope & Registry (`#84`, `#198`, `#209`, `#211`)
+## 24-Byte Inline Crypto-Agile Signing Envelope & Registry (`#84`, `#198`, `#209`, `#211`)
 
 Fermix defines a zero-ASN.1, zero-heap, no-FPU **inline crypto-agile signing envelope** for `.fmxlib` packages and `fermix-os` boot/kernel artifacts:
 
-- **16-Byte Inline Signing Envelope Header (`struct <HHBBH8s`, 8-byte aligned, no ASN.1)**:
-  - Layout: `alg_id: u16` (offset 0), `sig_len: u16` (offset 2), `hash_id: u8` (offset 4), `flags: u8` (offset 5, MUST be `0`), `reserved: u16` (offset 6, MUST be `0`), `key_id: [u8; 8]` (offset 8..16), immediately followed by `sig_bytes[sig_len]`.
+- **24-Byte Inline Signing Envelope Header (`struct <HBBI16s`, 8-byte aligned, no ASN.1)**:
+  - Layout: `alg_id: u16` (offset 0..2), `hash_id: u8` (offset 2..3), `flags: u8` (offset 3..4, MUST be `0`), `sig_len: u32` (offset 4..8), `key_id: [u8; 16]` (offset 8..24, 128-bit), immediately followed by `sig_bytes[sig_len]`.
   - **Signed Payload Coverage**: `sig_bytes` MUST cover a canonical domain-separated transcript binding all four of: the package payload digest, the `"FMX1"` ABI hash, the `has_untrusted_asm` provenance bit, and the canonically sorted `declared_caps` list.
   - **Transcript Coverage & Pure-Fermix `fermix-pkg` Engine (`#264`)**: implemented end-to-end in the standalone zero-dependency pure-Fermix sibling tool `tools/fermix-pkg/` (`fermix_pkg_core.fmx` freestanding core + `fermix_pkg.fmx` CLI, keeping core `fermix1` untouched and `< 1 MiB`). Supports deterministic `pack`/`inspect`/`verify`/`extract-obj` plus pure-Fermix `SHA-256` + `Ed25519` (`alg_id = 0x8001`, Ring 3 local signing/verification) binding package payload digest, `"FMX1"` ABI hash, `has_untrusted_asm` bit, and canonically sorted `declared_caps` into the canonical `FMXSIG1\0` transcript. Core PQ/Hybrid algorithms (`0x0002–0x0009`) and disabled legacy `0x0101` fail-closed (never fake-pass or downgrade).
 - **Algorithm Registry SSOT (`hash_id: u8` / `alg_id: u16`)**:
