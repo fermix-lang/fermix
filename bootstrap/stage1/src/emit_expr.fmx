@@ -836,10 +836,6 @@ fn emit_ident_primary_ctx(
         if bs_next >= 0 {
             return bs_next;
         }
-        let ms_next: i64 = emit_method_sugar(stream, src, out, p, ms_recv_end, ms_mode, ms_method, ms_lparen, ctx, fc, locals_head, cur_top);
-        if ms_next >= 0 {
-            return ms_next;
-        }
     }
     let p1_k: i64 = tok_kind(stream, p + 1);
     if p1_k == TOK_LPAREN {

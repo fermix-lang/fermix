@@ -1777,31 +1777,40 @@ struct Metric { value: i64 }
 struct State { metrics: Vec[Metric] }
 struct BoxA { items: [Vec[Metric]; 2] }
 struct Bag { n: i64 }
+struct Counter { n: i64 }
+
+impl Counter {
+    fn bump(inout self: Counter, delta: i64) { self.n += delta; }
+    fn into(sink self: Counter) -> i64 { return self.n; }
+}
 
 fn make_metric(v: i64) -> Metric { return Metric.{ value: v }; }
 fn bag_take(sink b: Bag) -> i64 { return b.n; }
 
 fn run(inout st: State, m: Metric) -> i64 using (Mem) {
     vec_push(inout st.metrics, m);
-    st.metrics.inout.push(make_metric(7));
-    let got = st.metrics.inout.pop() catch _e => Metric.{ value: -1 };
-    let n = st.metrics.len();
+    vec_push(inout st.metrics, make_metric(7));
+    let got = vec_pop(inout st.metrics) catch _e => Metric.{ value: -1 };
+    let n = vec_len(st.metrics);
     let p = Metric.{ value: 3 };
     let k = 42u64;
     let q = make_metric(2);
     let b = Bag.{ n: 11 };
-    let bt = b.sink.take();
-    if k != 42 || p.value != 3 || q.value != 2 || bt != 11 {
+    let bt = bag_take(sink b);
+    var ctr: Counter = Counter.{ n: 1 };
+    ctr.inout.bump(2);
+    let cv: i64 = ctr.sink.into();
+    if k != 42 || p.value != 3 || q.value != 2 || bt != 11 || cv != 3 {
         return -2;
     }
     return got.value + n;
 }
 
 fn run_chain(inout a: BoxA, m: Metric) -> i64 using (Mem) {
-    a.items[1].inout.push(m);
-    a.items[1].inout.push(Metric.{ value: 9 });
-    let got = a.items[1].inout.pop() catch _e => Metric.{ value: -1 };
-    return got.value + a.items[1].len();
+    vec_push(inout a.items[1], m);
+    vec_push(inout a.items[1], Metric.{ value: 9 });
+    let got = vec_pop(inout a.items[1]) catch _e => Metric.{ value: -1 };
+    return got.value + vec_len(a.items[1]);
 }
 
 fn main() -> i32 using (Mem, IO) {
@@ -1849,15 +1858,16 @@ fn main() -> i32 using (Mem, IO) {
         ),
         (
             "missing_inout_mode",
-            "module e2a;\nimport \"stdlib_generic.fmx\";\nstruct Metric { value: i64 }\n"
-            "struct State { metrics: Vec[Metric] }\n"
-            "fn bad(inout st: State, m: Metric) using (Mem) { st.metrics.push(m); }\n",
+            "module e2a;\nstruct Counter { n: i64 }\n"
+            "impl Counter { fn bump(inout self: Counter) { self.n += 1; } }\n"
+            "fn bad(c: Counter) { c.bump(); }\n",
             "E1007",
             ".inout.",
         ),
         (
             "missing_sink_mode",
-            "module e2b;\nstruct Bag { n: i64 }\nfn bag_take(sink b: Bag) -> i64 { return b.n; }\n"
+            "module e2b;\nstruct Bag { n: i64 }\n"
+            "impl Bag { fn take(sink self: Bag) -> i64 { return self.n; } }\n"
             "fn bad(b: Bag) -> i64 { return b.take(); }\n",
             "E1007",
             ".sink.",

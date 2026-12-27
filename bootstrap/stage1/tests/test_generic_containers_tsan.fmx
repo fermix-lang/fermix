@@ -30,7 +30,7 @@ fn worker_run_containers() -> i64 using (Mem) {
         let pt: Point = Point.{ x: i, y: i * 2 };
         vec_push.[Point](inout v, pt);
         hashmap_put.[i64, Point](inout m, i, pt);
-        if rb.is_full() {
+        if ringbuf_is_full(rb) {
             let drop_b: u8 = ringbuf_pop.[u8](inout rb) catch _e => 0;
             drop_sum += drop_b as i64;
         }
@@ -47,15 +47,15 @@ fn worker_run_containers() -> i64 using (Mem) {
     var acc: i64 = 0;
     var j: i64 = 0;
     while j < 40 {
-        let vp: Point = v.get(j) catch _e => Point.{ x: -1, y: -1 };
-        let mp: Point = m.get(j) catch _e => Point.{ x: -1, y: -1 };
+        let vp: Point = vec_get(v, j) catch _e => Point.{ x: -1, y: -1 };
+        let mp: Point = hashmap_get(m, j) catch _e => Point.{ x: -1, y: -1 };
         if vp.x == mp.x && vp.y == mp.y {
             acc += vp.x;
         }
         j += 1;
     }
-    // sum(0..39) = 780; rb.len == 16 -> 796
-    return acc + rb.len();
+    // sum(0..39) = 780; ringbuf_len(rb) == 16 -> 796
+    return acc + ringbuf_len(rb);
 }
 
 fn container_worker(total_h: i64) using (FFI, Mem) {

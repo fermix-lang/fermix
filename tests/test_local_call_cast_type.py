@@ -141,8 +141,10 @@ struct Dev {
     val: u32,
 }
 
-fn Dev_read_le32(d: Dev, off: u32) -> u32 {
-    return d.val + off;
+impl Dev {
+    fn read_le32(self: Dev, off: u32) -> u32 {
+        return self.val + off;
+    }
 }
 
 fn read_u32(v: u32) -> u32 {

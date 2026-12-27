@@ -183,16 +183,16 @@ import "{stdlib_path}";
 
 pub fn main() -> i32 using (Mem) {{
     var a: Arena[i64] = arena_new.[i64]();
-    if !a.is_empty() || a.len() != 0 || a.live_count() != 0 {{
+    if !arena_is_empty(a) || arena_len(a) != 0 || arena_live_count(a) != 0 {{
         return 1;
     }}
 
     // Invalid handle rejected
     let inv: ArenaHandle = arena_handle_invalid();
-    if arena_handle_is_valid(inv) || a.is_live(inv) {{
+    if arena_handle_is_valid(inv) || arena_is_live(a, inv) {{
         return 2;
     }}
-    let inv_get: i64 = a.get(inv) catch _e => -1;
+    let inv_get: i64 = arena_get(a, inv) catch _e => -1;
     if inv_get != -1 {{
         return 3;
     }}
@@ -207,25 +207,25 @@ pub fn main() -> i32 using (Mem) {{
     if h0.gen != 1 || h1.gen != 1 || h2.gen != 1 {{
         return 5;
     }}
-    if a.len() != 3 || a.live_count() != 3 {{
+    if arena_len(a) != 3 || arena_live_count(a) != 3 {{
         return 6;
     }}
-    let v1: i64 = a.get(h1) catch _e => -1;
+    let v1: i64 = arena_get(a, h1) catch _e => -1;
     if v1 != 200 {{
         return 7;
     }}
     let s1: i64 = arena_set.[i64](inout a, h1, 250) catch _e => -1;
-    let v1b: i64 = a.get(h1) catch _e => -1;
+    let v1b: i64 = arena_get(a, h1) catch _e => -1;
     if s1 != 0 || v1b != 250 {{
         return 8;
     }}
 
     // Remove and verify ABA stale-handle rejection + free-list reuse
     let rem: i64 = arena_remove.[i64](inout a, h1) catch _e => -1;
-    if rem != 250 || a.is_live(h1) || a.live_count() != 2 {{
+    if rem != 250 || arena_is_live(a, h1) || arena_live_count(a) != 2 {{
         return 9;
     }}
-    let stale_get: i64 = a.get(h1) catch _e => -999;
+    let stale_get: i64 = arena_get(a, h1) catch _e => -999;
     let stale_set: i64 = arena_set.[i64](inout a, h1, 777) catch _e => -999;
     let stale_rem: i64 = arena_remove.[i64](inout a, h1) catch _e => -999;
     if stale_get != -999 || stale_set != -999 || stale_rem != -999 {{
@@ -237,29 +237,29 @@ pub fn main() -> i32 using (Mem) {{
     if h1_new.index != h1.index || h1_new.gen != 3 {{
         return 11;
     }}
-    if a.len() != 3 || a.live_count() != 3 {{
+    if arena_len(a) != 3 || arena_live_count(a) != 3 {{
         return 12;
     }}
     // Old handle h1 is STILL rejected even though slot is live again (ABA safety)
-    if a.is_live(h1) || !a.is_live(h1_new) {{
+    if arena_is_live(a, h1) || !arena_is_live(a, h1_new) {{
         return 13;
     }}
-    let aba_get: i64 = a.get(h1) catch _e => -888;
-    let new_get: i64 = a.get(h1_new) catch _e => -888;
+    let aba_get: i64 = arena_get(a, h1) catch _e => -888;
+    let new_get: i64 = arena_get(a, h1_new) catch _e => -888;
     if aba_get != -888 || new_get != 999 {{
         return 14;
     }}
 
     // Even generation handle rejected
     let even_h: ArenaHandle = ArenaHandle.{{ index: h1_new.index, gen: 2 }};
-    if arena_handle_is_valid(even_h) || a.is_live(even_h) {{
+    if arena_handle_is_valid(even_h) || arena_is_live(a, even_h) {{
         return 15;
     }}
 
     // Out-of-bounds index handle rejected
     let oob_h: ArenaHandle = ArenaHandle.{{ index: 99, gen: 1 }};
-    let oob_get: i64 = a.get(oob_h) catch _e => -777;
-    if a.is_live(oob_h) || oob_get != -777 {{
+    let oob_get: i64 = arena_get(a, oob_h) catch _e => -777;
+    if arena_is_live(a, oob_h) || oob_get != -777 {{
         return 16;
     }}
 
@@ -270,18 +270,18 @@ pub fn main() -> i32 using (Mem) {{
         last_h = arena_alloc.[i64](inout a, 1000 + i);
         i += 1;
     }}
-    if a.live_count() != 43 || a.cap() < 43 {{
+    if arena_live_count(a) != 43 || arena_cap(a) < 43 {{
         return 17;
     }}
-    let last_v: i64 = a.get(last_h) catch _e => -1;
-    let h0_v: i64 = a.get(h0) catch _e => -1;
+    let last_v: i64 = arena_get(a, last_h) catch _e => -1;
+    let h0_v: i64 = arena_get(a, h0) catch _e => -1;
     if last_v != 1039 || h0_v != 100 {{
         return 18;
     }}
 
     // Explicit free followed by scope-exit Drop must not double-free
     arena_free.[i64](inout a);
-    if !a.is_empty() || a.len() != 0 || a.cap() != 0 {{
+    if !arena_is_empty(a) || arena_len(a) != 0 || arena_cap(a) != 0 {{
         return 19;
     }}
     return 0;
@@ -307,7 +307,7 @@ pub fn main() -> i32 using (Mem) {{
     let h0: ArenaHandle = arena_alloc.[Item](inout a, Item.{{ x: 10, y: 20, tag: 1 }});
     let h1: ArenaHandle = arena_alloc.[Item](inout a, Item.{{ x: 30, y: 40, tag: 2 }});
 
-    let p0: Item = a.get(h0) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
+    let p0: Item = arena_get(a, h0) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
     if p0.x != 10 || p0.y != 20 || p0.tag != 1 {{
         return 1;
     }}
@@ -316,7 +316,7 @@ pub fn main() -> i32 using (Mem) {{
     if rc != 0 {{
         return 2;
     }}
-    let p1: Item = a.get(h1) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
+    let p1: Item = arena_get(a, h1) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
     if p1.x != 35 || p1.y != 45 || p1.tag != 3 {{
         return 3;
     }}
@@ -331,7 +331,7 @@ pub fn main() -> i32 using (Mem) {{
     if h0_new.index != h0.index || h0_new.gen != 3 {{
         return 5;
     }}
-    if a.is_live(h0) {{
+    if arena_is_live(a, h0) {{
         return 6;
     }}
 
@@ -339,16 +339,16 @@ pub fn main() -> i32 using (Mem) {{
     var k: i64 = 0;
     while k < 12 {{
         let hk: ArenaHandle = arena_alloc.[Item](inout a, Item.{{ x: k, y: k * 2, tag: k as u32 }});
-        if !a.is_live(hk) {{
+        if !arena_is_live(a, hk) {{
             return 7;
         }}
         k += 1;
     }}
-    if a.live_count() != 14 || a.cap() < 14 {{
+    if arena_live_count(a) != 14 || arena_cap(a) < 14 {{
         return 8;
     }}
 
-    let p0_new: Item = a.get(h0_new) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
+    let p0_new: Item = arena_get(a, h0_new) catch _e => Item.{{ x: -1, y: -1, tag: 0 }};
     if p0_new.x != 99 || p0_new.y != 100 || p0_new.tag != 9 {{
         return 9;
     }}

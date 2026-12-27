@@ -124,7 +124,7 @@ fn small_extra(s: SmallBox) -> i64 {
 
 // Already-pointer receiver forwarding for small struct
 fn small_helper(s: SmallBox) -> i64 {
-    return s.get() + s.extra();
+    return s.get() + small_extra(s);
 }
 
 // Large >16-byte struct
@@ -147,7 +147,7 @@ fn big_bonus(v: BigVec) -> i64 {
 
 // Already-pointer receiver forwarding for large struct
 fn big_helper(v: BigVec) -> i64 {
-    return v.sum() + v.bonus();
+    return v.sum() + big_bonus(v);
 }
 
 // Already-pointer receiver forwarding for AtomicI64
@@ -166,7 +166,7 @@ fn main() -> i32 using (FFI, IO) {
     // 2. Small custom Drop struct (immutable let, impl method, UFCS, forwarding)
     let sb: SmallBox = SmallBox.{ val: 5 };
     if sb.get() != 5 { return 4; }
-    if sb.extra() != 105 { return 5; }
+    if small_extra(sb) != 105 { return 5; }
     if small_helper(sb) != 110 { return 6; }
     // Still usable (not moved)
     if sb.get() != 5 { return 7; }
@@ -174,7 +174,7 @@ fn main() -> i32 using (FFI, IO) {
     // 3. Large >16-byte struct (immutable let, impl method, UFCS, forwarding)
     let bv: BigVec = BigVec.{ a: 1, b: 2, c: 3, d: 4 };
     if bv.sum() != 10 { return 8; }
-    if bv.bonus() != 20 { return 9; }
+    if big_bonus(bv) != 20 { return 9; }
     if big_helper(bv) != 30 { return 10; }
     if bv.sum() != 10 { return 11; }
 
