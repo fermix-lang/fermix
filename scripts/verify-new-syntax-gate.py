@@ -1042,6 +1042,59 @@ def check_watermark_ratchet(
     return errors
 
 
+RELOCATION_GUARD_PREFIXES: tuple[str, ...] = (
+    "prescan",
+    "fcore_v2",
+    "hir_cfg",
+)
+RELOCATION_GUARD_METRICS: tuple[str, ...] = ("tok_is_kw", "skip_balanced", "tok_kind")
+
+
+def discover_relocation_guard_files(root: Path = ROOT) -> list[str]:
+    """Return Stage-1 exempt frontend/IR files guarded against token-scan relocation."""
+    src_dir = root / "bootstrap" / "stage1" / "src"
+    if not src_dir.is_dir():
+        return []
+    found: list[str] = []
+    for path in sorted(src_dir.glob("*.fmx")):
+        if any(path.name.startswith(prefix) for prefix in RELOCATION_GUARD_PREFIXES):
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
+def check_relocation_guard_ratchet(
+    git_ref: str,
+    root: Path = ROOT,
+    allow_gate_edit: bool = False,
+) -> list[str]:
+    """Fail if token-scan counts increase in exempt prescan*/fcore_v2*/hir_cfg* files."""
+    if allow_gate_edit:
+        return []
+
+    rel_paths = discover_relocation_guard_files(root=root)
+    if not rel_paths:
+        return []
+
+    base_counts_by_path = load_file_counts_from_git(git_ref, rel_paths, root=root)
+    errors: list[str] = []
+    for rel_path in rel_paths:
+        head_path = root / rel_path
+        head_counts = count_token_scan_calls(head_path.read_text(encoding="utf-8"))
+        base_counts = base_counts_by_path.get(rel_path, {})
+        for metric in RELOCATION_GUARD_METRICS:
+            base_val = base_counts.get(metric, 0)
+            head_val = head_counts.get(metric, 0)
+            if head_val > base_val:
+                delta = head_val - base_val
+                errors.append(
+                    f"RELOCATION GUARD VIOLATION: {rel_path} increased `{metric}` from "
+                    f"{base_val} to {head_val} (+{delta}) vs {git_ref}. Do not relocate "
+                    "token scans into exempt frontend/IR files; consume FcoreV2Mod / "
+                    "ExprId / StmtId instead."
+                )
+    return errors
+
+
 def check_anti_laundering_ratchet(
     base_source: str,
     allow_gate_edit: bool = False,
@@ -1151,6 +1204,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             ratchet_errors.extend(
                 check_anti_laundering_ratchet(base_source, allow_gate_edit=allow_edit)
+            )
+            ratchet_errors.extend(
+                check_relocation_guard_ratchet(
+                    args.ratchet_base,
+                    root=args.root,
+                    allow_gate_edit=allow_edit,
+                )
             )
         except (RuntimeError, ValueError, SyntaxError) as exc:
             ratchet_errors = [str(exc)]

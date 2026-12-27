@@ -628,6 +628,77 @@ class TestNewSyntaxGate(unittest.TestCase):
         )
         self.assertEqual(gate.check_anti_skinning_all_stage1(ROOT), [])
 
+    def test_relocation_guard_blocks_growth_in_prescan_and_ir_builders(self) -> None:
+        guarded = set(gate.discover_relocation_guard_files(ROOT))
+        for expected in (
+            "bootstrap/stage1/src/prescan.fmx",
+            "bootstrap/stage1/src/prescan_bounds.fmx",
+            "bootstrap/stage1/src/prescan_generics.fmx",
+            "bootstrap/stage1/src/prescan_types.fmx",
+            "bootstrap/stage1/src/fcore_v2.fmx",
+            "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+            "bootstrap/stage1/src/hir_cfg.fmx",
+        ):
+            self.assertIn(expected, guarded)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "prescan.fmx").write_text(
+                "fn a() { tok_kind(t, p); tok_is_kw(t, s, p, \"fn\"); }\n",
+                encoding="utf-8",
+            )
+            (src_dir / "prescan_new_helper.fmx").write_text(
+                "fn b() { skip_balanced(t, p, 1, 2); }\n",
+                encoding="utf-8",
+            )
+            (src_dir / "fcore_v2.fmx").write_text(
+                "fn c() { tok_kind(t, p); }\n",
+                encoding="utf-8",
+            )
+            base_counts = {
+                "bootstrap/stage1/src/prescan.fmx": {
+                    "tok_is_kw": 1,
+                    "skip_balanced": 0,
+                    "tok_kind": 0,
+                    "desugar_passes": 0,
+                },
+                "bootstrap/stage1/src/fcore_v2.fmx": {
+                    "tok_is_kw": 0,
+                    "skip_balanced": 0,
+                    "tok_kind": 1,
+                    "desugar_passes": 0,
+                },
+            }
+            with mock.patch.object(gate, "load_file_counts_from_git", return_value=base_counts):
+                errs = gate.check_relocation_guard_ratchet("origin/main", root=root)
+                self.assertEqual(len(errs), 2, errs)
+                self.assertTrue(
+                    any("prescan.fmx" in e and "tok_kind" in e for e in errs), errs
+                )
+                self.assertTrue(
+                    any("prescan_new_helper.fmx" in e and "skip_balanced" in e for e in errs),
+                    errs,
+                )
+                # Explicit override (`allow-gate-edit`) bypasses the guard.
+                self.assertEqual(
+                    gate.check_relocation_guard_ratchet(
+                        "origin/main", root=root, allow_gate_edit=True
+                    ),
+                    [],
+                )
+
+            # Equal or decreasing counts pass cleanly.
+            (src_dir / "prescan.fmx").write_text(
+                "fn a() { tok_is_kw(t, s, p, \"fn\"); }\n", encoding="utf-8"
+            )
+            (src_dir / "prescan_new_helper.fmx").unlink()
+            with mock.patch.object(gate, "load_file_counts_from_git", return_value=base_counts):
+                self.assertEqual(
+                    gate.check_relocation_guard_ratchet("origin/main", root=root), []
+                )
+
     def test_cli_json_output(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT_PATH), "--json"],
