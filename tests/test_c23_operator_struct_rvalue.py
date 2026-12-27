@@ -40,7 +40,7 @@ fn make_rgb(r: i64, g: i64, b: i64) -> Rgb {
     return Rgb.{ r: r, g: g, b: b };
 }
 
-fn take_rgb(in c: Rgb) -> i64 {
+fn take_rgb(c: Rgb) -> i64 {
     return c.r + c.g + c.b;
 }
 
@@ -57,7 +57,7 @@ fn main() -> i32 {
     if !(n == make_rgb(-1, -2, -3)) {
         return 3;
     }
-    if take_rgb(in make_rgb(10, 20, 30)) != 60 {
+    if take_rgb(make_rgb(10, 20, 30)) != 60 {
         return 4;
     }
     return 0;

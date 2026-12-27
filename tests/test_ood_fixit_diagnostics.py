@@ -250,7 +250,7 @@ fn id.[T](x: T) -> T {
     return x;
 }
 
-fn read_point(in p: Point) -> i64 {
+fn read_point(p: Point) -> i64 {
     return p.x + p.y;
 }
 
@@ -262,7 +262,7 @@ fn main() -> i64 {
     var v: i64 = id.[i64](1);
     bump(inout v);
     var p: Point = Point.{ x: v, y: 2 };
-    let sum: i64 = read_point(in p);
+    let sum: i64 = read_point(p);
     if v < sum {
         p.inout.shift(1);
     }

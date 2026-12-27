@@ -13,7 +13,7 @@ fn switch(short: i32, register: i32, default: i32, auto: i32) -> i32 {
     return volatile + inline;
 }
 
-fn compute_frame(in fb: FrameBuffer) -> i64 {
+fn compute_frame(fb: FrameBuffer) -> i64 {
     let signed: i32 = fb.short + fb.int;
     let unsigned: i64 = fb.long + (fb.double as i64);
     return (signed as i64) + unsigned;
@@ -25,7 +25,7 @@ fn main() -> i32 using (IO) {
     let default: i32 = 2;
     let auto: i32 = 3;
     let double: i32 = switch(4, register, default, auto);
-    let total: i64 = compute_frame(in short) + (double as i64);
+    let total: i64 = compute_frame(short) + (double as i64);
     if total != 110 {
         return 1;
     }

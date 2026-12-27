@@ -314,19 +314,19 @@ fn clamp_pos(pos: u32) -> u32 where requires(pos < 1024) {
     return pos;
 }
 
-fn read_be16(in buf: [u8], pos: u32) -> u16 where requires((pos as usize) + 2 <= buf.len) {
+fn read_be16(buf: [u8], pos: u32) -> u16 where requires((pos as usize) + 2 <= buf.len) {
     let hi: u16 = buf[pos as usize] as u16;
     let lo: u16 = buf[(pos as usize) + 1] as u16;
     return (hi << 8) | lo;
 }
 
-export "C" fn probe_sum_be16(in buf: [u8], count: u32) -> u32 {
+export "C" fn probe_sum_be16(buf: [u8], count: u32) -> u32 {
     var total: u32 = 0;
     var i: u32 = 0;
     while i < count {
         let pos: u32 = clamp_pos(i * 2);
         if ((pos as usize) + 2) <= buf.len {
-            total += read_be16(in buf, pos) as u32;
+            total += read_be16(buf, pos) as u32;
         }
         i += 1;
     }

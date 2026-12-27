@@ -159,7 +159,7 @@ struct Quad {
 }
 
 impl Quad {
-    subscript at(in self, idx: i64) -> i64 {
+    subscript at(self, idx: i64) -> i64 {
         if idx == 0 {
             yield self.a;
         } else if idx == 1 {
@@ -188,7 +188,7 @@ fn bump(inout x: i64) {
     x += 5;
 }
 
-fn read_ref(in x: i64) -> i64 {
+fn read_ref(x: i64) -> i64 {
     return x + 1;
 }
 
@@ -199,7 +199,7 @@ fn main() -> i32 {
     q[0] = 40;
     q[1] += 10;
     bump(inout q[2]);
-    let r: i64 = read_ref(in q[0]);
+    let r: i64 = read_ref(q[0]);
     if v0 == 1 && v3 == 4 && q.a == 40 && q.b == 12 && q.c == 8 && r == 41 {
         return 0;
     }
@@ -255,13 +255,13 @@ fn bump(inout x: i64) {
     x += 7;
 }
 
-fn read_ro(in q: Quad) -> i64 {
+fn read_ro(q: Quad) -> i64 {
     return q[0] + q[3];
 }
 
 fn main() -> i32 {
     var q: Quad = Quad.{ a: 10, b: 20, c: 30, d: 40 };
-    let ro_sum: i64 = read_ro(in q);
+    let ro_sum: i64 = read_ro(q);
     q[1] = 77;
     bump(inout q[2]);
     if ro_sum == 50 && q.b == 77 && q.c == 37 && q[1] == 77 {
@@ -325,20 +325,20 @@ struct Cell {
 }
 
 impl Cell {
-    subscript at(in self, idx: i64) -> i64 {
+    subscript at(self, idx: i64) -> i64 {
         let _ = idx;
         yield self.val;
     }
 }
 
-fn sum_slice(in s: [i64]) -> i64 {
+fn sum_slice(s: [i64]) -> i64 {
     return s[0] + s[1];
 }
 
 fn main() -> i32 {
     let arr: [i64; 2] = [10, 32];
     let c: Cell = Cell.{ val: 5 };
-    if arr[0] + c[0] + sum_slice(in arr) == 57 {
+    if arr[0] + c[0] + sum_slice(arr) == 57 {
         return 0;
     }
     return 1;

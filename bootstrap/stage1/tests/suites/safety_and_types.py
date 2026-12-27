@@ -1410,7 +1410,7 @@ struct Packet {
 }
 
 @flatten
-fn last_byte_bad(in pkt: Packet, total_len: usize) -> u8 {
+fn last_byte_bad(pkt: Packet, total_len: usize) -> u8 {
     if total_len > pkt.length || total_len > 64 {
         return 0;
     }
@@ -1444,7 +1444,7 @@ struct Packet {
 }
 
 @flatten
-fn last_byte_good(in pkt: Packet, total_len: usize) -> u8 {
+fn last_byte_good(pkt: Packet, total_len: usize) -> u8 {
     if total_len < 1 || total_len > pkt.length || total_len > 64 {
         return 0;
     }
@@ -1461,8 +1461,8 @@ fn main() -> i32 using (IO) {
     var pkt: Packet = Packet.{ length: 4, data: [0; 64] };
     pkt.data[0] = 11;
     pkt.data[2] = 42;
-    let b0: u8 = last_byte_good(in pkt, 0);
-    let b3: u8 = last_byte_good(in pkt, 3);
+    let b0: u8 = last_byte_good(pkt, 0);
+    let b3: u8 = last_byte_good(pkt, 3);
     var ring: [u32; CAP] = [0; CAP];
     let rv: u32 = ring_push(inout ring, 1029, 777);
     if b0 != 0 || b3 != 42 || rv != 777 || ring[5] != 777 {

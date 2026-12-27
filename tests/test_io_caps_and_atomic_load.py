@@ -1,5 +1,5 @@
 """Regression tests for #549 Phase 1: IO capability enforcement on built-in I/O
-intrinsics and read-only `in` borrow mode for `atomic_load` / `arc_atomic_load`.
+intrinsics and read-only borrow mode for `atomic_load` / `arc_atomic_load`.
 """
 
 from __future__ import annotations
@@ -138,39 +138,39 @@ fn main() -> i32 using (IO) {
         self.assertIn("val = 42", run.stdout)
         self.assertIn("ok", run.stdout)
 
-    def test_atomic_load_and_arc_atomic_load_accept_in_borrow(self) -> None:
+    def test_atomic_load_and_arc_atomic_load_accept_readonly_borrow(self) -> None:
         sync_text = (ROOT / "std" / "sync.fmx").read_text(encoding="utf-8")
-        self.assertIn("pub fn atomic_load(in a: AtomicI64) -> i64 using (FFI)", sync_text)
+        self.assertIn("pub fn atomic_load(a: AtomicI64) -> i64 using (FFI)", sync_text)
         self.assertIn(
-            "pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
+            "pub fn arc_atomic_load(a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
             sync_text,
         )
         sync_path = (ROOT / "std" / "sync.fmx").resolve().as_posix()
-        src = f"""module t_atomic_load_in;
+        src = f"""module t_atomic_load_ro;
 import "{sync_path}";
 
-fn read_both(in a: AtomicI64, in arc_a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {{
-    let v1: i64 = atomic_load(in a);
-    let v2: i64 = arc_atomic_load(in arc_a);
+fn read_both(a: AtomicI64, arc_a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {{
+    let v1: i64 = atomic_load(a);
+    let v2: i64 = arc_atomic_load(arc_a);
     return v1 + v2;
 }}
 
 fn main() -> i32 using (Mem, FFI, Alloc) {{
     let a: AtomicI64 = atomic_new(7);
     let arc_a: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(13));
-    let total: i64 = read_both(in a, in arc_a);
+    let total: i64 = read_both(a, arc_a);
     if total != 20 {{
         return 1;
     }}
     return 0;
 }}
 """
-        fmx_path = self.work / "t_atomic_load_in.fmx"
+        fmx_path = self.work / "t_atomic_load_ro.fmx"
         fmx_path.write_text(src, encoding="utf-8")
         chk = self.run_fmx("check", str(fmx_path))
         self.assertEqual(chk.returncode, 0, f"check failed:\n{chk.stdout}\n{chk.stderr}")
-        c_path = self.work / "t_atomic_load_in.c"
-        bin_path = self.work / "t_atomic_load_in"
+        c_path = self.work / "t_atomic_load_ro.c"
+        bin_path = self.work / "t_atomic_load_ro"
         emit = self.run_fmx("emit", str(fmx_path), str(c_path))
         self.assertEqual(emit.returncode, 0, f"emit failed:\n{emit.stdout}\n{emit.stderr}")
         cc = _run(

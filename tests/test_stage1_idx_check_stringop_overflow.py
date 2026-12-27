@@ -30,7 +30,7 @@ REPRO_FMX = """struct FmtBuf {
     len: i64,
 }
 
-fn fmt_puts(inout b: FmtBuf, in s: [u8]) {
+fn fmt_puts(inout b: FmtBuf, s: [u8]) {
     let n: i64 = s.len as i64;
     if n <= 0 {
         return;
@@ -84,17 +84,17 @@ export fn render_panel_label(cores: u64, ram_mb: u64) -> i64 {
     if cores > 0 {
         fmt_put_u64(inout sbuf, cores);
         let p_plus: [u8; 2] = [80, 43];
-        fmt_puts(inout sbuf, in p_plus);
+        fmt_puts(inout sbuf, p_plus);
     } else {
         let ram_s: [u8; 3] = [82, 65, 77];
-        fmt_puts(inout sbuf, in ram_s);
+        fmt_puts(inout sbuf, ram_s);
     }
     let sep: [u8; 4] = [32, 194, 183, 32];
-    fmt_puts(inout sbuf, in sep);
+    fmt_puts(inout sbuf, sep);
     if ram_mb > 0 {
         fmt_put_u64(inout sbuf, ram_mb);
         let mb_s: [u8; 2] = [77, 66];
-        fmt_puts(inout sbuf, in mb_s);
+        fmt_puts(inout sbuf, mb_s);
     }
     return sbuf.len;
 }

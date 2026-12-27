@@ -4,7 +4,7 @@ module stress_31_scalar_channel_golden_baselines;
 // lane counts N = 3, 5, 9. These deterministic outputs anchor future `Simd[T, N]`
 // lowering and codegen comparisons without relying on vector intrinsics.
 
-fn channel3_mix(in a: [i64], in b: [i64], in c: [i64]) -> i64 {
+fn channel3_mix(a: [i64], b: [i64], c: [i64]) -> i64 {
     var acc: i64 = 0;
     if a.len >= 3 && b.len >= 3 && c.len >= 3 {
         for i in 0..3 {
@@ -16,7 +16,7 @@ fn channel3_mix(in a: [i64], in b: [i64], in c: [i64]) -> i64 {
     return acc;
 }
 
-fn channel3_rotate_mix(in a: [i64], in b: [i64], in c: [i64]) -> i64 {
+fn channel3_rotate_mix(a: [i64], b: [i64], c: [i64]) -> i64 {
     var acc: i64 = 0;
     if a.len >= 3 && b.len >= 3 && c.len >= 3 {
         for i in 0..3 {
@@ -29,7 +29,7 @@ fn channel3_rotate_mix(in a: [i64], in b: [i64], in c: [i64]) -> i64 {
     return acc;
 }
 
-fn channel5_weighted(in x: [i64]) -> i64 {
+fn channel5_weighted(x: [i64]) -> i64 {
     var acc: i64 = 0;
     if x.len >= 5 {
         for i in 0..5 {
@@ -40,7 +40,7 @@ fn channel5_weighted(in x: [i64]) -> i64 {
     return acc;
 }
 
-fn channel5_pair_dot(in a: [i64], in b: [i64]) -> i64 {
+fn channel5_pair_dot(a: [i64], b: [i64]) -> i64 {
     var acc: i64 = 0;
     if a.len >= 5 && b.len >= 5 {
         for i in 0..5 {
@@ -51,7 +51,7 @@ fn channel5_pair_dot(in a: [i64], in b: [i64]) -> i64 {
     return acc;
 }
 
-fn channel9_ring_fold(in x: [i64], rounds: i64) -> i64 {
+fn channel9_ring_fold(x: [i64], rounds: i64) -> i64 {
     var acc: i64 = 0;
     if x.len >= 9 {
         var r: i64 = 0;
@@ -67,7 +67,7 @@ fn channel9_ring_fold(in x: [i64], rounds: i64) -> i64 {
     return acc;
 }
 
-fn channel9_minmax_span(in x: [i64]) -> i64 {
+fn channel9_minmax_span(x: [i64]) -> i64 {
     if x.len < 9 {
         return -1;
     }
@@ -91,40 +91,40 @@ fn main() -> i32 using (IO) {
 
     // channel3_mix: (1*3+4*5+7*7) + (2*3+5*5+8*7) + (3*3+6*5+9*7)
     //             = (3+20+49) + (6+25+56) + (9+30+63) = 72+87+102 = 261
-    @assert(channel3_mix(in a3, in b3, in c3) == 261);
+    @assert(channel3_mix(a3, b3, c3) == 261);
 
     // channel3_rotate_mix:
     // i=0: a0*b1 + b0*c2 = 1*5 + 4*9 = 41
     // i=1: a1*b2 + b1*c0 = 2*6 + 5*7 = 47
     // i=2: a2*b0 + b2*c1 = 3*4 + 6*8 = 60
     // total = 148
-    @assert(channel3_rotate_mix(in a3, in b3, in c3) == 148);
+    @assert(channel3_rotate_mix(a3, b3, c3) == 148);
 
     let x5: [i64; 5] = [10, -3, 7, 25, 4];
     // channel5_weighted coeffs: 4,7,10,13,16
     // 10*4 + (-3)*7 + 7*10 + 25*13 + 4*16 = 40-21+70+325+64 = 478
-    @assert(channel5_weighted(in x5) == 478);
+    @assert(channel5_weighted(x5) == 478);
 
     let y5: [i64; 5] = [2, 4, 6, 8, 10];
     // channel5_pair_dot = x[0]*y[4]+x[1]*y[3]+x[2]*y[2]+x[3]*y[1]+x[4]*y[0]
     // = 10*10 + (-3)*8 + 7*6 + 25*4 + 4*2 = 100-24+42+100+8 = 226
-    @assert(channel5_pair_dot(in x5, in y5) == 226);
+    @assert(channel5_pair_dot(x5, y5) == 226);
 
     let x9: [i64; 9] = [3, 1, 4, 1, 5, 9, 2, 6, 5];
     // channel9_minmax_span: max=9, min=1 => 8
-    @assert(channel9_minmax_span(in x9) == 8);
+    @assert(channel9_minmax_span(x9) == 8);
 
-    let fold1: i64 = channel9_ring_fold(in x9, 1);
-    let fold3: i64 = channel9_ring_fold(in x9, 3);
+    let fold1: i64 = channel9_ring_fold(x9, 1);
+    let fold3: i64 = channel9_ring_fold(x9, 3);
     @assert(fold1 == 108);
     @assert(fold3 == 329);
-    @assert(channel9_ring_fold(in x9, 0) == 0);
+    @assert(channel9_ring_fold(x9, 0) == 0);
 
     // Short slices: guarded helpers must return neutral values.
     let tiny: [i64; 2] = [1, 2];
-    @assert(channel3_mix(in tiny, in tiny, in tiny) == 0);
-    @assert(channel5_weighted(in tiny) == 0);
-    @assert(channel9_minmax_span(in tiny) == -1);
+    @assert(channel3_mix(tiny, tiny, tiny) == 0);
+    @assert(channel5_weighted(tiny) == 0);
+    @assert(channel9_minmax_span(tiny) == -1);
 
     @print_kv("stress_31_scalar_channels_ok", fold3);
     return 0;

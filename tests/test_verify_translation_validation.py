@@ -531,7 +531,7 @@ class TestVerifyTranslationValidation(unittest.TestCase):
         from unittest import mock
 
         sample_c = "uint64_t flatten_sum_guarded(const uint8_t *buf, size_t buf_len) {\n    return 0;\n}\n"
-        sample_fmx = "module m;\n@flatten\nfn flatten_sum_guarded(in buf: [u8]) -> u64 { return 0; }\n"
+        sample_fmx = "module m;\n@flatten\nfn flatten_sum_guarded(buf: [u8]) -> u64 { return 0; }\n"
 
         t_idx = self.mod.tamper_c_inject_idx_check(sample_c, "flatten_sum_guarded")
         self.assertIn("fmx_idx_check(0, 1);", t_idx)

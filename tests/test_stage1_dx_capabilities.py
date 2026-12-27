@@ -127,7 +127,7 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
             "    pub x: f64,\n"
             "    pub y: f64,\n"
             "}\n"
-            'export "C" fn update_vec(inout dst: Vec2, in src: Vec2, sink tag: i64) -> i64 using (FFI, Mem) {\n'
+            'export "C" fn update_vec(inout dst: Vec2, @byref src: Vec2, sink tag: i64) -> i64 using (FFI, Mem) {\n'
             "    dst.x = src.x;\n"
             "    return tag;\n"
             "}\n",

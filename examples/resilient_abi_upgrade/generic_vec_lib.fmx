@@ -13,7 +13,7 @@ export "C" fn vec_elem_offset[T](idx: u64) -> u64 {
     return idx * stride;
 }
 
-export "C" fn vec_len[T](in buf: FmxGenericBufHandle) -> u64 {
+export "C" fn vec_len[T](@byref buf: FmxGenericBufHandle) -> u64 {
     return buf.len;
 }
 

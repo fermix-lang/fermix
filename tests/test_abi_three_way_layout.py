@@ -106,9 +106,9 @@ pub resilient struct OpaqueBucket {
 }
 
 pub interface IndexStore {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
     subscript(inout self, idx: usize) -> inout i64;
-    fn len(in self) -> usize {
+    fn len(self) -> usize {
         return 0;
     }
 }

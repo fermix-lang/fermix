@@ -81,7 +81,7 @@ class StdlibMethodContractTests(unittest.TestCase):
 
         # Hard boundaries: do not alter `arc_atomic_load` or `arc_chan_recv` signatures.
         self.assertIn(
-            "pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
+            "pub fn arc_atomic_load(a: Arc[AtomicI64]) -> i64 using (Mem, FFI)",
             sync_code,
         )
         self.assertIn(
@@ -282,7 +282,7 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if edge.load() != 5 { return 24; }
     var edge_arc: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(5));
     if edge_arc.inout.fetch_sub(i64_min) != 5 { return 25; }
-    if arc_atomic_load(in edge_arc) != -9223372036854775803 { return 26; }
+    if arc_atomic_load(edge_arc) != -9223372036854775803 { return 26; }
 
     // 2. Arc[T] generic UFCS + Arc[AtomicI64] helpers
     var ac: Arc[AtomicI64] = arc_new.[AtomicI64](atomic_new(100));
@@ -292,8 +292,8 @@ fn main() -> i32 using (Mem, FFI, IO) {
     if ac2.inout.fetch_sub(3) != 110 { return 10; }
     ac.inout.store(50);
     if !ac2.inout.cas(50, 77) { return 11; }
-    if arc_atomic_load(in ac) != 77 { return 12; }
-    if arc_atomic_fetch_add(inout ac2, 3) != 77 || arc_atomic_load(in ac) != 80 { return 13; }
+    if arc_atomic_load(ac) != 77 { return 12; }
+    if arc_atomic_fetch_add(inout ac2, 3) != 77 || arc_atomic_load(ac) != 80 { return 13; }
 
     // 3. MutexI64 inherent impl + UFCS + Arc[MutexI64] + legacy flat aliases
     var m: MutexI64 = mutex_new(10);

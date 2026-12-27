@@ -101,7 +101,7 @@ class TestFcoreV2ContractBce(unittest.TestCase):
     def test_contract_bce_ir_and_unchecked_fastpath_codegen(self) -> None:
         src = """module contract_bce_pos;
 
-fn read_u16_le(in buf: Slice[u8], off: usize) -> u16
+fn read_u16_le(buf: Slice[u8], off: usize) -> u16
     where requires(off + 2 <= buf.len)
 {
     let b0: u16 = buf[off] as u16;
@@ -109,7 +109,7 @@ fn read_u16_le(in buf: Slice[u8], off: usize) -> u16
     return b0 | (b1 << 8);
 }
 
-fn read_u32_le(in buf: Slice[u8], off: usize) -> u32
+fn read_u32_le(buf: Slice[u8], off: usize) -> u32
     where requires(off + 4 <= buf.len)
 {
     let b0: u32 = buf[off] as u32;
@@ -119,13 +119,13 @@ fn read_u32_le(in buf: Slice[u8], off: usize) -> u32
     return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
 }
 
-fn sum_frame(in buf: Slice[u8], off: usize) -> u64
+fn sum_frame(buf: Slice[u8], off: usize) -> u64
     where requires(off + 16 <= buf.len)
 {
-    let sym: u16 = read_u16_le(in buf, off);
-    let qty: u32 = read_u32_le(in buf, off + 4);
-    let price: u32 = read_u32_le(in buf, off + 8);
-    let flags: u16 = read_u16_le(in buf, off + 12);
+    let sym: u16 = read_u16_le(buf, off);
+    let qty: u32 = read_u32_le(buf, off + 4);
+    let price: u32 = read_u32_le(buf, off + 8);
+    let flags: u16 = read_u16_le(buf, off + 12);
     return (sym as u64) + (qty as u64) + (price as u64) + (flags as u64);
 }
 
@@ -136,7 +136,7 @@ fn main() -> i32 {
     data[4] = 10;
     data[8] = 20;
     data[12] = 3;
-    let s: u64 = sum_frame(in data, 0);
+    let s: u64 = sum_frame(data, 0);
     if s == 296 {
         return 0;
     }
@@ -172,7 +172,7 @@ fn main() -> i32 {
     def test_unproven_and_oob_callers_stay_checked_and_trap(self) -> None:
         src = """module contract_bce_neg;
 
-fn read_u32_le(in buf: Slice[u8], off: usize) -> u32
+fn read_u32_le(buf: Slice[u8], off: usize) -> u32
     where requires(off + 4 <= buf.len)
 {
     let b0: u32 = buf[off] as u32;
@@ -182,27 +182,27 @@ fn read_u32_le(in buf: Slice[u8], off: usize) -> u32
     return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
 }
 
-fn partial_window_oob_call(in buf: Slice[u8], off: usize) -> u32
+fn partial_window_oob_call(buf: Slice[u8], off: usize) -> u32
     where requires(off + 16 <= buf.len)
 {
     // 13 + 4 = 17 > 16: must NOT lower to __fmx_unchecked_read_u32_le
-    return read_u32_le(in buf, off + 13);
+    return read_u32_le(buf, off + 13);
 }
 
-fn oob_direct_idx(in buf: Slice[u8], off: usize) -> u8
+fn oob_direct_idx(buf: Slice[u8], off: usize) -> u8
     where requires(off + 16 <= buf.len)
 {
     // off + 16 is NOT < off + 16: must retain fmx_idx_check
     return buf[off + 16];
 }
 
-fn unproven_caller(in buf: Slice[u8], off: usize) -> u32 {
-    return read_u32_le(in buf, off);
+fn unproven_caller(buf: Slice[u8], off: usize) -> u32 {
+    return read_u32_le(buf, off);
 }
 
 fn main() -> i32 {
     var data: [u8; 4] = [1, 2, 3, 4];
-    let _v: u32 = unproven_caller(in data, 2);
+    let _v: u32 = unproven_caller(data, 2);
     return 0;
 }
 """
@@ -231,10 +231,10 @@ fn main() -> i32 {
         src = """module slice_eq_chain_pos;
 
 export fn score_batch(
-    in prices: Slice[i64],
-    in qtys: Slice[i64],
-    in weights: Slice[i64],
-    in caps: Slice[i64],
+    prices: Slice[i64],
+    qtys: Slice[i64],
+    weights: Slice[i64],
+    caps: Slice[i64],
     inout out_scores: Slice[i64]
 ) -> i64
     where requires prices.len == qtys.len && qtys.len == weights.len && weights.len == caps.len && caps.len == out_scores.len
@@ -256,7 +256,7 @@ fn main() -> i32 {
     var weights: [i64; 4] = [5, 5, 5, 5];
     var caps: [i64; 4] = [2, 3, 4, 5];
     var out_scores: [i64; 4] = [0; 4];
-    let total: i64 = score_batch(in prices, in qtys, in weights, in caps, inout out_scores);
+    let total: i64 = score_batch(prices, qtys, weights, caps, inout out_scores);
     // (10+5-2) + (40+5-3) + (90+5-4) + (160+5-5) = 13 + 42 + 91 + 160 = 306
     if total == 306 && out_scores[0] == 13 && out_scores[3] == 160 {
         return 0;
@@ -287,7 +287,7 @@ fn main() -> i32 {
     def test_slice_length_missing_contract_keeps_check_and_traps(self) -> None:
         src = """module slice_eq_neg;
 
-fn dot_unchecked_missing_contract(in a: Slice[i64], in b: Slice[i64]) -> i64 {
+fn dot_unchecked_missing_contract(a: Slice[i64], b: Slice[i64]) -> i64 {
     var acc: i64 = 0;
     var i: usize = 0;
     while i < a.len {
@@ -297,7 +297,7 @@ fn dot_unchecked_missing_contract(in a: Slice[i64], in b: Slice[i64]) -> i64 {
     return acc;
 }
 
-fn off_by_one_with_contract(in a: Slice[i64], in b: Slice[i64]) -> i64
+fn off_by_one_with_contract(a: Slice[i64], b: Slice[i64]) -> i64
     where requires a.len == b.len
 {
     var acc: i64 = 0;
@@ -312,7 +312,7 @@ fn off_by_one_with_contract(in a: Slice[i64], in b: Slice[i64]) -> i64
 fn main() -> i32 {
     var a: [i64; 4] = [1, 2, 3, 4];
     var b: [i64; 2] = [10, 20];
-    let _v: i64 = dot_unchecked_missing_contract(in a, in b);
+    let _v: i64 = dot_unchecked_missing_contract(a, b);
     return 0;
 }
 """
@@ -335,7 +335,7 @@ fn main() -> i32 {
     def test_bitmask_min_len_contract_eliminates_idx_check(self) -> None:
         src = """module bitmask_min_len;
 
-export fn lookup_bucket(in buckets: Slice[u64], idx: usize) -> u64
+export fn lookup_bucket(buckets: Slice[u64], idx: usize) -> u64
     where requires buckets.len == 64
 {
     return buckets[idx & 63];
@@ -344,7 +344,7 @@ export fn lookup_bucket(in buckets: Slice[u64], idx: usize) -> u64
 fn main() -> i32 {
     var buckets: [u64; 64] = [0; 64];
     buckets[5] = 42;
-    let v: u64 = lookup_bucket(in buckets, 69);
+    let v: u64 = lookup_bucket(buckets, 69);
     if v == 42 {
         return 0;
     }

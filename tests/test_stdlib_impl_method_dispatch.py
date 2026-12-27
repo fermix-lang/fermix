@@ -211,7 +211,7 @@ fn main() -> i32 using (Mem, FFI, Spawn, Alloc, IO) {
     var scope: ThreadScope = thread_scope();
     scope.inout.spawn(sink worker1, 17);
     scope.inout.join();
-    if arc_atomic_load(in counter) != 17 {
+    if arc_atomic_load(counter) != 17 {
         return 7;
     }
 
@@ -222,7 +222,7 @@ fn main() -> i32 using (Mem, FFI, Spawn, Alloc, IO) {
     };
     var jh: JoinHandle = spawn(sink worker2, 25);
     let _rc: i64 = jh.inout.join();
-    if arc_atomic_load(in counter) != 42 {
+    if arc_atomic_load(counter) != 42 {
         return 8;
     }
 

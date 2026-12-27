@@ -66,7 +66,7 @@ impl Meter for Handle {
     }
 }
 
-@export("C") pub fn handle_get_value(in h: Handle) -> i64 {
+@export("C") pub fn handle_get_value(@byref h: Handle) -> i64 {
     return h.value;
 }
 

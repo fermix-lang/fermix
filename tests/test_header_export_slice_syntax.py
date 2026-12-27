@@ -81,7 +81,7 @@ pub fn fill_buf_bracket(inout out: [u8], val: u8) -> i32 {
 }
 
 @export("C")
-pub fn sum_i32(in xs: Slice[i32], n: i32) -> i32 {
+pub fn sum_i32(xs: Slice[i32], n: i32) -> i32 {
     if xs.len == 0 {
         return n;
     }
@@ -89,7 +89,7 @@ pub fn sum_i32(in xs: Slice[i32], n: i32) -> i32 {
 }
 
 @export("C")
-pub fn sum_i32_bracket(in xs: [i32], n: i32) -> i32 {
+pub fn sum_i32_bracket(xs: [i32], n: i32) -> i32 {
     if xs.len == 0 {
         return n;
     }

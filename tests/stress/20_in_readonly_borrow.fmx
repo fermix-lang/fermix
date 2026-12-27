@@ -1,10 +1,10 @@
 module stress_20_in_readonly_borrow;
 
-// Adversarial Stress Case 20: Explicit Read-Only Borrow `in` + Large-Struct Audit (#124 A1)
+// Adversarial Stress Case 20: Read-Only Borrow + Large-Struct Audit (#124 A1)
 // Exercises:
-//   - `in` read-only borrow on a 4096-byte Elf64Parser-style struct (zero-copy `const T* FMX_RESTRICT`)
-//   - Forwarding an `in` borrow to a `@flatten` helper (`read_u16_le(in p, off)`)
-//   - Multiple shared `in` borrows of the same variable (`pair_xor(in parser, in parser, idx)`)
+//   - Read-only borrow on a 4096-byte Elf64Parser-style struct (zero-copy `const T* FMX_RESTRICT`)
+//   - Forwarding a read-only borrow to a `@flatten` helper (`read_u16_le(p, off)`)
+//   - Multiple shared read-only borrows of the same variable (`pair_xor(parser, parser, idx)`)
 //   - Bitmask-proven BCE=0 traps inside `@flatten` loops over fixed-size buffers
 
 struct Elf64Parser {
@@ -14,7 +14,7 @@ struct Elf64Parser {
 }
 
 @flatten
-fn read_u8(in p: Elf64Parser, off: usize) -> u64 {
+fn read_u8(p: Elf64Parser, off: usize) -> u64 {
     if off < 4096 && off < p.len {
         return p.bytes[off & 4095] as u64;
     }
@@ -22,22 +22,22 @@ fn read_u8(in p: Elf64Parser, off: usize) -> u64 {
 }
 
 @flatten
-fn read_u16_le(in p: Elf64Parser, off: usize) -> u64 {
+fn read_u16_le(p: Elf64Parser, off: usize) -> u64 {
     if off + 1 < 4096 && off + 1 < p.len {
-        let lo: u64 = read_u8(in p, off);
-        let hi: u64 = read_u8(in p, off + 1);
+        let lo: u64 = read_u8(p, off);
+        let hi: u64 = read_u8(p, off + 1);
         return lo | (hi << 8);
     }
     return 0;
 }
 
 @flatten
-fn pair_xor(in a: Elf64Parser, in b: Elf64Parser, off: usize) -> u64 {
-    return read_u8(in a, off) ^ read_u8(in b, off + 1);
+fn pair_xor(a: Elf64Parser, b: Elf64Parser, off: usize) -> u64 {
+    return read_u8(a, off) ^ read_u8(b, off + 1);
 }
 
 @flatten
-export "C" fn elf64_checksum_window(in p: Elf64Parser, base: usize, count: usize) -> u64 {
+export "C" fn elf64_checksum_window(@byref p: Elf64Parser, base: usize, count: usize) -> u64 {
     var acc: u64 = 0;
     if base <= 4096 && count <= 4096 - base && base <= p.len && count <= p.len - base {
         for i in 0..count {
@@ -48,7 +48,7 @@ export "C" fn elf64_checksum_window(in p: Elf64Parser, base: usize, count: usize
     return acc;
 }
 
-fn main() -> i32 using (IO) {
+fn main() -> i32 using (IO, Mem) {
     var parser: Elf64Parser = Elf64Parser.{
         bytes: [0; 4096],
         len: 64,
@@ -67,25 +67,26 @@ fn main() -> i32 using (IO) {
         parser.bytes[i] = ((i * 3) & 0xFF) as u8;
     }
 
-    let b0: u64 = read_u8(in parser, 0);
+    let b0: u64 = read_u8(parser, 0);
     @assert(b0 == 0x7F);
 
-    let u16v: u64 = read_u16_le(in parser, 4);
+    let u16v: u64 = read_u16_le(parser, 4);
     @assert(u16v == 0x1234);
 
-    // Shared read-only aliasing: two `in` borrows of the same struct
-    let xored: u64 = pair_xor(in parser, in parser, 0);
+    // Shared read-only aliasing: multiple borrows of the same struct
+    let xored: u64 = pair_xor(parser, parser, 0);
     @assert(xored == (0x7F ^ 0x45));
 
-    let csum: u64 = elf64_checksum_window(in parser, 0, 6);
+    let parser_ptr: *Elf64Parser = raw(Mem) { @ptr_of(parser) };
+    let csum: u64 = elf64_checksum_window(parser_ptr, 0, 6);
     @assert(csum == (0x7F + 0x45 + 0x4C + 0x46 + 0x34 + 0x12));
 
     // Verify large-struct loop in @flatten runs fast with zero copies
     var total: u64 = 0;
     for r in 0..100 {
-        total = total + elf64_checksum_window(in parser, 0, 64) + (r as u64) * 0;
+        total = total + elf64_checksum_window(parser_ptr, 0, 64) + (r as u64) * 0;
     }
-    @assert(total == elf64_checksum_window(in parser, 0, 64) * 100);
+    @assert(total == elf64_checksum_window(parser_ptr, 0, 64) * 100);
 
     @print_kv("stress_20_in_readonly_borrow_ok", u16v);
     return 0;

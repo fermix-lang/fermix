@@ -240,7 +240,7 @@ export "C" fn walk_node_sum(node: *ExportedNode) -> i32 {
     return 1;
 }
 
-export "C" fn session_id_of(in sess: SessionHandle) -> u64 {
+export "C" fn session_id_of(@byref sess: SessionHandle) -> u64 {
     return sess.id;
 }
 """

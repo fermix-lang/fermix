@@ -62,7 +62,7 @@ fn vec_identity(v: Simd[f32, 4]) -> Simd[f32, 4] {
     return v;
 }
 
-export "C" fn inspect_point(in p: Point, inout h: OpaqueHandle, in v: Simd[f32, 4]) -> i64 {
+export "C" fn inspect_point(@byref p: Point, inout h: OpaqueHandle, @byref v: Simd[f32, 4]) -> i64 {
     return p.x;
 }
 

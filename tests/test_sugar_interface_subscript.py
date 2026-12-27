@@ -1,15 +1,15 @@
 """End-to-end Stage-2 & C23 tests for `interface` `subscript` declarations (#532 Wave 3D).
 
 Covers:
-1. Read-only `in self` interface `subscript(in self, idx: usize) -> i64;` and
-   generic caller `fn read_at[C: IndexedI64](in c: C, i: usize) -> i64 { return c[i]; }`.
+1. Read-only `in self` interface `subscript(self, idx: usize) -> i64;` and
+   generic caller `fn read_at[C: IndexedI64](c: C, i: usize) -> i64 { return c[i]; }`.
 2. Mutable `inout self` interface `subscript(inout self, idx: usize) -> inout i64;`,
    in-place mutation `c[i] = v` / `c[i] += 1` / `bump(inout c[i])`, and generic caller
    `fn write_at[C: MutIndexedI64](inout c: C, i: usize, v: i64) { c[i] = v; }`.
 3. Both `IndexedI64` and `MutIndexedI64` implemented on the same struct without
    C symbol collision (`__subscript` vs `__subscript_mut`).
 4. Monotone-prefix `FmxPwtHeader` ABI compatibility with `dyn` interface PWTs.
-5. Named interface `subscript at(in self, idx: usize) -> i64;`.
+5. Named interface `subscript at(self, idx: usize) -> i64;`.
 6. Negative soundness tests (`E3006`):
    - Missing `subscript` implementation in `impl Iface for Type`.
    - `in` vs `inout` return mode mismatch between `interface` and `impl`.
@@ -135,7 +135,7 @@ class TestSugarInterfaceSubscript(unittest.TestCase):
         src = """module iface_sub_ro;
 
 interface IndexedI64 {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
 }
 
 struct MyBuf {
@@ -143,19 +143,19 @@ struct MyBuf {
 }
 
 impl IndexedI64 for MyBuf {
-    subscript(in self: MyBuf, idx: usize) -> i64 {
+    subscript(self: MyBuf, idx: usize) -> i64 {
         yield self.data[idx];
     }
 }
 
-fn read_at[C: IndexedI64](in c: C, i: usize) -> i64 {
+fn read_at[C: IndexedI64](c: C, i: usize) -> i64 {
     return c[i];
 }
 
 fn main() -> i32 {
     let b: MyBuf = MyBuf.{ data: [10, 20, 30, 40] };
     let v0: i64 = b[0];
-    let v2: i64 = read_at(in b, 2);
+    let v2: i64 = read_at(b, 2);
     if v0 == 10 && v2 == 30 && b[3] == 40 {
         return 0;
     }
@@ -221,7 +221,7 @@ fn main() -> i32 {
         src = """module iface_sub_both;
 
 interface IndexedI64 {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
 }
 
 interface MutIndexedI64 {
@@ -233,7 +233,7 @@ struct MyBuf {
 }
 
 impl IndexedI64 for MyBuf {
-    subscript(in self: MyBuf, idx: usize) -> i64 {
+    subscript(self: MyBuf, idx: usize) -> i64 {
         yield self.data[idx];
     }
 }
@@ -244,7 +244,7 @@ impl MutIndexedI64 for MyBuf {
     }
 }
 
-fn read_at[C: IndexedI64](in c: C, i: usize) -> i64 {
+fn read_at[C: IndexedI64](c: C, i: usize) -> i64 {
     return c[i];
 }
 
@@ -254,9 +254,9 @@ fn write_at[C: MutIndexedI64](inout c: C, i: usize, v: i64) {
 
 fn main() -> i32 {
     var b: MyBuf = MyBuf.{ data: [5, 10, 15, 20] };
-    let before: i64 = read_at(in b, 2);
+    let before: i64 = read_at(b, 2);
     write_at(inout b, 2, before + 27);
-    let after: i64 = read_at(in b, 2);
+    let after: i64 = read_at(b, 2);
     if before == 15 && after == 42 {
         return 0;
     }
@@ -272,7 +272,7 @@ fn main() -> i32 {
         src = """module iface_sub_named_pwt;
 
 interface NamedIndexed {
-    subscript at(in self, idx: usize) -> i64;
+    subscript at(self, idx: usize) -> i64;
 }
 
 struct MyBuf {
@@ -280,12 +280,12 @@ struct MyBuf {
 }
 
 impl NamedIndexed for MyBuf {
-    subscript at(in self: MyBuf, idx: usize) -> i64 {
+    subscript at(self: MyBuf, idx: usize) -> i64 {
         yield self.data[idx];
     }
 }
 
-fn touch_dyn(in _d: dyn NamedIndexed) -> i64 {
+fn touch_dyn(_d: dyn NamedIndexed) -> i64 {
     let _ = _d;
     return 1;
 }
@@ -310,7 +310,7 @@ fn main() -> i32 {
             """module neg_missing_sub_impl;
 
 interface IndexedI64 {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
 }
 
 struct MyBuf {
@@ -334,7 +334,7 @@ fn main() -> i32 {
             """module neg_mode_ro_vs_mut;
 
 interface IndexedI64 {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
 }
 
 struct MyBuf {
@@ -369,7 +369,7 @@ struct MyBuf {
 }
 
 impl MutIndexedI64 for MyBuf {
-    subscript(in self: MyBuf, idx: usize) -> i64 {
+    subscript(self: MyBuf, idx: usize) -> i64 {
         yield self.data[idx];
     }
 }
@@ -388,7 +388,7 @@ fn main() -> i32 {
             """module neg_recv_mode_mismatch;
 
 interface IndexedI64 {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
 }
 
 struct MyBuf {
