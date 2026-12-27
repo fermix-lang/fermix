@@ -106,8 +106,8 @@ export fn apply_transfer(
 }
 
 export fn apply_transfer_reversed_cmp(
-    in accounts: Slice[i64],
-    in buckets: Slice[i64],
+    accounts: Slice[i64],
+    buckets: Slice[i64],
     from_idx: usize,
     to_idx: usize
 ) -> i64
@@ -125,7 +125,7 @@ fn main() -> i32 {
     let r1: i64 = apply_transfer(inout acc, inout bkt, 1, 2);
     let r2: i64 = apply_transfer(inout acc, inout bkt, 4, 2);
     let r3: i64 = apply_transfer(inout acc, inout bkt, 2, 2);
-    let r4: i64 = apply_transfer_reversed_cmp(in acc, in bkt, 0, 3);
+    let r4: i64 = apply_transfer_reversed_cmp(acc, bkt, 0, 3);
     if r1 == 52 && r2 == -1 && r3 == -1 && r4 == 51 {
         return 0;
     }
@@ -150,8 +150,8 @@ fn main() -> i32 {
         src = """module bce_or_guard_eq_len_neg;
 
 export fn non_exiting_guard(
-    in accounts: Slice[i64],
-    in buckets: Slice[i64],
+    accounts: Slice[i64],
+    buckets: Slice[i64],
     from_idx: usize,
     to_idx: usize
 ) -> i64
@@ -165,8 +165,8 @@ export fn non_exiting_guard(
 }
 
 export fn mutated_idx_after_guard(
-    in accounts: Slice[i64],
-    in buckets: Slice[i64],
+    accounts: Slice[i64],
+    buckets: Slice[i64],
     mut_idx: usize,
     to_idx: usize
 ) -> i64
@@ -181,8 +181,8 @@ export fn mutated_idx_after_guard(
 }
 
 export fn signed_idx_without_nonneg(
-    in accounts: Slice[i64],
-    in buckets: Slice[i64],
+    accounts: Slice[i64],
+    buckets: Slice[i64],
     from_idx: i64,
     to_idx: i64
 ) -> i64
@@ -195,8 +195,8 @@ export fn signed_idx_without_nonneg(
 }
 
 export fn and_guard_not_disjunctive(
-    in accounts: Slice[i64],
-    in buckets: Slice[i64],
+    accounts: Slice[i64],
+    buckets: Slice[i64],
     from_idx: usize,
     to_idx: usize
 ) -> i64

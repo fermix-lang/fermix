@@ -13,7 +13,7 @@ enum RecordKind {
 }
 
 @flatten
-export "C" fn quic_tls_record_checksum(in wire: [u8], ct_end: usize, kind: RecordKind) -> u64 {
+export "C" fn quic_tls_record_checksum(wire: [u8], ct_end: usize, kind: RecordKind) -> u64 {
     if wire.len < ct_end || ct_end < 17 {
         return 0;
     }
@@ -36,7 +36,7 @@ export "C" fn quic_tls_record_checksum(in wire: [u8], ct_end: usize, kind: Recor
 }
 
 @flatten
-export "C" fn quic_positive_if_record_sum(in wire: [u8], ct_end: usize) -> u64 {
+export "C" fn quic_positive_if_record_sum(wire: [u8], ct_end: usize) -> u64 {
     if 17 <= ct_end && ct_end <= wire.len {
         let body: [u8] = wire[17..ct_end];
         var acc: u64 = 0;
@@ -49,7 +49,7 @@ export "C" fn quic_positive_if_record_sum(in wire: [u8], ct_end: usize) -> u64 {
 }
 
 @flatten
-export "C" fn dns_tail_rr_checksum(in pkt: [u8], q_next: usize) -> u64 {
+export "C" fn dns_tail_rr_checksum(pkt: [u8], q_next: usize) -> u64 {
     if q_next > pkt.len {
         return 0;
     }
@@ -70,7 +70,7 @@ export "C" fn dns_tail_rr_checksum(in pkt: [u8], q_next: usize) -> u64 {
 }
 
 @flatten
-export "C" fn dynamic_window_subslice_sum(in buf: [u8], lo: usize, hi: usize) -> u64 {
+export "C" fn dynamic_window_subslice_sum(buf: [u8], lo: usize, hi: usize) -> u64 {
     if lo <= hi && hi <= buf.len {
         let win: [u8] = buf[lo..hi];
         var acc: u64 = 0;
@@ -83,7 +83,7 @@ export "C" fn dynamic_window_subslice_sum(in buf: [u8], lo: usize, hi: usize) ->
 }
 
 @flatten
-export "C" fn dns_header_early_exit_id(in pkt: [u8]) -> u64 {
+export "C" fn dns_header_early_exit_id(pkt: [u8]) -> u64 {
     if pkt.len < 12 {
         return 0;
     }
@@ -102,40 +102,40 @@ fn main() -> i32 using (IO) {
     // Even (18,20,22,24): b+2 => 20+22+24+26 = 92
     // Odd  (19,21,23,25): b*3+1 => 58+64+70+76 = 268
     // seed for AppData(4) = 4*3 + 7 = 19 => total = 19 + 92 + 268 = 379
-    let q_chk: u64 = quic_tls_record_checksum(in wire[0..32], 25, RecordKind.AppData(4));
+    let q_chk: u64 = quic_tls_record_checksum(wire[0..32], 25, RecordKind.AppData(4));
     @assert(q_chk == 379);
     // Out-of-range / underflow guards return 0 safely
-    @assert(quic_tls_record_checksum(in wire[0..32], 16, RecordKind.Handshake) == 0);
-    @assert(quic_tls_record_checksum(in wire[0..32], 33, RecordKind.Alert) == 0);
+    @assert(quic_tls_record_checksum(wire[0..32], 16, RecordKind.Handshake) == 0);
+    @assert(quic_tls_record_checksum(wire[0..32], 33, RecordKind.Alert) == 0);
     // Empty body (ct_end == 17) returns seed only (Handshake => 11)
-    @assert(quic_tls_record_checksum(in wire[0..32], 17, RecordKind.Handshake) == 11);
+    @assert(quic_tls_record_checksum(wire[0..32], 17, RecordKind.Handshake) == 11);
 
     // Positive-if QUIC record sum: sum(18..=25) = 172
-    let q_pos: u64 = quic_positive_if_record_sum(in wire[0..32], 25);
+    let q_pos: u64 = quic_positive_if_record_sum(wire[0..32], 25);
     @assert(q_pos == 172);
-    @assert(quic_positive_if_record_sum(in wire[0..32], 12) == 0);
+    @assert(quic_positive_if_record_sum(wire[0..32], 12) == 0);
 
     // DNS tail slicing: pkt[20..32] has 12 bytes = 3 words of 4 bytes:
     //   [21,22,23,24]: (21<<8)+22+23+24 = 5376 + 69 = 5445 (>100 => 5450)
     //   [25,26,27,28]: (25<<8)+26+27+28 = 6400 + 81 = 6481 (>100 => 6486)
     //   [29,30,31,32]: (29<<8)+30+31+32 = 7424 + 93 = 7517 (>100 => 7522)
     //   Total = 5450 + 6486 + 7522 = 19458
-    let d_chk: u64 = dns_tail_rr_checksum(in wire[0..32], 20);
+    let d_chk: u64 = dns_tail_rr_checksum(wire[0..32], 20);
     @assert(d_chk == 19458);
-    @assert(dns_tail_rr_checksum(in wire[0..32], 32) == 0);
-    @assert(dns_tail_rr_checksum(in wire[0..32], 40) == 0);
+    @assert(dns_tail_rr_checksum(wire[0..32], 32) == 0);
+    @assert(dns_tail_rr_checksum(wire[0..32], 40) == 0);
 
     // Dynamic [lo..hi] window: wire[5..10] = [6,7,8,9,10] => sum = 40
-    let w_sum: u64 = dynamic_window_subslice_sum(in wire[0..32], 5, 10);
+    let w_sum: u64 = dynamic_window_subslice_sum(wire[0..32], 5, 10);
     @assert(w_sum == 40);
-    @assert(dynamic_window_subslice_sum(in wire[0..32], 12, 10) == 0);
-    @assert(dynamic_window_subslice_sum(in wire[0..32], 5, 33) == 0);
+    @assert(dynamic_window_subslice_sum(wire[0..32], 12, 10) == 0);
+    @assert(dynamic_window_subslice_sum(wire[0..32], 5, 33) == 0);
 
     // Early-exit DNS header constant-index propagation (pkt[0..=11], 0 BCE traps):
     // wire[0..12] = [1,2,3,4,...,11,12] => txid=(1<<8)|2=258, flags=(3<<8)|4=772, arcount=(11<<8)|12=2828 => 3858
-    let h_id: u64 = dns_header_early_exit_id(in wire[0..32]);
+    let h_id: u64 = dns_header_early_exit_id(wire[0..32]);
     @assert(h_id == 3858);
-    @assert(dns_header_early_exit_id(in wire[0..11]) == 0);
+    @assert(dns_header_early_exit_id(wire[0..11]) == 0);
 
     @print_kv("stress_23_ok", q_chk + q_pos + d_chk + w_sum + h_id);
     return 0;

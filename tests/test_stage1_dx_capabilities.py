@@ -127,7 +127,7 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
             "    pub x: f64,\n"
             "    pub y: f64,\n"
             "}\n"
-            'export "C" fn update_vec(inout dst: Vec2, in src: Vec2, sink tag: i64) -> i64 using (FFI, Mem) {\n'
+            'export "C" fn update_vec(inout dst: Vec2, @byref src: Vec2, sink tag: i64) -> i64 using (FFI, Mem) {\n'
             "    dst.x = src.x;\n"
             "    return tag;\n"
             "}\n",
@@ -140,7 +140,7 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
         self.assertIn("struct Vec2: frozen (C layout, 2 fields)", text)
         self.assertIn("using: FFI, Mem", text)
         self.assertIn("param dst: Vec2 [mode: inout (mutable borrow)]", text)
-        self.assertIn("param src: Vec2 [mode: in (immutable borrow)]", text)
+        self.assertIn("param src: Vec2 [mode: @byref (read-only borrow)]", text)
         self.assertIn("param tag: i64 [mode: sink (move/consume)]", text)
 
     def test_check_json_deterministic_fix_ids(self) -> None:

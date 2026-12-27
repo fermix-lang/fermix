@@ -113,7 +113,7 @@ pub fn atomic_new(init: i64) -> AtomicI64 using (FFI) {
 }
 
 // Deprecated: prefer `AtomicI64.load`.
-pub fn atomic_load(in a: AtomicI64) -> i64 using (FFI) {
+pub fn atomic_load(a: AtomicI64) -> i64 using (FFI) {
     var v: i64 = 0;
     raw(FFI) {
         v = fmx_atomic_load(a.handle);
@@ -544,7 +544,7 @@ pub fn spawn(worker: sink fn(i64) -> unit, arg: i64) -> JoinHandle using (Spawn,
 // Arc Handles for Sync Primitives
 // =========================================================================
 
-pub fn arc_atomic_load(in a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
+pub fn arc_atomic_load(a: Arc[AtomicI64]) -> i64 using (Mem, FFI) {
     if a.addr == 0 {
         raw(FFI) {
             fermix_trap("null Arc handle");

@@ -22,10 +22,10 @@ export "C" fn item_init(inout dst: ResilientItem, id: i32, score: i32) {
     dst.score = score;
 }
 
-export "C" fn item_id(in src: ResilientItem) -> i32 {
+export "C" fn item_id(@byref src: ResilientItem) -> i32 {
     return src.id;
 }
 
-export "C" fn item_score(in src: ResilientItem) -> i32 {
+export "C" fn item_score(@byref src: ResilientItem) -> i32 {
     return src.score;
 }

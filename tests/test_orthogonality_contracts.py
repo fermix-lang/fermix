@@ -344,14 +344,14 @@ fn main() -> i32 { return 0; }
         pos_src = f"""module atomic_load_self_pos;
 import "{sync_rel}";
 
-fn read_via_in(in a: AtomicI64) -> i64 using (FFI) {{
+fn read_via_in(a: AtomicI64) -> i64 using (FFI) {{
     return a.load();
 }}
 
 fn main() -> i32 using (FFI, IO) {{
     let c: AtomicI64 = atomic_new(42);
     if c.load() != 42 {{ return 1; }}
-    if read_via_in(in c) != 42 {{ return 2; }}
+    if read_via_in(c) != 42 {{ return 2; }}
     if c.load() != 42 {{ return 3; }}
     @print("ATOMIC_LOAD_SELF_OK");
     return 0;

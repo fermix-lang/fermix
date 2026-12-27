@@ -964,7 +964,7 @@ fn emit_call_args_from(
                         emit_c_ident(stream, src, out, p);
                     } else {
                         fmx_str_push_cstr(out, "&");
-                        emit_tok_text(stream, src, out, p);
+                        emit_c_ident(stream, src, out, p);
                     }
                     p += 1;
                 } else if is_lvalue_call_arg(stream, p) && !is_ro_subscript_call_at(stream, src, p, ctx, fc, locals_head) {

@@ -247,7 +247,7 @@ fn use_vla(v: Vla[f32], rem: usize) -> usize using (Simd) {
             ),
             (
                 "e6002_vla_export_c_in_param.fmx",
-                'module t;\nexport "C" fn f(in v: Vla[f32]) -> i32 using (Simd) { return 0; }\n',
+                'module t;\nexport "C" fn f(@byref v: Vla[f32]) -> i32 using (Simd) { return 0; }\n',
             ),
             (
                 "e6002_vla_export_c_inout_param.fmx",

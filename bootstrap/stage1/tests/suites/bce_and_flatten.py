@@ -1061,8 +1061,8 @@ def verify_in_readonly_borrow_and_flatten(
     fdir = work / "in_borrow_124"
     fdir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Positive E2E test: valid `in` borrow, forwarding `in -> in`, shared aliasing `in x, in x`,
-    #    `@flatten` with >64B struct via `in` (and <=64B by value), and C23 `const ... * FMX_RESTRICT`.
+    # 1. Positive E2E test: valid read-only borrow, forwarding read-only -> read-only, shared aliasing x, x,
+    #    `@flatten` with >64B struct via read-only borrow (and <=64B by value), and C23 `const ... * FMX_RESTRICT`.
     pos_fmx = fdir / "pos_in_borrow.fmx"
     pos_c = fdir / "pos_in_borrow.c"
     pos_exe = fdir / f"pos_in_borrow{exe_suffix}"
@@ -1070,18 +1070,18 @@ def verify_in_readonly_borrow_and_flatten(
         "module pos_in_borrow;\n"
         "struct BigBuf { pub data: [u8; 128], pub tag: i64 }\n"
         "struct SmallPair { pub a: i64, pub b: i64 }\n"
-        "@flatten fn read_at(in b: BigBuf, idx: usize) -> i64 {\n"
+        "@flatten fn read_at(b: BigBuf, idx: usize) -> i64 {\n"
         "    return (b.data[idx & 127] as i64) + b.tag;\n"
         "}\n"
-        "@flatten fn sum_two(in x: BigBuf, in y: BigBuf, i: usize) -> i64 {\n"
-        "    return read_at(in x, i) + read_at(in y, i + 1);\n"
+        "@flatten fn sum_two(x: BigBuf, y: BigBuf, i: usize) -> i64 {\n"
+        "    return read_at(x, i) + read_at(y, i + 1);\n"
         "}\n"
         "@flatten fn small_byval(s: SmallPair) -> i64 { return s.a + s.b; }\n"
         "fn main() -> i32 {\n"
         "    var buf: BigBuf = BigBuf.{ data: [0; 128], tag: 10 };\n"
         "    buf.data[0] = 5;\n"
         "    buf.data[1] = 7;\n"
-        "    let v: i64 = sum_two(in buf, in buf, 0);\n"
+        "    let v: i64 = sum_two(buf, buf, 0);\n"
         "    @assert(v == 32);\n"
         "    let sp: SmallPair = SmallPair.{ a: 3, b: 4 };\n"
         "    @assert(small_byval(sp) == 7);\n"
@@ -1100,32 +1100,32 @@ def verify_in_readonly_borrow_and_flatten(
     neg_cases = [
         (
             "in_neg_reassign_param",
-            "module t; struct S { pub x: i64 } fn f(in s: S) -> i64 { s = S.{ x: 1 }; return s.x; }\n",
+            "module t; struct S { pub x: i64 } fn f(s: S) -> i64 { s = S.{ x: 1 }; return s.x; }\n",
             "E1008",
         ),
         (
             "in_neg_mutate_field",
-            "module t; struct S { pub x: i64 } fn f(in s: S) -> i64 { s.x = 2; return s.x; }\n",
+            "module t; struct S { pub x: i64 } fn f(s: S) -> i64 { s.x = 2; return s.x; }\n",
             "E1008",
         ),
         (
             "in_neg_mutate_index",
-            "module t; struct B { pub arr: [i64; 4] } fn f(in b: B) -> i64 { b.arr[0] = 9; return b.arr[0]; }\n",
+            "module t; struct B { pub arr: [i64; 4] } fn f(b: B) -> i64 { b.arr[0] = 9; return b.arr[0]; }\n",
             "E1008",
         ),
         (
             "in_neg_forward_to_inout",
-            "module t; struct S { pub x: i64 } fn mut_s(inout s: S) -> unit { s.x = 1; } fn f(in s: S) -> unit { mut_s(inout s); }\n",
+            "module t; struct S { pub x: i64 } fn mut_s(inout s: S) -> unit { s.x = 1; } fn f(s: S) -> unit { mut_s(inout s); }\n",
             "E1008",
         ),
         (
             "in_neg_mvs_inout_in_conflict",
-            "module t; struct S { pub x: i64 } fn g(inout a: S, in b: S) -> i64 { a.x = b.x; return a.x; } fn main() -> i32 { var s: S = S.{ x: 1 }; return g(inout s, in s) as i32; }\n",
+            "module t; struct S { pub x: i64 } fn g(inout a: S, b: S) -> i64 { a.x = b.x; return a.x; } fn main() -> i32 { var s: S = S.{ x: 1 }; return g(inout s, s) as i32; }\n",
             "E1003",
         ),
         (
             "in_neg_mvs_in_inout_conflict",
-            "module t; struct S { pub x: i64 } fn g(in a: S, inout b: S) -> i64 { b.x = a.x; return b.x; } fn main() -> i32 { var s: S = S.{ x: 1 }; return g(in s, inout s) as i32; }\n",
+            "module t; struct S { pub x: i64 } fn g(a: S, inout b: S) -> i64 { b.x = a.x; return b.x; } fn main() -> i32 { var s: S = S.{ x: 1 }; return g(s, inout s) as i32; }\n",
             "E1003",
         ),
         (
@@ -1209,13 +1209,13 @@ def verify_slice_views_and_flat_branch(
     pos_exe = fdir / f"pos_slice_views{exe_suffix}"
     pos_fmx.write_text(
         "module pos_slice_views;\n"
-        "@flatten fn sum_in(in s: [u8]) -> u64 {\n"
+        "@flatten fn sum_in(s: [u8]) -> u64 {\n"
         "    var acc: u64 = 0;\n"
         "    var i: usize = 0;\n"
         "    while i < s.len { acc = acc + (s[i] as u64); i += 1; }\n"
         "    return acc;\n"
         "}\n"
-        "@flatten fn xor_mut(inout dst: [u8], in src: [u8], k: u8) -> usize {\n"
+        "@flatten fn xor_mut(inout dst: [u8], src: [u8], k: u8) -> usize {\n"
         "    var p: usize = 0;\n"
         "    while p + 4 <= dst.len && p + 4 <= src.len {\n"
         "        dst[p] = src[p] ^ k;\n"
@@ -1230,12 +1230,12 @@ def verify_slice_views_and_flat_branch(
         "    var a: [u8; 32] = [0; 32];\n"
         "    var b: [u8; 32] = [0; 32];\n"
         "    for i in 0..16 { a[i] = (i + 1) as u8; }\n"
-        "    let n: usize = xor_mut(inout b[4..12], in a[0..8], 0xFF);\n"
+        "    let n: usize = xor_mut(inout b[4..12], a[0..8], 0xFF);\n"
         "    @assert(n == 8);\n"
         "    @assert(b[4] == (1 ^ 0xFF));\n"
         "    let v: [u8] = a[0..8];\n"
         "    let sub: [u8] = v[2..6];\n"
-        "    @assert(sum_in(in sub) == (3 + 4 + 5 + 6));\n"
+        "    @assert(sum_in(sub) == (3 + 4 + 5 + 6));\n"
         "    return 0;\n"
         "}\n",
         encoding="utf-8",
@@ -1252,12 +1252,12 @@ def verify_slice_views_and_flat_branch(
     neg_cases = [
         (
             "slice_in_elem_write_e1008",
-            "module t; fn bad(in s: [u8]) { if s.len > 0 { s[0] = 1; } }\n",
+            "module t; fn bad(s: [u8]) { if s.len > 0 { s[0] = 1; } }\n",
             "E1008",
         ),
         (
             "slice_var_view_of_in_e1008",
-            "module t; fn bad(in s: [u8]) { var m: [u8] = s[0..2]; m[0] = 1; }\n",
+            "module t; fn bad(s: [u8]) { var m: [u8] = s[0..2]; m[0] = 1; }\n",
             "E1008",
         ),
         (
@@ -1524,7 +1524,7 @@ def verify_dynamic_subslice_flatten_audit(
     pos_fmx.write_text(
         "module pos_dynamic_subslice;\n"
         "@flatten\n"
-        "export \"C\" fn quic_slice_early_exit(in wire: [u8], ct_end: usize) -> u64 {\n"
+        "export \"C\" fn quic_slice_early_exit(wire: [u8], ct_end: usize) -> u64 {\n"
         "    if wire.len < ct_end || ct_end < 17 { return 0; }\n"
         "    let body: [u8] = wire[17..ct_end];\n"
         "    var acc: u64 = 0;\n"
@@ -1532,7 +1532,7 @@ def verify_dynamic_subslice_flatten_audit(
         "    return acc;\n"
         "}\n"
         "@flatten\n"
-        "export \"C\" fn dns_tail_early_exit(in pkt: [u8], q_next: usize) -> u64 {\n"
+        "export \"C\" fn dns_tail_early_exit(pkt: [u8], q_next: usize) -> u64 {\n"
         "    if q_next > pkt.len { return 0; }\n"
         "    let rest: [u8] = pkt[q_next..pkt.len];\n"
         "    var pos: usize = 0;\n"
@@ -1544,7 +1544,7 @@ def verify_dynamic_subslice_flatten_audit(
         "    return acc;\n"
         "}\n"
         "@flatten\n"
-        "export \"C\" fn dyn_lo_hi_pos_if(in buf: [u8], lo: usize, hi: usize) -> u64 {\n"
+        "export \"C\" fn dyn_lo_hi_pos_if(buf: [u8], lo: usize, hi: usize) -> u64 {\n"
         "    if lo <= hi && hi <= buf.len {\n"
         "        let sub: [u8] = buf[lo..hi];\n"
         "        var acc: u64 = 0;\n"
@@ -1556,10 +1556,10 @@ def verify_dynamic_subslice_flatten_audit(
         "fn main() -> i32 {\n"
         "    var buf: [u8; 32] = [0; 32];\n"
         "    for i in 0..32 { buf[i] = (i + 1) as u8; }\n"
-        "    @assert(quic_slice_early_exit(in buf[0..32], 21) == (18 + 19 + 20 + 21));\n"
-        "    @assert(quic_slice_early_exit(in buf[0..32], 10) == 0);\n"
-        "    @assert(dns_tail_early_exit(in buf[0..32], 24) == (25 + 28 + 29 + 32));\n"
-        "    @assert(dyn_lo_hi_pos_if(in buf[0..32], 2, 5) == (3 + 4 + 5));\n"
+        "    @assert(quic_slice_early_exit(buf[0..32], 21) == (18 + 19 + 20 + 21));\n"
+        "    @assert(quic_slice_early_exit(buf[0..32], 10) == 0);\n"
+        "    @assert(dns_tail_early_exit(buf[0..32], 24) == (25 + 28 + 29 + 32));\n"
+        "    @assert(dyn_lo_hi_pos_if(buf[0..32], 2, 5) == (3 + 4 + 5));\n"
         "    return 0;\n"
         "}\n",
         encoding="utf-8",
@@ -1599,7 +1599,7 @@ def verify_dynamic_subslice_flatten_audit(
             "neg_missing_lo_guard.fmx",
             "module neg_missing_lo_guard;\n"
             "@flatten\n"
-            "fn bad_lo(in wire: [u8], ct_end: usize) -> u64 {\n"
+            "fn bad_lo(wire: [u8], ct_end: usize) -> u64 {\n"
             "    if wire.len < ct_end { return 0; }\n"
             "    let body: [u8] = wire[17..ct_end];\n"
             "    return body.len as u64;\n"
@@ -1609,7 +1609,7 @@ def verify_dynamic_subslice_flatten_audit(
             "neg_missing_hi_guard.fmx",
             "module neg_missing_hi_guard;\n"
             "@flatten\n"
-            "fn bad_hi(in wire: [u8], ct_end: usize) -> u64 {\n"
+            "fn bad_hi(wire: [u8], ct_end: usize) -> u64 {\n"
             "    if ct_end < 17 { return 0; }\n"
             "    let body: [u8] = wire[17..ct_end];\n"
             "    return body.len as u64;\n"
@@ -1619,7 +1619,7 @@ def verify_dynamic_subslice_flatten_audit(
             "neg_dns_unguarded.fmx",
             "module neg_dns_unguarded;\n"
             "@flatten\n"
-            "fn bad_dns(in pkt: [u8], q_next: usize) -> u64 {\n"
+            "fn bad_dns(pkt: [u8], q_next: usize) -> u64 {\n"
             "    let rest: [u8] = pkt[q_next..pkt.len];\n"
             "    return rest.len as u64;\n"
             "}\n",
@@ -1628,7 +1628,7 @@ def verify_dynamic_subslice_flatten_audit(
             "neg_signed_missing_nonneg.fmx",
             "module neg_signed_missing_nonneg;\n"
             "@flatten\n"
-            "fn bad_signed(in pkt: [u8], q_next: i64) -> u64 {\n"
+            "fn bad_signed(pkt: [u8], q_next: i64) -> u64 {\n"
             "    if q_next > (pkt.len as i64) { return 0; }\n"
             "    let rest: [u8] = pkt[q_next..pkt.len];\n"
             "    return rest.len as u64;\n"
@@ -1638,7 +1638,7 @@ def verify_dynamic_subslice_flatten_audit(
             "neg_wrong_demorgan_and.fmx",
             "module neg_wrong_demorgan_and;\n"
             "@flatten\n"
-            "fn bad_demorgan(in wire: [u8], ct_end: usize) -> u64 {\n"
+            "fn bad_demorgan(wire: [u8], ct_end: usize) -> u64 {\n"
             "    if wire.len < ct_end && ct_end < 17 { return 0; }\n"
             "    let body: [u8] = wire[17..ct_end];\n"
             "    return body.len as u64;\n"
@@ -1672,17 +1672,17 @@ def verify_early_exit_const_idx_and_fcore_funnel(
         "module pos_early_exit_const_idx;\n"
         "enum Tag { Empty, Val(u64) }\n"
         "@flatten\n"
-        "export \"C\" fn dns_lt_guard(in pkt: [u8]) -> u64 {\n"
+        "export \"C\" fn dns_lt_guard(pkt: [u8]) -> u64 {\n"
         "    if pkt.len < 12 { return 0; }\n"
         "    return ((pkt[0] as u64) << 8) | (pkt[11] as u64);\n"
         "}\n"
         "@flatten\n"
-        "export \"C\" fn dns_gt_swapped_guard(in pkt: [u8]) -> u64 {\n"
+        "export \"C\" fn dns_gt_swapped_guard(pkt: [u8]) -> u64 {\n"
         "    if 12 > pkt.len { return 0; }\n"
         "    return ((pkt[0] as u64) << 8) | (pkt[11] as u64);\n"
         "}\n"
         "@flatten\n"
-        "export \"C\" fn dns_le_guard(in pkt: [u8]) -> u64 {\n"
+        "export \"C\" fn dns_le_guard(pkt: [u8]) -> u64 {\n"
         "    if pkt.len <= 11 { return 0; }\n"
         "    return ((pkt[0] as u64) << 8) | (pkt[11] as u64);\n"
         "}\n"
@@ -1701,12 +1701,12 @@ def verify_early_exit_const_idx_and_fcore_funnel(
         "    var hdr: [u8; 16] = [0; 16];\n"
         "    hdr[0] = 0xAB;\n"
         "    hdr[11] = 0xCD;\n"
-        "    @assert(dns_lt_guard(in hdr[0..16]) == 0xABCD);\n"
-        "    @assert(dns_lt_guard(in hdr[0..11]) == 0);\n"
-        "    @assert(dns_gt_swapped_guard(in hdr[0..16]) == 0xABCD);\n"
-        "    @assert(dns_gt_swapped_guard(in hdr[0..11]) == 0);\n"
-        "    @assert(dns_le_guard(in hdr[0..16]) == 0xABCD);\n"
-        "    @assert(dns_le_guard(in hdr[0..11]) == 0);\n"
+        "    @assert(dns_lt_guard(hdr[0..16]) == 0xABCD);\n"
+        "    @assert(dns_lt_guard(hdr[0..11]) == 0);\n"
+        "    @assert(dns_gt_swapped_guard(hdr[0..16]) == 0xABCD);\n"
+        "    @assert(dns_gt_swapped_guard(hdr[0..11]) == 0);\n"
+        "    @assert(dns_le_guard(hdr[0..16]) == 0xABCD);\n"
+        "    @assert(dns_le_guard(hdr[0..11]) == 0);\n"
         "    @assert(fcore_match_probe(Tag.Val(37), true) == 42);\n"
         "    @assert(fcore_match_probe(Tag.Empty, false) == 10);\n"
         "    return 0;\n"
@@ -1748,7 +1748,7 @@ def verify_early_exit_const_idx_and_fcore_funnel(
             "neg_early_exit_oob_12.fmx",
             "module neg_early_exit_oob_12;\n"
             "@flatten\n"
-            "fn bad_oob(in pkt: [u8]) -> u64 {\n"
+            "fn bad_oob(pkt: [u8]) -> u64 {\n"
             "    if pkt.len < 12 { return 0; }\n"
             "    return pkt[12] as u64;\n"
             "}\n",
@@ -1757,7 +1757,7 @@ def verify_early_exit_const_idx_and_fcore_funnel(
             "neg_unguarded_const_0.fmx",
             "module neg_unguarded_const_0;\n"
             "@flatten\n"
-            "fn bad_unguarded(in pkt: [u8]) -> u64 {\n"
+            "fn bad_unguarded(pkt: [u8]) -> u64 {\n"
             "    return pkt[0] as u64;\n"
             "}\n",
         ),

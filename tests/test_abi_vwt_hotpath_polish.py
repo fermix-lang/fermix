@@ -77,7 +77,7 @@ class AbiVwtHotpathPolishTest(unittest.TestCase):
     def test_vwt_hotpath_and_trivial_fastpath(self) -> None:
         src = """export module vwt_hotpath_test abi("1.0");
 
-export "C" fn gen_len[T](in buf: FmxGenericBufHandle) -> u64 {
+export "C" fn gen_len[T](@byref buf: FmxGenericBufHandle) -> u64 {
     return buf.len;
 }
 """
@@ -227,8 +227,8 @@ int main(void) {
 
 @resilient
 export interface Greeter {
-    fn required_val(in self) -> i64;
-    fn default_val(in self) -> i64 {
+    fn required_val(self) -> i64;
+    fn default_val(self) -> i64 {
         return 42;
     }
 }

@@ -31,8 +31,8 @@ struct Point {
 }
 
 impl Point {
-    fn sum(in self) -> i64 => self.x + self.y;
-    pub fn scale(in self, k: i64) -> Point => Point.{ x: self.x * k, y: self.y * k };
+    fn sum(self) -> i64 => self.x + self.y;
+    pub fn scale(self, k: i64) -> Point => Point.{ x: self.x * k, y: self.y * k };
     fn bump(inout self, d: i64) => self.x += d;
 }
 

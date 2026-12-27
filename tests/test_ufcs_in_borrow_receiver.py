@@ -113,17 +113,17 @@ impl Drop for SmallBox {
 }
 
 impl SmallBox {
-    fn get(in self: SmallBox) -> i64 {
+    fn get(self: SmallBox) -> i64 {
         return self.val;
     }
 }
 
-fn small_extra(in s: SmallBox) -> i64 {
+fn small_extra(s: SmallBox) -> i64 {
     return s.val + 100;
 }
 
 // Already-pointer receiver forwarding for small struct
-fn small_helper(in s: SmallBox) -> i64 {
+fn small_helper(s: SmallBox) -> i64 {
     return s.get() + s.extra();
 }
 
@@ -136,22 +136,22 @@ struct BigVec {
 }
 
 impl BigVec {
-    fn sum(in self: BigVec) -> i64 {
+    fn sum(self: BigVec) -> i64 {
         return self.a + self.b + self.c + self.d;
     }
 }
 
-fn big_bonus(in v: BigVec) -> i64 {
+fn big_bonus(v: BigVec) -> i64 {
     return v.a + v.b + v.c + v.d + 10;
 }
 
 // Already-pointer receiver forwarding for large struct
-fn big_helper(in v: BigVec) -> i64 {
+fn big_helper(v: BigVec) -> i64 {
     return v.sum() + v.bonus();
 }
 
 // Already-pointer receiver forwarding for AtomicI64
-fn atomic_helper(in a: AtomicI64) -> i64 using (FFI) {
+fn atomic_helper(a: AtomicI64) -> i64 using (FFI) {
     return a.load();
 }
 
@@ -159,7 +159,7 @@ fn main() -> i32 using (FFI, IO) {
     // 1. AtomicI64 immutable let binding + forwarding
     let c_ro: AtomicI64 = atomic_new(7);
     if c_ro.load() != 7 { return 1; }
-    if atomic_helper(in c_ro) != 7 { return 2; }
+    if atomic_helper(c_ro) != 7 { return 2; }
     // Still usable (not moved by in-borrow method call)
     if c_ro.load() != 7 { return 3; }
 
@@ -167,7 +167,7 @@ fn main() -> i32 using (FFI, IO) {
     let sb: SmallBox = SmallBox.{ val: 5 };
     if sb.get() != 5 { return 4; }
     if sb.extra() != 105 { return 5; }
-    if small_helper(in sb) != 110 { return 6; }
+    if small_helper(sb) != 110 { return 6; }
     // Still usable (not moved)
     if sb.get() != 5 { return 7; }
 
@@ -175,7 +175,7 @@ fn main() -> i32 using (FFI, IO) {
     let bv: BigVec = BigVec.{ a: 1, b: 2, c: 3, d: 4 };
     if bv.sum() != 10 { return 8; }
     if bv.bonus() != 20 { return 9; }
-    if big_helper(in bv) != 30 { return 10; }
+    if big_helper(bv) != 30 { return 10; }
     if bv.sum() != 10 { return 11; }
 
     @print("UFCS_IN_BORROW_OK");

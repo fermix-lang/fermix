@@ -70,7 +70,7 @@ impl Buf {
         t.val = 99;
     }
 
-    fn push_in_tag(inout self: Buf, in t: Tag) {
+    fn push_in_tag(inout self: Buf, t: Tag) {
         self.total += t.val;
     }
 
@@ -96,7 +96,7 @@ fn check_param_receiver(inout b: Buf, data: [u8], inout t: Tag) -> i64 {
     b.inout.noop();
     b.inout.push_bytes(data);
     b.inout.push_tag(inout t);
-    b.inout.push_in_tag(in t);
+    b.inout.push_in_tag(t);
     b.inout.push_mixed(data, inout t, 10);
     let r: i64 = b.inout.push_ret(data, inout t);
     return r;
@@ -107,11 +107,11 @@ pub fn main() -> i32 {
     var t: Tag = Tag.{ val: 5 };
     let arr: [u8; 3] = [42, 2, 3];
 
-    // Local value receiver: must take &b, expand slice fat pointer, and strip inout/in keywords.
+    // Local value receiver: must take &b, expand slice fat pointer, and strip inout keyword.
     b.inout.noop();
     b.inout.push_bytes(arr);
     b.inout.push_tag(inout t);
-    b.inout.push_in_tag(in t);
+    b.inout.push_in_tag(t);
     b.inout.push_mixed(arr, inout t, 10);
     let r1: i64 = b.inout.push_ret(arr, inout t);
     // total: 1 + 3 + 5 + 99 + (3 + 99 + 10) + (3 + 77) = 300; t.val = 55
@@ -145,11 +145,11 @@ pub fn main() -> i32 {
             self.assertNotIn("inout,", c_text, f"Leaked `inout` keyword in C output:\n{c_text}")
             self.assertIn("Buf_push_bytes(&b, arr, (size_t)3);", c_text)
             self.assertIn("Buf_push_tag(&b, &t);", c_text)
-            self.assertIn("Buf_push_in_tag(&b, &(t));", c_text)
+            self.assertIn("Buf_push_in_tag(&b, t);", c_text)
             self.assertIn("Buf_push_mixed(&b, arr, (size_t)3, &t, 10);", c_text)
             self.assertIn("Buf_push_bytes(b, data, data_len);", c_text)
             self.assertIn("Buf_push_tag(b, t);", c_text)
-            self.assertIn("Buf_push_in_tag(b, t);", c_text)
+            self.assertIn("Buf_push_in_tag(b, (*t));", c_text)
             self.assertIn("Buf_push_mixed(b, data, data_len, t, 10);", c_text)
             self.assertIn("int64_t r = Buf_push_ret(b, data, data_len, t);", c_text)
 

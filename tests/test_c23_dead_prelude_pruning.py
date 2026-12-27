@@ -95,13 +95,13 @@ pub fn main() -> i64 {
 
 IDX_CHECK_FMX = """module idx_pos;
 
-pub fn get_at(in xs: [i64], i: i64) -> i64 {
+pub fn get_at(xs: [i64], i: i64) -> i64 {
     return xs[i];
 }
 
 pub fn main() -> i64 {
     let arr: [i64; 2] = [10, 20];
-    if get_at(in arr, 0) == 10 && get_at(in arr, 1) == 20 {
+    if get_at(arr, 0) == 10 && get_at(arr, 1) == 20 {
         return 0;
     }
     return 1;
@@ -126,7 +126,7 @@ pub fn main() -> i64 {
 
 BCE_SLICE_NEG_LIT_FMX = """module bce_parse;
 
-pub fn parse_magic(in buf: [u8]) -> i64 {
+pub fn parse_magic(buf: [u8]) -> i64 {
     if buf.len < 2 {
         return -1;
     }
@@ -138,7 +138,7 @@ pub fn parse_magic(in buf: [u8]) -> i64 {
 
 pub fn main() -> i64 {
     let data: [u8; 2] = [70, 77];
-    return parse_magic(in data);
+    return parse_magic(data);
 }
 """
 

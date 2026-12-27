@@ -90,7 +90,7 @@ class TestC23BoundsWindowSubK(unittest.TestCase):
     def test_read_u32_be_packet_loop_elides_all_checks(self) -> None:
         src = """module c23_bounds_window_sub_k_pos;
 
-export fn sum_u32_be_guard_lt(in buf: Slice[u8]) -> u64 {
+export fn sum_u32_be_guard_lt(buf: Slice[u8]) -> u64 {
     if buf.len < 16 {
         return 0;
     }
@@ -108,7 +108,7 @@ export fn sum_u32_be_guard_lt(in buf: Slice[u8]) -> u64 {
     return acc;
 }
 
-export fn sum_u32_be_if_ge(in buf: Slice[u8]) -> u64 {
+export fn sum_u32_be_if_ge(buf: Slice[u8]) -> u64 {
     var acc: u64 = 0;
     if buf.len >= 16 {
         var off: usize = 0;
@@ -125,7 +125,7 @@ export fn sum_u32_be_if_ge(in buf: Slice[u8]) -> u64 {
     return acc;
 }
 
-export fn sum_u32_be_strict_lt_exact_k(in buf: Slice[u8]) -> u64 {
+export fn sum_u32_be_strict_lt_exact_k(buf: Slice[u8]) -> u64 {
     if buf.len < 15 {
         return 0;
     }
@@ -143,7 +143,7 @@ export fn sum_u32_be_strict_lt_exact_k(in buf: Slice[u8]) -> u64 {
     return acc;
 }
 
-export fn sum_u32_be_strict_gt_rev(in buf: Slice[u8]) -> u64 {
+export fn sum_u32_be_strict_gt_rev(buf: Slice[u8]) -> u64 {
     if buf.len < 15 {
         return 0;
     }
@@ -173,12 +173,12 @@ fn main() -> i32 {
     data[19] = 0;
     var exact15: [u8; 15] = [0; 15];
     let expected: u64 = 16909060 + 256;
-    let r1: u64 = sum_u32_be_guard_lt(in data);
-    let r2: u64 = sum_u32_be_if_ge(in data);
-    let r3: u64 = sum_u32_be_strict_lt_exact_k(in data);
-    let r4: u64 = sum_u32_be_strict_gt_rev(in data);
-    let r5: u64 = sum_u32_be_strict_lt_exact_k(in exact15);
-    let r6: u64 = sum_u32_be_strict_gt_rev(in exact15);
+    let r1: u64 = sum_u32_be_guard_lt(data);
+    let r2: u64 = sum_u32_be_if_ge(data);
+    let r3: u64 = sum_u32_be_strict_lt_exact_k(data);
+    let r4: u64 = sum_u32_be_strict_gt_rev(data);
+    let r5: u64 = sum_u32_be_strict_lt_exact_k(exact15);
+    let r6: u64 = sum_u32_be_strict_gt_rev(exact15);
     if r1 == expected && r2 == expected && r3 == expected && r4 == expected && r5 == 0 && r6 == 0 {
         return 0;
     }
@@ -251,7 +251,7 @@ fn main() -> i32 {
     def test_negative_soundness_and_edge_oob(self) -> None:
         src = """module c23_bounds_window_sub_k_neg;
 
-export fn unguarded_sub_k(in buf: Slice[u8]) -> u32 {
+export fn unguarded_sub_k(buf: Slice[u8]) -> u32 {
     var acc: u32 = 0;
     var off: usize = 0;
     while off <= buf.len - 16 {
@@ -265,7 +265,7 @@ export fn unguarded_sub_k(in buf: Slice[u8]) -> u32 {
     return acc;
 }
 
-export fn insufficient_guard_sub_k(in buf: Slice[u8]) -> u32 {
+export fn insufficient_guard_sub_k(buf: Slice[u8]) -> u32 {
     if buf.len < 15 {
         return 0;
     }
@@ -282,7 +282,7 @@ export fn insufficient_guard_sub_k(in buf: Slice[u8]) -> u32 {
     return acc;
 }
 
-export fn edge_off_plus_16_checked(in buf: Slice[u8]) -> u8 {
+export fn edge_off_plus_16_checked(buf: Slice[u8]) -> u8 {
     if buf.len < 16 {
         return 0;
     }
@@ -297,7 +297,7 @@ export fn edge_off_plus_16_checked(in buf: Slice[u8]) -> u8 {
 
 fn main() -> i32 {
     var short_buf: [u8; 4] = [1, 2, 3, 4];
-    let _v: u32 = unguarded_sub_k(in short_buf);
+    let _v: u32 = unguarded_sub_k(short_buf);
     return 0;
 }
 """
