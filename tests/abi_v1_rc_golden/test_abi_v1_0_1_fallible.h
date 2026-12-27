@@ -52,7 +52,7 @@ typedef unsigned char fmx_bool;
 #elif defined(FMX_DLL_IMPORT) || defined(FMX_IMPORT_DLL) || defined(FMX_IMPORT) || defined(FMX_USING_DLL) || defined(FMX_USE_DLL)
 #define FMX_EXPORT __declspec(dllimport)
 #else
-#define FMX_EXPORT __declspec(dllexport)
+#define FMX_EXPORT
 #endif
 #elif defined(__GNUC__) || defined(__clang__)
 #define FMX_EXPORT __attribute__((visibility("default")))

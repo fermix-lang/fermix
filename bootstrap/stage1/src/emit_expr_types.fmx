@@ -1994,7 +1994,7 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64, include_std_b
             fmx_str_push_cstr(out, "#ifndef FMX_NORETURN\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_NORETURN [[noreturn]]\n#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)\n#define FMX_NORETURN _Noreturn\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_NORETURN __attribute__((noreturn))\n#else\n#define FMX_NORETURN\n#endif\n#endif\n");
         }
         if (m & PRL_M_EXPORT) != 0 {
-            fmx_str_push_cstr(out, "#ifndef FMX_EXPORT\n#if defined(_WIN32) || defined(__CYGWIN__)\n#define FMX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define FMX_EXPORT\n#endif\n#endif\n");
+            fmx_str_push_cstr(out, "#ifndef FMX_EXPORT\n#if defined(_WIN32) || defined(__CYGWIN__)\n#if defined(FMX_BUILD_DLL) || defined(FMX_BUILDING_DLL) || defined(FMX_DLL_EXPORT) || defined(FMX_EXPORTS)\n#define FMX_EXPORT __declspec(dllexport)\n#elif defined(FMX_DLL_IMPORT) || defined(FMX_IMPORT_DLL) || defined(FMX_IMPORT) || defined(FMX_USING_DLL) || defined(FMX_USE_DLL)\n#define FMX_EXPORT __declspec(dllimport)\n#else\n#define FMX_EXPORT\n#endif\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define FMX_EXPORT\n#endif\n#endif\n");
         }
         if (m & PRL_M_HIDDEN) != 0 {
             fmx_str_push_cstr(out, "#ifndef FMX_HIDDEN\n#if defined(__GNUC__) || defined(__clang__)\n#define FMX_HIDDEN __attribute__((visibility(\"hidden\")))\n#else\n#define FMX_HIDDEN\n#endif\n#endif\n");

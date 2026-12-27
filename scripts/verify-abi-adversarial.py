@@ -1578,6 +1578,7 @@ def run_interface_subscript_pwt_adversarial_gate(
                     "-Wall",
                     "-Wextra",
                     "-Werror",
+                    "-DFMX_BUILD_DLL",
                     "-shared",
                     f"-Wl,/implib:{provider_lib}",
                     f"-I{sub_dir}",
@@ -1596,6 +1597,7 @@ def run_interface_subscript_pwt_adversarial_gate(
                     "-Wall",
                     "-Wextra",
                     "-Werror",
+                    "-DFMX_DLL_IMPORT",
                     f"-I{sub_dir}",
                     str(host_c),
                     str(provider_lib),
@@ -1649,7 +1651,7 @@ def run_interface_subscript_pwt_adversarial_gate(
             if os.name == "nt":
                 host_cpp_bin = sub_dir / "sub_pwt_host_cpp.exe"
                 run_cmd(
-                    [cxx, "-std=c++23", "-pedantic", "-Werror", f"-I{sub_dir}", str(host_cpp), str(sub_dir / "sub_pwt_provider.lib"), "-o", str(host_cpp_bin)],
+                    [cxx, "-std=c++23", "-pedantic", "-Werror", "-DFMX_DLL_IMPORT", f"-I{sub_dir}", str(host_cpp), str(sub_dir / "sub_pwt_provider.lib"), "-o", str(host_cpp_bin)],
                     cwd=sub_dir,
                 )
                 win_env = {**os.environ, "PATH": f"{sub_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
