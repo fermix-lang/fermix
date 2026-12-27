@@ -15,7 +15,9 @@
 - **开工第 1 步原子抢锁**：建分支或改代码前，优先直接用容器透传的 `gh` 凭据一步切标签完成认领：
   `gh issue edit <ISSUE_NUMBER> --remove-label agent:ready --add-label lane:agent-N --add-label status:in-progress`
   （无需额外发占位评论；GitHub Actions 的 `Allowlisted Claim & Status Label Controller` 退居兜底，在提 PR 时依据正文 `Lane: agent-N` 自动补齐标签）。
-- **连续多 Issue 排队**：单个独立分支 PR 经本地验证并提交后，若所属泳道仍有正交的 `agent:ready` 任务且文件边界不重叠，继续推进下一项，不要单 PR 空转停机。
+- **无阻塞抢活循环（禁止 `--watch` 干等）**：单个独立分支 PR 提完、确认治理与 `Evaluate & Enable Auto-Merge` 未报红后，**立即切走**，严禁挂 `gh pr checks --watch` 干等（由 CI 与 Auto-Merge 自动收口）。按以下优先级继续推进：
+  1. **先救红灯 / 冲突 PR**：扫一遍开放 PR（`gh pr list --state open --json number,headRefName,mergeStateStatus,statusCheckRollup,labels`），优先修复**本泳道**或无人认领的 `agent/` 分支中存在 `FAILURE` 或 `DIRTY` 冲突的 PR；绝不抢其他活跃泳道（`lane:agent-M`）正在处理的 PR。
+  2. **无红灯即抢新 Issue**：若无可救的红灯/冲突 PR，立即按原子抢锁认领下一个与在途 PR 文件边界不重叠、不含 `human:architecture` / `status:in-progress` / `status:blocked` 且不触碰受保护路径的 `agent:ready` Issue 继续开工。
 - **阻塞交接**：遇上游依赖、规格歧义或受保护文件边界阻塞时，移除 `status:in-progress`、加挂 `status:blocked` 并写明阻塞原因，严禁强行绕过门禁。
 - **合入路由**：PR 自动打标采用 `review:fast`/`standard`/`deep` 与 `impact:abi`/`tcb`/`seed` 组合标签，由 CI Manifest Router 与 Domino 单头自动刷新 + Auto-Merge 收口；Agent 严禁直推或自行合并 `main`。
 
