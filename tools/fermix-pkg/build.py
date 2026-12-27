@@ -9,6 +9,7 @@ keeping the core `fermix1` compiler completely untouched.
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ CLI_SRC = TOOL_DIR / "fermix_pkg.fmx"
 RUNTIME_C = REPO_ROOT / "runtime" / "fermix_std.c"
 
 
-def find_fermix1(explicit: str | None) -> Path:
+def find_fermix1(explicit: str | None, *, seed_dir: Path | None = None) -> Path:
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit))
@@ -34,8 +35,6 @@ def find_fermix1(explicit: str | None) -> Path:
     candidates.extend([
         REPO_ROOT / "build" / "fermix1",
         REPO_ROOT / "fermix1",
-        Path("/tmp/fermix1_local"),
-        Path(tempfile.gettempdir()) / "fermix1_pkg_seed",
     ])
     for cand in candidates:
         if cand.is_file() and os.access(cand, os.X_OK):
@@ -43,7 +42,13 @@ def find_fermix1(explicit: str | None) -> Path:
     seed_c = REPO_ROOT / "bootstrap" / "seed" / "fermix1.c"
     if seed_c.is_file() and RUNTIME_C.is_file():
         cc = find_cc(None)
-        out_bin = Path(tempfile.gettempdir()) / "fermix1_pkg_seed"
+        if seed_dir is None:
+            owned_dir = Path(tempfile.mkdtemp(prefix="fermix_pkg_seed_"))
+            atexit.register(shutil.rmtree, owned_dir, True)
+            target_dir = owned_dir
+        else:
+            target_dir = seed_dir
+        out_bin = target_dir / "fermix1"
         run([
             cc, "-std=c23", "-O2",
             f"-I{REPO_ROOT / 'runtime'}",
@@ -70,7 +75,7 @@ def find_cc(explicit: str | None) -> str:
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> None:
-    proc = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
+    proc = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, check=False)
     if proc.returncode != 0:
         sys.stderr.write(f"command failed ({proc.returncode}): {' '.join(cmd)}\n")
         if proc.stdout:
@@ -115,6 +120,8 @@ def build_fermix_pkg(
             "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-function", "-Wno-unused-parameter",
         ]
+        if os.name == "nt":
+            common_flags.append("-D_CRT_SECURE_NO_WARNINGS")
         if sanitize:
             common_flags.append("-fsanitize=address,undefined")
 
@@ -147,15 +154,16 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    fermix1 = find_fermix1(args.fermix1)
-    cc = find_cc(args.cc)
-    out = build_fermix_pkg(
-        output=args.output,
-        fermix1=fermix1,
-        cc=cc,
-        sanitize=args.sanitize,
-        check_freestanding=not args.skip_freestanding_check,
-    )
+    with tempfile.TemporaryDirectory(prefix="fermix_pkg_seed_") as seed_tmp:
+        fermix1 = find_fermix1(args.fermix1, seed_dir=Path(seed_tmp))
+        cc = find_cc(args.cc)
+        out = build_fermix_pkg(
+            output=args.output,
+            fermix1=fermix1,
+            cc=cc,
+            sanitize=args.sanitize,
+            check_freestanding=not args.skip_freestanding_check,
+        )
     print(f"built {out} ({out.stat().st_size} bytes)")
     return 0
 

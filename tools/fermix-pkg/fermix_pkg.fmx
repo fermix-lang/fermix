@@ -4,7 +4,7 @@ module fermix_pkg;
 //
 // Links against the 100% freestanding `fermix_pkg_core.fmx` module for
 // SHA-256, SHA-512 + RFC 8032 Ed25519, IEEE CRC-32, FMXPKG1 structural
-// validation, O(log N) TOC binary search, 16-byte inline signature envelope,
+// validation, O(log N) TOC binary search, 24-byte inline signature envelope,
 // Fail-Closed #209 crypto policy table, and canonical `FMXSIG1\0` transcripts.
 //
 // Usage:
@@ -16,11 +16,11 @@ module fermix_pkg;
 //   fermix-pkg verify <archive.fmxlib> [--target <T>] [--abi-version <A>]
 //   fermix-pkg extract-obj <archive.fmxlib> --target <T> [--abi-version <A>] -o <out.o>
 //   fermix-pkg keygen --seed-hex <64-hex>
-//   fermix-pkg sign <in.fmxlib> --seed-hex <64-hex> [--key-id <16-hex>]
+//   fermix-pkg sign <in.fmxlib> --seed-hex <64-hex> [--key-id <32-hex>]
 //                   [--alg-id <hex|dec>] [--abi-hash <64-hex>]
 //                   [--has-untrusted-asm <0|1>] [--cap <C> ...] -o <out.fmxlib>
 //   fermix-pkg verify-sig <in.fmxlib> --pubkey-hex <64-hex>
-//                         [--expected-key-id <16-hex>] [--abi-hash <64-hex>]
+//                         [--expected-key-id <32-hex>] [--abi-hash <64-hex>]
 //                         [--has-untrusted-asm <0|1>] [--cap <C> ...]
 //                         [--target <T>] [--abi-version <A>]
 
@@ -48,7 +48,7 @@ extern "C" fn fmxpkg_crc32(data: [u8], data_n: usize) -> u32;
 extern "C" fn fmxpkg_sha256_slice(data: [u8], start: usize, data_n: usize, inout out32: [u8]) -> i64;
 extern "C" fn fmxpkg_sha256(data: [u8], data_n: usize, inout out32: [u8]) -> i64;
 extern "C" fn fmxpkg_ed25519_public_key(seed: [u8], inout pk: [u8]) -> i64;
-extern "C" fn fmxpkg_policy_check(alg_id: u16, hash_id: u8, sig_len: u16, has_ring0_or_bridge_cap: i32) -> i64;
+extern "C" fn fmxpkg_policy_check(alg_id: u16, hash_id: u8, sig_len: u32, has_ring0_or_bridge_cap: i32) -> i64;
 extern "C" fn fmxpkg_sign_envelope(
     alg_id: u16,
     hash_id: u8,
@@ -1762,7 +1762,7 @@ fn cmd_keygen(argc: i64) -> i32 using (FFI) {
     print_cstr("pubkey=");
     print_hex_bytes(pk, 32);
     print_cstr("\nkey_id=");
-    print_hex_bytes(pk_hash, 8);
+    print_hex_bytes(pk_hash, 16);
     print_cstr("\n");
     return 0;
 }
@@ -1856,10 +1856,10 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
             return 1;
         }
 
-        var key_id: [u8; 8] = @zeroed();
+        var key_id: [u8; 16] = @zeroed();
         if !cstr_eq(key_id_hex, "") {
-            if !parse_hex_cstr(key_id_hex, 8, inout key_id) {
-                print_cstr("error: invalid --key-id (expected 16 hex chars)\n");
+            if !parse_hex_cstr(key_id_hex, 16, inout key_id) {
+                print_cstr("error: invalid --key-id (expected 32 hex chars)\n");
                 return 2;
             }
         } else {
@@ -1875,7 +1875,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
                 return 1;
             }
             var j: usize = 0;
-            while j < 8 {
+            while j < 16 {
                 key_id[j] = pk_hash[j];
                 j = j + 1;
             }
@@ -1907,7 +1907,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
             return 1;
         }
 
-        var env: [u8; 80] = @zeroed();
+        var env: [u8; 88] = @zeroed();
         var env_len: i64 = -1;
         raw(FFI) {
             env_len = fmxpkg_sign_envelope(
@@ -1925,7 +1925,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
                 inout env,
             );
         }
-        if env_len != 80 {
+        if env_len != 88 {
             print_cstr("error: fail-closed signing rejected (policy/crypto code ");
             print_i64(env_len);
             print_cstr(")\n");
@@ -1936,7 +1936,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
         var env_h: i64 = 0;
         raw(FFI) { env_h = fmx_str_new(); }
         var j: usize = 0;
-        while j < 80 {
+        while j < 88 {
             let b: i64 = env[j] as i64;
             raw(FFI) { fmx_str_push_byte(env_h, b); }
             j = j + 1;
@@ -1962,7 +1962,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
         print_cstr("signed ");
         print_cstr(out_path);
         print_cstr(" key_id=");
-        print_hex_bytes(key_id, 8);
+        print_hex_bytes(key_id, 16);
         print_cstr("\n");
         return 0;
     }
@@ -2079,17 +2079,17 @@ fn cmd_verify_sig(argc: i64) -> i32 using (FFI, Mem) {
         }
 
         if !cstr_eq(exp_key_id_hex, "") {
-            var exp_kid: [u8; 8] = @zeroed();
-            if !parse_hex_cstr(exp_key_id_hex, 8, inout exp_kid) {
+            var exp_kid: [u8; 16] = @zeroed();
+            if !parse_hex_cstr(exp_key_id_hex, 16, inout exp_kid) {
                 print_cstr("error: invalid --expected-key-id\n");
                 return 2;
             }
-            if ssz < 16 {
+            if ssz < 24 {
                 print_cstr("error: truncated signature envelope\n");
                 return 1;
             }
             var j: usize = 0;
-            while j < 8 {
+            while j < 16 {
                 if env_buf[8 + j] != exp_kid[j] {
                     print_cstr("error: key_id mismatch\n");
                     return 1;

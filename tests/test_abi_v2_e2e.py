@@ -15,6 +15,7 @@ verify emitted artifacts/runtime behavior for:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 import unittest
@@ -45,7 +46,8 @@ class AbiV2CompilerE2ETests(Stage1TestCase):
         return out_c
 
     def _compile_and_run_c(self, name: str, c_path: Path, *, runtime: bool = False) -> subprocess.CompletedProcess[str]:
-        return self.compile_and_run_c(name, c_path, link_runtime=runtime)
+        extra_cflags = ("-D_CRT_SECURE_NO_WARNINGS",) if os.name == "nt" and runtime else ()
+        return self.compile_and_run_c(name, c_path, link_runtime=runtime, extra_cflags=extra_cflags)
 
     def test_dyn_interface_compiler_driven_e2e(self) -> None:
         fmx = self._write_fmx(
@@ -416,14 +418,14 @@ pub fn check_pos(x: i64) -> i64 {
         self.assertGreaterEqual(len(c_calls), 3)
         for body in c_calls:
             self.assertIn("< pwt->slot_count", body)
-            for forbidden in ("abi_magic", "abi_major", "interface_hash", "table_bytes"):
+            for forbidden in ("abi_magic", "abi_major", "interface_hash", "struct_bytes"):
                 self.assertNotIn(forbidden, body, f"unexpected {forbidden} check on C hot call path:\n{body}")
 
         rs_calls = re.findall(r"pub unsafe fn fmx_pwt_call_meter_Meter_\w+\([^)]*\)[^{]*\{.*?\n\}", rs_text, re.S)
         self.assertGreaterEqual(len(rs_calls), 3)
         for body in rs_calls:
             self.assertIn("< slot_count", body)
-            for forbidden in ("abi_magic", "abi_major", "interface_hash", "table_bytes"):
+            for forbidden in ("abi_magic", "abi_major", "interface_hash", "struct_bytes"):
                 self.assertNotIn(forbidden, body, f"unexpected {forbidden} check on Rust hot call path:\n{body}")
 
         # Runtime C test under C89/C99/C23 compile-strict and ASan+UBSan execution
@@ -453,33 +455,37 @@ typedef struct PrefixV1Table {
 } PrefixV1Table;
 
 int main(void) {
+    static const uint64_t expected_hash[4] = FMX_PWT_HASH_meter_Meter;
     int dummy = 0;
+    size_t i;
     FmxPwt_meter_Meter full_tbl;
     PrefixV1Table v1_tbl;
     FmxPwtHeader bad;
     const FmxPwtHeader *bound;
 
-    full_tbl.header.abi_magic = FERMIX_PWT_MAGIC;
-    full_tbl.header.abi_major = FERMIX_PWT_ABI_MAJOR;
-    full_tbl.header.abi_minor = 1U;
+    full_tbl.header.header.abi_magic = FERMIX_PWT_MAGIC;
+    full_tbl.header.header.abi_major = FERMIX_PWT_ABI_MAJOR;
+    full_tbl.header.header.abi_minor = 1U;
+    full_tbl.header.header.struct_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 4U * sizeof(void (*)(void)));
+    full_tbl.header.header.flags = 0U;
     full_tbl.header.slot_count = 3U;
-    full_tbl.header.table_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 4U * sizeof(void (*)(void)));
-    full_tbl.header.interface_hash = FMX_PWT_HASH_meter_Meter;
-    full_tbl.header.reserved[0] = 0U;
-    full_tbl.header.reserved[1] = 0U;
+    full_tbl.header._pad = 0U;
+    for (i = 0U; i < 4U; ++i) full_tbl.header.interface_hash[i] = expected_hash[i];
+    full_tbl.header.reserved = 0U;
     full_tbl.drop_fn = NULL;
     full_tbl.value = impl_value;
     full_tbl.scaled = NULL;
     full_tbl.bonus = impl_bonus;
 
-    v1_tbl.header.abi_magic = FERMIX_PWT_MAGIC;
-    v1_tbl.header.abi_major = FERMIX_PWT_ABI_MAJOR;
-    v1_tbl.header.abi_minor = 0U;
+    v1_tbl.header.header.abi_magic = FERMIX_PWT_MAGIC;
+    v1_tbl.header.header.abi_major = FERMIX_PWT_ABI_MAJOR;
+    v1_tbl.header.header.abi_minor = 0U;
+    v1_tbl.header.header.struct_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 3U * sizeof(void (*)(void)));
+    v1_tbl.header.header.flags = 0U;
     v1_tbl.header.slot_count = 2U;
-    v1_tbl.header.table_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 3U * sizeof(void (*)(void)));
-    v1_tbl.header.interface_hash = FMX_PWT_HASH_meter_Meter;
-    v1_tbl.header.reserved[0] = 0U;
-    v1_tbl.header.reserved[1] = 0U;
+    v1_tbl.header._pad = 0U;
+    for (i = 0U; i < 4U; ++i) v1_tbl.header.interface_hash[i] = expected_hash[i];
+    v1_tbl.header.reserved = 0U;
     v1_tbl.drop_fn = NULL;
     v1_tbl.value = impl_value;
     v1_tbl.scaled = impl_scaled;
@@ -492,24 +498,28 @@ int main(void) {
 
     /* Bad magic */
     bad = full_tbl.header;
-    bad.abi_magic = 0xDEADBEEFU;
+    bad.header.abi_magic = 0xDEADBEEFU;
     if (fmx_pwt_validate_meter_Meter(&bad) != 0 || fmx_pwt_bind_meter_Meter(&bad) != NULL) return 5;
     /* Bad major */
     bad = full_tbl.header;
-    bad.abi_major = 2U;
+    bad.header.abi_major = 2U;
     if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 6;
     /* Bad interface_hash */
     bad = full_tbl.header;
-    bad.interface_hash ^= UINT64_C(1);
+    bad.interface_hash[0] ^= UINT64_C(1);
     if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 7;
-    /* Truncated table_bytes */
+    /* Truncated struct_bytes */
     bad = full_tbl.header;
-    bad.table_bytes -= 1U;
+    bad.header.struct_bytes -= 1U;
     if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 8;
-    /* Oversized table_bytes */
+    /* Oversized struct_bytes (monotonic tail-append MUST be accepted) */
     bad = full_tbl.header;
-    bad.table_bytes += 8U;
-    if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 9;
+    bad.header.struct_bytes += 8U;
+    if (fmx_pwt_validate_meter_Meter(&bad) != 1) return 9;
+    /* Incompatible high flag bit MUST be rejected */
+    bad = full_tbl.header;
+    bad.header.flags = UINT32_C(0x00010000);
+    if (fmx_pwt_validate_meter_Meter(&bad) != 0) return 12;
     /* Overflow slot_count */
     bad = full_tbl.header;
     bad.slot_count = UINT32_MAX;
@@ -581,18 +591,21 @@ static int64_t impl_bonus(const void *self, int64_t extra) {
 }
 
 int main(void) {
+    static const uint64_t expected_hash[4] = FMX_PWT_HASH_meter_Meter;
     int dummy = 0;
+    size_t i;
     FmxPwt_meter_Meter tbl;
     const FmxPwtHeader *bound;
 
-    tbl.header.abi_magic = FERMIX_PWT_MAGIC;
-    tbl.header.abi_major = FERMIX_PWT_ABI_MAJOR;
-    tbl.header.abi_minor = 1U;
+    tbl.header.header.abi_magic = FERMIX_PWT_MAGIC;
+    tbl.header.header.abi_major = FERMIX_PWT_ABI_MAJOR;
+    tbl.header.header.abi_minor = 1U;
+    tbl.header.header.struct_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 4U * sizeof(void (*)(void)));
+    tbl.header.header.flags = 0U;
     tbl.header.slot_count = 3U;
-    tbl.header.table_bytes = (uint32_t)(FERMIX_PWT_HEADER_BYTES + 4U * sizeof(void (*)(void)));
-    tbl.header.interface_hash = FMX_PWT_HASH_meter_Meter;
-    tbl.header.reserved[0] = 0U;
-    tbl.header.reserved[1] = 0U;
+    tbl.header._pad = 0U;
+    for (i = 0U; i < 4U; ++i) tbl.header.interface_hash[i] = expected_hash[i];
+    tbl.header.reserved = 0U;
     tbl.drop_fn = NULL;
     tbl.value = impl_value;
     tbl.scaled = NULL;
@@ -643,13 +656,17 @@ fn main() {
     let slot_sz = core::mem::size_of::<usize>();
     let full_tbl = FmxPwt_meter_Meter {
         header: FmxPwtHeader {
-            abi_magic: FERMIX_PWT_MAGIC,
-            abi_major: FERMIX_PWT_ABI_MAJOR,
-            abi_minor: 1,
-            table_bytes: (FERMIX_PWT_HEADER_BYTES + 4 * slot_sz) as u32,
+            header: FmxAbiHeader {
+                abi_magic: FERMIX_PWT_MAGIC,
+                abi_major: FERMIX_PWT_ABI_MAJOR,
+                abi_minor: 1,
+                struct_bytes: (FERMIX_PWT_HEADER_BYTES + 4 * slot_sz) as u32,
+                flags: 0,
+            },
             slot_count: 3,
+            _pad: 0,
             interface_hash: FMX_PWT_HASH_meter_Meter,
-            reserved: [0, 0],
+            reserved: 0,
         },
         drop_fn: None,
         value: Some(impl_value),
@@ -658,13 +675,17 @@ fn main() {
     };
     let v1_tbl = PrefixV1Table {
         header: FmxPwtHeader {
-            abi_magic: FERMIX_PWT_MAGIC,
-            abi_major: FERMIX_PWT_ABI_MAJOR,
-            abi_minor: 0,
-            table_bytes: (FERMIX_PWT_HEADER_BYTES + 3 * slot_sz) as u32,
+            header: FmxAbiHeader {
+                abi_magic: FERMIX_PWT_MAGIC,
+                abi_major: FERMIX_PWT_ABI_MAJOR,
+                abi_minor: 0,
+                struct_bytes: (FERMIX_PWT_HEADER_BYTES + 3 * slot_sz) as u32,
+                flags: 0,
+            },
             slot_count: 2,
+            _pad: 0,
             interface_hash: FMX_PWT_HASH_meter_Meter,
-            reserved: [0, 0],
+            reserved: 0,
         },
         drop_fn: None,
         value: Some(impl_value),
@@ -679,24 +700,30 @@ fn main() {
         let bound = fmx_pwt_bind_meter_Meter(&full_tbl.header).expect("valid full table");
 
         let mut bad = full_tbl.header;
-        bad.abi_magic = 0xDEAD_BEEF;
+        bad.header.abi_magic = 0xDEAD_BEEF;
         assert!(!fmx_pwt_validate_meter_Meter(&bad));
         assert!(fmx_pwt_bind_meter_Meter(&bad).is_none());
 
         let mut bad = full_tbl.header;
-        bad.abi_major = 2;
+        bad.header.abi_major = 2;
         assert!(!fmx_pwt_validate_meter_Meter(&bad));
 
         let mut bad = full_tbl.header;
-        bad.interface_hash ^= 1;
+        bad.interface_hash[0] ^= 1;
         assert!(!fmx_pwt_validate_meter_Meter(&bad));
 
         let mut bad = full_tbl.header;
-        bad.table_bytes -= 1;
+        bad.header.struct_bytes -= 1;
         assert!(!fmx_pwt_validate_meter_Meter(&bad));
 
+        // Oversized struct_bytes (monotonic tail-append MUST be accepted)
         let mut bad = full_tbl.header;
-        bad.table_bytes += 8;
+        bad.header.struct_bytes += 8;
+        assert!(fmx_pwt_validate_meter_Meter(&bad));
+
+        // Incompatible high flag bit MUST be rejected
+        let mut bad = full_tbl.header;
+        bad.header.flags = 0x0001_0000;
         assert!(!fmx_pwt_validate_meter_Meter(&bad));
 
         let mut bad = full_tbl.header;

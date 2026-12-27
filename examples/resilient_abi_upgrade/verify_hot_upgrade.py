@@ -268,7 +268,7 @@ int main(int argc, char **argv) {
     int64_t v = fmx_pwt_call_meter_Meter_value(pwt, buf);
     int64_t s = fmx_pwt_call_meter_Meter_scaled(pwt, buf, 3);
     printf("C23 v1.0 caller OK: minor=%u slots=%u bytes=%u value=%lld scaled=%lld\n",
-           (unsigned)pwt->abi_minor, (unsigned)pwt->slot_count, (unsigned)pwt->table_bytes,
+           (unsigned)pwt->header.abi_minor, (unsigned)pwt->slot_count, (unsigned)pwt->header.struct_bytes,
            (long long)v, (long long)s);
     free(buf);
     dlclose(h);
@@ -303,7 +303,7 @@ int main(int argc, char **argv) {
     int64_t s = fmx_pwt_call_meter_Meter_scaled(pwt, buf, 3);
     int64_t b = fmx_pwt_call_meter_Meter_bonus(pwt, buf, 7);
     printf("C23 v1.1 caller OK: minor=%u slots=%u bytes=%u value=%lld scaled=%lld bonus=%lld\n",
-           (unsigned)pwt->abi_minor, (unsigned)pwt->slot_count, (unsigned)pwt->table_bytes,
+           (unsigned)pwt->header.abi_minor, (unsigned)pwt->slot_count, (unsigned)pwt->header.struct_bytes,
            (long long)v, (long long)s, (long long)b);
     free(buf);
     dlclose(h);
@@ -329,8 +329,8 @@ int main(int argc, char **argv) {
     c1_sha = sha256_file(c_v1_1_bin)
 
     ptr_bytes = 8 if sys.maxsize > 2**32 else 4
-    bytes_v1_0 = 40 + (1 + 2) * ptr_bytes
-    bytes_v1_1 = 40 + (1 + 3) * ptr_bytes
+    bytes_v1_0 = 64 + (1 + 2) * ptr_bytes
+    bytes_v1_1 = 64 + (1 + 3) * ptr_bytes
 
     # C23 Forward hot-upgrade: v1.0 caller -> v1.0 .so, then UNRECOMPILED -> v1.1 .so
     out_c0_0 = run_cmd([str(c_v1_0_bin), str(so_v1_0)], cwd=pwt_dir, env=asan_env).stdout.strip()
@@ -365,12 +365,20 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct FmxVwtPrefix {
-    magic: u32,
-    vwt_size: u32,
-    flags: u32,
+struct FmxAbiHeaderPrefix {
+    abi_magic: u32,
+    abi_major: u16,
     abi_minor: u16,
+    struct_bytes: u32,
+    flags: u32,
+}
+
+#[repr(C)]
+struct FmxVwtPrefix {
+    header: FmxAbiHeaderPrefix,
     proof_alg: u16,
+    _pad0: u16,
+    _pad1: u32,
     size: u64,
     align: u64,
 }
@@ -396,7 +404,7 @@ fn main() {
         let s = fmx_pwt_call_meter_Meter_scaled(pwt, buf.as_ptr() as *const c_void, 3);
         let hdr = *pwt;
         println!("Rust v1.0 caller OK: minor={} slots={} bytes={} value={} scaled={}",
-                 hdr.abi_minor, hdr.slot_count, hdr.table_bytes, v, s);
+                 hdr.header.abi_minor, hdr.slot_count, hdr.header.struct_bytes, v, s);
         dlclose(h);
     }
 }
@@ -426,7 +434,7 @@ fn main() {
         let b = fmx_pwt_call_meter_Meter_bonus(pwt, buf.as_ptr() as *const c_void, 7);
         let hdr = *pwt;
         println!("Rust v1.1 caller OK: minor={} slots={} bytes={} value={} scaled={} bonus={}",
-                 hdr.abi_minor, hdr.slot_count, hdr.table_bytes, v, s, b);
+                 hdr.header.abi_minor, hdr.slot_count, hdr.header.struct_bytes, v, s, b);
         dlclose(h);
     }
 }
@@ -565,7 +573,9 @@ int main(int argc, char **argv) {
 
     /* Verify exact stride formula on synthetic (size=20, align=8 -> stride=24) */
     fermix_vwt_t synth = { 0 };
-    synth.magic = FERMIX_VWT_MAGIC;
+    synth.header.abi_magic = FERMIX_ABI_MAGIC;
+    synth.header.abi_major = FERMIX_ABI_MAJOR;
+    synth.header.struct_bytes = (uint32_t)sizeof(fermix_vwt_t);
     synth.size = 20U;
     synth.align = 8U;
     synth.stride = 0U;

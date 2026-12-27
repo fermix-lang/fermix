@@ -208,7 +208,7 @@ int main(void) {
         fprintf(stderr, "PWT accessor mismatch\\n");
         return 3;
     }
-    if (vwt->magic != FERMIX_VWT_MAGIC || vwt->vwt_size != sizeof(fermix_vwt_t) || vwt->size == 0U) {
+    if (vwt->header.abi_magic != FERMIX_VWT_MAGIC || vwt->header.abi_major != FERMIX_ABI_MAJOR || vwt->header.struct_bytes < (uint32_t)sizeof(fermix_vwt_t) || vwt->_pad0 != 0U || vwt->_pad1 != 0U || vwt->reserved[0] != 0U || vwt->reserved[1] != 0U || vwt->size == 0U) {
         fprintf(stderr, "invalid VWT header\\n");
         return 4;
     }

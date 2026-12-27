@@ -5,8 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -70,7 +68,7 @@ class TestPureFermixPkg(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._tmp_dir = tempfile.TemporaryDirectory(prefix="test_pure_fmxpkg_")
         cls._bin_path = Path(cls._tmp_dir.name) / "fermix-pkg-asan"
-        fermix1 = _build_mod.find_fermix1(None)
+        fermix1 = _build_mod.find_fermix1(None, seed_dir=Path(cls._tmp_dir.name))
         cc = _build_mod.find_cc(None)
         _build_mod.build_fermix_pkg(
             output=cls._bin_path,
@@ -88,8 +86,10 @@ class TestPureFermixPkg(unittest.TestCase):
         return subprocess.run(
             [str(self._bin_path), *args],
             text=True,
+            errors="replace",
             capture_output=True,
             timeout=30,
+            check=False,
         )
 
     def _create_sample_inputs(self, workdir: Path) -> tuple[Path, Path, Path]:
@@ -137,7 +137,7 @@ class TestPureFermixPkg(unittest.TestCase):
         k1 = self._run_pkg("keygen", "--seed-hex", RFC8032_VEC1_SEED)
         self.assertEqual(k1.returncode, 0, k1.stdout + k1.stderr)
         self.assertIn(f"pubkey={RFC8032_VEC1_PUB}", k1.stdout)
-        expected_kid1 = hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:8].hex()
+        expected_kid1 = hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:16].hex()
         self.assertIn(f"key_id={expected_kid1}", k1.stdout)
 
         k2 = self._run_pkg("keygen", "--seed-hex", RFC8032_VEC2_SEED)
@@ -147,7 +147,7 @@ class TestPureFermixPkg(unittest.TestCase):
     def test_deterministic_pack_inspect_verify_extract_and_python_cross_check(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             wd = Path(td)
-            p1, hdr, obj_x86, _ = self._pack_sample(wd, "a.fmxlib", caps=("NET_CLIENT", "FS_READ"))
+            p1, _hdr, obj_x86, _ = self._pack_sample(wd, "a.fmxlib", caps=("NET_CLIENT", "FS_READ"))
             p2, _, _, _ = self._pack_sample(wd, "b.fmxlib", caps=("FS_READ", "NET_CLIENT", "FS_READ"))
 
             b1 = p1.read_bytes()
@@ -187,7 +187,7 @@ class TestPureFermixPkg(unittest.TestCase):
     def test_sign_and_verify_sig_roundtrip_and_envelope_cross_check(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             wd = Path(td)
-            unsigned_path, hdr, _, _ = self._pack_sample(wd)
+            unsigned_path, _hdr, _, _ = self._pack_sample(wd)
             signed_path = wd / "demo.signed.fmxlib"
 
             sign_proc = self._run_pkg(
@@ -210,10 +210,10 @@ class TestPureFermixPkg(unittest.TestCase):
             self.assertEqual(env.hash_id, 0x01)
             self.assertEqual(env.sig_len, 64)
             self.assertEqual(len(env.sig_bytes), 64)
-            self.assertEqual(env.key_id.hex(), hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:8].hex())
+            self.assertEqual(env.key_id.hex(), hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:16].hex())
 
             # Pure-Fermix verify-sig succeeds
-            expected_kid = hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:8].hex()
+            expected_kid = hashlib.sha256(bytes.fromhex(RFC8032_VEC1_PUB)).digest()[:16].hex()
             ver = self._run_pkg(
                 "verify-sig", str(signed_path),
                 "--pubkey-hex", RFC8032_VEC1_PUB,
@@ -380,7 +380,7 @@ class TestPureFermixPkg(unittest.TestCase):
                 self.assertNotEqual(res_sign.returncode, 0, f"sign with {alg_id:#06x} MUST fail-closed")
 
                 # Must fail-closed on verify-sig even with structurally well-formed envelope
-                forged_env = struct.pack("<HHBBH8s", alg_id, sig_len, 0x01, 0, 0, b"\x11" * 8) + (b"\xaa" * sig_len)
+                forged_env = struct.pack("<HBBI16s", alg_id, 0x01, 0, sig_len, b"\x11" * 16) + (b"\xaa" * sig_len)
                 forged_archive = _repack_with_custom_entry(base_bytes, "meta/signature.fmxenv", forged_env)
                 forged_path = wd / f"verify_{alg_id:04x}.fmxlib"
                 forged_path.write_bytes(forged_archive)
@@ -400,9 +400,9 @@ class TestPureFermixPkg(unittest.TestCase):
             signed_bytes = signed_path.read_bytes()
             entry_map = _extract_entry_map(signed_bytes)
             orig_env = entry_map["meta/signature.fmxenv"]
-            self.assertEqual(len(orig_env), 80)
+            self.assertEqual(len(orig_env), 88)
 
-            # 1. Truncated envelope (< 16B header)
+            # 1. Truncated envelope (< 24B header)
             trunc1 = wd / "trunc_hdr.fmxlib"
             trunc1.write_bytes(_repack_with_custom_entry(signed_bytes, "meta/signature.fmxenv", orig_env[:10]))
             self.assertNotEqual(
@@ -410,9 +410,9 @@ class TestPureFermixPkg(unittest.TestCase):
                 0,
             )
 
-            # 2. Truncated signature payload (79B instead of 80B)
+            # 2. Truncated signature payload (87B instead of 88B)
             trunc2 = wd / "trunc_sig.fmxlib"
-            trunc2.write_bytes(_repack_with_custom_entry(signed_bytes, "meta/signature.fmxenv", orig_env[:79]))
+            trunc2.write_bytes(_repack_with_custom_entry(signed_bytes, "meta/signature.fmxenv", orig_env[:87]))
             self.assertNotEqual(
                 self._run_pkg("verify-sig", str(trunc2), "--pubkey-hex", RFC8032_VEC1_PUB).returncode,
                 0,
@@ -420,7 +420,7 @@ class TestPureFermixPkg(unittest.TestCase):
 
             # 3. Bit-flipped signature byte
             flipped = bytearray(orig_env)
-            flipped[20] ^= 0x01
+            flipped[28] ^= 0x01
             flip_path = wd / "flip_sig.fmxlib"
             flip_path.write_bytes(_repack_with_custom_entry(signed_bytes, "meta/signature.fmxenv", bytes(flipped)))
             self.assertNotEqual(
@@ -430,7 +430,7 @@ class TestPureFermixPkg(unittest.TestCase):
 
             # 4. Non-zero envelope flags byte
             bad_flags = bytearray(orig_env)
-            bad_flags[5] = 0x01
+            bad_flags[3] = 0x01
             flags_path = wd / "bad_flags.fmxlib"
             flags_path.write_bytes(_repack_with_custom_entry(signed_bytes, "meta/signature.fmxenv", bytes(bad_flags)))
             self.assertNotEqual(

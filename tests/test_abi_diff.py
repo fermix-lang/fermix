@@ -617,7 +617,7 @@ abi_version = "FMX1";
 abi_magic = "FMX1";
 abi_major = 1;
 endian = "little";
-interface_hash = "0x1122334455667788";
+interface_hash = "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";
 
 @frozen pub struct Money {
     pub cents: i64,
@@ -634,7 +634,7 @@ vwt fmx_vwt_demo_Account {
     symbol = "fmx_vwt_demo_Account";
 }
 
-pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
+pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {
     slot[0]: read(buf: [u8]) -> i64;
     slot[1]: close() -> i32;
 }
@@ -649,14 +649,11 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
 
     def test_pwt_trailing_slot_append_is_additive_and_compatible(self) -> None:
         evolved = self.BASE_FMXI.replace(
-            'interface_hash = "0x1122334455667788";',
-            'interface_hash = "0x9988776655443322";',
-        ).replace(
-            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "    slot[1]: close() -> i32;\n"
             "}",
-            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xcccc2222dddd3333 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "    slot[1]: close() -> i32;\n"
             "    slot[2]: flush() -> i32 default;\n"
@@ -666,6 +663,119 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
         self.assertTrue(res.is_compatible, res.breaking_reasons)
         self.assertEqual(res.classification, abi_diff.ABI_CLASS_ADDITIVE)
         self.assertTrue(any("slot[2]" in r for r in res.additive_reasons))
+
+    def test_interface_hash_drift_with_additive_append_is_breaking(self) -> None:
+        drifted_pwt = self.BASE_FMXI.replace(
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "}",
+            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xcccc2222dddd3333eeee4444ffff55556666777788889999aaaa0000bbbb1111 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "    slot[2]: flush() -> i32 default;\n"
+            "}",
+        )
+        res_pwt = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, drifted_pwt)
+        self.assertFalse(res_pwt.is_compatible)
+        self.assertEqual(res_pwt.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(any("interface_hash changed" in r for r in res_pwt.breaking_reasons), res_pwt.breaking_reasons)
+
+        drifted_top = self.BASE_FMXI.replace(
+            'interface_hash = "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";',
+            'interface_hash = "0x99887766554433221100ffeeddccbbaa00112233445566778899aabbccddeeff";',
+        ).replace(
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "}",
+            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "    slot[2]: flush() -> i32 default;\n"
+            "}",
+        )
+        res_top = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, drifted_top)
+        self.assertFalse(res_top.is_compatible)
+        self.assertEqual(res_top.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(any("interface_hash changed" in r for r in res_top.breaking_reasons), res_top.breaking_reasons)
+
+    def test_pwt_duplicate_slot_and_declared_count_mismatch_are_breaking(self) -> None:
+        dup_slot = self.BASE_FMXI.replace(
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "}",
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=3 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
+            "    slot[0]: read(buf: [u8]) -> i64;\n"
+            "    slot[1]: close() -> i32;\n"
+            "    slot[1]: close_v2() -> i32;\n"
+            "}",
+        )
+        res_dup = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, dup_slot)
+        self.assertFalse(res_dup.is_compatible)
+        self.assertTrue(any("duplicate slot[1]" in r for r in res_dup.breaking_reasons), res_dup.breaking_reasons)
+
+        bad_count = self.BASE_FMXI.replace(
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {",
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=5 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {",
+        )
+        res_cnt = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, bad_count)
+        self.assertFalse(res_cnt.is_compatible)
+        self.assertTrue(any("declared slot count mismatch" in r for r in res_cnt.breaking_reasons), res_cnt.breaking_reasons)
+
+        # Newly added PWT with mismatched declared slots must also fail.
+        new_bad_pwt = self.BASE_FMXI + (
+            "\npwt fmx_pwt_demo_Writer abi_minor=0 slots=2 hash=0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff {\n"
+            "    slot[0]: write(buf: [u8]) -> i64;\n"
+            "}\n"
+        )
+        res_new = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, new_bad_pwt)
+        self.assertFalse(res_new.is_compatible)
+        self.assertTrue(any("declared slot count mismatch" in r for r in res_new.breaking_reasons), res_new.breaking_reasons)
+
+    def test_packed_frozen_structs_pub_fn_and_generic_comma_fields(self) -> None:
+        base_ext = (
+            self.BASE_FMXI
+            + "\n@packed @frozen pub struct WireHdr { pub flags: BitSet[E, u32], pub next: i64 }\n"
+            + "@frozen @packed pub struct WireTail {\n"
+            + "    pub mask: BitSet[E, u64], pub crc: u32,\n"
+            + "}\n"
+            + "pub fn plain_helper(x: i32) -> i32;\n"
+        )
+        parsed = abi_diff.parse_fmxi(base_ext)
+        self.assertIn("WireHdr", parsed.structs)
+        self.assertTrue(parsed.structs["WireHdr"].packed)
+        self.assertEqual(parsed.structs["WireHdr"].layout_kind, "frozen")
+        self.assertEqual(
+            parsed.structs["WireHdr"].fields,
+            (("flags", "BitSet[E, u32]"), ("next", "i64")),
+        )
+        self.assertIn("WireTail", parsed.structs)
+        self.assertTrue(parsed.structs["WireTail"].packed)
+        self.assertEqual(
+            parsed.structs["WireTail"].fields,
+            (("mask", "BitSet[E, u64]"), ("crc", "u32")),
+        )
+        self.assertEqual(parsed.functions.get("plain_helper"), "(x: i32) -> i32")
+
+        # Mutating generic field inside @packed @frozen struct is breaking.
+        changed_field = base_ext.replace("BitSet[E, u32]", "BitSet[E, u64]")
+        res_field = abi_diff.compare_fmxi_semantic(base_ext, changed_field)
+        self.assertFalse(res_field.is_compatible)
+        self.assertTrue(any("WireHdr" in r and "layout changed" in r for r in res_field.breaking_reasons), res_field.breaking_reasons)
+
+        # Dropping @packed is breaking.
+        dropped_packed = base_ext.replace("@packed @frozen pub struct WireHdr", "@frozen pub struct WireHdr")
+        res_pack = abi_diff.compare_fmxi_semantic(base_ext, dropped_packed)
+        self.assertFalse(res_pack.is_compatible)
+        self.assertTrue(any("changed @packed contract" in r for r in res_pack.breaking_reasons), res_pack.breaking_reasons)
+
+        # Mutating plain `pub fn` signature is breaking.
+        changed_fn = base_ext.replace("pub fn plain_helper(x: i32) -> i32;", "pub fn plain_helper(x: i64) -> i64;")
+        res_fn = abi_diff.compare_fmxi_semantic(base_ext, changed_fn)
+        self.assertFalse(res_fn.is_compatible)
+        self.assertTrue(any("plain_helper" in r and "signature changed" in r for r in res_fn.breaking_reasons), res_fn.breaking_reasons)
 
     def test_pwt_existing_slot_signature_change_is_breaking(self) -> None:
         broken = self.BASE_FMXI.replace(
@@ -679,11 +789,11 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
 
     def test_pwt_slot_removal_is_breaking(self) -> None:
         broken = self.BASE_FMXI.replace(
-            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "    slot[1]: close() -> i32;\n"
             "}",
-            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "}",
         )
@@ -740,20 +850,23 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
         self.assertFalse(res_major.is_compatible)
         self.assertTrue(any("abi_major" in r for r in res_major.breaking_reasons))
 
-        # PWT interface_hash regression without trailing slot append
+        # PWT interface_hash drift without trailing slot append
         res_pwt_hash = abi_diff.compare_fmxi_semantic(
             self.BASE_FMXI,
-            self.BASE_FMXI.replace("hash=0xaaaa0000bbbb1111", "hash=0xdeadbeefcafebabe"),
+            self.BASE_FMXI.replace(
+                "hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999",
+                "hash=0xdeadbeefcafebabe000000000000000011111111111111112222222222222222",
+            ),
         )
         self.assertFalse(res_pwt_hash.is_compatible)
         self.assertTrue(any("interface_hash" in r for r in res_pwt_hash.breaking_reasons))
 
-        # Top-level interface_hash regression without additive changes
+        # Top-level interface_hash drift without additive changes
         res_top_hash = abi_diff.compare_fmxi_semantic(
             self.BASE_FMXI,
             self.BASE_FMXI.replace(
-                'interface_hash = "0x1122334455667788";',
-                'interface_hash = "0x0000000000000000";',
+                'interface_hash = "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";',
+                'interface_hash = "0x0000000000000000000000000000000000000000000000000000000000000000";',
             ),
         )
         self.assertFalse(res_top_hash.is_compatible)
@@ -761,11 +874,11 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
 
     def test_pwt_non_tail_slot_insertion_is_breaking(self) -> None:
         broken = self.BASE_FMXI.replace(
-            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "    slot[1]: close() -> i32;\n"
             "}",
-            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111 {\n"
+            "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
             "    slot[0]: read(buf: [u8]) -> i64;\n"
             "    slot[1]: close() -> i32;\n"
             "    slot[3]: flush() -> i32 default;\n"
@@ -868,11 +981,11 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
                 ),
                 "non_tail_insert.fmxi": (
                     self.BASE_FMXI.replace(
-                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {\n"
+                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
                         "    slot[0]: read(buf: [u8]) -> i64;\n"
                         "    slot[1]: close() -> i32;\n"
                         "}",
-                        "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111 {\n"
+                        "pwt fmx_pwt_demo_Reader abi_minor=1 slots=3 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
                         "    slot[0]: read(buf: [u8]) -> i64;\n"
                         "    slot[1]: close() -> i32;\n"
                         "    slot[3]: flush() -> i32 default;\n"
@@ -882,11 +995,11 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {
                 ),
                 "slot_removed.fmxi": (
                     self.BASE_FMXI.replace(
-                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111 {\n"
+                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
                         "    slot[0]: read(buf: [u8]) -> i64;\n"
                         "    slot[1]: close() -> i32;\n"
                         "}",
-                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111 {\n"
+                        "pwt fmx_pwt_demo_Reader abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {\n"
                         "    slot[0]: read(buf: [u8]) -> i64;\n"
                         "}",
                     ),

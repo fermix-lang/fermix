@@ -86,8 +86,9 @@ enum {
     MathErr_DivByZero = 0,
     MathErr_Overflow = 1
 };
-#ifndef __FMX_RES_i64_MathErr_DEFINED
-#define __FMX_RES_i64_MathErr_DEFINED
+#ifndef FMX_RES_test_abi_v1_0_1_fallible_i64_MathErr_DEFINED
+#define FMX_RES_test_abi_v1_0_1_fallible_i64_MathErr_DEFINED
+/* Padding bytes between is_ok and u are unspecified unless zero-initialized by producer. */
 typedef struct __fmx_res_i64_MathErr {
     uint8_t is_ok;
     union {
@@ -96,8 +97,9 @@ typedef struct __fmx_res_i64_MathErr {
     } u;
 } __fmx_res_i64_MathErr;
 #endif
-#ifndef __FMX_RES_u32_i32_DEFINED
-#define __FMX_RES_u32_i32_DEFINED
+#ifndef FMX_RES_test_abi_v1_0_1_fallible_u32_i32_DEFINED
+#define FMX_RES_test_abi_v1_0_1_fallible_u32_i32_DEFINED
+/* Padding bytes between is_ok and u are unspecified unless zero-initialized by producer. */
 typedef struct __fmx_res_u32_i32 {
     uint8_t is_ok;
     union {

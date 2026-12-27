@@ -9,7 +9,7 @@ Specification: [`docs/specs/FMXLIB_AND_MANIFEST_RFC.md`](../../docs/specs/FMXLIB
 - **`fermix_pkg_core.fmx`** (100% freestanding: zero `extern "C"`, zero `raw(Mem)`, zero `raw(FFI)`, zero heap allocation; verified with `fermix1 emit --profile=freestanding` + `gcc -std=c23 -ffreestanding -Werror`):
   - Pure-Fermix **SHA-256**, **SHA-512 + RFC 8032 Ed25519**, and **IEEE CRC-32**.
   - `FMXPKG1` structural validator and `O(log N)` TOC binary search.
-  - 16-byte inline signature envelope (`<HHBBH8s` + `sig_bytes`) and canonical `FMXSIG1\0` signing transcript binding payload digest, `"FMX1"` ABI hash, `has_untrusted_asm` bit, and canonically sorted `declared_caps`.
+  - 24-byte inline signature envelope (`<HBBI16s` + `sig_bytes`) and canonical `FMXSIG1\0` signing transcript binding payload digest, `"FMX1"` ABI hash, `has_untrusted_asm` bit, and canonically sorted `declared_caps`.
   - Fail-Closed `#209` crypto policy table: `0x8001` (Ring 3 local pure-Fermix Ed25519, rejecting `RING0_EXEC` / `BRIDGE_CTL`) is supported end-to-end; Core PQ/Hybrid (`0x0002–0x0009`), disabled legacy `0x0101`, and unknown IDs **fail-closed** (never fake-pass or silently downgrade).
 - **`fermix_pkg.fmx`** (thin hosted CLI linked against `fermix_pkg_core.fmx` + `runtime/fermix_std.c`, keeping core `fermix1` untouched and `< 1 MiB`):
   - Subcommands: `pack`, `inspect`, `verify`, `extract-obj`, `keygen`, `sign`, `verify-sig`.

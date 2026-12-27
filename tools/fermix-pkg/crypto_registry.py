@@ -14,12 +14,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-# Inline signing envelope header (16 bytes, 8-byte aligned):
-# alg_id: u16, sig_len: u16, hash_id: u8, flags: u8, reserved: u16, key_id: [u8; 8]
-INLINE_ENVELOPE_HEADER_FMT = "<HHBBH8s"
-INLINE_ENVELOPE_HEADER_SIZE = struct.calcsize(INLINE_ENVELOPE_HEADER_FMT)  # 16 bytes
-KEY_ID_SIZE = 8
-KEY_ID_HEX_RE = re.compile(r"^[0-9a-f]{16}$")
+# Inline signing envelope header (24 bytes, 8-byte aligned):
+# alg_id: u16, hash_id: u8, flags: u8, sig_len: u32, key_id: [u8; 16]
+INLINE_ENVELOPE_HEADER_FMT = "<HBBI16s"
+INLINE_ENVELOPE_HEADER_SIZE = struct.calcsize(INLINE_ENVELOPE_HEADER_FMT)  # 24 bytes
+KEY_ID_SIZE = 16
+KEY_ID_HEX_RE = re.compile(r"^[0-9a-f]{32}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # Inline Hash Registry (hash_id: u8)
@@ -322,7 +322,7 @@ class SignatureAlgorithm:
 
 @dataclass(frozen=True)
 class InlineSignatureEnvelope:
-    """Parsed crypto-agile inline signing envelope (16-byte header + sig_bytes)."""
+    """Parsed crypto-agile inline signing envelope (24-byte header + sig_bytes)."""
 
     alg_id: int
     sig_len: int
@@ -332,7 +332,7 @@ class InlineSignatureEnvelope:
 
     @property
     def key_id_hex(self) -> str:
-        """Return ``key_id`` as 16 lowercase hex characters."""
+        """Return ``key_id`` as 32 lowercase hex characters."""
         return self.key_id.hex()
 
 
@@ -763,10 +763,10 @@ def enforce_endorsement_policy(
 
 
 def validate_key_id_hex(key_id: str) -> bytes:
-    """Validate a 16-char lowercase hex ``key_id`` string and return its 8 raw bytes."""
+    """Validate a 32-char lowercase hex ``key_id`` string and return its 16 raw bytes."""
     if not isinstance(key_id, str) or not KEY_ID_HEX_RE.match(key_id):
         raise CryptoPolicyError(
-            f"invalid key_id {key_id!r}: expected 16 lowercase hex chars (8 bytes)"
+            f"invalid key_id {key_id!r}: expected 32 lowercase hex chars (16 bytes)"
         )
     return bytes.fromhex(key_id)
 
@@ -775,7 +775,7 @@ def _normalize_key_id(key_id: bytes | bytearray | str) -> bytes:
     if isinstance(key_id, str):
         return validate_key_id_hex(key_id)
     if not isinstance(key_id, (bytes, bytearray)) or len(key_id) != KEY_ID_SIZE:
-        raise CryptoPolicyError(f"key_id must be exactly {KEY_ID_SIZE} bytes or 16 lowercase hex chars")
+        raise CryptoPolicyError(f"key_id must be exactly {KEY_ID_SIZE} bytes or 32 lowercase hex chars")
     return bytes(key_id)
 
 
@@ -788,7 +788,7 @@ def pack_inline_envelope(
     allowed_extension_ids: Collection[int] = (),
     allow_deprecated_legacy: bool = False,
 ) -> bytes:
-    """Pack a validated crypto-agile inline signing envelope (``<HHBBH8s`` + ``sig_bytes``)."""
+    """Pack a validated crypto-agile inline signing envelope (``<HBBI16s`` + ``sig_bytes``)."""
     validate_alg_hash_pair(
         alg_id,
         hash_id,
@@ -796,8 +796,8 @@ def pack_inline_envelope(
         allow_deprecated_legacy=allow_deprecated_legacy,
     )
     key_bytes = _normalize_key_id(key_id)
-    if not isinstance(sig_bytes, (bytes, bytearray)) or not (1 <= len(sig_bytes) <= 0xFFFF):
-        raise CryptoPolicyError("sig_bytes must be non-empty and at most 65535 bytes")
+    if not isinstance(sig_bytes, (bytes, bytearray)) or not (1 <= len(sig_bytes) <= 0xFFFFFFFF):
+        raise CryptoPolicyError("sig_bytes must be non-empty and at most 4294967295 bytes")
     expected_len = expected_sig_len_for_alg(
         alg_id,
         allowed_extension_ids=allowed_extension_ids,
@@ -811,10 +811,9 @@ def pack_inline_envelope(
     header = struct.pack(
         INLINE_ENVELOPE_HEADER_FMT,
         alg_id,
-        len(sig_bytes),
         hash_id,
         0,
-        0,
+        len(sig_bytes),
         key_bytes,
     )
     return header + bytes(sig_bytes)
@@ -835,12 +834,12 @@ def parse_inline_envelope(
             f"inline signing envelope too short: {len(raw)} bytes "
             f"(minimum {INLINE_ENVELOPE_HEADER_SIZE})"
         )
-    alg_id, sig_len, hash_id, flags, reserved, key_id = struct.unpack_from(
+    alg_id, hash_id, flags, sig_len, key_id = struct.unpack_from(
         INLINE_ENVELOPE_HEADER_FMT, raw, 0
     )
-    if flags != 0 or reserved != 0:
+    if flags != 0:
         raise CryptoPolicyError(
-            f"inline signing envelope has non-zero reserved/flags fields (flags=0x{flags:02x}, reserved=0x{reserved:04x})"
+            f"inline signing envelope has non-zero flags field (flags=0x{flags:02x})"
         )
     validate_alg_hash_pair(
         alg_id,
@@ -883,27 +882,28 @@ def compute_signing_transcript(
     key_id: bytes | bytearray | str,
     hash_id: int = DEFAULT_HASH_ID,
     flags: int = 0,
-    reserved: int = 0,
+    allowed_extension_ids: Collection[int] = (),
     allow_deprecated_legacy: bool = False,
 ) -> bytes:
     """Compute the canonical domain-separated signing transcript.
 
-    Binds ``alg_id``, ``hash_id``, ``flags``, ``reserved``, and ``key_id`` alongside
+    Binds ``alg_id``, ``hash_id``, ``flags``, and ``key_id`` alongside
     the four #209 payload/ABI/asm/capability fields. For AND-hybrid suites
     (``0x0003``, ``0x0005``, ``0x0008``, ``0x0009``) each component receives an explicit
     domain-separated sub-digest so a stripped classical or post-quantum half cannot replay
     across suites.
     """
     validate_alg_hash_pair(
-        alg_id, hash_id, allow_deprecated_legacy=allow_deprecated_legacy
+        alg_id,
+        hash_id,
+        allowed_extension_ids=allowed_extension_ids,
+        allow_deprecated_legacy=allow_deprecated_legacy,
     )
     if not isinstance(flags, int) or isinstance(flags, bool) or not (0 <= flags <= 0xFF):
         raise CryptoPolicyError(f"flags must be an unsigned 8-bit integer, got {flags!r}")
-    if not isinstance(reserved, int) or isinstance(reserved, bool) or not (0 <= reserved <= 0xFFFF):
-        raise CryptoPolicyError(f"reserved must be an unsigned 16-bit integer, got {reserved!r}")
-    if flags != 0 or reserved != 0:
+    if flags != 0:
         raise CryptoPolicyError(
-            f"signing transcript requires zero flags/reserved (flags=0x{flags:02x}, reserved=0x{reserved:04x})"
+            f"signing transcript requires zero flags (flags=0x{flags:02x})"
         )
     key_bytes = _normalize_key_id(key_id)
     if not SHA256_HEX_RE.match(payload_digest):
@@ -918,7 +918,7 @@ def compute_signing_transcript(
 
     body = bytearray()
     body.extend(b"FMXSIG1\x00")
-    body.extend(struct.pack("<HBBH8s", alg_id, hash_id, flags, reserved, key_bytes))
+    body.extend(struct.pack("<HBB16s", alg_id, hash_id, flags, key_bytes))
     body.extend(bytes.fromhex(payload_digest))
     body.extend(bytes.fromhex(fmx1_abi_hash))
     body.extend(b"\x01" if has_untrusted_asm else b"\x00")
@@ -950,7 +950,7 @@ def compute_signing_transcript(
 
 
 _ENVELOPE_REQUIRED_FIELDS: frozenset[str] = frozenset(
-    {"alg_id", "sig_len", "hash_id", "flags", "reserved", "key_id", "sig_bytes"}
+    {"alg_id", "hash_id", "flags", "sig_len", "key_id", "sig_bytes"}
 )
 
 
@@ -1050,10 +1050,9 @@ def validate_signing_envelope_dict(
             code="ENVELOPE_UNKNOWN_FIELD",
         )
     alg_id = _require_uint(envelope["alg_id"], field="alg_id", max_value=0xFFFF)
-    sig_len = _require_uint(envelope["sig_len"], field="sig_len", max_value=0xFFFF)
     hash_id = _require_uint(envelope["hash_id"], field="hash_id", max_value=0xFF)
     flags = _require_uint(envelope["flags"], field="flags", max_value=0xFF)
-    reserved = _require_uint(envelope["reserved"], field="reserved", max_value=0xFFFF)
+    sig_len = _require_uint(envelope["sig_len"], field="sig_len", max_value=0xFFFFFFFF)
     key_bytes = _normalize_key_id(envelope["key_id"])
 
     raw_sig = envelope["sig_bytes"]
@@ -1075,10 +1074,9 @@ def validate_signing_envelope_dict(
     header = struct.pack(
         INLINE_ENVELOPE_HEADER_FMT,
         alg_id,
-        sig_len,
         hash_id,
         flags,
-        reserved,
+        sig_len,
         key_bytes,
     )
     packed = header + sig_bytes
@@ -1170,6 +1168,7 @@ def verify_signing_envelope(
             alg_id=env.alg_id,
             key_id=env.key_id,
             hash_id=env.hash_id,
+            allowed_extension_ids=allowed_extension_ids,
             allow_deprecated_legacy=allow_deprecated_legacy,
         )
         expected_tx_bytes = _normalize_expected_digest(expected_transcript_digest)

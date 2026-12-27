@@ -16,4 +16,4 @@ pub enum IoErr {
 @export("C") pub fn abi_inspect_header(in hdr: PacketHeader) -> u64;
 @export("C") pub fn abi_check_unit_fallible(code: u32) -> () ! IoErr;
 @export("C") pub fn abi_cap_erased_read(buf: [u8]) -> usize;
-@export("C") pub fn abi_cstr_and_closure(path: str, cb: FmxClosure) -> i64;
+@export("C") pub fn abi_cstr_and_closure(path: CStr, cb: FmxClosure) -> i64;

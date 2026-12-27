@@ -262,7 +262,7 @@ class TestFmxlibContainer(unittest.TestCase):
     def test_signature_envelope_reserved_slot_excluded_from_manifest(self) -> None:
         crypto_registry = importlib.import_module(f"{_PKG_NAME}.crypto_registry")
         header, objs = self._sample_inputs()
-        key_id = bytes.fromhex("0123456789abcdef")
+        key_id = bytes.fromhex("0123456789abcdef0123456789abcdef")
         envelope = crypto_registry.pack_inline_envelope(
             alg_id=0x0103,
             hash_id=0x02,
@@ -279,6 +279,33 @@ class TestFmxlibContainer(unittest.TestCase):
         archive, manifest = fmxlib.verify_archive(packed)
         self.assertEqual(archive.read_entry(fmxlib.SIGNATURE_ENVELOPE_ENTRY), envelope)
         self.assertNotIn(fmxlib.SIGNATURE_ENVELOPE_ENTRY, manifest["entries"])
+
+        # V5(a): Ring-3 envelope CANNOT endorse RING0_EXEC or BRIDGE_CTL inside .fmxlib
+        for priv_cap in ("RING0_EXEC", "BRIDGE_CTL"):
+            priv_packed = fmxlib.pack_fmxlib(
+                name="priv_signed_lib",
+                version="1.0.0",
+                capabilities=[priv_cap],
+                public_header=header,
+                objects=objs,
+                extra_entries={fmxlib.SIGNATURE_ENVELOPE_ENTRY: envelope},
+            )
+            with self.assertRaisesRegex(fmxlib.FmxPkgError, "ineligible"):
+                fmxlib.verify_archive(priv_packed)
+
+        # V5(b): Omitted or None expected_abi_version MUST enforce DEFAULT_ABI_VERSION ("1.0")
+        v2_packed = fmxlib.pack_fmxlib(
+            name="future_lib",
+            version="2.0.0",
+            abi_version="2.0",
+            public_header=header,
+            objects=objs,
+        )
+        with self.assertRaisesRegex(fmxlib.FmxPkgError, "ABI version mismatch"):
+            fmxlib.verify_archive(v2_packed)
+        with self.assertRaisesRegex(fmxlib.FmxPkgError, "ABI version mismatch"):
+            fmxlib.verify_archive(v2_packed, expected_abi_version=None)
+        fmxlib.verify_archive(v2_packed, expected_abi_version="2.0")
 
         # Invalid envelope payload at the reserved slot fails closed
         with self.assertRaisesRegex(fmxlib.FmxPkgError, "invalid meta/signature.fmxenv"):
@@ -879,6 +906,12 @@ math_wheel = {{ wheel = "fermix-math", version = "0.2.0", sha256 = "{wheel_sha}"
                 fmxlib.atomic_write_bytes(custom, b"new")
                 self.assertEqual(custom.read_bytes(), b"new")
                 self.assertEqual(stat.S_IMODE(custom.lstat().st_mode), 0o640)
+
+    def test_v6_build_avoids_shared_tmp_seed_paths(self) -> None:
+        build_src = (_PKG_DIR / "build.py").read_text(encoding="utf-8")
+        self.assertNotIn("/tmp/fermix1_local", build_src)
+        self.assertNotIn('"fermix1_pkg_seed"', build_src)
+        self.assertIn("fermix_pkg_seed_", build_src)
 
 
 if __name__ == "__main__":
