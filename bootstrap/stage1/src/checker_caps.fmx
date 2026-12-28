@@ -3,6 +3,7 @@ module checker_caps;
 import runtime;
 import lexer;
 import prescan;
+import ir_defs;
 import fcore_v2;
 import hir_cfg;
 import checker_v2;
@@ -514,6 +515,78 @@ fn parse_using_flags_depth(toks: i64, src: i64, pos: i64, depth: i64) -> i64 usi
 // Encodes `using (...)` capability flags as bitmask: 1=FFI, 2=Mem, 4=Asm, 8=Spawn
 fn parse_using_flags(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     return parse_using_flags_depth(toks, src, pos, 0);
+}
+
+// Prefer FcoreV2 `using_clauses` / `cap_uses` tables, mapping `CORE_EFF_*` bits
+// (MEM=1, ASM=2, FFI=4, IO=8, ALLOC=16, SPAWN=32, SIMD=64) into `parse_using_flags`
+// bits (FFI=1, Mem=2, Asm=4, Spawn=8, Simd=16, Alloc=32, IO=64). Any capability
+// outside CORE_EFF_* (FsCap/NetCap/custom alias), named using entries, or functions
+// absent from `using_clauses` fall back to `parse_using_flags`.
+fn cap_flags_from_v2_using(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    fn_name_pos: i64,
+    using_pos: i64
+) -> i64 using (FFI) {
+    var fn_idx: i64 = -1;
+    var si: i64 = 0;
+    while si < v2.n_fn_sigs {
+        let sn: SymId = fc2_fn_name_sym(v2, fn_id_new(si));
+        if sym_id_is_valid(sn) && sym_id_idx(sn) == fn_name_pos {
+            fn_idx = si;
+            break;
+        }
+        si += 1;
+    }
+    if fn_idx < 0 {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    var clause_id: i64 = -1;
+    var ui: i64 = 0;
+    while ui < v2.n_using_clauses {
+        if fc2_using_fn_idx(v2, ui) == fn_idx {
+            clause_id = ui;
+            break;
+        }
+        ui += 1;
+    }
+    if clause_id < 0 {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    let eff: i64 = fc2_using_eff_mask(v2, clause_id);
+    var flags: i64 = 0;
+    if (eff & CORE_EFF_FFI) != 0 { flags = flags | 1; }
+    if (eff & CORE_EFF_MEM) != 0 { flags = flags | 2; }
+    if (eff & CORE_EFF_ASM) != 0 { flags = flags | 4; }
+    if (eff & CORE_EFF_SPAWN) != 0 { flags = flags | 8; }
+    if (eff & CORE_EFF_SIMD) != 0 { flags = flags | 16; }
+    if (eff & CORE_EFF_ALLOC) != 0 { flags = flags | 32; }
+    if (eff & CORE_EFF_IO) != 0 { flags = flags | 64; }
+    let cap_start: i64 = fc2_using_cap_start(v2, clause_id);
+    let cap_count: i64 = fc2_using_cap_count(v2, clause_id);
+    if cap_start < 0 || cap_count < 0 || cap_start + cap_count > v2.n_cap_uses {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    var ci: i64 = cap_start;
+    let cap_end: i64 = cap_start + cap_count;
+    while ci < cap_end {
+        let ct: i64 = fc2_cap_use_tok(v2, ci);
+        let provider: i64 = fc2_cap_use_provider(v2, ci);
+        let cflags: i64 = fc2_cap_use_flags(v2, ci);
+        if ct < 0 || provider >= 0 || (cflags & FC2_CAP_NAMED) != 0 {
+            return parse_using_flags(toks, src, using_pos);
+        }
+        let cs: i64 = fmx_ast_a(toks, ct);
+        let ce: i64 = fmx_ast_b(toks, ct);
+        let bf: i64 = cap_builtin_flag_slice(src, cs, ce - cs);
+        if bf == 0 || bf >= 128 {
+            return parse_using_flags(toks, src, using_pos);
+        }
+        flags = flags | bf;
+        ci += 1;
+    }
+    return flags;
 }
 
 fn has_flag_ffi(flags: i64) -> bool {
@@ -1086,7 +1159,7 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
             let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             if rp >= 0 {
-                let flags: i64 = parse_using_flags(toks, src, skip_fn_ret(toks, src, rp));
+                let flags: i64 = cap_flags_from_v2_using(v2, toks, src, fn_name, skip_fn_ret(toks, src, rp));
                 if flags > 0 {
                     cap_head = fmx_ast_push(cap_env, flags, fmx_ast_a(toks, fn_name), fmx_ast_b(toks, fn_name), cap_head);
                 }
@@ -1103,7 +1176,7 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
             if rp >= 0 && p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
-                let flags: i64 = parse_using_flags(toks, src, skip_fn_ret(toks, src, rp));
+                let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 let body_end: i64 = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
                 errs += check_cap_body_range(toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, p + 1, body_end - 1, flags);
             }
@@ -1227,7 +1300,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if name_pos >= 0 && rp >= 0 && q >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, q) == TOK_LBRACE {
             let using_pos: i64 = skip_fn_ret(toks, src, rp);
-            let flags: i64 = parse_using_flags(toks, src, using_pos);
+            let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, using_pos);
             let body_end: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
             cap_head = fmx_ast_push(cap_env, fn_count + 1, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), cap_head);
             fmx_ast_push(fn_meta, flags, name_pos, using_pos, q);
