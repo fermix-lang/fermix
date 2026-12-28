@@ -4352,23 +4352,22 @@ fn check_single_struct_lit(
     return errs;
 }
 
-fn check_struct_update_and_defaults(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let consts: i64 = fmx_ast_new();
     var consts_n: i64 = 0;
 
-    // Pass 1: collect top-level `const` declarations for pure-comptime default checking.
-    var depth: i64 = 0;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        let k: i64 = tok_kind(toks, p);
-        if depth == 0 && cty_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
-            fmx_ast_push(consts, 1, p + 1, 0, 0);
-            consts_n += 1;
+    // Pass 1: collect top-level `const` declarations from `v2.globals`.
+    var gi: i64 = 0;
+    while gi < v2.n_globals {
+        if (fmx_ast_c(v2.globals, gi) & FC2_GFLAG_CONST) != 0 {
+            let gname: i64 = fmx_ast_tag(v2.globals, gi);
+            if gname >= 0 && tok_kind(toks, gname) == TOK_IDENT {
+                fmx_ast_push(consts, 1, gname, 0, 0);
+                consts_n += 1;
+            }
         }
-        if k == TOK_LBRACE { depth += 1; }
-        else if k == TOK_RBRACE { depth -= 1; }
-        p += 1;
+        gi += 1;
     }
 
     // Pass 2: validate all struct default expressions (`E1008`).
@@ -4408,57 +4407,42 @@ fn check_struct_update_and_defaults(toks: i64, src: i64, diag_out: i64, ctx: i64
         si += 1;
     }
 
-    // Pass 3: validate struct literals inside all function/method bodies (`E1005` / `E1002`).
-    depth = 0;
-    p = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        let k: i64 = tok_kind(toks, p);
-        if depth <= 1 && cty_is_kw(toks, src, p, "fn") {
-            let fn_pos: i64 = p + 1;
-            var q: i64 = p + 1;
-            while true {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_EOF || qk == TOK_LBRACE || qk == TOK_SEMI { break; }
-                if qk == TOK_LPAREN { q = ct_group_end_paren(toks, q); }
-                else if qk == TOK_LBRACKET { q = ct_group_end_bracket(toks, q); }
-                else { q += 1; }
-            }
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let brb: i64 = ct_group_end_brace(toks, q);
-                var bp: i64 = q + 1;
-                while bp < brb - 1 {
-                    if tok_kind(toks, bp) == TOK_IDENT
-                        && bp + 2 < brb - 1
-                        && tok_kind(toks, bp + 1) == TOK_DOT
-                        && tok_kind(toks, bp + 2) == TOK_LBRACE
-                        && (bp == 0 || tok_kind(toks, bp - 1) != TOK_DOT || (bp >= 2 && tok_kind(toks, bp - 2) == TOK_DOT)) {
-                        let slb: i64 = ctx_find_struct_lbrace(ctx, toks, src, bp);
-                        if slb >= 0 {
-                            let lb: i64 = bp + 2;
-                            let rb: i64 = ct_group_end_brace(toks, lb);
-                            let is_match_pat: bool = rb < brb - 1
-                                && ((tok_kind(toks, rb) == TOK_EQ && rb + 1 < brb - 1 && tok_kind(toks, rb + 1) == TOK_GT)
-                                    || tok_kind(toks, rb) == TOK_PIPE
-                                    || cty_is_kw(toks, src, rb, "if"));
-                            if is_match_pat {
-                                bp = rb;
-                                continue;
-                            }
-                            errs += check_single_struct_lit(toks, src, diag_out, ctx, bp, slb, lb, rb, false, fn_pos);
-                            // Advance past `Type.{` so nested/chained struct literals inside are also checked.
-                            bp = lb + 1;
+    // Pass 3: validate struct literals inside all function/method bodies via `v2.fn_hdr_*`.
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if !fc2_fn_hdr_is_subscript(v2, hi) && q >= 0 && tok_kind(toks, q) == TOK_LBRACE {
+            let brb: i64 = ct_group_end_brace(toks, q);
+            var bp: i64 = q + 1;
+            while bp < brb - 1 {
+                if tok_kind(toks, bp) == TOK_IDENT
+                    && bp + 2 < brb - 1
+                    && tok_kind(toks, bp + 1) == TOK_DOT
+                    && tok_kind(toks, bp + 2) == TOK_LBRACE
+                    && (bp == 0 || tok_kind(toks, bp - 1) != TOK_DOT || (bp >= 2 && tok_kind(toks, bp - 2) == TOK_DOT)) {
+                    let slb: i64 = ctx_find_struct_lbrace(ctx, toks, src, bp);
+                    if slb >= 0 {
+                        let lb: i64 = bp + 2;
+                        let rb: i64 = ct_group_end_brace(toks, lb);
+                        let is_match_pat: bool = rb < brb - 1
+                            && ((tok_kind(toks, rb) == TOK_EQ && rb + 1 < brb - 1 && tok_kind(toks, rb + 1) == TOK_GT)
+                                || tok_kind(toks, rb) == TOK_PIPE
+                                || cty_is_kw(toks, src, rb, "if"));
+                        if is_match_pat {
+                            bp = rb;
                             continue;
                         }
+                        errs += check_single_struct_lit(toks, src, diag_out, ctx, bp, slb, lb, rb, false, fn_pos);
+                        // Advance past `Type.{` so nested/chained struct literals inside are also checked.
+                        bp = lb + 1;
+                        continue;
                     }
-                    bp += 1;
                 }
-                p = brb;
-                continue;
+                bp += 1;
             }
         }
-        if k == TOK_LBRACE { depth += 1; }
-        else if k == TOK_RBRACE { depth -= 1; }
-        p += 1;
+        hi += 1;
     }
 
     fmx_ast_free(consts);
