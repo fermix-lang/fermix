@@ -296,6 +296,73 @@ fn cap_map_lookup(names: i64, flags_arr: i64, n: i64, toks: i64, src: i64, tok_p
     return 0;
 }
 
+fn ce_flags_from_v2_using(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    fn_name_pos: i64,
+    using_pos: i64
+) -> i64 using (FFI) {
+    var fn_idx: i64 = -1;
+    var si: i64 = 0;
+    while si < v2.n_fn_sigs {
+        let sn: SymId = fc2_fn_name_sym(v2, fn_id_new(si));
+        if sym_id_is_valid(sn) && sym_id_idx(sn) == fn_name_pos {
+            fn_idx = si;
+            break;
+        }
+        si += 1;
+    }
+    if fn_idx < 0 {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    var clause_id: i64 = -1;
+    var ui: i64 = 0;
+    while ui < v2.n_using_clauses {
+        if fc2_using_fn_idx(v2, ui) == fn_idx {
+            clause_id = ui;
+            break;
+        }
+        ui += 1;
+    }
+    if clause_id < 0 {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    let eff: i64 = fc2_using_eff_mask(v2, clause_id);
+    var flags: i64 = 0;
+    if (eff & CORE_EFF_FFI) != 0 { flags = flags | 1; }
+    if (eff & CORE_EFF_MEM) != 0 { flags = flags | 2; }
+    if (eff & CORE_EFF_ASM) != 0 { flags = flags | 4; }
+    if (eff & CORE_EFF_SPAWN) != 0 { flags = flags | 8; }
+    if (eff & CORE_EFF_SIMD) != 0 { flags = flags | 16; }
+    if (eff & CORE_EFF_ALLOC) != 0 { flags = flags | 32; }
+    if (eff & CORE_EFF_IO) != 0 { flags = flags | 64; }
+    let cap_start: i64 = fc2_using_cap_start(v2, clause_id);
+    let cap_count: i64 = fc2_using_cap_count(v2, clause_id);
+    if cap_start < 0 || cap_count < 0 || cap_start + cap_count > v2.n_cap_uses {
+        return parse_using_flags(toks, src, using_pos);
+    }
+    var ci: i64 = cap_start;
+    let cap_end: i64 = cap_start + cap_count;
+    while ci < cap_end {
+        let ct: i64 = fc2_cap_use_tok(v2, ci);
+        let provider: i64 = fc2_cap_use_provider(v2, ci);
+        let cflags: i64 = fc2_cap_use_flags(v2, ci);
+        if ct < 0 || provider >= 0 || (cflags & FC2_CAP_NAMED) != 0 {
+            return parse_using_flags(toks, src, using_pos);
+        }
+        let cs: i64 = fmx_ast_a(toks, ct);
+        let ce: i64 = fmx_ast_b(toks, ct);
+        let bf: i64 = cap_builtin_flag_slice(src, cs, ce - cs);
+        if bf == 0 || bf >= 128 {
+            return parse_using_flags(toks, src, using_pos);
+        }
+        flags = flags | bf;
+        ci += 1;
+    }
+    return flags;
+}
+
 fn collect_cap_map(v2: FcoreV2Module, toks: i64, src: i64, names: i64, flags_arr: i64) -> i64 using (FFI) {
     var n: i64 = 0;
     var hi: i64 = 0;
@@ -306,7 +373,7 @@ fn collect_cap_map(v2: FcoreV2Module, toks: i64, src: i64, names: i64, flags_arr
             if name_pos >= 0 && rp >= 0 && tok_kind(toks, name_pos) == TOK_IDENT {
                 var fl: i64 = 0;
                 if fc2_fn_hdr_has_using(v2, hi) {
-                    fl = parse_using_flags(toks, src, skip_fn_ret(toks, src, rp));
+                    fl = ce_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 }
                 let p: i64 = name_pos - 1;
                 if (p >= 1 && tok_is_kw(toks, src, p - 1, "extern")) || (p >= 2 && tok_kind(toks, p - 1) == TOK_STR && tok_is_kw(toks, src, p - 2, "extern")) {
