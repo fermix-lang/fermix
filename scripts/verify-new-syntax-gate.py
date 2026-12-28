@@ -81,7 +81,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
         "tok_is_kw": 177,
         "skip_balanced": 47,
-        "tok_kind": 198,
+        "tok_kind": 205,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {

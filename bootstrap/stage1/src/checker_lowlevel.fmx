@@ -2225,9 +2225,10 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                 while pi < pcount {
                     let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
                     let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
-                    let is_indirect: bool = pmode == FC2_PM_IN || pmode == FC2_PM_INOUT;
+                    let pname_sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                    let is_byref: bool = pname_sym.idx >= 2 && is_byref_param_attr(toks, src, pname_sym.idx - 2);
+                    let is_indirect: bool = pmode == FC2_PM_IN || pmode == FC2_PM_INOUT || is_byref;
                     if !is_indirect && fc2_type_is_valid(v2, ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_VECTOR {
-                        let pname_sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
                         emit_diag_ident_with_hint(
                             diag_out, src, toks, pname_sym.idx, "E6002", fn_pos,
                             "cannot pass `Simd[T, N]` by value across C ABI boundary in `", fn_pos, "` (avoids `-Wpsabi` and preserves FMX1 C89 header hygiene)",
@@ -2343,20 +2344,6 @@ fn cl_check_vla_layout_query(
     return -1;
 }
 
-fn cl_type_contains_vla(v2: FcoreV2Module, tid: TypeId, depth: i64) -> bool using (FFI) {
-    if depth > 8 || !fc2_type_is_valid(v2, tid) {
-        return false;
-    }
-    let tk: i64 = fmx_ast_tag(v2.types, tid.idx);
-    if tk == FC2_TY_VLA {
-        return true;
-    }
-    if tk == FC2_TY_ARRAY || tk == FC2_TY_SLICE || tk == FC2_TY_PTR {
-        return cl_type_contains_vla(v2, fc2_type_elem(v2, tid), depth + 1);
-    }
-    return false;
-}
-
 fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
 
@@ -2429,40 +2416,56 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                 }
             }
         } else if dk == FC2_DECL_FN {
-            let is_c_abi_fn: bool = (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN)) != 0;
+            let is_c_abi_fn: bool = (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN)) != 0 || fc2_decl_has_attr(v2, toks, src, di, "export");
             let fn_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
             let hi: i64 = fc2_find_fn_hdr(v2, fn_pos);
+            let lp: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
+            let rp_end: i64 = if hi >= 0 { fc2_fn_hdr_after_params(v2, hi) } else { -1 };
             let cur: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
-            let fidx: i64 = fc2_find_fn_sig_idx(v2, toks, src, fn_pos);
             let vla_vars: i64 = fmx_ast_new();
             var n_vla_vars: i64 = 0;
-            if fidx >= 0 {
-                let fid: FnId = fn_id_new(fidx);
-                let pcount: i64 = fc2_fn_param_count(v2, fid);
-                var pi: i64 = 0;
-                while pi < pcount {
-                    let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
-                    if cl_type_contains_vla(v2, ptid, 0) {
-                        let pname_sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
-                        fmx_ast_push(vla_vars, 1, pname_sym.idx, 0, 0);
-                        n_vla_vars += 1;
-                        if is_c_abi_fn {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, pname_sym.idx, "E6002", fn_pos,
-                                "cannot pass sizeless register-only `Vla[T]` across C/FMX1 ABI boundary in `", fn_pos, "`",
-                                "pass a scalar slice (`[T]` / `inout [T]`) and bind active lanes with `vsetvl(rem)` instead"
-                            );
-                            errs += 1;
-                        }
+            if lp >= 0 && rp_end >= 0 && tok_kind(toks, lp) == TOK_LPAREN {
+                var pp: i64 = lp + 1;
+                while pp < rp_end - 1 {
+                    let ppk: i64 = tok_kind(toks, pp);
+                    if ppk == TOK_EOF { break; }
+                    if is_ellipsis_tok(toks, pp) {
+                        pp += 3;
+                        if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+                        continue;
                     }
-                    pi += 1;
+                    pp = skip_byref_param_attr(toks, src, pp);
+                    if cl_is_param_mod_kw(toks, src, pp) {
+                        pp += 1;
+                    }
+                    if pp < rp_end - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                        let pname: i64 = pp;
+                        let ty_pos: i64 = pp + 2;
+                        let pe: i64 = cl_skip_item_end(toks, ty_pos, rp_end - 1, false);
+                        let vpos: i64 = vla_span_contains_type(toks, src, ty_pos, pe);
+                        if vpos >= 0 {
+                            fmx_ast_push(vla_vars, 1, pname, 0, 0);
+                            n_vla_vars += 1;
+                            if is_c_abi_fn {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, vpos, "E6002", fn_pos,
+                                    "cannot pass sizeless register-only `Vla[T]` across C/FMX1 ABI boundary in `", fn_pos, "`",
+                                    "pass a scalar slice (`[T]` / `inout [T]`) and bind active lanes with `vsetvl(rem)` instead"
+                                );
+                                errs += 1;
+                            }
+                        }
+                        pp = pe;
+                    } else {
+                        pp = cl_skip_item_end(toks, pp, rp_end - 1, false);
+                    }
+                    if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
                 }
-                if is_c_abi_fn {
-                    let rtid: TypeId = fc2_fn_ret_type(v2, fid);
-                    let etid: TypeId = fc2_fn_err_type(v2, fid);
-                    if cl_type_contains_vla(v2, rtid, 0) || cl_type_contains_vla(v2, etid, 0) {
+                if is_c_abi_fn && cur > rp_end && tok_kind(toks, rp_end) == TOK_ARROW {
+                    let vret: i64 = vla_span_contains_type(toks, src, rp_end + 1, cur);
+                    if vret >= 0 {
                         emit_diag_ident_with_hint(
-                            diag_out, src, toks, fn_pos, "E6002", fn_pos,
+                            diag_out, src, toks, vret, "E6002", fn_pos,
                             "cannot return sizeless register-only `Vla[T]` across C/FMX1 ABI boundary in `", fn_pos, "`",
                             "write results into an `inout [T]` scalar slice parameter instead"
                         );
