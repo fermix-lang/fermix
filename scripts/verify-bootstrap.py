@@ -49,6 +49,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 FERMIX1_SIZE_LIMIT_BYTES: int = 8_388_608  # 8 MiB (v4 approved headroom for core fermix)
@@ -81,6 +82,13 @@ def resolve_opt_level(
     if decoupled and not refresh_seed:
         return "O1"
     return "O2"
+
+
+def resolve_cached_seed_opt_level(requested: str, resolved: str) -> str:
+    """Cached stage1_seed/stage1_old binaries default to -O2 unless `--opt-level` is explicit."""
+    if requested == "auto":
+        return "O2"
+    return _normalize_opt_level(resolved)
 
 
 def _uses_gcc_or_clang(cc: str | None) -> bool:
@@ -249,6 +257,18 @@ def compute_seed_cache_key(
     return hasher.hexdigest()
 
 
+def _load_run_tests_parallel_module(root: Path):
+    rtp_path = root / "scripts" / "run_tests_parallel.py"
+    if not rtp_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("fermix_rtp_multitu", rtp_path)
+    if spec is None or spec.loader is None:
+        return None
+    rtp_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rtp_mod)
+    return rtp_mod
+
+
 def _compile_stage1_c(
     cc: str,
     c_src: Path,
@@ -258,38 +278,36 @@ def _compile_stage1_c(
     root: Path,
     *,
     opt_level: str = "O2",
+    no_split: bool = False,
 ) -> None:
     flags = stage1_build_flags(cc=cc, opt_level=opt_level)
     norm_opt = _normalize_opt_level(opt_level)
     if _uses_gcc_or_clang(cc) and std_c == std_inc / "fermix_std.c":
-        rtp_path = root / "scripts" / "run_tests_parallel.py"
-        if rtp_path.is_file():
-            spec = importlib.util.spec_from_file_location("fermix_rtp_multitu", rtp_path)
-            if spec is not None and spec.loader is not None:
-                rtp_mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(rtp_mod)
-                std_val = next((f.removeprefix("-std=") for f in flags if f.startswith("-std=")), "c23")
-                extra_cflags = [
-                    f for f in flags
-                    if not f.startswith("-std=")
-                    and f != f"-{norm_opt}"
-                    and f != "-pipe"
-                    and not f.startswith("-Wl,")
-                ]
-                extra_ldflags = [f for f in flags if f.startswith("-Wl,")]
-                rtp_mod.compile_c_binary(
-                    cc,
-                    c_src,
-                    std_inc,
-                    out_bin,
-                    opt_flag=f"-{norm_opt}",
-                    extra_cflags=extra_cflags,
-                    extra_ldflags=extra_ldflags,
-                    include_fwrapv=False,
-                    std_candidates=(std_val,),
-                    cwd=root,
-                )
-                return
+        rtp_mod = _load_run_tests_parallel_module(root)
+        if rtp_mod is not None:
+            std_val = next((f.removeprefix("-std=") for f in flags if f.startswith("-std=")), "c23")
+            extra_cflags = [
+                f for f in flags
+                if not f.startswith("-std=")
+                and f != f"-{norm_opt}"
+                and f != "-pipe"
+                and not f.startswith("-Wl,")
+            ]
+            extra_ldflags = [f for f in flags if f.startswith("-Wl,")]
+            rtp_mod.compile_c_binary(
+                cc,
+                c_src,
+                std_inc,
+                out_bin,
+                opt_flag=f"-{norm_opt}",
+                shards=1 if no_split else None,
+                extra_cflags=extra_cflags,
+                extra_ldflags=extra_ldflags,
+                include_fwrapv=False,
+                std_candidates=(std_val,),
+                cwd=root,
+            )
+            return
     subprocess.run(
         [
             cc,
@@ -303,6 +321,144 @@ def _compile_stage1_c(
         cwd=root,
         check=True,
     )
+
+
+def _compile_stage1_c_with_split(
+    cc: str,
+    c_src: Path,
+    std_c: Path,
+    std_inc: Path,
+    out_bin: Path,
+    root: Path,
+    *,
+    opt_level: str = "O2",
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
+) -> None:
+    """Compile a Stage-1 C source, splitting it into parallel TUs when possible."""
+    if no_split:
+        print(f"SPLIT COMPILE DISABLED (--no-split): compiling {c_src.name} as a single translation unit")
+        _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+        return
+    if not _uses_gcc_or_clang(cc) or std_c != std_inc / "fermix_std.c":
+        print(
+            f"SPLIT COMPILE UNAVAILABLE for {c_src.name}: unsupported compiler/runtime layout; "
+            "falling back to single-file compile"
+        )
+        _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+        return
+    try:
+        rtp_mod = _load_run_tests_parallel_module(root)
+    except Exception as exc:
+        print(
+            f"SPLIT COMPILE UNAVAILABLE for {c_src.name}: failed to load run_tests_parallel ({exc}); "
+            "falling back to single-file compile"
+        )
+        _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+        return
+    if rtp_mod is None:
+        print(
+            f"SPLIT COMPILE UNAVAILABLE for {c_src.name}: scripts/run_tests_parallel.py not found; "
+            "falling back to single-file compile"
+        )
+        _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+        return
+
+    if split_tus > 0:
+        shards = split_tus
+    else:
+        shards = rtp_mod._default_tu_shards()
+    if shards < 2:
+        print(
+            f"SPLIT COMPILE DISABLED (--split-tus {shards}): compiling {c_src.name} as a single translation unit"
+        )
+        _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+        return
+
+    with tempfile.TemporaryDirectory(prefix="fermix_split_") as split_tmp:
+        split_dir = Path(split_tmp)
+        try:
+            shard_srcs = rtp_mod.split_monolithic_c(c_src, split_dir, shards)
+        except Exception as exc:
+            print(
+                f"SPLIT COMPILE FAILED for {c_src.name}: split_monolithic_c error ({exc}); "
+                "falling back to single-file compile"
+            )
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+            return
+        if shard_srcs is None:
+            print(
+                f"SPLIT COMPILE UNAVAILABLE for {c_src.name}: below multi-TU thresholds or unsplittable; "
+                "falling back to single-file compile"
+            )
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+            return
+
+        flags = stage1_build_flags(cc=cc, opt_level=opt_level)
+        norm_opt = _normalize_opt_level(opt_level)
+        std_val = next((f.removeprefix("-std=") for f in flags if f.startswith("-std=")), "c23")
+        compile_flags = [f for f in flags if not f.startswith("-Wl,")]
+        link_flags = [f for f in flags if f.startswith("-Wl,")]
+        compile_jobs: list[tuple[Path, Path]] = [
+            (sp, split_dir / f"{sp.stem}.o") for sp in shard_srcs
+        ]
+        compile_jobs.append((std_c, split_dir / "fermix_std.o"))
+
+        def _compile_one(job: tuple[Path, Path]) -> tuple[str, int, str]:
+            src_p, obj_p = job
+            proc = subprocess.run(
+                [
+                    cc,
+                    *compile_flags,
+                    "-c",
+                    f"-I{split_dir}",
+                    f"-I{std_inc}",
+                    str(src_p),
+                    "-o",
+                    str(obj_p),
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return src_p.name, proc.returncode, (proc.stderr or proc.stdout).strip()
+
+        max_workers = jobs if jobs > 0 else len(compile_jobs)
+        max_workers = max(1, min(max_workers, len(compile_jobs)))
+        failed_err = ""
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_compile_one, job) for job in compile_jobs]
+            for fut in as_completed(futures):
+                src_name, rc, err = fut.result()
+                if rc != 0 and not failed_err:
+                    failed_err = f"{src_name}: {err}"
+        if failed_err:
+            print(
+                f"SPLIT COMPILE FAILED for {c_src.name}: {failed_err}; falling back to single-file compile"
+            )
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+            return
+        objs = [str(obj_p) for _, obj_p in compile_jobs]
+        link_proc = subprocess.run(
+            [cc, f"-std={std_val}", f"-{norm_opt}", *link_flags, *objs, "-o", str(out_bin)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if link_proc.returncode != 0 or not out_bin.is_file():
+            err = (link_proc.stderr or link_proc.stdout).strip()
+            print(
+                f"SPLIT LINK FAILED for {c_src.name}: {err}; falling back to single-file compile"
+            )
+            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level, no_split=True)
+            return
+        print(
+            f"SPLIT COMPILE OK: {c_src.name} -> {len(shard_srcs)} shards "
+            f"(split_tus={shards}, jobs={max_workers}, -{norm_opt})"
+        )
 
 
 def _atomic_write_file(target: Path, data: bytes, mode: int | None = None) -> None:
@@ -335,15 +491,40 @@ def _compile_seed_with_cache(
     opt_level: str = "O2",
     use_cache: bool = True,
     cache_dir: Path | None = None,
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
 ) -> bool:
     """Compile the Stage-1 seed binary using the atomic local cache. Returns True on cache hit."""
     if not use_cache:
-        _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+        _compile_stage1_c_with_split(
+            cc,
+            seed_c,
+            std_c,
+            std_inc,
+            out_bin,
+            root,
+            opt_level=opt_level,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
+        )
         return False
 
     std_h = std_inc / "fermix_std.h"
     if not std_h.is_file():
-        _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+        _compile_stage1_c_with_split(
+            cc,
+            seed_c,
+            std_c,
+            std_inc,
+            out_bin,
+            root,
+            opt_level=opt_level,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
+        )
         return False
 
     flags = stage1_build_flags(cc=cc, opt_level=opt_level)
@@ -358,7 +539,18 @@ def _compile_seed_with_cache(
         return True
 
     print(f"SEED CACHE MISS: compiling {seed_c.name} -> {cached_bin.name} (-{opt_level})")
-    _compile_stage1_c(cc, seed_c, std_c, std_inc, out_bin, root, opt_level=opt_level)
+    _compile_stage1_c_with_split(
+        cc,
+        seed_c,
+        std_c,
+        std_inc,
+        out_bin,
+        root,
+        opt_level=opt_level,
+        no_split=no_split,
+        split_tus=split_tus,
+        jobs=jobs,
+    )
     _atomic_write_file(cached_bin, out_bin.read_bytes(), mode=0o755)
     return False
 
@@ -372,8 +564,12 @@ def _run_decoupled_chain(
     work: Path,
     *,
     opt_level: str = "O2",
+    seed_opt_level: str = "O2",
     use_cache: bool = False,
     cache_dir: Path | None = None,
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
 ) -> tuple[Path, Path, str, str] | None:
     """Run stage1_old -> stage2.c -> stage2 -> stage3.c -> stage3 -> stage4.c and check fixed point."""
     std_c = root / "runtime" / "fermix_std.c"
@@ -386,11 +582,19 @@ def _run_decoupled_chain(
     stage3 = work / f"stage3{exe}"
     stage4_c = work / "stage4.c"
 
-    def _compile_stage(c_src: Path, out_bin: Path) -> None:
-        if opt_level == "O2":
-            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root)
-        else:
-            _compile_stage1_c(cc, c_src, std_c, std_inc, out_bin, root, opt_level=opt_level)
+    def _compile_stage(c_src: Path, out_bin: Path, stage_opt: str = opt_level) -> None:
+        _compile_stage1_c_with_split(
+            cc,
+            c_src,
+            std_c,
+            std_inc,
+            out_bin,
+            root,
+            opt_level=stage_opt,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
+        )
 
     if use_cache:
         _compile_seed_with_cache(
@@ -400,12 +604,15 @@ def _run_decoupled_chain(
             std_inc,
             stage1_old,
             root,
-            opt_level=opt_level,
+            opt_level=seed_opt_level,
             use_cache=True,
             cache_dir=cache_dir,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
         )
     else:
-        _compile_stage(seed, stage1_old)
+        _compile_stage(seed, stage1_old, seed_opt_level)
     subprocess.run([str(stage1_old), str(src), str(stage2_c)], cwd=root, check=True)
 
     _compile_stage(stage2_c, stage2)
@@ -492,6 +699,9 @@ def verify_from_seed(
     *,
     opt_level: str = "O2",
     use_cache: bool = True,
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
 ) -> int:
     seed = root / "bootstrap" / "seed" / "fermix1.c"
     std_c = root / "runtime" / "fermix_std.c"
@@ -512,6 +722,9 @@ def verify_from_seed(
             root,
             opt_level=opt_level,
             use_cache=use_cache,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
         )
         if check_binary_size(stage1, work) != 0:
             return 1
@@ -543,7 +756,11 @@ def verify_decoupled(
     out_stage1: Path | None = None,
     *,
     opt_level: str = "O1",
+    seed_opt_level: str = "O2",
     use_cache: bool = True,
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
 ) -> int:
     """Verify strict Stage-1 self-hosting fixed point without failing on seed drift."""
     seed = root / "bootstrap" / "seed" / "fermix1.c"
@@ -560,7 +777,11 @@ def verify_decoupled(
             exe,
             work,
             opt_level=opt_level,
+            seed_opt_level=seed_opt_level,
             use_cache=use_cache,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
         )
         if result is None:
             return 1
@@ -589,6 +810,9 @@ def refresh_seed(
     *,
     opt_level: str = "O2",
     use_cache: bool = True,
+    no_split: bool = False,
+    split_tus: int = 0,
+    jobs: int = 0,
 ) -> int:
     """Rebuild Stage-1 to fixed point, atomically refresh `bootstrap/seed/fermix1.c`, and verify."""
     seed = root / "bootstrap" / "seed" / "fermix1.c"
@@ -605,7 +829,11 @@ def refresh_seed(
             exe,
             work,
             opt_level=opt_level,
+            seed_opt_level=opt_level,
             use_cache=use_cache,
+            no_split=no_split,
+            split_tus=split_tus,
+            jobs=jobs,
         )
         if result is None:
             return 1
@@ -628,6 +856,9 @@ def refresh_seed(
         out_stage1=out_stage1,
         opt_level=opt_level,
         use_cache=use_cache,
+        no_split=no_split,
+        split_tus=split_tus,
+        jobs=jobs,
     )
 
 
@@ -745,6 +976,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Bypass the local Stage-1 seed binary cache ($FERMIX_SEED_CACHE_DIR).",
     )
     parser.add_argument(
+        "--no-split",
+        action="store_true",
+        help="Disable multi-TU split compilation and compile generated C as a single translation unit.",
+    )
+    parser.add_argument(
+        "--split-tus",
+        type=int,
+        default=0,
+        metavar="N",
+        help=(
+            "Split generated Stage-1 C into N parallel translation units "
+            "(default: 0 -> auto from available CPUs, capped at 8)."
+        ),
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Maximum parallel C compile jobs for split compilation (default: 0 -> one job per TU).",
+    )
+    parser.add_argument(
         "--out-stage1",
         type=Path,
         default=None,
@@ -768,6 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
         decoupled=args.decoupled,
         refresh_seed=args.refresh_seed,
     )
+    cached_seed_opt_level = resolve_cached_seed_opt_level(args.opt_level, opt_level)
     use_cache = not args.no_cache
     if args.refresh_seed:
         return refresh_seed(
@@ -779,6 +1033,9 @@ def main(argv: list[str] | None = None) -> int:
             out_stage1=args.out_stage1,
             opt_level=opt_level,
             use_cache=use_cache,
+            no_split=args.no_split,
+            split_tus=args.split_tus,
+            jobs=args.jobs,
         )
     if args.decoupled:
         return verify_decoupled(
@@ -789,7 +1046,11 @@ def main(argv: list[str] | None = None) -> int:
             run_full_suite=True,
             out_stage1=args.out_stage1,
             opt_level=opt_level,
+            seed_opt_level=cached_seed_opt_level,
             use_cache=use_cache,
+            no_split=args.no_split,
+            split_tus=args.split_tus,
+            jobs=args.jobs,
         )
     if args.with_stage0:
         return verify_with_stage0(root, src, cc, exe)
@@ -802,6 +1063,9 @@ def main(argv: list[str] | None = None) -> int:
         out_stage1=args.out_stage1,
         opt_level=opt_level,
         use_cache=use_cache,
+        no_split=args.no_split,
+        split_tus=args.split_tus,
+        jobs=args.jobs,
     )
 
 

@@ -97,7 +97,7 @@ class VerifyBootstrapTests(unittest.TestCase):
     def test_decoupled_chain_short_circuits_when_stage2_already_fixed_point(self) -> None:
         compiled: list[str] = []
 
-        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root):
+        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root, **_kwargs):
             compiled.append(out_bin.name)
             out_bin.write_bytes(b"bin")
 
@@ -125,7 +125,7 @@ class VerifyBootstrapTests(unittest.TestCase):
         compiled: list[str] = []
         outputs = ["/* stage2 */\n", "/* stage3 */\n", "/* stage3 */\n"]
 
-        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root):
+        def fake_compile(cc, c_src, std_c, std_inc, out_bin, root, **_kwargs):
             compiled.append(out_bin.name)
             out_bin.write_bytes(b"bin")
 
