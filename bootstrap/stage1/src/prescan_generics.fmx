@@ -69,33 +69,29 @@ fn ctx_find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64,
         if ctx < 0 || base_tp < 0 || base_tp >= INFER_TY_BASE || field_pos < 0 {
             return -1;
         }
-        let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
-        let sd_n: i64 = fmx_ast_a(ctx, CTX_STRUCT_DEFS);
-        var i: i64 = 0;
-        while i < sd_n {
-            if tok_eq_tok(toks, src, fmx_ast_a(sd_arr, i), base_tp) {
-                let lb: i64 = fmx_ast_b(sd_arr, i);
-                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
-                var fp: i64 = lb + 1;
-                while fp < rb && tok_kind(toks, fp) != TOK_EOF {
-                    if tok_is_kw(toks, src, fp, "pub") {
-                        fp += 1;
-                    }
-                    if tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
-                        if tok_eq_tok(toks, src, fp, field_pos) {
-                            return fp + 2;
-                        }
-                        fp = skip_struct_field_tail(toks, fp + 2, rb);
-                        if tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI {
-                            fp += 1;
-                        }
-                        continue;
-                    }
+        let i: i64 = ctx_slot_find_first(ctx, CTX_STRUCT_DEFS, toks, src, base_tp);
+        if i >= 0 {
+            let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
+            let lb: i64 = fmx_ast_b(sd_arr, i);
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
+            var fp: i64 = lb + 1;
+            while fp < rb && tok_kind(toks, fp) != TOK_EOF {
+                if tok_is_kw(toks, src, fp, "pub") {
                     fp += 1;
                 }
-                return -1;
+                if tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
+                    if tok_eq_tok(toks, src, fp, field_pos) {
+                        return fp + 2;
+                    }
+                    fp = skip_struct_field_tail(toks, fp + 2, rb);
+                    if tok_kind(toks, fp) == TOK_COMMA || tok_kind(toks, fp) == TOK_SEMI {
+                        fp += 1;
+                    }
+                    continue;
+                }
+                fp += 1;
             }
-            i += 1;
+            return -1;
         }
         return -1;
         break;
@@ -359,33 +355,14 @@ fn ctx_resolve_subst(toks: i64, src: i64, tp: i64, sf1: i64, st1: i64, sf2: i64,
 }
 
 fn ctx_find_generic_fn_idx(ctx: i64, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
-    if ctx < 0 || name_pos < 0 {
-        return -1;
-    }
-    let arr: i64 = fmx_ast_tag(ctx, CTX_GENERIC_FNS);
-    let n: i64 = fmx_ast_a(ctx, CTX_GENERIC_FNS);
-    var i: i64 = 0;
-    while i < n {
-        if tok_eq_tok(toks, src, fmx_ast_a(arr, i), name_pos) {
-            return i;
-        }
-        i += 1;
-    }
-    return -1;
+    return ctx_slot_find_first(ctx, CTX_GENERIC_FNS, toks, src, name_pos);
 }
 
 fn ctx_fn_param_is_sink(ctx: i64, toks: i64, src: i64, fn_name_pos: i64, param_idx: i64) -> bool using (FFI) {
-    if ctx < 0 || fn_name_pos < 0 {
-        return false;
-    }
-    let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
-    let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
-    var i: i64 = 0;
-    while i < n {
-        if fmx_ast_tag(arr, i) == param_idx && tok_eq_tok(toks, src, fmx_ast_a(arr, i), fn_name_pos) {
-            return (fmx_ast_c(arr, i) & 4) != 0;
-        }
-        i += 1;
+    let i: i64 = ctx_slot_find_fn_param(ctx, toks, src, fn_name_pos, param_idx);
+    if i >= 0 {
+        let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
+        return (fmx_ast_c(arr, i) & 4) != 0;
     }
     return false;
 }
@@ -808,7 +785,7 @@ fn prescan_infer_expr_type(
             tp = ctx_resolve_subst(toks, src, rtp, sf1, st1, sf2, st2);
             cur_pos = skip_balanced(toks, s + 1, TOK_LPAREN, TOK_RPAREN);
         } else {
-            let ctp: i64 = lookup_module_const_type_pos(toks, src, s);
+            let ctp: i64 = ctx_lookup_module_const_type_pos(ctx, toks, src, s);
             if ctp < 0 {
                 return -1;
             }
