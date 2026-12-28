@@ -374,7 +374,7 @@ fn check_if_expr_validity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_name >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+            let body_end: i64 = skip_fn_body(toks, cur);
             var q: i64 = cur + 1;
             while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
                 if tok_is_kw(toks, src, q, "if") && is_if_expr_preceder(toks, src, q - 1) {
@@ -618,11 +618,11 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
                         var clp: i64 = q + 1;
                         var clpk: i64 = tok_kind(toks, clp);
                         if clpk == TOK_DOT && tok_kind(toks, clp + 1) == TOK_LBRACKET {
-                            clp = skip_balanced(toks, clp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                            clp = syn_skip_paren_or_bracket(toks, clp + 1, TOK_LBRACKET);
                             clpk = tok_kind(toks, clp);
                         }
                         if clpk == TOK_LPAREN {
-                            let crp: i64 = skip_balanced(toks, clp, TOK_LPAREN, TOK_RPAREN);
+                            let crp: i64 = syn_skip_paren_or_bracket(toks, clp, TOK_LPAREN);
                             let crpk: i64 = tok_kind(toks, crp);
                             let discarded: bool = crpk == TOK_SEMI || (crpk == TOK_QUESTION && tok_kind(toks, crp + 1) == TOK_SEMI);
                             if discarded && tok_list_contains(mu_fns, muf_n, toks, src, q) {
@@ -648,11 +648,11 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
                                 var mlp: i64 = q + 3;
                                 var mlpk: i64 = tok_kind(toks, mlp);
                                 if mlpk == TOK_DOT && tok_kind(toks, mlp + 1) == TOK_LBRACKET {
-                                    mlp = skip_balanced(toks, mlp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                                    mlp = syn_skip_paren_or_bracket(toks, mlp + 1, TOK_LBRACKET);
                                     mlpk = tok_kind(toks, mlp);
                                 }
                                 if mlpk == TOK_LPAREN {
-                                    let mrp: i64 = skip_balanced(toks, mlp, TOK_LPAREN, TOK_RPAREN);
+                                    let mrp: i64 = syn_skip_paren_or_bracket(toks, mlp, TOK_LPAREN);
                                     if tok_kind(toks, mrp) == TOK_SEMI && tok_list_contains(mu_fns, muf_n, toks, src, q + 2) {
                                         emit_diag_ident_with_hint(
                                             diag_out, src, toks, q + 2, "E2005", fn_name,
@@ -663,7 +663,7 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
                                     }
                                 }
                             } else if q2k == TOK_LBRACE {
-                                let lit_end: i64 = skip_balanced(toks, q + 2, TOK_LBRACE, TOK_RBRACE);
+                                let lit_end: i64 = skip_fn_body(toks, q + 2);
                                 if tok_kind(toks, lit_end) == TOK_SEMI && tok_list_contains(mu_types, mut_n, toks, src, q) {
                                     emit_diag_ident_with_hint(
                                         diag_out, src, toks, q, "E2005", fn_name,
