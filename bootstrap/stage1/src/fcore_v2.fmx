@@ -1597,11 +1597,18 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
                 m.scan_flags = m.scan_flags | FC2_SCAN_PRINT;
             } else if tok_is_kw(toks, src, p + 1, "cpu_has") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CPU_HAS;
-            } else if tok_is_kw(toks, src, p + 1, "checked_discriminant") && tok_kind(toks, p + 2) == TOK_LPAREN {
+            } else if tok_is_kw(toks, src, p + 1, "checked_discriminant") {
+                let k2: i64 = tok_kind(toks, p + 2);
                 var ep: i64 = -1;
-                if tok_kind(toks, p + 3) == TOK_IDENT { ep = p + 3; }
-                fmx_ast_push(m.checked_discriminants, p, ep, 0, 0);
-                m.n_checked_discriminants += 1;
+                if k2 == TOK_DOT {
+                    if tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT { ep = p + 4; }
+                } else if (k2 == TOK_LPAREN || k2 == TOK_LBRACKET) && tok_kind(toks, p + 3) == TOK_IDENT {
+                    ep = p + 3;
+                }
+                if ep >= 0 {
+                    fmx_ast_push(m.checked_discriminants, p, ep, 0, 0);
+                    m.n_checked_discriminants += 1;
+                }
             } else if tok_is_kw(toks, src, p + 1, "mmio_read")
                 || tok_is_kw(toks, src, p + 1, "mmio_write")
                 || tok_is_kw(toks, src, p + 1, "volatile_read")
@@ -1623,11 +1630,6 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
                 m.scan_flags = m.scan_flags | FC2_SCAN_OS_ARGS;
             } else if tok_is_kw(toks, src, p, "FmxClosure") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
-            } else if tok_is_kw(toks, src, p, "checked_discriminant") && tok_kind(toks, p + 1) == TOK_LBRACKET {
-                var ep: i64 = -1;
-                if tok_kind(toks, p + 2) == TOK_IDENT { ep = p + 2; }
-                fmx_ast_push(m.checked_discriminants, p, ep, 0, 0);
-                m.n_checked_discriminants += 1;
             } else if tok_is_kw(toks, src, p, "vsetvl") && tok_kind(toks, p + 1) == TOK_LPAREN {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
             } else if tok_is_kw(toks, src, p, "Vla") && tok_kind(toks, p + 1) == TOK_LBRACKET {
@@ -1962,7 +1964,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                     ret_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, abi_void, 0);
                 }
 
-                let eff_mask: i64 = fc2_parse_using_mask(toks, src, after);
+                let eff_mask: i64 = fc2_parse_using_mask(toks, src, skip_fn_ret(toks, src, rp));
                 var bp: i64 = after;
                 while tok_kind(toks, bp) != TOK_LBRACE && tok_kind(toks, bp) != TOK_SEMI && !is_expr_fn_arrow(toks, bp) && tok_kind(toks, bp) != TOK_EOF {
                     bp += 1;
