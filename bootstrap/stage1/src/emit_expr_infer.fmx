@@ -995,7 +995,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
             }
         }
         // Module-level `const` binding
-        let ctp: i64 = lookup_module_const_type_pos(stream, src, p);
+        let ctp: i64 = ctx_lookup_module_const_type_pos(ctx, stream, src, p);
         if ctp >= 0 {
             if has_postfix {
                 return infer_postfix_chain_type(stream, src, p + 1, end, ctp, false, ctx, fc);

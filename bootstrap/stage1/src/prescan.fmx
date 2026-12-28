@@ -312,24 +312,25 @@ fn prescan_make_infer_ctx(
     ms_count: i64
 ) -> i64 using (FFI) {
     let c: i64 = fmx_ast_new();
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, generic_fns, gf_count, 0, 0);
-    fmx_ast_push(c, mono_insts, mi_count, 0, 0);
-    fmx_ast_push(c, fn_params, fp_count, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, struct_defs, sd_count, 0, 0);
-    fmx_ast_push(c, enum_defs, ed_count, 0, 0);
-    fmx_ast_push(c, fn_rets, fr_count, 0, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, generic_fns, gf_count, -1, 0);
+    fmx_ast_push(c, mono_insts, mi_count, -1, 0);
+    fmx_ast_push(c, fn_params, fp_count, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, struct_defs, sd_count, -1, 0);
+    fmx_ast_push(c, enum_defs, ed_count, -1, 0);
+    fmx_ast_push(c, fn_rets, fr_count, -1, 0);
     fmx_ast_push(c, 0, 23, 0, 0);
-    fmx_ast_push(c, generic_structs, gs_count, 0, 0);
-    fmx_ast_push(c, mono_structs, ms_count, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
-    fmx_ast_push(c, -1, 0, 0, 0);
+    fmx_ast_push(c, generic_structs, gs_count, -1, 0);
+    fmx_ast_push(c, mono_structs, ms_count, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
+    fmx_ast_push(c, -1, 0, -1, 0);
     return c;
 }
 
@@ -400,11 +401,17 @@ fn prescan_const_decl(
     src: i64,
     p: i64,
     embed_slices: i64,
-    inout es_count: i64
+    inout es_count: i64,
+    const_defs: i64,
+    inout cd_count: i64
 ) -> i64 using (FFI) {
-    if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_COLON && tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
-        fmx_ast_push(embed_slices, 1, p + 1, 0, 0);
-        es_count += 1;
+    if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_COLON {
+        fmx_ast_push(const_defs, 0, p + 1, p + 3, 0);
+        cd_count += 1;
+        if tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
+            fmx_ast_push(embed_slices, 1, p + 1, 0, 0);
+            es_count += 1;
+        }
     }
     return skip_extern_decl(toks, p + 1);
 }
@@ -1125,6 +1132,8 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
     var gd_count: i64 = 0;
     let embed_slices: i64 = fmx_ast_new();
     var es_count: i64 = 0;
+    let const_defs: i64 = fmx_ast_new();
+    var cd_count: i64 = 0;
 
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
@@ -1165,7 +1174,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
             continue;
         }
         if tok_is_kw(toks, src, p, "module") || tok_is_kw(toks, src, p, "const") || tok_is_kw(toks, src, p, "static") || tok_is_kw(toks, src, p, "type") {
-            p = prescan_const_decl(toks, src, p, embed_slices, inout es_count);
+            p = prescan_const_decl(toks, src, p, embed_slices, inout es_count, const_defs, inout cd_count);
             continue;
         }
         if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "frozen") || tok_is_kw(toks, src, p, "resilient") {
@@ -1202,29 +1211,30 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
     prescan_collect_closure_res_types(toks, src, res_types, inout rt_count);
 
     let ctx: i64 = fmx_ast_new();
-    fmx_ast_push(ctx, payload_enums, pe_count, 0, 0);
-    fmx_ast_push(ctx, drop_types, dt_count, 0, 0);
-    fmx_ast_push(ctx, interfaces, if_count, 0, 0);
-    fmx_ast_push(ctx, generic_fns, gf_count, 0, 0);
-    fmx_ast_push(ctx, mono_insts, mi_count, 0, 0);
-    fmx_ast_push(ctx, fn_params, fp_count, 0, 0);
-    fmx_ast_push(ctx, res_types, rt_count, 0, 0);
-    fmx_ast_push(ctx, struct_defs, sd_count, 0, 0);
-    fmx_ast_push(ctx, enum_defs, ed_count, 0, 0);
-    fmx_ast_push(ctx, fn_rets, fr_count, 0, 0);
+    fmx_ast_push(ctx, payload_enums, pe_count, ctx_build_sorted_index(payload_enums, pe_count, toks, src, false), 0);
+    fmx_ast_push(ctx, drop_types, dt_count, ctx_build_sorted_index(drop_types, dt_count, toks, src, false), 0);
+    fmx_ast_push(ctx, interfaces, if_count, ctx_build_sorted_index(interfaces, if_count, toks, src, false), 0);
+    fmx_ast_push(ctx, generic_fns, gf_count, ctx_build_sorted_index(generic_fns, gf_count, toks, src, false), 0);
+    fmx_ast_push(ctx, mono_insts, mi_count, -1, 0);
+    fmx_ast_push(ctx, fn_params, fp_count, ctx_build_sorted_index(fn_params, fp_count, toks, src, true), 0);
+    fmx_ast_push(ctx, res_types, rt_count, -1, 0);
+    fmx_ast_push(ctx, struct_defs, sd_count, ctx_build_sorted_index(struct_defs, sd_count, toks, src, false), 0);
+    fmx_ast_push(ctx, enum_defs, ed_count, ctx_build_sorted_index(enum_defs, ed_count, toks, src, false), 0);
+    fmx_ast_push(ctx, fn_rets, fr_count, ctx_build_sorted_index(fn_rets, fr_count, toks, src, false), 0);
     fmx_ast_push(ctx, profile, c_std, 0, 0);
-    fmx_ast_push(ctx, generic_structs, gs_count, 0, 0);
-    fmx_ast_push(ctx, mono_structs, ms_count, 0, 0);
-    fmx_ast_push(ctx, generic_drops, gd_count, 0, 0);
+    fmx_ast_push(ctx, generic_structs, gs_count, ctx_build_sorted_index(generic_structs, gs_count, toks, src, false), 0);
+    fmx_ast_push(ctx, mono_structs, ms_count, -1, 0);
+    fmx_ast_push(ctx, generic_drops, gd_count, ctx_build_sorted_index(generic_drops, gd_count, toks, src, false), 0);
     let closures_arr: i64 = fmx_ast_new();
     let closures_cnt: i64 = fmx_str_new();
     fmx_ast_push(ctx, closures_arr, closures_cnt, 0, 0);
-    fmx_ast_push(ctx, embed_slices, es_count, 0, 0);
+    fmx_ast_push(ctx, embed_slices, es_count, -1, 0);
     fmx_ast_push(ctx, fmx_str_from_cstr(base_path), 0, 0, 0);
     let tuple_types: i64 = fmx_ast_new();
     let tt_count: i64 = prescan_collect_tuple_types(toks, src, tuple_types);
-    fmx_ast_push(ctx, tuple_types, tt_count, 0, 0);
+    fmx_ast_push(ctx, tuple_types, tt_count, -1, 0);
     fmx_ast_push(ctx, fmx_str_new(), 0, 0, 0);
+    fmx_ast_push(ctx, const_defs, cd_count, ctx_build_sorted_index(const_defs, cd_count, toks, src, false), 0);
     return ctx;
 }
 
@@ -1297,16 +1307,11 @@ fn prescan_enum_has_variant(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_po
     if ctx < 0 || enum_pos < 0 || var_pos < 0 || tok_kind(toks, enum_pos) != TOK_IDENT || tok_kind(toks, var_pos) != TOK_IDENT {
         return false;
     }
-    let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
-    let n: i64 = fmx_ast_a(ctx, CTX_ENUM_DEFS);
     var lb: i64 = -1;
-    var i: i64 = 0;
-    while i < n {
-        if tok_eq_tok(toks, src, fmx_ast_a(arr, i), enum_pos) {
-            lb = fmx_ast_b(arr, i);
-            break;
-        }
-        i += 1;
+    let i: i64 = ctx_slot_find_first(ctx, CTX_ENUM_DEFS, toks, src, enum_pos);
+    if i >= 0 {
+        let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
+        lb = fmx_ast_b(arr, i);
     }
     if lb < 0 {
         return true;

@@ -3193,7 +3193,7 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
         } else {
             cur_tp = env_lookup(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
             if cur_tp < 0 {
-                cur_tp = lookup_module_const_type_pos(toks, src, p);
+                cur_tp = ctx_lookup_module_const_type_pos(ctx, toks, src, p);
             }
         }
         while cur_tp >= 0 && q < end {
