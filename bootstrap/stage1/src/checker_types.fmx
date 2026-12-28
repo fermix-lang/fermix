@@ -295,8 +295,11 @@ fn find_arg_end(toks: i64, start_p: i64, limit_p: i64) -> i64 using (FFI) {
     var p_depth: i64 = 0;
     var b_depth: i64 = 0;
     var br_depth: i64 = 0;
-    while p < limit_p && tok_kind(toks, p) != TOK_EOF {
+    while p < limit_p {
         let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF {
+            break;
+        }
         if k == TOK_COMMA && p_depth == 0 && b_depth == 0 && br_depth == 0 {
             return p;
         }
@@ -327,21 +330,49 @@ fn mvs_tok_key(toks: i64, src: i64, tok_pos: i64) -> i64 using (FFI) {
     return (flen << 16) | (b0 << 8) | b1;
 }
 
-fn mvs_build_special_param_modes(ctx: i64, toks: i64, src: i64, out_arr: i64) -> i64 using (FFI) {
+fn mvs_build_special_param_modes(v2: FcoreV2Module, ctx: i64, toks: i64, src: i64, out_arr: i64) -> i64 using (FFI) {
     if ctx < 0 {
         return 0;
     }
+    var cnt: i64 = 0;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        let fn_tok: i64 = fc2_fn_name_sym(v2, fid).idx;
+        let pcount: i64 = fc2_fn_param_count(v2, fid);
+        var pi: i64 = 0;
+        while pi < pcount {
+            let pm: i64 = fc2_fn_param_mode(v2, fid, pi);
+            if pm == FC2_PM_INOUT || pm == FC2_PM_IN {
+                let mode: i64 = if pm == FC2_PM_INOUT { PARAM_INOUT } else { PARAM_IN };
+                fmx_ast_push(out_arr, pi, fn_tok, mode, mvs_tok_key(toks, src, fn_tok));
+                cnt += 1;
+            }
+            pi += 1;
+        }
+        fi += 1;
+    }
     let arr: i64 = fmx_ast_tag(ctx, CTX_FN_PARAMS);
     let n: i64 = fmx_ast_a(ctx, CTX_FN_PARAMS);
-    var cnt: i64 = 0;
     var i: i64 = 0;
     while i < n {
         let fl: i64 = fmx_ast_c(arr, i);
         if (fl & 10) != 0 {
             let fn_tok: i64 = fmx_ast_a(arr, i);
-            let mode: i64 = if (fl & 2) != 0 { PARAM_INOUT } else { PARAM_IN };
-            fmx_ast_push(out_arr, fmx_ast_tag(arr, i), fn_tok, mode, mvs_tok_key(toks, src, fn_tok));
-            cnt += 1;
+            var covered: bool = false;
+            var vi: i64 = 0;
+            while vi < v2.n_fn_sigs {
+                if fc2_fn_name_sym(v2, fn_id_new(vi)).idx == fn_tok {
+                    covered = true;
+                    break;
+                }
+                vi += 1;
+            }
+            if !covered {
+                let mode: i64 = if (fl & 2) != 0 { PARAM_INOUT } else { PARAM_IN };
+                fmx_ast_push(out_arr, fmx_ast_tag(arr, i), fn_tok, mode, mvs_tok_key(toks, src, fn_tok));
+                cnt += 1;
+            }
         }
         i += 1;
     }
@@ -364,6 +395,7 @@ fn mvs_has_special_param_mode(mode_arr: i64, n_mode: i64, toks: i64, src: i64, c
 }
 
 fn check_call_inout_args(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -407,9 +439,6 @@ fn check_call_inout_args(
     var arg_idx: i64 = 0;
 
     while q < rparen_end - 1 {
-        if tok_kind(toks, q) == TOK_EOF {
-            break;
-        }
         let arg_start: i64 = q;
         let arg_end: i64 = find_arg_end(toks, arg_start, rparen_end - 1);
         if arg_end > arg_start {
@@ -418,7 +447,22 @@ fn check_call_inout_args(
             if is_direct_fn_call {
                 var expected_mode: i64 = -1;
                 if has_inout || has_in || mvs_has_special_param_mode(mode_arr, n_mode, toks, src, callee_pos, arg_idx) {
-                    expected_mode = ctx_find_fn_param_mode(ctx, toks, src, callee_pos, arg_idx);
+                    if callee_pos >= 0 {
+                        let fidx: i64 = fc2_find_fn_sig_idx(v2, toks, src, callee_pos);
+                        if fidx >= 0 {
+                            let pm: i64 = fc2_fn_param_mode(v2, fn_id_new(fidx), arg_idx);
+                            if pm == FC2_PM_INOUT {
+                                expected_mode = PARAM_INOUT;
+                            } else if pm == FC2_PM_IN {
+                                expected_mode = PARAM_IN;
+                            } else if pm >= 0 {
+                                expected_mode = PARAM_VAL;
+                            }
+                        }
+                    }
+                    if expected_mode < 0 {
+                        expected_mode = ctx_find_fn_param_mode(ctx, toks, src, callee_pos, arg_idx);
+                    }
                 }
                 if expected_mode == PARAM_INOUT && !has_inout {
                     let help_buf: i64 = fmx_str_new();
@@ -577,7 +621,7 @@ fn check_call_inout_args(
                             sub_lp = ct_group_end_bracket(toks, sub_lp);
                         }
                         if sub_lp < arg_end && tok_kind(toks, sub_lp) == TOK_LPAREN {
-                            errs += check_call_inout_args(toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
+                            errs += check_call_inout_args(v2, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
                             sq = ct_group_end_paren(toks, sub_lp);
                             continue;
                         }
@@ -604,7 +648,7 @@ fn check_call_inout_args(
                             sub_lp = ct_group_end_bracket(toks, sub_lp);
                         }
                         if sub_lp < arg_end && tok_kind(toks, sub_lp) == TOK_LPAREN {
-                            errs += check_call_inout_args(toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
+                            errs += check_call_inout_args(v2, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
                             // Continue scanning inside nested call's arguments for reads that may alias outer `inout` args
                             sq = sub_lp + 1;
                             continue;
@@ -630,7 +674,7 @@ fn check_call_inout_args(
             }
         }
         arg_idx += 1;
-        if arg_end < rparen_end - 1 && tok_kind(toks, arg_end) == TOK_COMMA {
+        if arg_end < rparen_end - 1 {
             q = arg_end + 1;
         } else {
             q = arg_end;
@@ -818,6 +862,7 @@ fn check_slice_bulk_intrinsic(
 }
 
 fn check_mvs_block(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -942,7 +987,7 @@ fn check_mvs_block(
                 let pk: i64 = tok_kind(toks, p);
                 if pk == TOK_LBRACE {
                     let sub_end: i64 = ct_group_end_brace(toks, p);
-                    errs += check_mvs_block(toks, src, diag_out, p, sub_end, fn_pos, ctx, env, loop_head, mode_arr, n_mode);
+                    errs += check_mvs_block(v2, toks, src, diag_out, p, sub_end, fn_pos, ctx, env, loop_head, mode_arr, n_mode);
                     p = sub_end;
                     break;
                 }
@@ -956,7 +1001,7 @@ fn check_mvs_block(
 
         if pk_main == TOK_LBRACE {
             let sub_end: i64 = ct_group_end_brace(toks, p);
-            errs += check_mvs_block(toks, src, diag_out, p, sub_end, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
+            errs += check_mvs_block(v2, toks, src, diag_out, p, sub_end, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
             p = sub_end;
             continue;
         }
@@ -994,7 +1039,7 @@ fn check_mvs_block(
                     }
                 }
                 if call_lp < block_end && tok_kind(toks, call_lp) == TOK_LPAREN {
-                    errs += check_call_inout_args(toks, src, diag_out, p, call_lp, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
+                    errs += check_call_inout_args(v2, toks, src, diag_out, p, call_lp, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
                     p = ct_group_end_paren(toks, call_lp);
                     continue;
                 }
@@ -1067,7 +1112,7 @@ fn bind_fn_params(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 using (
             p += 1;
         }
         p = ct_skip_to_comma_pb(toks, p, end_p - 1);
-        if tok_kind(toks, p) == TOK_COMMA {
+        if p < end_p - 1 {
             p += 1;
         }
     }
@@ -1077,18 +1122,20 @@ fn bind_fn_params(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 using (
 fn check_mvs_immutability_and_aliasing(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let mode_arr: i64 = fmx_ast_new();
-    let n_mode: i64 = mvs_build_special_param_modes(ctx, toks, src, mode_arr);
+    let n_mode: i64 = mvs_build_special_param_modes(v2, ctx, toks, src, mode_arr);
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
         let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && lparen_pos >= 0 && p >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, p) == TOK_LBRACE {
-            let body_end: i64 = ct_group_end_brace(toks, p);
-            let env: i64 = fmx_ast_new();
-            let param_head: i64 = bind_fn_params(toks, src, lparen_pos, env);
-            errs += check_mvs_block(toks, src, diag_out, p, body_end, name_pos, ctx, env, param_head, mode_arr, n_mode);
-            fmx_ast_free(env);
+        if name_pos >= 0 && lparen_pos >= 0 && p >= 0 && fc2_fn_hdr_expr_kind(v2, hi) == 0 && tok_kind(toks, name_pos) == TOK_IDENT {
+            let body_end: i64 = skip_fn_body(toks, p);
+            if body_end > p + 1 {
+                let env: i64 = fmx_ast_new();
+                let param_head: i64 = bind_fn_params(toks, src, lparen_pos, env);
+                errs += check_mvs_block(v2, toks, src, diag_out, p, body_end, name_pos, ctx, env, param_head, mode_arr, n_mode);
+                fmx_ast_free(env);
+            }
         }
         hi += 1;
     }
