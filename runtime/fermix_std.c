@@ -1,3 +1,6 @@
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS 1
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "fermix_std.h"

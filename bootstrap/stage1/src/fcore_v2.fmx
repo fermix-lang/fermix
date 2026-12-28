@@ -124,6 +124,7 @@ const FC2_TYEXPR_GENERIC: i64 = 8;
 const FC2_IFACE_MFLAG_HAS_DEFAULT: i64 = 1;
 const FC2_IFACE_MFLAG_SUBSCRIPT: i64 = 2;
 const FC2_IFACE_MFLAG_DROP: i64 = 4;
+const FC2_IFACE_MFLAG_INOUT_RET: i64 = 8;
 const FC2_IMPL_FLAG_GENERIC: i64 = 1;
 const FC2_IMPL_FLAG_DROP: i64 = 2;
 
@@ -131,6 +132,9 @@ const FC2_IMPL_FLAG_DROP: i64 = 2;
 const FC2_FNHDR_HAS_RET: i64 = 1;
 const FC2_FNHDR_UNIT_RET: i64 = 2;
 const FC2_FNHDR_EXPR_SHIFT: i64 = 2;
+const FC2_FNHDR_HAS_USING: i64 = 16;
+const FC2_FNHDR_INOUT_RET: i64 = 32;
+const FC2_FNHDR_UNNAMED_SUB: i64 = 64;
 
 // P6: Attribute kinds (`Fc2AttrTable`)
 const FC2_ATTR_MUST_USE: i64 = 1;
@@ -414,6 +418,7 @@ pub struct FcoreV2Module {
     pub n_mod_block_items: i64,
     pub fn_body_blks: i64,
     pub n_fn_body_blks: i64,
+    pub n_top_ghosts: i64,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
     pub body: Fc2Body,
@@ -768,6 +773,7 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_mod_block_items: 0,
         fn_body_blks: fmx_ast_new(),
         n_fn_body_blks: 0,
+        n_top_ghosts: 0,
         has_body: false,
         body: fc2_body_empty(),
         has_stmt_arena: false,
@@ -1259,6 +1265,183 @@ fn fc2_fn_hdr_ret_tuple(m: FcoreV2Module, hi: i64) -> i64 using (FFI) {
     return fmx_ast_b(m.fn_hdr_b, hi);
 }
 
+fn fc2_fn_hdr_has_using(m: FcoreV2Module, hi: i64) -> bool using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return false; }
+    return (fmx_ast_c(m.fn_hdr_a, hi) & FC2_FNHDR_HAS_USING) != 0;
+}
+
+fn fc2_fn_hdr_is_inout_ret(m: FcoreV2Module, hi: i64) -> bool using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return false; }
+    return (fmx_ast_c(m.fn_hdr_a, hi) & FC2_FNHDR_INOUT_RET) != 0;
+}
+
+fn fc2_fn_hdr_is_unnamed_sub(m: FcoreV2Module, hi: i64) -> bool using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return false; }
+    return (fmx_ast_c(m.fn_hdr_a, hi) & FC2_FNHDR_UNNAMED_SUB) != 0;
+}
+
+fn fc2_classify_attr_kind(toks: i64, src: i64, name_tok: i64) -> i64 using (FFI) {
+    if tok_is_kw(toks, src, name_tok, "must_use") { return FC2_ATTR_MUST_USE; }
+    if tok_is_kw(toks, src, name_tok, "align") { return FC2_ATTR_ALIGN; }
+    if tok_is_kw(toks, src, name_tok, "packed") { return FC2_ATTR_PACKED; }
+    if tok_is_kw(toks, src, name_tok, "repr") { return FC2_ATTR_REPR; }
+    if tok_is_kw(toks, src, name_tok, "inline") { return FC2_ATTR_INLINE; }
+    if tok_is_kw(toks, src, name_tok, "export") { return FC2_ATTR_EXPORT; }
+    if tok_is_kw(toks, src, name_tok, "extern") { return FC2_ATTR_EXTERN; }
+    if tok_is_kw(toks, src, name_tok, "resilient") { return FC2_ATTR_RESILIENT; }
+    if tok_is_kw(toks, src, name_tok, "c_prelude") { return FC2_ATTR_C_PRELUDE; }
+    if tok_is_kw(toks, src, name_tok, "max_future_bytes") { return FC2_ATTR_MAX_FUTURE_BYTES; }
+    return FC2_ATTR_CUSTOM;
+}
+
+fn fc2_attach_pending_attrs(inout m: FcoreV2Module, pending: i64, inout pending_start: i64, pending_end: i64, owner_decl_idx: i64) using (FFI) {
+    var i: i64 = pending_start;
+    while i < pending_end {
+        let ak: i64 = fmx_ast_tag(pending, i);
+        let name_tok: i64 = fmx_ast_a(pending, i);
+        let _aid: i64 = fc2_push_attr(inout m, owner_decl_idx, ak, name_tok, -1, 0, 0, -1);
+        i += 1;
+    }
+    pending_start = pending_end;
+}
+
+fn fc2_decl_has_attr(m: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, attr_name: str) -> bool using (FFI) {
+    if decl_idx < 0 { return false; }
+    var i: i64 = 0;
+    while i < m.n_attrs {
+        if fmx_ast_tag(m.attrs, i) == decl_idx {
+            let name_tok: i64 = fmx_ast_b(m.attrs, i);
+            if name_tok >= 0 && tok_is_kw(toks, src, name_tok, attr_name) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn fc2_decl_find_by_fn_name(m: FcoreV2Module, name_pos: i64) -> i64 using (FFI) {
+    var di: i64 = 0;
+    while di < m.n_decls {
+        if fmx_ast_tag(m.decls, di) == FC2_DECL_FN && fmx_ast_b(m.decls, di) + 1 == name_pos {
+            return di;
+        }
+        di += 1;
+    }
+    return -1;
+}
+
+fn fc2_fn_has_where_requires(m: FcoreV2Module, fid: FnId) -> bool using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return false; }
+    let first: i64 = fc2_fn_where_first(m, fid);
+    let count: i64 = fc2_fn_where_count(m, fid);
+    var i: i64 = 0;
+    while i < count {
+        if fc2_where_kind(m, first + i) == CORE_CONTRACT_REQUIRES {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn fc2_fn_has_simple_forwardable_params(m: FcoreV2Module, toks: i64, src: i64, fid: FnId) -> bool using (FFI) {
+    if !fc2_fn_is_valid(m, fid) { return false; }
+    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
+    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+    var i: i64 = 0;
+    while i < pcount {
+        let p_idx: i64 = pstart + i;
+        let ptid: i64 = fmx_ast_tag(m.fn_params, p_idx);
+        let pmode: i64 = fmx_ast_a(m.fn_params, p_idx);
+        let pname: i64 = fmx_ast_b(m.fn_params, p_idx);
+        let pflags: i64 = fmx_ast_c(m.fn_params, p_idx);
+        if pmode != FC2_PM_LET && pmode != FC2_PM_IN { return false; }
+        if pflags != 0 { return false; }
+        if pname >= 0 && tok_is_kw(toks, src, pname, "self") { return false; }
+        if ptid < 0 || ptid >= m.n_types { return false; }
+        let tk: i64 = fmx_ast_tag(m.types, ptid);
+        if tk == FC2_TY_SLICE {
+            // Forwardable slice
+        } else if tk == FC2_TY_PRIM {
+            let pk: i64 = fmx_ast_a(m.types, ptid);
+            if pk == ABI_PRIM_VOID || pk == ABI_PRIM_STR || pk == ABI_PRIM_CLOSURE {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn fc2_fn_decl_is_static_local(m: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    let di: i64 = fc2_decl_find_by_fn_name(m, name_pos);
+    if di < 0 { return false; }
+    let df: i64 = fmx_ast_c(m.decls, di);
+    if (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN | FC2_DFLAG_ASYNC | FC2_DFLAG_MAIN)) != 0 {
+        return false;
+    }
+    if fc2_decl_has_attr(m, toks, src, di, "weak")
+        || fc2_decl_has_attr(m, toks, src, di, "naked")
+        || fc2_decl_has_attr(m, toks, src, di, "interrupt")
+        || fc2_decl_has_attr(m, toks, src, di, "link_name")
+        || fc2_decl_has_attr(m, toks, src, di, "noinline") {
+        return false;
+    }
+    return true;
+}
+
+fn fc2_fn_eligible_for_unchecked_fastpath(m: FcoreV2Module, toks: i64, src: i64, ctx: i64, name_pos: i64) -> bool using (FFI) {
+    if ctx < 0 || ctx_is_audit(ctx) {
+        return false;
+    }
+    if !fc2_fn_decl_is_static_local(m, toks, src, name_pos) {
+        return false;
+    }
+    let fid: FnId = fc2_find_fn_sig_id(m, toks, src, sym_id_new(name_pos));
+    if !fc2_fn_has_where_requires(m, fid) {
+        return false;
+    }
+    return fc2_fn_has_simple_forwardable_params(m, toks, src, fid);
+}
+
+fn fc2_impl_has_method(m: FcoreV2Module, toks: i64, src: i64, impl_lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
+    let _rb_unused: i64 = rb;
+    let ib: i64 = fc2_find_impl_binding_by_lb(m, impl_lb);
+    if ib < 0 { return false; }
+    let want_hdr: i64 = fc2_find_fn_hdr(m, mname);
+    let want_unnamed: bool = if want_hdr >= 0 { fc2_fn_hdr_is_unnamed_sub(m, want_hdr) } else { tok_kind(toks, mname) == TOK_LPAREN };
+    var want_inout_ret: bool = false;
+    if want_unnamed {
+        if want_hdr >= 0 {
+            want_inout_ret = fc2_fn_hdr_is_inout_ret(m, want_hdr);
+        } else {
+            let wrp: i64 = skip_balanced(toks, mname, TOK_LPAREN, TOK_RPAREN);
+            want_inout_ret = tok_kind(toks, wrp) == TOK_ARROW && tok_is_kw(toks, src, wrp + 1, "inout");
+        }
+    }
+    let fm: i64 = fc2_impl_first_method(m, ib);
+    let mc: i64 = fc2_impl_method_count(m, ib);
+    var i: i64 = 0;
+    while i < mc {
+        let im: i64 = fc2_iface_method_name(m, fm + i);
+        let im_flags: i64 = fc2_iface_method_flags(m, fm + i);
+        let im_hdr: i64 = fc2_find_fn_hdr(m, im);
+        let im_unnamed: bool = fc2_fn_hdr_is_unnamed_sub(m, im_hdr);
+        if want_unnamed {
+            if im_unnamed && ((im_flags & FC2_IFACE_MFLAG_INOUT_RET) != 0) == want_inout_ret {
+                return true;
+            }
+        } else if !im_unnamed && tok_eq_tok(toks, src, im, mname) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn fc2_fn_hdr_body_pos(m: FcoreV2Module, hi: i64) -> i64 using (FFI) {
     if hi < 0 || hi >= m.n_fn_hdrs { return -1; }
     return fmx_ast_c(m.fn_hdr_b, hi);
@@ -1365,6 +1548,16 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
         }
     }
     let bp: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, skip_fn_ret(toks, src, after_params)));
+    let after_ret: i64 = skip_fn_ret(toks, src, after_params);
+    if tok_is_kw(toks, src, after_ret, "using") {
+        flags = flags | FC2_FNHDR_HAS_USING;
+    }
+    if tok_kind(toks, after_params) == TOK_ARROW && tok_is_kw(toks, src, after_params + 1, "inout") {
+        flags = flags | FC2_FNHDR_INOUT_RET;
+    }
+    if tok_kind(toks, name_pos) == TOK_LPAREN {
+        flags = flags | FC2_FNHDR_UNNAMED_SUB;
+    }
     var expr_kind: i64 = 0;
     if is_expr_fn_arrow(toks, bp) {
         let ep: i64 = bp + 2;
@@ -1396,6 +1589,9 @@ fn fc2_collect_iface_methods(inout m: FcoreV2Module, toks: i64, src: i64, iface_
             if hi >= 0 {
                 let lp: i64 = fc2_fn_hdr_lparen(m, hi);
                 let bp: i64 = fc2_fn_hdr_body_pos(m, hi);
+                if fc2_fn_hdr_is_inout_ret(m, hi) {
+                    mflags = mflags | FC2_IFACE_MFLAG_INOUT_RET;
+                }
                 if tok_kind(toks, bp) == TOK_LBRACE {
                     mflags = mflags | FC2_IFACE_MFLAG_HAS_DEFAULT;
                     fc2_push_iface_method(inout m, iface_decl_idx, mname, lp, mflags);
@@ -1442,6 +1638,9 @@ fn fc2_collect_impl_binding(inout m: FcoreV2Module, toks: i64, src: i64, impl_de
             if hi >= 0 {
                 let lp: i64 = fc2_fn_hdr_lparen(m, hi);
                 let bp: i64 = fc2_fn_hdr_body_pos(m, hi);
+                if fc2_fn_hdr_is_inout_ret(m, hi) {
+                    mflags = mflags | FC2_IFACE_MFLAG_INOUT_RET;
+                }
                 fc2_push_iface_method(inout m, impl_decl_idx, mname, lp, mflags);
                 if tok_kind(toks, bp) == TOK_LBRACE || is_expr_fn_arrow(toks, bp) {
                     cur = skip_fn_body(toks, bp);
@@ -2651,22 +2850,30 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         si += 1;
     }
 
-    // 2. Materialize Table 2 (Function Signatures), Table 4 (Global Data), and unified decls in declaration order.
+    // 2. Materialize Table 2 (Function Signatures), Table 4 (Global Data), P6 attrs, and unified decls in declaration order.
     var p: i64 = 0;
     var pending_export: bool = false;
+    let pending_attrs: i64 = fmx_ast_new();
+    var pending_start: i64 = 0;
+    var pending_end: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if tok_kind(toks, p) == TOK_AT {
             if tok_is_kw(toks, src, p + 1, "global_asm") {
                 fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, p, 1, 0);
                 m.n_decls += 1;
-            } else if tok_is_kw(toks, src, p + 1, "export") {
-                pending_export = true;
+            } else {
+                if tok_is_kw(toks, src, p + 1, "export") {
+                    pending_export = true;
+                }
+                fmx_ast_push(pending_attrs, fc2_classify_attr_kind(toks, src, p + 1), p + 1, 0, 0);
+                pending_end += 1;
             }
             p = skip_decorator(toks, p);
             continue;
         }
         if tok_is_kw(toks, src, p, "raw") && tok_kind(toks, p + 1) == TOK_LPAREN {
             pending_export = false;
+            pending_start = pending_end;
             p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             if tok_kind(toks, p) == TOK_LBRACE {
                 fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, p, 0, 0);
@@ -2677,18 +2884,28 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "comptime") && tok_kind(toks, p + 1) == TOK_LBRACE {
             pending_export = false;
+            pending_start = pending_end;
             fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, p + 1, 0, 0);
             m.n_decls += 1;
             p = skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
-        if tok_is_kw(toks, src, p, "module") || tok_is_kw(toks, src, p, "ghost") {
+        if tok_is_kw(toks, src, p, "module") {
             pending_export = false;
+            pending_start = pending_end;
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "ghost") {
+            pending_export = false;
+            pending_start = pending_end;
+            m.n_top_ghosts += 1;
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
         if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
             pending_export = false;
+            pending_start = pending_end;
             p = skip_extern_decl(toks, p + 2);
             continue;
         }
@@ -2728,12 +2945,19 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             }
         }
 
+        if tok_is_kw(toks, src, p, "ghost") {
+            pending_start = pending_end;
+            m.n_top_ghosts += 1;
+            p = skip_extern_decl(toks, p + 1);
+            continue;
+        }
         if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "frozen") || tok_is_kw(toks, src, p, "resilient") {
             let kw_pos: i64 = p;
             var np: i64 = p;
             if tok_is_kw(toks, src, np, "frozen") || tok_is_kw(toks, src, np, "resilient") { np += 1; }
             if tok_is_kw(toks, src, np, "enum") {
                 let edef_idx: i64 = m.n_decls;
+                fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, np + 1, 0);
                 m.n_decls += 1;
                 while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -2746,13 +2970,18 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             if !is_gen {
+                let sdef_idx: i64 = m.n_decls;
+                fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, sdef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_STRUCT, kw_pos, np, 0);
                 m.n_decls += 1;
+            } else {
+                pending_start = pending_end;
             }
             continue;
         }
         if tok_is_kw(toks, src, p, "enum") {
             let edef_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
             fmx_ast_push(m.decls, FC2_DECL_ENUM, p, p + 1, 0);
             m.n_decls += 1;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -2762,6 +2991,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "interface") {
             let iface_decl_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, iface_decl_idx);
             fmx_ast_push(m.decls, FC2_DECL_IFACE, p, 0, 0);
             m.n_decls += 1;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -2774,6 +3004,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             continue;
         }
         if tok_is_kw(toks, src, p, "type") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_EQ {
+            pending_start = pending_end;
             if !tok_is_kw(toks, src, p + 3, "using") {
                 fmx_ast_push(m.decls, FC2_DECL_TYPE, p, p + 1, p + 3);
                 m.n_decls += 1;
@@ -2783,6 +3014,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "impl") {
             let impl_decl_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, impl_decl_idx);
             fmx_ast_push(m.decls, FC2_DECL_IMPL, p, if tok_kind(toks, p + 1) == TOK_LBRACKET { 1 } else { 0 }, 0);
             m.n_decls += 1;
             fc2_collect_impl_binding(inout m, toks, src, impl_decl_idx, p);
@@ -2848,6 +3080,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 m.n_globals += 1;
             }
             if is_const { dflags = dflags | FC2_DFLAG_CONST; }
+            let gdef_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, gdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_GLOBAL, decl_start, p, dflags);
             m.n_decls += 1;
             p = skip_extern_decl(toks, p + 1);
@@ -2869,6 +3103,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if fn_is_export_generic(toks, src, p) { dflags = dflags | FC2_DFLAG_EXPORT_GENERIC; }
             }
             if tok_is_kw(toks, src, fn_name_pos, "main") { dflags = dflags | FC2_DFLAG_MAIN; }
+            let fdef_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, fdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_FN, decl_start, p, dflags);
             m.n_decls += 1;
             let fn_name: i64 = p + 1;
@@ -2900,11 +3136,13 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                         break;
                     }
                     var pmode: i64 = FC2_PM_LET;
+                    var pflags: i64 = 0;
                     if tok_is_kw(toks, src, cur, "inout") { pmode = FC2_PM_INOUT; cur += 1; }
                     else if tok_is_kw(toks, src, cur, "in") { pmode = FC2_PM_IN; cur += 1; }
                     else if tok_is_kw(toks, src, cur, "sink") { pmode = FC2_PM_SINK; cur += 1; }
                     else if tok_is_kw(toks, src, cur, "comptime") { pmode = FC2_PM_COMPTIME; cur += 1; }
-                    else if tok_is_kw(toks, src, cur, "let") || tok_is_kw(toks, src, cur, "var") { cur += 1; }
+                    else if tok_is_kw(toks, src, cur, "var") { pflags = 1; cur += 1; }
+                    else if tok_is_kw(toks, src, cur, "let") { cur += 1; }
                     let pname: i64 = cur;
                     cur += 1;
                     if tok_kind(toks, cur) == TOK_COLON {
@@ -2917,7 +3155,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                     if fmx_ast_c(m.layouts, plid) == LAYOUT_OPAQUE_VWT {
                         abi_flags = abi_flags | FC2_FN_FLAG_RESILIENT_VWT;
                     }
-                    fmx_ast_push(m.fn_params, ptid.idx, pmode, pname, 0);
+                    fmx_ast_push(m.fn_params, ptid.idx, pmode, pname, pflags);
                     m.n_fn_params += 1;
                     pcount += 1;
                     if tok_kind(toks, cur) == TOK_COMMA {
@@ -2996,6 +3234,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         p += 1;
     }
+    fmx_ast_free(pending_attrs);
 
     let a_i64: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_I64, 0, 0);
     m.default_i64_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_i64, 0);
