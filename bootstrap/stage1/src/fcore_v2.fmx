@@ -110,6 +110,35 @@ const FC2_PAT_PAYLOAD: i64 = 8;
 const FC2_PAT_FLAG_AT_MATCHES: i64 = 1;
 const FC2_PAT_FLAG_RANGE_INCLUSIVE: i64 = 2;
 
+// P4: Type expression node kinds (`Fc2TypeExprArena`)
+const FC2_TYEXPR_NAME: i64 = 1;
+const FC2_TYEXPR_PTR: i64 = 2;
+const FC2_TYEXPR_SLICE: i64 = 3;
+const FC2_TYEXPR_ARRAY: i64 = 4;
+const FC2_TYEXPR_FN: i64 = 5;
+const FC2_TYEXPR_TUPLE: i64 = 6;
+const FC2_TYEXPR_RESULT: i64 = 7;
+const FC2_TYEXPR_GENERIC: i64 = 8;
+
+// P5: Declaration extension flags (`Fc2DeclExtTable`)
+const FC2_IFACE_MFLAG_HAS_DEFAULT: i64 = 1;
+const FC2_IFACE_MFLAG_SUBSCRIPT: i64 = 2;
+const FC2_IMPL_FLAG_GENERIC: i64 = 1;
+const FC2_IMPL_FLAG_DROP: i64 = 2;
+
+// P6: Attribute kinds (`Fc2AttrTable`)
+const FC2_ATTR_MUST_USE: i64 = 1;
+const FC2_ATTR_ALIGN: i64 = 2;
+const FC2_ATTR_PACKED: i64 = 3;
+const FC2_ATTR_REPR: i64 = 4;
+const FC2_ATTR_INLINE: i64 = 5;
+const FC2_ATTR_EXPORT: i64 = 6;
+const FC2_ATTR_EXTERN: i64 = 7;
+const FC2_ATTR_RESILIENT: i64 = 8;
+const FC2_ATTR_C_PRELUDE: i64 = 9;
+const FC2_ATTR_MAX_FUTURE_BYTES: i64 = 10;
+const FC2_ATTR_CUSTOM: i64 = 99;
+
 const FC2_MEM_CHECKED: i64 = 1;
 const FC2_MEM_ELIDED_EXACT: i64 = 2;
 const FC2_MEM_VOLATILE: i64 = 4;
@@ -307,6 +336,29 @@ pub struct FcoreV2Module {
     pub n_patterns: i64,
     pub pat_fields: i64,
     pub n_pat_fields: i64,
+    // P4: Type expression arena (`Fc2TypeExprArena`)
+    pub type_exprs: i64,
+    pub n_type_exprs: i64,
+    pub type_args: i64,
+    pub n_type_args: i64,
+    pub gen_params: i64,
+    pub n_gen_params: i64,
+    pub where_bounds: i64,
+    pub n_where_bounds: i64,
+    // P5: Declaration extension tables (`Fc2DeclExtTable`)
+    pub iface_methods: i64,
+    pub n_iface_methods: i64,
+    pub impl_bindings: i64,
+    pub impl_aux: i64,
+    pub n_impl_bindings: i64,
+    pub op_overloads: i64,
+    pub n_op_overloads: i64,
+    // P6: Structured attribute table (`Fc2AttrTable`)
+    pub attrs: i64,
+    pub attr_aux: i64,
+    pub n_attrs: i64,
+    pub attr_args: i64,
+    pub n_attr_args: i64,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
     pub body: Fc2Body,
@@ -618,6 +670,26 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_patterns: 0,
         pat_fields: fmx_ast_new(),
         n_pat_fields: 0,
+        type_exprs: fmx_ast_new(),
+        n_type_exprs: 0,
+        type_args: fmx_ast_new(),
+        n_type_args: 0,
+        gen_params: fmx_ast_new(),
+        n_gen_params: 0,
+        where_bounds: fmx_ast_new(),
+        n_where_bounds: 0,
+        iface_methods: fmx_ast_new(),
+        n_iface_methods: 0,
+        impl_bindings: fmx_ast_new(),
+        impl_aux: fmx_ast_new(),
+        n_impl_bindings: 0,
+        op_overloads: fmx_ast_new(),
+        n_op_overloads: 0,
+        attrs: fmx_ast_new(),
+        attr_aux: fmx_ast_new(),
+        n_attrs: 0,
+        attr_args: fmx_ast_new(),
+        n_attr_args: 0,
         has_body: false,
         body: fc2_body_empty(),
         has_stmt_arena: false,
@@ -662,6 +734,17 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.patterns);
     fmx_ast_free(m.pat_aux);
     fmx_ast_free(m.pat_fields);
+    fmx_ast_free(m.type_exprs);
+    fmx_ast_free(m.type_args);
+    fmx_ast_free(m.gen_params);
+    fmx_ast_free(m.where_bounds);
+    fmx_ast_free(m.iface_methods);
+    fmx_ast_free(m.impl_bindings);
+    fmx_ast_free(m.impl_aux);
+    fmx_ast_free(m.op_overloads);
+    fmx_ast_free(m.attrs);
+    fmx_ast_free(m.attr_aux);
+    fmx_ast_free(m.attr_args);
     if m.has_body {
         fmx_ast_free(m.body.nodes);
         fmx_ast_free(m.body.links);
@@ -888,6 +971,143 @@ fn fc2_match_arm_body(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
 fn fc2_match_arm_flags(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
     if ai < 0 || ai >= m.n_match_arms { return 0; }
     return fmx_ast_c(m.match_arms, ai);
+}
+
+// ---- P4: Type Expression Arena Builders / Accessors ----
+fn fc2_push_type_expr(inout m: FcoreV2Module, kind: i64, sym_or_tok: i64, sub_start: i64, sub_count: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_type_exprs;
+    fmx_ast_push(m.type_exprs, kind, sym_or_tok, sub_start, sub_count);
+    m.n_type_exprs += 1;
+    return id;
+}
+
+fn fc2_push_type_arg(inout m: FcoreV2Module, type_expr_id: i64, const_val: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_type_args;
+    fmx_ast_push(m.type_args, type_expr_id, const_val, flags, 0);
+    m.n_type_args += 1;
+    return id;
+}
+
+fn fc2_push_gen_param(inout m: FcoreV2Module, decl_idx: i64, name_tok: i64, kind: i64, default_te: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_gen_params;
+    fmx_ast_push(m.gen_params, decl_idx, name_tok, kind, default_te);
+    m.n_gen_params += 1;
+    return id;
+}
+
+fn fc2_push_where_bound(inout m: FcoreV2Module, gen_param_idx: i64, trait_tok: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_where_bounds;
+    fmx_ast_push(m.where_bounds, gen_param_idx, trait_tok, flags, 0);
+    m.n_where_bounds += 1;
+    return id;
+}
+
+fn fc2_type_expr_kind(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_type_exprs { return 0; }
+    return fmx_ast_tag(m.type_exprs, id);
+}
+
+fn fc2_type_expr_sym(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_type_exprs { return -1; }
+    return fmx_ast_a(m.type_exprs, id);
+}
+
+// ---- P5: Declaration Extension Table Builders / Accessors ----
+fn fc2_push_iface_method(inout m: FcoreV2Module, iface_decl_idx: i64, name_tok: i64, lparen_pos: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_iface_methods;
+    fmx_ast_push(m.iface_methods, iface_decl_idx, name_tok, lparen_pos, flags);
+    m.n_iface_methods += 1;
+    return id;
+}
+
+fn fc2_push_impl_binding(
+    inout m: FcoreV2Module,
+    impl_decl_idx: i64,
+    trait_tok: i64,
+    type_tok: i64,
+    body_lb: i64,
+    body_rb: i64,
+    flags: i64,
+    first_method: i64,
+    method_count: i64,
+) -> i64 using (FFI) {
+    let id: i64 = m.n_impl_bindings;
+    fmx_ast_push(m.impl_bindings, impl_decl_idx, trait_tok, type_tok, body_lb);
+    fmx_ast_push(m.impl_aux, body_rb, flags, first_method, method_count);
+    m.n_impl_bindings += 1;
+    return id;
+}
+
+fn fc2_push_op_overload(inout m: FcoreV2Module, impl_decl_idx: i64, op_tok: i64, method_tok: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_op_overloads;
+    fmx_ast_push(m.op_overloads, impl_decl_idx, op_tok, method_tok, flags);
+    m.n_op_overloads += 1;
+    return id;
+}
+
+fn fc2_impl_trait_tok(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_impl_bindings { return -1; }
+    return fmx_ast_a(m.impl_bindings, id);
+}
+
+fn fc2_impl_type_tok(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_impl_bindings { return -1; }
+    return fmx_ast_b(m.impl_bindings, id);
+}
+
+fn fc2_impl_body_lb(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_impl_bindings { return -1; }
+    return fmx_ast_c(m.impl_bindings, id);
+}
+
+fn fc2_impl_body_rb(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_impl_bindings { return -1; }
+    return fmx_ast_tag(m.impl_aux, id);
+}
+
+// ---- P6: Attribute Table Builders / Accessors ----
+fn fc2_push_attr_arg(inout m: FcoreV2Module, arg_tok: i64, val_int: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_attr_args;
+    fmx_ast_push(m.attr_args, arg_tok, val_int, flags, 0);
+    m.n_attr_args += 1;
+    return id;
+}
+
+fn fc2_push_attr(
+    inout m: FcoreV2Module,
+    owner_decl_idx: i64,
+    attr_kind: i64,
+    name_tok: i64,
+    arg_start: i64,
+    arg_count: i64,
+    flags: i64,
+    target_tok: i64,
+) -> i64 using (FFI) {
+    let id: i64 = m.n_attrs;
+    fmx_ast_push(m.attrs, owner_decl_idx, attr_kind, name_tok, arg_start);
+    fmx_ast_push(m.attr_aux, arg_count, flags, target_tok, 0);
+    m.n_attrs += 1;
+    return id;
+}
+
+fn fc2_attr_owner_decl(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_attrs { return -1; }
+    return fmx_ast_tag(m.attrs, id);
+}
+
+fn fc2_attr_kind(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_attrs { return 0; }
+    return fmx_ast_a(m.attrs, id);
+}
+
+fn fc2_attr_arg_start(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_attrs { return -1; }
+    return fmx_ast_c(m.attrs, id);
+}
+
+fn fc2_attr_arg_count(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_attrs { return 0; }
+    return fmx_ast_tag(m.attr_aux, id);
 }
 
 fn fc2_align_up(val: i64, align: i64) -> i64 {
