@@ -2192,63 +2192,51 @@ fn check_narrow_block(
     return check_narrow_block_scoped(toks, src, diag_out, ctx, block_start, block_end, fn_pos, ret_nty, tenv, init_head, false);
 }
 
-fn check_narrow_int_types(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn ct_collect_global_types(v2: FcoreV2Module, toks: i64, src: i64, base_tenv: i64) -> i64 using (FFI) {
+    var base_head: i64 = -1;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_GLOBAL {
+            let gp: i64 = fmx_ast_b(v2.decls, di);
+            let df: i64 = fmx_ast_c(v2.decls, di);
+            if (df & FC2_DFLAG_CONST) != 0 {
+                if tok_kind(toks, gp + 1) == TOK_IDENT && tok_kind(toks, gp + 2) == TOK_COLON {
+                    let cname: i64 = gp + 1;
+                    base_head = fmx_ast_push(base_tenv, gp + 3, fmx_ast_a(toks, cname), fmx_ast_b(toks, cname), base_head);
+                }
+            } else if cty_is_kw(toks, src, gp, "static") && cty_is_kw(toks, src, gp + 1, "var") && tok_kind(toks, gp + 2) == TOK_IDENT && tok_kind(toks, gp + 3) == TOK_COLON {
+                let sname: i64 = gp + 2;
+                base_head = fmx_ast_push(base_tenv, gp + 4, fmx_ast_a(toks, sname), fmx_ast_b(toks, sname), base_head);
+            }
+        }
+        di += 1;
+    }
+    return base_head;
+}
+
+fn check_narrow_int_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let base_tenv: i64 = fmx_ast_new();
-    var base_head: i64 = -1;
+    let base_head: i64 = ct_collect_global_types(v2, toks, src, base_tenv);
 
-    // Collect top-level const types
-    var cp: i64 = 0;
-    while tok_kind(toks, cp) != TOK_EOF {
-        if cty_is_kw(toks, src, cp, "const") && tok_kind(toks, cp + 1) == TOK_IDENT && tok_kind(toks, cp + 2) == TOK_COLON {
-            let cname: i64 = cp + 1;
-            let ctype: i64 = cp + 3;
-            base_head = fmx_ast_push(base_tenv, ctype, fmx_ast_a(toks, cname), fmx_ast_b(toks, cname), base_head);
-        } else if cty_is_kw(toks, src, cp, "static") && cty_is_kw(toks, src, cp + 1, "var") && tok_kind(toks, cp + 2) == TOK_IDENT && tok_kind(toks, cp + 3) == TOK_COLON {
-            let sname: i64 = cp + 2;
-            let stype: i64 = cp + 4;
-            base_head = fmx_ast_push(base_tenv, stype, fmx_ast_a(toks, sname), fmx_ast_b(toks, sname), base_head);
-        }
-        if tok_kind(toks, cp) == TOK_LBRACE {
-            cp = ct_group_end_brace(toks, cp);
-            continue;
-        }
-        cp += 1;
-    }
-
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if cty_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if cty_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lparen_pos: i64 = name_pos + 1;
-            if tok_kind(toks, lparen_pos) == TOK_LBRACKET {
-                lparen_pos = ct_group_end_bracket(toks, lparen_pos);
-            }
-            if tok_kind(toks, lparen_pos) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            var cur: i64 = ct_group_end_paren(toks, lparen_pos);
-            var ret_nty: i64 = NTY_UNKNOWN;
-            if tok_kind(toks, cur) == TOK_ARROW {
-                ret_nty = classify_int_type(toks, src, cur + 1);
-            }
-            cur = skip_fn_ret(toks, src, cur);
-            cur = skip_using_clause(toks, src, cur);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if !fc2_fn_hdr_is_subscript(v2, hi) {
+            let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+            let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
+            let after_p: i64 = fc2_fn_hdr_after_params(v2, hi);
+            let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+            if name_pos >= 0 && lparen_pos >= 0 && after_p >= 0 && cur >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
+                var ret_nty: i64 = NTY_UNKNOWN;
+                if tok_kind(toks, after_p) == TOK_ARROW {
+                    ret_nty = classify_int_type(toks, src, after_p + 1);
+                }
                 let body_end: i64 = ct_group_end_brace(toks, cur);
                 let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
                 errs += check_narrow_block(toks, src, diag_out, ctx, cur, body_end, name_pos, ret_nty, base_tenv, phead);
-                p = body_end;
-                continue;
             }
         }
-        p += 1;
+        hi += 1;
     }
 
     fmx_ast_free(base_tenv);
@@ -3085,59 +3073,24 @@ fn check_match_block(
     return errs;
 }
 
-fn check_match_exhaustiveness(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_match_exhaustiveness(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let base_tenv: i64 = fmx_ast_new();
-    var base_head: i64 = -1;
+    let base_head: i64 = ct_collect_global_types(v2, toks, src, base_tenv);
 
-    // Collect top-level const types
-    var cp: i64 = 0;
-    while tok_kind(toks, cp) != TOK_EOF {
-        if cty_is_kw(toks, src, cp, "const") && tok_kind(toks, cp + 1) == TOK_IDENT && tok_kind(toks, cp + 2) == TOK_COLON {
-            let cname: i64 = cp + 1;
-            let ctype: i64 = cp + 3;
-            base_head = fmx_ast_push(base_tenv, ctype, fmx_ast_a(toks, cname), fmx_ast_b(toks, cname), base_head);
-        } else if cty_is_kw(toks, src, cp, "static") && cty_is_kw(toks, src, cp + 1, "var") && tok_kind(toks, cp + 2) == TOK_IDENT && tok_kind(toks, cp + 3) == TOK_COLON {
-            let sname: i64 = cp + 2;
-            let stype: i64 = cp + 4;
-            base_head = fmx_ast_push(base_tenv, stype, fmx_ast_a(toks, sname), fmx_ast_b(toks, sname), base_head);
-        }
-        if tok_kind(toks, cp) == TOK_LBRACE {
-            cp = ct_group_end_brace(toks, cp);
-            continue;
-        }
-        cp += 1;
-    }
-
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if cty_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if cty_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lparen_pos: i64 = name_pos + 1;
-            if tok_kind(toks, lparen_pos) == TOK_LBRACKET {
-                lparen_pos = ct_group_end_bracket(toks, lparen_pos);
-            }
-            if tok_kind(toks, lparen_pos) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            var cur: i64 = ct_group_end_paren(toks, lparen_pos);
-            cur = skip_fn_ret(toks, src, cur);
-            cur = skip_using_clause(toks, src, cur);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if !fc2_fn_hdr_is_subscript(v2, hi) {
+            let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+            let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
+            let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+            if name_pos >= 0 && lparen_pos >= 0 && cur >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
                 let body_end: i64 = ct_group_end_brace(toks, cur);
                 let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
                 errs += check_match_block(toks, src, diag_out, ctx, cur, body_end, name_pos, base_tenv, phead);
-                p = body_end;
-                continue;
             }
         }
-        p += 1;
+        hi += 1;
     }
 
     fmx_ast_free(base_tenv);
