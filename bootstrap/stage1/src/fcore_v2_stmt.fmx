@@ -22,9 +22,17 @@ const FC2_STMT_CONTINUE: i64 = 7;
 const FC2_STMT_DEFER: i64 = 8;
 const FC2_STMT_EXPR: i64 = 9;
 const FC2_STMT_BLOCK: i64 = 10;
+// P1: Extended structured statement nodes (`Fc2StmtArena` v2)
+const FC2_STMT_FOR_RANGE: i64 = 11;
+const FC2_STMT_MATCH_STMT: i64 = 12;
+const FC2_STMT_LOOP_LABELED: i64 = 13;
+const FC2_STMT_ASSIGN_OP: i64 = 14;
+const FC2_STMT_ASSERT: i64 = 15;
+const FC2_STMT_UNSAFE_SCOPED: i64 = 16;
+const FC2_STMT_COMPTIME_BLOCK: i64 = 17;
 
 const FC2_STMT_KIND_MIN: i64 = 1;
-const FC2_STMT_KIND_MAX: i64 = 10;
+const FC2_STMT_KIND_MAX: i64 = 17;
 
 // ---- Binding Mutability Flags (FC2_STMT_LET aux word) ----
 const FC2_LET_IMMUT: i64 = 0;
@@ -247,6 +255,67 @@ fn fc2_stmt_push_block_stmt(inout a: Fc2StmtArena, blk: BlockId) -> StmtId using
     return fc2_stmt_push_raw(inout a, FC2_STMT_BLOCK, blk.idx, 0, 0, 0);
 }
 
+// P1 constructors (Fc2StmtArena v2 — flat 4-i64 ADR-10 encoding)
+fn fc2_stmt_push_for_range(
+    inout a: Fc2StmtArena,
+    var_sym: StmtSymId,
+    lo_expr: StmtExprRef,
+    hi_expr: StmtExprRef,
+    body_blk: BlockId,
+    inclusive: i64,
+) -> StmtId using (FFI) {
+    let flags: i64 = (body_blk.idx << 1) | (if inclusive != 0 { 1 } else { 0 });
+    return fc2_stmt_push_raw(inout a, FC2_STMT_FOR_RANGE, var_sym.idx, lo_expr.idx, hi_expr.idx, flags);
+}
+
+fn fc2_stmt_push_match_stmt(
+    inout a: Fc2StmtArena,
+    scrut_expr: StmtExprRef,
+    arm_start: i64,
+    arm_count: i64,
+    flags: i64,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_MATCH_STMT, scrut_expr.idx, arm_start, arm_count, flags);
+}
+
+fn fc2_stmt_push_loop_labeled(
+    inout a: Fc2StmtArena,
+    label_sym: StmtSymId,
+    body_blk: BlockId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_LOOP_LABELED, label_sym.idx, body_blk.idx, 0, 0);
+}
+
+fn fc2_stmt_push_assign_op(
+    inout a: Fc2StmtArena,
+    lhs_expr: StmtExprRef,
+    rhs_expr: StmtExprRef,
+    op_tok_kind: i64,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_ASSIGN_OP, lhs_expr.idx, rhs_expr.idx, op_tok_kind, 0);
+}
+
+fn fc2_stmt_push_assert(
+    inout a: Fc2StmtArena,
+    cond_expr: StmtExprRef,
+    msg_expr: StmtExprRef,
+    is_static: i64,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_ASSERT, cond_expr.idx, msg_expr.idx, if is_static != 0 { 1 } else { 0 }, 0);
+}
+
+fn fc2_stmt_push_unsafe_scoped(
+    inout a: Fc2StmtArena,
+    body_blk: BlockId,
+    reason_sym: StmtSymId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_UNSAFE_SCOPED, body_blk.idx, reason_sym.idx, 0, 0);
+}
+
+fn fc2_stmt_push_comptime_block(inout a: Fc2StmtArena, body_blk: BlockId) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_COMPTIME_BLOCK, body_blk.idx, 0, 0, 0);
+}
+
 // ---- Block Builders ----
 fn fc2_stmt_block_begin(a: Fc2StmtArena) -> i64 {
     return a.n_block_items;
@@ -352,6 +421,30 @@ fn fc2_stmt_verify(a: Fc2StmtArena) -> bool using (FFI) {
         } else if kind == FC2_STMT_EXPR {
             if p0 < 0 || p0 >= a.n_exprs { return false; }
         } else if kind == FC2_STMT_BLOCK {
+            if p0 < 0 || p0 >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_FOR_RANGE {
+            if p0 < 0 || p0 >= a.n_syms { return false; }
+            if p1 < 0 || p1 >= a.n_exprs { return false; }
+            if p2 < 0 || p2 >= a.n_exprs { return false; }
+            let fl: i64 = fmx_ast_tag(a.stmt_aux, si);
+            let bidx: i64 = fl >> 1;
+            if bidx < 0 || bidx >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_MATCH_STMT {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 < 0 || p2 < 0 { return false; }
+        } else if kind == FC2_STMT_LOOP_LABELED {
+            if p0 != -1 && (p0 < 0 || p0 >= a.n_syms) { return false; }
+            if p1 < 0 || p1 >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_ASSIGN_OP {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 < 0 || p1 >= a.n_exprs { return false; }
+        } else if kind == FC2_STMT_ASSERT {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 != -1 && (p1 < 0 || p1 >= a.n_exprs) { return false; }
+        } else if kind == FC2_STMT_UNSAFE_SCOPED {
+            if p0 < 0 || p0 >= a.n_blocks { return false; }
+            if p1 != -1 && (p1 < 0 || p1 >= a.n_syms) { return false; }
+        } else if kind == FC2_STMT_COMPTIME_BLOCK {
             if p0 < 0 || p0 >= a.n_blocks { return false; }
         }
         si = si + 1;

@@ -91,6 +91,24 @@ const FC2_EXPR_METHOD_CALL: i64 = 23;
 const FC2_EXPR_CLOSURE: i64 = 24;
 const FC2_EXPR_AWAIT: i64 = 25;
 const FC2_EXPR_VSETVL: i64 = 26;
+// P2: Extended expression opcodes (flat ADR-10 arena; keeps FC2_EXPR_CALL rhs=argc intact)
+const FC2_EXPR_STRUCT_UPDATE: i64 = 27;
+const FC2_EXPR_AT_INTRINSIC: i64 = 28;
+const FC2_EXPR_ORELSE: i64 = 29;
+const FC2_EXPR_RANGE: i64 = 30;
+const FC2_EXPR_TUPLE: i64 = 31;
+
+// P3: Pattern & match arm node kinds (`Fc2PatternArena`)
+const FC2_PAT_WILD: i64 = 1;
+const FC2_PAT_BIND: i64 = 2;
+const FC2_PAT_LIT: i64 = 3;
+const FC2_PAT_VARIANT: i64 = 4;
+const FC2_PAT_STRUCT: i64 = 5;
+const FC2_PAT_OR: i64 = 6;
+const FC2_PAT_RANGE: i64 = 7;
+const FC2_PAT_PAYLOAD: i64 = 8;
+const FC2_PAT_FLAG_AT_MATCHES: i64 = 1;
+const FC2_PAT_FLAG_RANGE_INCLUSIVE: i64 = 2;
 
 const FC2_MEM_CHECKED: i64 = 1;
 const FC2_MEM_ELIDED_EXACT: i64 = 2;
@@ -270,6 +288,25 @@ pub struct FcoreV2Module {
     pub n_enum_variants: i64,
     pub checked_discriminants: i64,
     pub n_checked_discriminants: i64,
+    // P2: Expression arg/lit side tables (do not alter FC2_EXPR_CALL rhs=argc contract)
+    // expr_args[id]: (arg_expr_id, name_tok_or_neg1, flags, 0)
+    // expr_lits[id]: (lit_kind, tok_pos, val_a, val_b)
+    pub expr_args: i64,
+    pub n_expr_args: i64,
+    pub expr_lits: i64,
+    pub n_expr_lits: i64,
+    // P3: Structured pattern & match-arm arena (`Fc2PatternArena` flat tables)
+    // match_arms[id]: (pat_id, guard_expr_or_neg1, body_id, flags)
+    // patterns[id]:   (pat_kind, sym_or_tok, sub_start, sub_count)
+    // pat_aux[id]:    (type_or_end_tok, flags, val_a, val_b)
+    // pat_fields[id]: (field_name_tok, sub_pat_id, flags, 0)
+    pub match_arms: i64,
+    pub n_match_arms: i64,
+    pub patterns: i64,
+    pub pat_aux: i64,
+    pub n_patterns: i64,
+    pub pat_fields: i64,
+    pub n_pat_fields: i64,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
     pub body: Fc2Body,
@@ -570,6 +607,17 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_enum_variants: 0,
         checked_discriminants: fmx_ast_new(),
         n_checked_discriminants: 0,
+        expr_args: fmx_ast_new(),
+        n_expr_args: 0,
+        expr_lits: fmx_ast_new(),
+        n_expr_lits: 0,
+        match_arms: fmx_ast_new(),
+        n_match_arms: 0,
+        patterns: fmx_ast_new(),
+        pat_aux: fmx_ast_new(),
+        n_patterns: 0,
+        pat_fields: fmx_ast_new(),
+        n_pat_fields: 0,
         has_body: false,
         body: fc2_body_empty(),
         has_stmt_arena: false,
@@ -608,6 +656,12 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.fn_body_expr_kind);
     fmx_ast_free(m.enum_variants);
     fmx_ast_free(m.checked_discriminants);
+    fmx_ast_free(m.expr_args);
+    fmx_ast_free(m.expr_lits);
+    fmx_ast_free(m.match_arms);
+    fmx_ast_free(m.patterns);
+    fmx_ast_free(m.pat_aux);
+    fmx_ast_free(m.pat_fields);
     if m.has_body {
         fmx_ast_free(m.body.nodes);
         fmx_ast_free(m.body.links);
@@ -711,6 +765,129 @@ fn fc2_checked_disc_call_pos(m: FcoreV2Module, ci: i64) -> i64 using (FFI) {
 fn fc2_checked_disc_enum_pos(m: FcoreV2Module, ci: i64) -> i64 using (FFI) {
     if ci < 0 || ci >= m.n_checked_discriminants { return -1; }
     return fmx_ast_a(m.checked_discriminants, ci);
+}
+
+// ---- P2: Expression Arg & Literal Side-Table Builders / Accessors ----
+fn fc2_push_expr_arg(inout m: FcoreV2Module, arg_expr_id: i64, name_tok: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_expr_args;
+    fmx_ast_push(m.expr_args, arg_expr_id, name_tok, flags, 0);
+    m.n_expr_args += 1;
+    return id;
+}
+
+fn fc2_expr_arg_expr_id(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_expr_args { return -1; }
+    return fmx_ast_tag(m.expr_args, ai);
+}
+
+fn fc2_expr_arg_name_tok(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_expr_args { return -1; }
+    return fmx_ast_a(m.expr_args, ai);
+}
+
+fn fc2_push_expr_lit(inout m: FcoreV2Module, lit_kind: i64, tok_pos: i64, val_a: i64, val_b: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_expr_lits;
+    fmx_ast_push(m.expr_lits, lit_kind, tok_pos, val_a, val_b);
+    m.n_expr_lits += 1;
+    return id;
+}
+
+fn fc2_expr_lit_kind(m: FcoreV2Module, li: i64) -> i64 using (FFI) {
+    if li < 0 || li >= m.n_expr_lits { return 0; }
+    return fmx_ast_tag(m.expr_lits, li);
+}
+
+fn fc2_expr_lit_tok_pos(m: FcoreV2Module, li: i64) -> i64 using (FFI) {
+    if li < 0 || li >= m.n_expr_lits { return -1; }
+    return fmx_ast_a(m.expr_lits, li);
+}
+
+// ---- P3: Structured Pattern & Match-Arm Builders / Accessors ----
+fn fc2_push_pat_field(inout m: FcoreV2Module, field_name_tok: i64, sub_pat_id: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_pat_fields;
+    fmx_ast_push(m.pat_fields, field_name_tok, sub_pat_id, flags, 0);
+    m.n_pat_fields += 1;
+    return id;
+}
+
+fn fc2_push_pattern(
+    inout m: FcoreV2Module,
+    pat_kind: i64,
+    sym_or_tok: i64,
+    sub_start: i64,
+    sub_count: i64,
+    type_or_end_tok: i64,
+    flags: i64,
+    val_a: i64,
+    val_b: i64,
+) -> i64 using (FFI) {
+    let id: i64 = m.n_patterns;
+    fmx_ast_push(m.patterns, pat_kind, sym_or_tok, sub_start, sub_count);
+    fmx_ast_push(m.pat_aux, type_or_end_tok, flags, val_a, val_b);
+    m.n_patterns += 1;
+    return id;
+}
+
+fn fc2_push_match_arm(inout m: FcoreV2Module, pat_id: i64, guard_expr_id: i64, body_id: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_match_arms;
+    fmx_ast_push(m.match_arms, pat_id, guard_expr_id, body_id, flags);
+    m.n_match_arms += 1;
+    return id;
+}
+
+fn fc2_pat_kind(m: FcoreV2Module, pid: i64) -> i64 using (FFI) {
+    if pid < 0 || pid >= m.n_patterns { return 0; }
+    return fmx_ast_tag(m.patterns, pid);
+}
+
+fn fc2_pat_sym(m: FcoreV2Module, pid: i64) -> i64 using (FFI) {
+    if pid < 0 || pid >= m.n_patterns { return -1; }
+    return fmx_ast_a(m.patterns, pid);
+}
+
+fn fc2_pat_sub_start(m: FcoreV2Module, pid: i64) -> i64 using (FFI) {
+    if pid < 0 || pid >= m.n_patterns { return -1; }
+    return fmx_ast_b(m.patterns, pid);
+}
+
+fn fc2_pat_sub_count(m: FcoreV2Module, pid: i64) -> i64 using (FFI) {
+    if pid < 0 || pid >= m.n_patterns { return 0; }
+    return fmx_ast_c(m.patterns, pid);
+}
+
+fn fc2_pat_flags(m: FcoreV2Module, pid: i64) -> i64 using (FFI) {
+    if pid < 0 || pid >= m.n_patterns { return 0; }
+    return fmx_ast_a(m.pat_aux, pid);
+}
+
+fn fc2_pat_field_name(m: FcoreV2Module, fi: i64) -> i64 using (FFI) {
+    if fi < 0 || fi >= m.n_pat_fields { return -1; }
+    return fmx_ast_tag(m.pat_fields, fi);
+}
+
+fn fc2_pat_field_sub_pat(m: FcoreV2Module, fi: i64) -> i64 using (FFI) {
+    if fi < 0 || fi >= m.n_pat_fields { return -1; }
+    return fmx_ast_a(m.pat_fields, fi);
+}
+
+fn fc2_match_arm_pat(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_match_arms { return -1; }
+    return fmx_ast_tag(m.match_arms, ai);
+}
+
+fn fc2_match_arm_guard(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_match_arms { return -1; }
+    return fmx_ast_a(m.match_arms, ai);
+}
+
+fn fc2_match_arm_body(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_match_arms { return -1; }
+    return fmx_ast_b(m.match_arms, ai);
+}
+
+fn fc2_match_arm_flags(m: FcoreV2Module, ai: i64) -> i64 using (FFI) {
+    if ai < 0 || ai >= m.n_match_arms { return 0; }
+    return fmx_ast_c(m.match_arms, ai);
 }
 
 fn fc2_align_up(val: i64, align: i64) -> i64 {
