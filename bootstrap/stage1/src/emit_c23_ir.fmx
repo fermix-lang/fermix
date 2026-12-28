@@ -742,130 +742,96 @@ fn c23_ir_emit_expr_node(
     return false;
 }
 
-// Fail-closed token-range scanner identifying scalar typed expressions eligible
-// for direct Table 3 `FC2_EXPR -> C23` lowering in `emit_c23_ir.fmx`.
-fn c23_ir_scan_expr_end(stream: i64, src: i64, pos: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
-    if fc < 0 {
-        return -1;
+// Validates a parsed Table 3 `FcoreV2Module` expression tree for eligibility
+// in direct scalar `FC2_EXPR -> C23` lowering (zero flat token scanning).
+fn c23_ir_validate_tree(
+    m: FcoreV2Module,
+    eid: i64,
+    inout has_op_or_cast: bool,
+    inout has_icf: bool,
+    depth: i64
+) -> bool using (FFI) {
+    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+        return false;
     }
-    var p: i64 = pos;
-    var depth: i64 = 0;
-    var has_op: bool = false;
-    var has_cast: bool = false;
-    var has_ident: bool = false;
-    var has_float: bool = false;
-    var prev_ident: bool = false;
-    while true {
-        let k: i64 = tok_kind(stream, p);
-        if depth == 0 && (k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF) {
-            if p <= pos {
-                return -1;
-            }
-            if !has_op && !has_cast {
-                return -1;
-            }
-            if !has_ident && !has_cast && !has_float {
-                return -1;
-            }
-            return p;
-        }
-        if k == TOK_LPAREN {
-            if prev_ident {
-                return -1;
-            }
-            depth += 1;
-            prev_ident = false;
-        } else if k == TOK_RPAREN {
-            if depth == 0 {
-                return -1;
-            }
-            depth -= 1;
-            prev_ident = false;
-        } else if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_SLASH || k == TOK_PERCENT
-            || k == TOK_SHL || k == TOK_SHR || k == TOK_TILDE || k == TOK_BANG
-            || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
-            || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE
-            || k == TOK_ANDAND || k == TOK_OROR {
-            has_op = true;
-            prev_ident = false;
-        } else if k == TOK_INT {
-            if fmx_ast_c(stream, p) < 0 || tok_num_suffix_pos(stream, src, p) >= 0 {
-                return -1;
-            }
-            prev_ident = false;
-        } else if k == TOK_FLOAT {
-            if tok_num_suffix_pos(stream, src, p) >= 0 {
-                return -1;
-            }
-            has_float = true;
-            prev_ident = false;
-        } else if k == TOK_IDENT {
-            if tok_is_kw(stream, src, p, "as") {
-                if c23_ir_type_from_tok(stream, src, p + 1) == C23_TY_UNKNOWN {
-                    return -1;
-                }
-                has_cast = true;
-                prev_ident = false;
-                p += 2;
-                continue;
-            }
-            if !tok_is_kw(stream, src, p, "true") && !tok_is_kw(stream, src, p, "false") {
-                let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
-                if ltag < 0 || local_tag_kind(ltag) != PARAM_VAL {
-                    return -1;
-                }
-                if c23_ir_type_from_infer(stream, src, local_tag_type(ltag)) == C23_TY_UNKNOWN {
-                    return -1;
-                }
-                has_ident = true;
-                prev_ident = true;
-            } else {
-                prev_ident = false;
-            }
-        } else {
-            return -1;
-        }
-        p += 1;
+    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let fl: i64 = fc2_expr_flags(m, expr_id_new(eid));
+    if op == FC2_EXPR_CONST_INT {
+        return (fl & (FC2_EXPR_INT_FLAG_HAS_SUFFIX | FC2_EXPR_INT_FLAG_NEG_OVERFLOW)) == 0;
     }
-    return -1;
+    if op == FC2_EXPR_CONST_FLOAT {
+        if (fl & FC2_EXPR_INT_FLAG_HAS_SUFFIX) != 0 {
+            return false;
+        }
+        has_icf = true;
+        return true;
+    }
+    if op == FC2_EXPR_CONST_BOOL {
+        return true;
+    }
+    if op == FC2_EXPR_IDENT {
+        has_icf = true;
+        return true;
+    }
+    if op == FC2_EXPR_UNOP {
+        has_op_or_cast = true;
+        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+    }
+    if op == FC2_EXPR_BINOP {
+        has_op_or_cast = true;
+        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1)
+            && c23_ir_validate_tree(m, fmx_ast_c(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+    }
+    if op == FC2_EXPR_CAST {
+        has_op_or_cast = true;
+        has_icf = true;
+        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+    }
+    return false;
 }
 
-// Parses `[start_pos, end_pos)` into a temporary `FcoreV2Module` Table 3
-// expression, infers exact scalar types, and emits UB-free ISO C23.
-fn c23_ir_try_emit_expr(
+// Parses from `pos` into a temporary `FcoreV2Module` Table 3 expression,
+// verifies delimiter termination and scalar eligibility directly on the IR,
+// and emits UB-free ISO C23. Returns consumed end token position, or -1.
+fn c23_ir_try_emit_expr_at(
     stream: i64,
     src: i64,
-    start_pos: i64,
-    end_pos: i64,
+    pos: i64,
     fc: i64,
     locals_head: i64,
     out: i64
-) -> bool using (FFI) {
-    if start_pos >= end_pos || fc < 0 {
-        return false;
+) -> i64 using (FFI) {
+    if fc < 0 {
+        return -1;
     }
     var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
-    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, start_pos, end_pos, 0, inout root_id, 0, 0);
-    if np != end_pos || root_id < 0 {
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, pos + 256, 0, inout root_id, 0, 0);
+    if np <= pos || root_id < 0 || !fc2_is_expr_delim_at(stream, np) {
         fc2_module_free(m);
-        return false;
+        return -1;
+    }
+    var has_op_or_cast: bool = false;
+    var has_icf: bool = false;
+    if !c23_ir_validate_tree(m, root_id, inout has_op_or_cast, inout has_icf, 0) || !has_op_or_cast || !has_icf {
+        fc2_module_free(m);
+        return -1;
     }
     let root_ty: i64 = c23_ir_infer_expr_type(m, stream, src, root_id, fc, locals_head, 0);
     if root_ty == C23_TY_UNKNOWN {
         fc2_module_free(m);
-        return false;
+        return -1;
     }
     let tmp: i64 = fmx_str_new();
     let ok: bool = c23_ir_emit_expr_node(m, stream, src, root_id, root_ty, fc, locals_head, tmp, 0);
     fc2_module_free(m);
     if !ok {
         fmx_str_free(tmp);
-        return false;
+        return -1;
     }
     fmx_str_push_handle(out, tmp);
     fmx_str_free(tmp);
-    return true;
+    return np;
 }

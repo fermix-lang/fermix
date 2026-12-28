@@ -2396,8 +2396,8 @@ fn emit_expr_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, l
     if anf_end > pos && fc2_try_emit_anf_i64_expr_c23(stream, src, pos, anf_end, out) {
         return anf_end;
     }
-    let ir_end: i64 = c23_ir_scan_expr_end(stream, src, pos, fc, locals_head);
-    if ir_end > pos && c23_ir_try_emit_expr(stream, src, pos, ir_end, fc, locals_head, out) {
+    let ir_end: i64 = c23_ir_try_emit_expr_at(stream, src, pos, fc, locals_head, out);
+    if ir_end > pos {
         return ir_end;
     }
     var p: i64 = emit_and_ctx(stream, src, out, pos, ctx, fc, locals_head, cur_top);

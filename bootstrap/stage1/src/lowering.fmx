@@ -231,11 +231,6 @@ fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 usi
     return PROOF_UNKNOWN;
 }
 
-fn is_contract_end(toks: i64, pos: i64) -> bool using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    return k == TOK_RPAREN || k == TOK_LBRACE || k == TOK_COMMA || k == TOK_SEMI || k == TOK_EOF;
-}
-
 fn fold_contract_condition(toks: i64, src: i64, cond_pos: i64, cond_end: i64) -> i64 using (FFI) {
     if cond_pos >= cond_end {
         return PROOF_UNKNOWN;
@@ -252,108 +247,61 @@ fn fold_contract_condition(toks: i64, src: i64, cond_pos: i64, cond_end: i64) ->
     return status;
 }
 
-fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, depth: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while tok_is_kw(toks, src, p, "where") {
-        p += 1;
-        while true {
-            let cur_k: i64 = tok_kind(toks, p);
-            if cur_k == TOK_LBRACE || cur_k == TOK_SEMI || cur_k == TOK_EOF || is_expr_fn_arrow(toks, p) {
-                break;
-            }
-            if tok_is_kw(toks, src, p, "static") {
-                p += 1;
-            }
-            if tok_is_kw(toks, src, p, "requires") || tok_is_kw(toks, src, p, "ensures") {
-                let is_requires: bool = tok_is_kw(toks, src, p, "requires");
-                let is_audit: bool = ctx_is_audit(ctx);
-                p += 1;
-                var has_outer_parens: bool = false;
-                var after_par_end: i64 = -1;
-                if tok_kind(toks, p) == TOK_LPAREN {
-                    let after_par: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                    if is_contract_end(toks, after_par) {
-                        has_outer_parens = true;
-                        after_par_end = after_par;
-                    }
+fn lower_where_clauses_v2(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    out: i64,
+    fid: FnId,
+    pos: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if !fc2_fn_is_valid(v2, fid) {
+        return pos;
+    }
+    let w_end: i64 = fc2_fn_where_end(v2, fid);
+    let w_first: i64 = fc2_fn_where_first(v2, fid);
+    let w_count: i64 = fc2_fn_where_count(v2, fid);
+    if w_end < 0 {
+        return pos;
+    }
+    let is_audit: bool = ctx_is_audit(ctx);
+    var wi: i64 = 0;
+    while wi < w_count {
+        let idx: i64 = w_first + wi;
+        if fc2_where_kind(v2, idx) == CORE_CONTRACT_REQUIRES {
+            let cond_pos: i64 = fc2_where_cond_pos(v2, idx);
+            let cond_end: i64 = fc2_where_cond_end(v2, idx);
+            if cond_pos >= 0 && cond_end > cond_pos {
+                var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, cond_end);
+                if status == CONTRACT_PROOF_UNKNOWN {
+                    status = fold_contract_condition(toks, src, cond_pos, cond_end);
                 }
-                if has_outer_parens {
-                    let cond_pos: i64 = p + 1;
-                    let cond_end: i64 = after_par_end - 1;
-                    if is_requires {
-                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, cond_end);
-                        if status == CONTRACT_PROOF_UNKNOWN {
-                            status = fold_contract_condition(toks, src, cond_pos, cond_end);
-                        }
-                        if is_audit || status != PROOF_PROVEN {
-                            let cond_buf: i64 = fmx_str_new();
-                            emit_expr_ctx(toks, src, cond_buf, cond_pos, ctx, fc, locals_head, -1);
-                            emit_indent(out, depth);
-                            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
-                            fmx_str_push_handle(out, cond_buf);
-                            if ctx_is_freestanding(ctx) {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP(FMX_TRAP_CONTRACT); }\n");
-                            } else if is_audit {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_AUDIT, \"audit contract violated: requires(");
-                                fmx_str_push_handle(out, cond_buf);
-                                fmx_str_push_cstr(out, ")\"); }\n");
-                            } else {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_CONTRACT, \"contract violated: requires(");
-                                fmx_str_push_handle(out, cond_buf);
-                                fmx_str_push_cstr(out, ")\"); }\n");
-                            }
-                            fmx_str_free(cond_buf);
-                        }
-                    }
-                    p = after_par_end;
-                } else {
-                    let cond_pos: i64 = p;
+                if is_audit || status != PROOF_PROVEN {
                     let cond_buf: i64 = fmx_str_new();
-                    p = emit_expr_ctx(toks, src, cond_buf, p, ctx, fc, locals_head, -1);
-                    if is_requires {
-                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, p);
-                        if status == CONTRACT_PROOF_UNKNOWN {
-                            status = fold_contract_condition(toks, src, cond_pos, p);
-                        }
-                        if is_audit || status != PROOF_PROVEN {
-                            emit_indent(out, depth);
-                            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
-                            fmx_str_push_handle(out, cond_buf);
-                            if ctx_is_freestanding(ctx) {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP(FMX_TRAP_CONTRACT); }\n");
-                            } else if is_audit {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_AUDIT, \"audit contract violated: requires(");
-                                fmx_str_push_handle(out, cond_buf);
-                                fmx_str_push_cstr(out, ")\"); }\n");
-                            } else {
-                                fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_CONTRACT, \"contract violated: requires(");
-                                fmx_str_push_handle(out, cond_buf);
-                                fmx_str_push_cstr(out, ")\"); }\n");
-                            }
-                        }
+                    emit_expr_ctx(toks, src, cond_buf, cond_pos, ctx, fc, locals_head, -1);
+                    emit_indent(out, depth);
+                    fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
+                    fmx_str_push_handle(out, cond_buf);
+                    if ctx_is_freestanding(ctx) {
+                        fmx_str_push_cstr(out, "))) { FMX_TRAP(FMX_TRAP_CONTRACT); }\n");
+                    } else if is_audit {
+                        fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_AUDIT, \"audit contract violated: requires(");
+                        fmx_str_push_handle(out, cond_buf);
+                        fmx_str_push_cstr(out, ")\"); }\n");
+                    } else {
+                        fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_CONTRACT, \"contract violated: requires(");
+                        fmx_str_push_handle(out, cond_buf);
+                        fmx_str_push_cstr(out, ")\"); }\n");
                     }
                     fmx_str_free(cond_buf);
                 }
-            } else {
-                // Generic trait bound such as `T: Measurable`
-                while true {
-                    let bk: i64 = tok_kind(toks, p);
-                    if bk == TOK_COMMA || bk == TOK_LBRACE || bk == TOK_SEMI || bk == TOK_EOF {
-                        break;
-                    }
-                    if bk == TOK_LPAREN {
-                        p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                    } else {
-                        p += 1;
-                    }
-                }
-            }
-            if tok_kind(toks, p) == TOK_COMMA {
-                p += 1;
-            } else {
-                break;
             }
         }
+        wi += 1;
     }
-    return p;
+    return w_end;
 }
