@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -96,18 +97,295 @@ def find_cc() -> str:
     raise RuntimeError("No C compiler found on PATH (set CC or install gcc/clang)")
 
 
-def compile_c_binary(cc: str, c_src: Path, runtime_dir: Path, out: Path, opt_flag: str = "-O2") -> None:
-    common = [
-        opt_flag,
-        "-fwrapv",
-        f"-I{runtime_dir}",
-        str(c_src),
-        str(runtime_dir / "fermix_std.c"),
-        "-o",
-        str(out),
+_MULTI_TU_MIN_BYTES = 512 * 1024
+_MULTI_TU_MIN_FNS = 32
+_SPLIT_FN_PREFIX_RE = re.compile(
+    r"^(?:FMX_MAYBE_UNUSED\s+)?static\s+(?:FMX_INLINE\s+)?([\w\s\*]+?)\b([A-Za-z_]\w*)\s*\("
+)
+_SPLIT_DECL_PREFIX_RE = re.compile(
+    r"^(FMX_MAYBE_UNUSED\s+)?static\s+(?:FMX_INLINE\s+)?(?=[\w\s\*]+?\b([A-Za-z_]\w*)\s*\()"
+)
+
+
+def _strip_static_linkage(header_line: str, target_names: set[str]) -> str:
+    """Drop `static [FMX_INLINE]` on a top-level fn decl/def if its name is in `target_names`."""
+    m = _SPLIT_FN_PREFIX_RE.match(header_line)
+    if not m or m.group(2) not in target_names:
+        return header_line
+    dm = _SPLIT_DECL_PREFIX_RE.match(header_line)
+    if not dm:
+        return header_line
+    prefix = dm.group(1) or ""
+    return prefix + header_line[dm.end():]
+
+
+def _default_tu_shards() -> int:
+    override = (os.environ.get("FERMIX_COMPILE_SHARDS") or "").strip()
+    if override:
+        return max(1, min(int(override), 16))
+    return max(2, min(os.cpu_count() or 2, 8))
+
+
+def _scan_brace_delta(line: str, in_block_comment: bool) -> tuple[int, bool]:
+    """Return `(brace_delta, next_in_block_comment)` ignoring comments and string/char literals."""
+    delta = 0
+    in_str = False
+    in_chr = False
+    esc = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_block_comment:
+            if ch == "*" and i + 1 < n and line[i + 1] == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if in_chr:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == "'":
+                in_chr = False
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "'":
+            in_chr = True
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+        i += 1
+    return delta, in_block_comment
+
+
+def split_monolithic_c(c_src: Path, out_dir: Path, num_shards: int) -> list[Path] | None:
+    """Split a large generated monolithic C file into `common.h` + N shard `.c` files.
+
+    Returns the list of generated `.c` paths, or `None` when the file is small or
+    not safely splittable (caller falls back to single-TU compilation).
+    """
+    if num_shards < 2 or c_src.stat().st_size < _MULTI_TU_MIN_BYTES:
+        return None
+
+    lines = c_src.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    # Collect top-level function definition blocks (lines[start:end]).
+    blocks: list[tuple[int, int, str | None]] = []
+    preamble_end: int | None = None
+    depth = 0
+    in_bc = False
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if depth == 0 and not in_bc:
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                # Preprocessor directives after preamble starts -> abort split for safety.
+                if preamble_end is not None:
+                    return None
+                i += 1
+                continue
+            m = _SPLIT_FN_PREFIX_RE.match(line)
+            if m or line.startswith("int main("):
+                is_main = line.startswith("int main(")
+                name = None if is_main else m.group(2)
+                # Keep tiny leading `fmx_*` inline runtime helpers in common.h.
+                if preamble_end is None and name is not None and name.startswith("fmx_"):
+                    d, in_bc = _scan_brace_delta(line, in_bc)
+                    depth += d
+                    i += 1
+                    continue
+                if preamble_end is None:
+                    preamble_end = i
+                start = i
+                d, in_bc = _scan_brace_delta(line, in_bc)
+                depth += d
+                if depth == 0 and ";" in line and "{" not in line:
+                    # Forward declaration only — stay in preamble.
+                    if start == preamble_end:
+                        preamble_end = None
+                    i += 1
+                    continue
+                j = i + 1
+                while j < n and depth > 0:
+                    d, in_bc = _scan_brace_delta(lines[j], in_bc)
+                    depth += d
+                    j += 1
+                if depth != 0:
+                    return None
+                blocks.append((start, j, name))
+                i = j
+                continue
+            if preamble_end is not None and stripped and not stripped.startswith("//") and not stripped.startswith("/*"):
+                return None
+        d, in_bc = _scan_brace_delta(line, in_bc)
+        depth += d
+        i += 1
+
+    if preamble_end is None or len(blocks) < _MULTI_TU_MIN_FNS:
+        return None
+
+    split_names = {name for _, _, name in blocks if name is not None}
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build common.h with static linkage stripped on declarations of split functions.
+    header_parts: list[str] = [
+        "#ifndef FMX_MULTI_TU_COMMON_H\n#define FMX_MULTI_TU_COMMON_H\n"
     ]
+    declared: set[str] = set()
+    p_depth = 0
+    p_bc = False
+    for line in lines[:preamble_end]:
+        if p_depth == 0 and not p_bc:
+            m = _SPLIT_FN_PREFIX_RE.match(line)
+            if m and m.group(2) in split_names:
+                declared.add(m.group(2))
+                header_parts.append(_strip_static_linkage(line, split_names))
+            else:
+                header_parts.append(line)
+        else:
+            header_parts.append(line)
+        d, p_bc = _scan_brace_delta(line, p_bc)
+        p_depth += d
+
+    # Emit prototypes for any split function that lacked an explicit forward decl.
+    for start, _, name in blocks:
+        if name is not None and name not in declared:
+            sig_line = lines[start].rstrip("\r\n")
+            brace_idx = sig_line.find("{")
+            if brace_idx > 0:
+                proto = _strip_static_linkage(sig_line[:brace_idx].rstrip() + ";\n", split_names)
+                header_parts.append(proto)
+    header_parts.append("#endif\n")
+    (out_dir / "common.h").write_text("".join(header_parts), encoding="utf-8")
+
+    # Balance function blocks across shards by byte size (LPT greedy assignment).
+    shards_bytes = [0] * num_shards
+    shards_blocks: list[list[tuple[int, int, str | None]]] = [[] for _ in range(num_shards)]
+    sized = sorted(
+        ((sum(len(lines[k]) for k in range(s, e)), idx, (s, e, name)) for idx, (s, e, name) in enumerate(blocks)),
+        key=lambda item: (-item[0], item[1]),
+    )
+    for bsz, _, blk in sized:
+        target = min(range(num_shards), key=lambda k: (shards_bytes[k], len(shards_blocks[k]), k))
+        shards_blocks[target].append(blk)
+        shards_bytes[target] += bsz
+
+    shard_paths: list[Path] = []
+    for sidx, sblks in enumerate(shards_blocks):
+        if not sblks:
+            continue
+        sblks.sort(key=lambda b: b[0])
+        parts = ['#include "common.h"\n\n']
+        for s, e, name in sblks:
+            if name is not None:
+                parts.append(_strip_static_linkage(lines[s], split_names))
+                parts.extend(lines[s + 1 : e])
+            else:
+                parts.extend(lines[s:e])
+            parts.append("\n")
+        sp = out_dir / f"shard_{sidx:02d}.c"
+        sp.write_text("".join(parts), encoding="utf-8")
+        shard_paths.append(sp)
+    return shard_paths
+
+
+def compile_c_binary(
+    cc: str,
+    c_src: Path,
+    runtime_dir: Path,
+    out: Path,
+    opt_flag: str = "-O2",
+    *,
+    shards: int | None = None,
+) -> None:
+    rt_c = runtime_dir / "fermix_std.c"
+    num_shards = _default_tu_shards() if shards is None else max(1, shards)
     last_err = ""
     for std in ("c23", "c2x"):
+        if num_shards >= 2:
+            with tempfile.TemporaryDirectory(prefix="fmx_multitu_") as split_tmp:
+                split_dir = Path(split_tmp)
+                shard_srcs = split_monolithic_c(c_src, split_dir, num_shards)
+                if shard_srcs is not None:
+                    compile_jobs: list[tuple[Path, Path]] = [
+                        (sp, split_dir / f"{sp.stem}.o") for sp in shard_srcs
+                    ]
+                    compile_jobs.append((rt_c, split_dir / "fermix_std.o"))
+                    base_flags = [
+                        f"-std={std}",
+                        opt_flag,
+                        "-fwrapv",
+                        "-pipe",
+                        f"-I{split_dir}",
+                        f"-I{runtime_dir}",
+                        "-c",
+                    ]
+
+                    def _compile_one(job: tuple[Path, Path], flags: list[str] = base_flags) -> tuple[int, str]:
+                        src_p, obj_p = job
+                        proc = subprocess.run(
+                            [cc, *flags, str(src_p), "-o", str(obj_p)],
+                            cwd=ROOT,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        return proc.returncode, (proc.stderr or proc.stdout).strip()
+
+                    failed = False
+                    with ThreadPoolExecutor(max_workers=min(num_shards + 1, len(compile_jobs))) as pool:
+                        futs = [pool.submit(_compile_one, job) for job in compile_jobs]
+                        for fut in as_completed(futs):
+                            rc, err = fut.result()
+                            if rc != 0:
+                                last_err = err
+                                failed = True
+                    if not failed:
+                        objs = [str(obj_p) for _, obj_p in compile_jobs]
+                        link_proc = subprocess.run(
+                            [cc, f"-std={std}", opt_flag, "-fwrapv", *objs, "-o", str(out)],
+                            cwd=ROOT,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        if link_proc.returncode == 0 and out.is_file():
+                            return
+                        last_err = (link_proc.stderr or link_proc.stdout).strip()
+                    continue
+
+        common = [
+            opt_flag,
+            "-fwrapv",
+            "-pipe",
+            f"-I{runtime_dir}",
+            str(c_src),
+            str(rt_c),
+            "-o",
+            str(out),
+        ]
         proc = subprocess.run(
             [cc, f"-std={std}", *common],
             cwd=ROOT,
