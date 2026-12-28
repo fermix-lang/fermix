@@ -517,6 +517,18 @@ fn parse_using_flags(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     return parse_using_flags_depth(toks, src, pos, 0);
 }
 
+fn cap_fn_sig_idx(v2: FcoreV2Module, fn_name_pos: i64) -> i64 using (FFI) {
+    var si: i64 = 0;
+    while si < v2.n_fn_sigs {
+        let sn: SymId = fc2_fn_name_sym(v2, fn_id_new(si));
+        if sym_id_is_valid(sn) && sym_id_idx(sn) == fn_name_pos {
+            return si;
+        }
+        si += 1;
+    }
+    return -1;
+}
+
 // Prefer FcoreV2 `using_clauses` / `cap_uses` tables, mapping `CORE_EFF_*` bits
 // (MEM=1, ASM=2, FFI=4, IO=8, ALLOC=16, SPAWN=32, SIMD=64) into `parse_using_flags`
 // bits (FFI=1, Mem=2, Asm=4, Spawn=8, Simd=16, Alloc=32, IO=64). Any capability
@@ -529,28 +541,11 @@ fn cap_flags_from_v2_using(
     fn_name_pos: i64,
     using_pos: i64
 ) -> i64 using (FFI) {
-    var fn_idx: i64 = -1;
-    var si: i64 = 0;
-    while si < v2.n_fn_sigs {
-        let sn: SymId = fc2_fn_name_sym(v2, fn_id_new(si));
-        if sym_id_is_valid(sn) && sym_id_idx(sn) == fn_name_pos {
-            fn_idx = si;
-            break;
-        }
-        si += 1;
-    }
+    let fn_idx: i64 = cap_fn_sig_idx(v2, fn_name_pos);
     if fn_idx < 0 {
         return parse_using_flags(toks, src, using_pos);
     }
-    var clause_id: i64 = -1;
-    var ui: i64 = 0;
-    while ui < v2.n_using_clauses {
-        if fc2_using_fn_idx(v2, ui) == fn_idx {
-            clause_id = ui;
-            break;
-        }
-        ui += 1;
-    }
+    let clause_id: i64 = fc2_find_using_clause_by_fn(v2, fn_idx);
     if clause_id < 0 {
         return parse_using_flags(toks, src, using_pos);
     }
@@ -1693,6 +1688,33 @@ fn nu_chk_type_span_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
     return p;
 }
 
+fn nu_chk_type_using_pos(toks: i64, src: i64, type_start: i64, type_limit: i64) -> i64 using (FFI) {
+    if type_start < 0 || type_start >= type_limit {
+        return -1;
+    }
+    var upos: i64 = -1;
+    if is_dyn_iface_type(toks, src, type_start) {
+        upos = skip_type_simple(toks, type_start + 1);
+    } else {
+        let ofp: i64 = owned_closure_fn_pos(toks, src, type_start);
+        if ofp >= 0 {
+            upos = nu_fn_type_using_pos(toks, src, ofp);
+        } else if is_extern_c_fn_ptr_type(toks, src, type_start) {
+            upos = nu_fn_type_using_pos(toks, src, type_start + 2);
+        } else {
+            upos = nu_fn_type_using_pos(toks, src, type_start);
+        }
+    }
+    if upos < 0 || upos >= type_limit {
+        return -1;
+    }
+    let rp: i64 = nu_clause_end(toks, src, upos);
+    if rp < 0 || rp >= type_limit {
+        return -1;
+    }
+    return upos;
+}
+
 fn nu_chk_mark_type_using_caps_used(
     toks: i64,
     src: i64,
@@ -1707,38 +1729,26 @@ fn nu_chk_mark_type_using_caps_used(
     if type_start < 0 || cur_fn_id < 0 {
         return;
     }
-    var p: i64 = type_start;
-    while p < type_limit {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_EOF {
-            break;
-        }
-        if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
-            let after_u: i64 = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            let using_rp: i64 = after_u - 1;
-            if nu_chk_span_has_top_colon(toks, p + 2, using_rp) {
-                var it: i64 = p + 2;
-                while it < using_rp {
-                    let it_end: i64 = nu_chk_find_comma_or_end(toks, it, using_rp);
-                    if it_end > it && nu_chk_span_has_top_colon(toks, it, it_end) {
-                        var cs: i64 = it;
-                        if tok_is_kw(toks, src, cs, "inout") {
-                            cs += 1;
-                        }
-                        if tok_kind(toks, cs) == TOK_IDENT && tok_kind(toks, cs + 1) == TOK_COLON {
-                            let env_node: i64 = nu_chk_env_lookup(env_pool, env_top, toks, src, cs);
-                            if env_node >= 0 && (fmx_ast_tag(env_pool, env_node) / 2) == 0 {
-                                nu_chk_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, cs);
-                            }
-                        }
-                    }
-                    it = it_end + 1;
-                }
+    let using_pos: i64 = nu_chk_type_using_pos(toks, src, type_start, type_limit);
+    if using_pos < 0 {
+        return;
+    }
+    let using_rp: i64 = nu_clause_end(toks, src, using_pos);
+    if using_rp < 0 {
+        return;
+    }
+    var it: i64 = using_pos + 2;
+    while it < using_rp {
+        var u_mode: i64 = 0;
+        var u_name: i64 = -1;
+        var u_type: i64 = -1;
+        it = nu_next_item(toks, src, it, using_rp, inout u_mode, inout u_name, inout u_type);
+        if u_mode != 0 && u_name >= 0 {
+            let env_node: i64 = nu_chk_env_lookup(env_pool, env_top, toks, src, u_name);
+            if env_node >= 0 && (fmx_ast_tag(env_pool, env_node) / 2) == 0 {
+                nu_chk_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, u_name);
             }
-            p = after_u;
-            continue;
         }
-        p += 1;
     }
 }
 
@@ -2050,7 +2060,7 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     var used_head: i64 = -1;
     var errs: i64 = 0;
 
-    // Pass 1: Collect top-level `fn` declarations with named `using(...)` capabilities via v2.decls/fn_hdr
+    // Pass 1: Collect top-level `fn` declarations with named `using(...)` capabilities via v2.decls/fn_hdr/using_clauses/cap_uses
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
@@ -2061,30 +2071,65 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             if hi >= 0 && fc2_fn_hdr_has_using(v2, hi) {
                 let after_lp: i64 = fc2_fn_hdr_after_params(v2, hi);
                 let q: i64 = skip_fn_ret(toks, src, after_lp);
-                if cap_is_kw(toks, src, q, "using") && tok_kind(toks, q + 1) == TOK_LPAREN {
-                    let after_u: i64 = core_skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
-                    let using_rp: i64 = after_u - 1;
-                    if nu_chk_span_has_top_colon(toks, q + 2, using_rp) {
-                        var rev_caps: i64 = -1;
-                        var it: i64 = q + 2;
-                        while it < using_rp {
-                            let it_end: i64 = nu_chk_find_comma_or_end(toks, it, using_rp);
-                            if it_end > it && nu_chk_span_has_top_colon(toks, it, it_end) {
-                                var is_inout: i64 = 0;
-                                var cs: i64 = it;
-                                if cap_is_kw(toks, src, cs, "inout") {
-                                    is_inout = 1;
-                                    cs += 1;
+                let using_rp: i64 = nu_clause_end(toks, src, q);
+                if using_rp >= 0 {
+                    var rev_caps: i64 = -1;
+                    var has_named: bool = false;
+                    let fn_idx: i64 = cap_fn_sig_idx(v2, fn_name_tok);
+                    let clause_id: i64 = if fn_idx >= 0 { fc2_find_using_clause_by_fn(v2, fn_idx) } else { -1 };
+                    if clause_id >= 0 {
+                        let cap_start: i64 = fc2_using_cap_start(v2, clause_id);
+                        let cap_count: i64 = fc2_using_cap_count(v2, clause_id);
+                        if cap_start >= 0 && cap_count >= 0 && cap_start + cap_count <= v2.n_cap_uses {
+                            var ci: i64 = cap_start;
+                            let cap_end: i64 = cap_start + cap_count;
+                            while ci < cap_end {
+                                if (fc2_cap_use_flags(v2, ci) & FC2_CAP_NAMED) != 0 {
+                                    let ctok: i64 = fc2_cap_use_tok(v2, ci);
+                                    let ptok: i64 = fc2_cap_use_provider(v2, ci);
+                                    var is_inout: i64 = 0;
+                                    if ctok > 0 && cap_tok_eq(toks, src, ctok - 1, "inout") {
+                                        is_inout = 1;
+                                    }
+                                    rev_caps = fmx_ast_push(cap_tmp, is_inout, ctok, ptok, rev_caps);
+                                    has_named = true;
                                 }
-                                if tok_kind(toks, cs) != TOK_IDENT || tok_kind(toks, cs + 1) != TOK_COLON || (cs + 2) >= it_end {
-                                    emit_diag(diag_out, src, toks, it, "E1007", fn_name_tok, "expected `name: Type` or `inout name: Type` in `using(...)`");
-                                    errs += 1;
-                                } else {
-                                    rev_caps = fmx_ast_push(cap_tmp, is_inout, cs, cs + 2, rev_caps);
-                                }
+                                ci += 1;
                             }
-                            it = it_end + 1;
                         }
+                    } else {
+                        // Generic functions have no `fn_sigs` / `using_clauses` entries:
+                        // parse `using(...)` items via the prescan SSOT helpers.
+                        var git: i64 = q + 2;
+                        while git < using_rp {
+                            var u_mode: i64 = 0;
+                            var u_name: i64 = -1;
+                            var u_type: i64 = -1;
+                            git = nu_next_item(toks, src, git, using_rp, inout u_mode, inout u_name, inout u_type);
+                            if u_mode != 0 {
+                                var is_inout: i64 = 0;
+                                if u_mode == 1 || u_mode == 4 {
+                                    is_inout = 1;
+                                }
+                                rev_caps = fmx_ast_push(cap_tmp, is_inout, u_name, u_type, rev_caps);
+                                has_named = true;
+                            }
+                        }
+                    }
+                    var had_colon: bool = false;
+                    var vit: i64 = q + 2;
+                    while vit < using_rp {
+                        let vit_end: i64 = nu_chk_find_comma_or_end(toks, vit, using_rp);
+                        if vit_end > vit && nu_chk_span_has_top_colon(toks, vit, vit_end) {
+                            had_colon = true;
+                            if nu_classify_item(toks, src, vit, vit_end) == 0 {
+                                emit_diag(diag_out, src, toks, vit, "E1007", fn_name_tok, "expected `name: Type` or `inout name: Type` in `using(...)`");
+                                errs += 1;
+                            }
+                        }
+                        vit = vit_end + 1;
+                    }
+                    if has_named || had_colon {
                         let cap_head: i64 = nu_chk_reverse_list(cap_tmp, rev_caps, cap_pool);
                         let bq: i64 = fc2_fn_hdr_body_pos(v2, hi);
                         var lb_pos: i64 = -1;
