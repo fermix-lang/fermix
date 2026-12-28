@@ -28,6 +28,13 @@ class HirCfgAliasProjectionTests(Stage1TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
+        override = os.environ.get("FERMIX_STAGE2_BIN")
+        if override:
+            p = Path(override)
+            if not p.is_file():
+                raise RuntimeError(f"FERMIX_STAGE2_BIN does not exist: {p}")
+            cls._stage2_bin = p
+            return
         # Build stage2 from the current bootstrap/stage1/fermix1.fmx source so
         # tests exercise the updated checker_v2.fmx pass even when seed is frozen.
         cls._rebuilt_dir = tempfile.TemporaryDirectory(prefix="fmx_stage2_393_")

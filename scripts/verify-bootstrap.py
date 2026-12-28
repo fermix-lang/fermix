@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import platform as platform_mod
 import shutil
@@ -241,7 +242,7 @@ def compute_seed_cache_key(
         b"flags",
         "\0".join(flags).encode("utf-8"),
         b"platform",
-        f"{sys_name}\0{mach_name}".encode("utf-8"),
+        f"{sys_name}\0{mach_name}".encode(),
     ):
         hasher.update(len(part).to_bytes(8, "big"))
         hasher.update(part)
@@ -258,10 +259,41 @@ def _compile_stage1_c(
     *,
     opt_level: str = "O2",
 ) -> None:
+    flags = stage1_build_flags(cc=cc, opt_level=opt_level)
+    norm_opt = _normalize_opt_level(opt_level)
+    if _uses_gcc_or_clang(cc) and std_c == std_inc / "fermix_std.c":
+        rtp_path = root / "scripts" / "run_tests_parallel.py"
+        if rtp_path.is_file():
+            spec = importlib.util.spec_from_file_location("fermix_rtp_multitu", rtp_path)
+            if spec is not None and spec.loader is not None:
+                rtp_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(rtp_mod)
+                std_val = next((f.removeprefix("-std=") for f in flags if f.startswith("-std=")), "c23")
+                extra_cflags = [
+                    f for f in flags
+                    if not f.startswith("-std=")
+                    and f != f"-{norm_opt}"
+                    and f != "-pipe"
+                    and not f.startswith("-Wl,")
+                ]
+                extra_ldflags = [f for f in flags if f.startswith("-Wl,")]
+                rtp_mod.compile_c_binary(
+                    cc,
+                    c_src,
+                    std_inc,
+                    out_bin,
+                    opt_flag=f"-{norm_opt}",
+                    extra_cflags=extra_cflags,
+                    extra_ldflags=extra_ldflags,
+                    include_fwrapv=False,
+                    std_candidates=(std_val,),
+                    cwd=root,
+                )
+                return
     subprocess.run(
         [
             cc,
-            *stage1_build_flags(cc=cc, opt_level=opt_level),
+            *flags,
             str(c_src),
             str(std_c),
             f"-I{std_inc}",
