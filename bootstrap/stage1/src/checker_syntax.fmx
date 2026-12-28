@@ -2122,27 +2122,26 @@ fn gds_list_find_tok(arr: i64, n: i64, toks: i64, src: i64, target: i64) -> i64 
 
 fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
+    // Reject malformed `fn name.[T]` declarations using `v2.decls`.
+    var di_g: i64 = 0;
+    while di_g < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di_g) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di_g) & FC2_DFLAG_EXTERN) == 0 {
+            let fn_pos_d: i64 = fmx_ast_b(v2.decls, di_g) + 1;
+            if tok_kind(toks, fn_pos_d + 1) == TOK_DOT && tok_kind(toks, fn_pos_d + 2) == TOK_LBRACKET {
+                emit_diag_with_hint(diag_out, src, toks, fn_pos_d + 1, "E1005", -1,
+                    "malformed generic function declaration `fn name.[T]`: call-site `.[T]` syntax is invalid at declaration site",
+                    "help: declare generics before the parameter list as `fn identity[T](...)`");
+                errs += 1;
+            }
         }
-        let fn_k: i64 = if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT { tok_kind(toks, p + 2) } else { -1 };
-        if fn_k == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET {
-            emit_diag_with_hint(diag_out, src, toks, p + 2, "E1005", -1,
-                "malformed generic function declaration `fn name.[T]`: call-site `.[T]` syntax is invalid at declaration site",
-                "help: declare generics before the parameter list as `fn identity[T](...)`");
-            errs += 1;
-            p += 3;
-            continue;
-        }
-        if fn_k == TOK_LBRACKET {
-            let fn_pos: i64 = p + 1;
-            let gb_lp: i64 = p + 2;
-            let gb_rp: i64 = skip_balanced(toks, gb_lp, TOK_LBRACKET, TOK_RBRACKET);
+        di_g += 1;
+    }
+    var hi_g: i64 = 0;
+    while hi_g < v2.n_fn_hdrs {
+        let fn_pos: i64 = fc2_fn_hdr_name(v2, hi_g);
+        if !fc2_fn_hdr_is_unnamed_sub(v2, hi_g) && fn_pos >= 0 && tok_kind(toks, fn_pos + 1) == TOK_LBRACKET {
+            let gb_lp: i64 = fn_pos + 1;
+            let gb_rp: i64 = fc2_fn_hdr_lparen(v2, hi_g);
             let gb_lim: i64 = gb_rp - 1;
 
             // Collect generic type parameter names (skip `comptime N: usize`)
@@ -2187,14 +2186,14 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                 gp += 1;
             }
 
-            if n_tp == 0 || tok_kind(toks, gb_rp) != TOK_LPAREN {
+            if n_tp == 0 || gb_rp < 0 {
                 fmx_ast_free(bounds);
                 fmx_ast_free(tparams);
-                p = gb_rp;
+                hi_g += 1;
                 continue;
             }
             let plp: i64 = gb_rp;
-            let prp: i64 = skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
+            let prp: i64 = fc2_fn_hdr_after_params(v2, hi_g);
             let p_lim: i64 = prp - 1;
 
             // Collect `(param_name_tok, tparam_idx)` for parameters typed as a bare generic `T`
@@ -2324,19 +2323,12 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                     }
                     bp += 1;
                 }
-                fmx_ast_free(bounds);
-                fmx_ast_free(gvars);
-                fmx_ast_free(tparams);
-                p = body_rb;
-                continue;
             }
             fmx_ast_free(bounds);
             fmx_ast_free(gvars);
             fmx_ast_free(tparams);
-            p = cur;
-            continue;
         }
-        p += 1;
+        hi_g += 1;
     }
     return errs;
 }

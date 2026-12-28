@@ -406,7 +406,7 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
     var errs: i64 = 0;
     let drop_names: i64 = fmx_ast_new();
     let drop_flags_arr: i64 = fmx_ast_new();
-    let drop_n: i64 = collect_drop_map(toks, src, drop_names, drop_flags_arr);
+    let drop_n: i64 = collect_drop_map(v2, toks, src, drop_names, drop_flags_arr);
     let cap_names: i64 = fmx_ast_new();
     let cap_flags_arr: i64 = fmx_ast_new();
     let cap_n: i64 = collect_cap_map(v2, toks, src, cap_names, cap_flags_arr);

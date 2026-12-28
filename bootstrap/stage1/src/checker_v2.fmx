@@ -333,44 +333,19 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     let ns_arr: i64 = fmx_ast_new();
     var ns_count: i64 = 0;
 
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if prescan_is_kw_str(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        var tkind_new: i64 = 0;
-        let is_mod: bool = prescan_is_kw_str(toks, src, p, "frozen") || prescan_is_kw_str(toks, src, p, "resilient");
-        if is_mod {
-            p += 1;
-        }
-        if prescan_is_kw_str(toks, src, p, "struct") {
-            tkind_new = 1;
-        } else if !is_mod && prescan_is_kw_str(toks, src, p, "enum") {
-            tkind_new = 2;
-        }
+    var di_td: i64 = 0;
+    while di_td < v2.n_decls {
+        let dk_td: i64 = fmx_ast_tag(v2.decls, di_td);
+        let tkind_new: i64 = if dk_td == FC2_DECL_STRUCT { 1 } else if dk_td == FC2_DECL_ENUM { 2 } else { 0 };
         if tkind_new > 0 {
-            let tname: i64 = p + 1;
-            p = cv2_find_lbrace(toks, tname);
-            if tok_kind(toks, tname) == TOK_IDENT && prescan_is_lbrace_tok(toks, p) {
-                fmx_ast_push(type_defs, tkind_new, tname, p, 0);
+            let tname: i64 = fmx_ast_b(v2.decls, di_td);
+            let tlb: i64 = cv2_find_lbrace(toks, tname);
+            if tname >= 0 && tok_kind(toks, tname) == TOK_IDENT && prescan_is_lbrace_tok(toks, tlb) {
+                fmx_ast_push(type_defs, tkind_new, tname, tlb, 0);
                 td_count += 1;
             }
-            p = cv2_skip_any_balanced(toks, src, p, TOK_LBRACE);
-            continue;
         }
-        if !is_mod && (prescan_is_kw_str(toks, src, p, "fn") || prescan_is_kw_str(toks, src, p, "subscript")) {
-            p = cv2_skip_to_stop(toks, src, p, 1000000000, TOK_LBRACE, TOK_SEMI, TOK_EOF, false);
-            if prescan_is_lbrace_tok(toks, p) {
-                p = cv2_skip_any_balanced(toks, src, p, TOK_LBRACE);
-            } else {
-                p += 1;
-            }
-            continue;
-        }
-        p += 1;
+        di_td += 1;
     }
 
     var changed: bool = true;
