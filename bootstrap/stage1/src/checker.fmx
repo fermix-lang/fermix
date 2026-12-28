@@ -239,7 +239,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_ghost_purity(v2, toks, src, diag_out);
     errs += check_embed_bytes(toks, src, base_path, diag_out);
     errs += check_static_contracts(v2, toks, src, diag_out);
-    errs += check_comptime_fuel(toks, src, diag_out, fuel_limit);
+    errs += check_comptime_fuel(v2, toks, src, diag_out, fuel_limit);
     fc2_module_free(v2);
     return errs;
 }
