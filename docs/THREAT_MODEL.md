@@ -1,6 +1,6 @@
 # Fermix Threat Model & Security Boundaries
 
-> **Status**: Current for `fermix` `1.0.0-beta.2` / `ABI 1.0.0-beta.2` (`"FMX1"`), `fmx-lean-v1` (obligations), `fmx-lean-v2` (bridge), `fmx-tv-v3` (translation validation), pinned `fermix-formal` SHA `432453fec6dc157a663e160fb431ecc024f38946` (`ssot/manifest.json`).
+> **Status**: Current for `fermix` `1.0.0-beta.2` / `ABI 1.0.0-beta.2` (`"FMX1"`), `fmx-lean-v1` (obligations), `fmx-lean-v2` (bridge), `fmx-tv-v3` (translation validation), pinned `fermix-formal` SHA `668c3f0481d545a9845dbde2e703fdbdd2aaeeb0` (`ssot/manifest.json`).
 > **Audience**: External C/kernel engineers and security auditors.
 > **Related**: [TCB Audit & Seed Hygiene](TCB_AUDIT.md) · [Security Policy](../SECURITY.md) · [ABI Specification (`"FMX1"`)](abi.md) · [Language Specification](../SPEC.md) · [Stage-0 Freeze & Bootstrap](STAGE0_FREEZE.md)
 
@@ -10,7 +10,7 @@ This document states candidly what Fermix **proves**, what it **enforces statica
 
 ## 1. Machine-Checked Guarantees (`fermix-formal`)
 
-The sibling repository [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) formalizes Fermix's core metatheory in **Lean `v4.36.0`** (`lean-toolchain`, zero external dependencies). Proofs are separated from statements (`Challenge.lean` is the only file allowed `sorry`; `Solution.lean` and `FermixFormalCore.lean` have zero `sorry` and zero custom axioms, checked strictly within `{propext, Quot.sound, Classical.choice}`). CI applies triple checking: Lean 4 kernel (`-KwarningAsError=true`), standalone `leanchecker`, and independent Rust kernel replay via `nanoda` (`lean4export` + `nanoda_bin`).
+The sibling repository [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) formalizes Fermix's core metatheory in **Lean `v4.36.0`** (`lean-toolchain`, zero external dependencies). All proof modules (`FermixFormalCore`, `Solution`, `SpecCheck`) have zero `sorry`, zero `unsafe`/`partial`/`extern`/`implemented_by`, and zero custom axioms, checked strictly within `{propext, Quot.sound, Classical.choice}` by `AuditEnv.lean` (Layer 1) after `Challenge.lean` / `AuditAxioms.lean` retirement. CI applies triple checking: Lean 4 kernel (`lake build --wfail` with `-DwarningAsError=true`), standalone `leanchecker`, and independent Rust kernel replay via `nanoda` (`lean4export` + `nanoda_bin` with `unsafe_permit_all_axioms: false`).
 
 | Area | Primary Modules | Key Verified Properties |
 | --- | --- | --- |
@@ -90,9 +90,8 @@ Run from a `fermix-formal` repository clone (requires Lean `v4.36.0` via `elan` 
 ```bash
 python3 scripts/check_no_secrets.py --tree
 python3 scripts/verify_ssot.py
-lake build -KwarningAsError=true FermixFormalCore Solution SpecCheck
-lake build Challenge
-python3 scripts/check_axioms.py AuditAxioms.lean propext,Quot.sound,Classical.choice
+lake build --wfail FermixFormal FermixFormalCore Solution SpecCheck fmx-tv
+lake env lean -DwarningAsError=true AuditEnv.lean
 lake env leanchecker FermixFormalCore
 lake exe fmx-tv --self-test
 ```
