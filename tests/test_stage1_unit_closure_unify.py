@@ -33,9 +33,10 @@ class UnitAndClosureContractTests(unittest.TestCase):
         self.assertIn("fn core_is_unit_type_tok(", text)
         self.assertIn('tok_is_kw(toks, src, pos, "unit")', text)
         self.assertIn(
-            'tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void")',
+            "if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {",
             text,
         )
+        self.assertIn('return tok_is_kw(toks, src, pos, "void");', text)
         self.assertIn("if tok_kind(toks, p) == TOK_LPAREN {", text)
         self.assertIn("return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);", text)
 
