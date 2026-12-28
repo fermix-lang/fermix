@@ -506,17 +506,10 @@ fn check_ghost_span_purity(
         let ghost_locals: i64 = fmx_ast_new();
         var n_gl: i64 = 0;
         var p: i64 = span_s;
-        while p < span_e {
+        while p < span_e && tok_kind(toks, p) != TOK_EOF {
             let k: i64 = tok_kind(toks, p);
-            if k == TOK_EOF {
-                break;
-            }
-            var k1: i64 = TOK_EOF;
-            if p + 1 < span_e {
-                k1 = tok_kind(toks, p + 1);
-            }
             // Track ghost-local declarations (`let x = ...`, `var x = ...`) inside ghost fn / ghost block
-            if allow_local_vars && (prescan_is_kw_str(toks, src, p, "let") || prescan_is_kw_str(toks, src, p, "var")) && p + 1 < span_e && k1 == TOK_IDENT {
+            if allow_local_vars && (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var")) && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_IDENT {
                 fmx_ast_push(ghost_locals, 1, p + 1, 0, 0);
                 n_gl += 1;
                 p += 2;
@@ -528,14 +521,14 @@ fn check_ghost_span_purity(
                 }
                 continue;
             }
-            if prescan_is_kw_str(toks, src, p, "raw") && p + 1 < span_e && k1 == TOK_LPAREN {
+            if tok_is_kw(toks, src, p, "raw") && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_LPAREN {
                 emit_diag(diag_out, src, toks, p, "E4002", fn_pos, "`raw(...)` block is forbidden inside `ghost`/`observe` proof code");
                 errs += 1;
                 p += 1;
                 continue;
             }
             // Reject calling non-pure / FFI / extern functions inside ghost code
-            if k == TOK_IDENT && p + 1 < span_e && k1 == TOK_LPAREN {
+            if k == TOK_IDENT && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_LPAREN {
                 if ghost_list_contains(eff_fns, n_eff, toks, src, p) {
                     emit_diag_ident_with_hint(
                         diag_out, src, toks, p, "E4002", fn_pos,
@@ -546,20 +539,19 @@ fn check_ghost_span_purity(
                 }
             }
             // Reject mutating non-ghost runtime variables/fields/slices (`x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`)
-            if k == TOK_IDENT && !(p > span_s && (prescan_is_kw_str(toks, src, p - 1, "let") || prescan_is_kw_str(toks, src, p - 1, "var"))) {
+            if k == TOK_IDENT && !(p > span_s && (tok_is_kw(toks, src, p - 1, "let") || tok_is_kw(toks, src, p - 1, "var"))) {
                 var rhs_op: i64 = p + 1;
-                var rk: i64 = TOK_EOF;
                 while rhs_op < span_e {
-                    rk = tok_kind(toks, rhs_op);
+                    let rk: i64 = tok_kind(toks, rhs_op);
                     if rk == TOK_DOT && rhs_op + 1 < span_e && tok_kind(toks, rhs_op + 1) == TOK_IDENT {
                         rhs_op += 2;
                     } else if rk == TOK_LBRACKET {
-                        rhs_op = skip_slice_type(toks, src, rhs_op);
+                        rhs_op = skip_balanced(toks, rhs_op, TOK_LBRACKET, TOK_RBRACKET);
                     } else {
                         break;
                     }
                 }
-                if rhs_op < span_e && ghost_is_assign_op(rk) {
+                if rhs_op < span_e && ghost_is_assign_op(tok_kind(toks, rhs_op)) {
                     if !ghost_list_contains(ghost_locals, n_gl, toks, src, p) {
                         emit_diag_ident_with_hint(
                             diag_out, src, toks, p, "E4002", fn_pos,
@@ -586,42 +578,40 @@ fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
         let eff_fns: i64 = fmx_ast_new();
         var n_eff: i64 = 0;
         var p: i64 = 0;
-        while true {
-            let pk: i64 = tok_kind(toks, p);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_AT { p = skip_decorator(toks, p); continue; }
-            if prescan_is_kw_str(toks, src, p, "export") && prescan_is_kw_str(toks, src, p + 1, "module") {
+        while tok_kind(toks, p) != TOK_EOF {
+            if tok_kind(toks, p) == TOK_AT { p = skip_decorator(toks, p); continue; }
+            if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
                 p = skip_extern_decl(toks, p + 2);
                 continue;
             }
-            if prescan_is_kw_str(toks, src, p, "extern") {
+            if tok_is_kw(toks, src, p, "extern") {
                 var ep: i64 = p + 1;
                 if tok_kind(toks, ep) == TOK_STR { ep += 1; }
-                if prescan_is_kw_str(toks, src, ep, "fn") && tok_kind(toks, ep + 1) == TOK_IDENT {
+                if tok_is_kw(toks, src, ep, "fn") && tok_kind(toks, ep + 1) == TOK_IDENT {
                     fmx_ast_push(eff_fns, 1, ep + 1, 0, 0);
                     n_eff += 1;
                 }
                 p = skip_extern_decl(toks, p + 1);
                 continue;
             }
-            if prescan_is_kw_str(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
                 let fname: i64 = p + 1;
                 var cur: i64 = fname + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_slice_type(toks, src, cur); }
-                if tok_kind(toks, cur) == TOK_LPAREN { cur = prescan_dot_enum_closure_rp_end(toks, cur); }
+                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
+                if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
                 cur = skip_fn_ret(toks, src, cur);
-                if prescan_is_kw_str(toks, src, cur, "using") {
+                if tok_is_kw(toks, src, cur, "using") {
                     fmx_ast_push(eff_fns, 1, fname, 0, 0);
                     n_eff += 1;
                     cur = skip_using_clause(toks, src, cur);
                 }
                 cur = skip_where_clause(toks, src, cur);
-                if prescan_is_lbrace_tok(toks, cur) { p = prescan_skip_lbrace_tok(toks, cur); }
+                if tok_kind(toks, cur) == TOK_LBRACE { p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE); }
                 else { p = cur + 1; }
                 continue;
             }
-            if prescan_is_lbrace_tok(toks, p) {
-                p = prescan_skip_lbrace_tok(toks, p);
+            if tok_kind(toks, p) == TOK_LBRACE {
+                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
                 continue;
             }
             p += 1;
@@ -630,23 +620,21 @@ fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
         // Pass 2: Validate `ghost fn` declarations and in-body `ghost` / `observe` statements
         var errs: i64 = 0;
         p = 0;
-        while true {
-            let pk: i64 = tok_kind(toks, p);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_AT { p = skip_decorator(toks, p); continue; }
-            if prescan_is_kw_str(toks, src, p, "export") && prescan_is_kw_str(toks, src, p + 1, "module") {
+        while tok_kind(toks, p) != TOK_EOF {
+            if tok_kind(toks, p) == TOK_AT { p = skip_decorator(toks, p); continue; }
+            if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
                 p = skip_extern_decl(toks, p + 2);
                 continue;
             }
-            if prescan_is_kw_str(toks, src, p, "ghost") && prescan_is_kw_str(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_IDENT {
+            if tok_is_kw(toks, src, p, "ghost") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_IDENT {
                 let gfn: i64 = p + 2;
                 var cur: i64 = gfn + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_slice_type(toks, src, cur); }
+                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
                 if tok_kind(toks, cur) == TOK_LPAREN {
-                    let rp: i64 = prescan_dot_enum_closure_rp_end(toks, cur);
+                    let rp: i64 = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN);
                     var pp: i64 = cur + 1;
                     while pp < rp - 1 {
-                        if prescan_is_kw_str(toks, src, pp, "inout") {
+                        if tok_is_kw(toks, src, pp, "inout") {
                             emit_diag(diag_out, src, toks, pp, "E4002", gfn, "`ghost fn` cannot take `inout` mutable parameters");
                             errs += 1;
                         }
@@ -655,14 +643,14 @@ fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                     cur = rp;
                 }
                 cur = skip_fn_ret(toks, src, cur);
-                if prescan_is_kw_str(toks, src, cur, "using") {
+                if tok_is_kw(toks, src, cur, "using") {
                     emit_diag(diag_out, src, toks, cur, "E4002", gfn, "`ghost fn` cannot declare `using(...)` runtime effects");
                     errs += 1;
                     cur = skip_using_clause(toks, src, cur);
                 }
                 cur = skip_where_clause(toks, src, cur);
-                if prescan_is_lbrace_tok(toks, cur) {
-                    let rb: i64 = prescan_skip_lbrace_tok(toks, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    let rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                     errs += check_ghost_span_purity(toks, src, diag_out, gfn, cur + 1, rb - 1, eff_fns, n_eff, true);
                     p = rb;
                     continue;
@@ -670,61 +658,43 @@ fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
                 p = cur;
                 continue;
             }
-            if prescan_is_kw_str(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
+            if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
                 let fname: i64 = p + 1;
                 var cur: i64 = fname + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_slice_type(toks, src, cur); }
-                if tok_kind(toks, cur) == TOK_LPAREN { cur = prescan_dot_enum_closure_rp_end(toks, cur); }
+                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
+                if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
                 cur = skip_fn_ret(toks, src, cur);
                 cur = skip_using_clause(toks, src, cur);
                 cur = skip_where_clause(toks, src, cur);
-                if prescan_is_lbrace_tok(toks, cur) {
-                    let rb: i64 = prescan_skip_lbrace_tok(toks, cur);
+                if tok_kind(toks, cur) == TOK_LBRACE {
+                    let rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                     var bp: i64 = cur + 1;
                     while bp < rb - 1 && tok_kind(toks, bp) != TOK_EOF {
-                        if prescan_is_kw_str(toks, src, bp, "ghost") {
-                            if prescan_is_lbrace_tok(toks, bp + 1) {
-                                let gb_end: i64 = prescan_skip_lbrace_tok(toks, bp + 1);
+                        if tok_is_kw(toks, src, bp, "ghost") {
+                            if tok_kind(toks, bp + 1) == TOK_LBRACE {
+                                let gb_end: i64 = skip_balanced(toks, bp + 1, TOK_LBRACE, TOK_RBRACE);
                                 errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 2, gb_end - 1, eff_fns, n_eff, true);
                                 bp = gb_end;
                                 continue;
                             }
                             var gs_end: i64 = bp + 1;
-                            var gs_semi: bool = false;
-                            while gs_end < rb - 1 {
-                                let gk: i64 = tok_kind(toks, gs_end);
-                                if gk == TOK_SEMI {
-                                    gs_semi = true;
-                                    break;
-                                }
-                                if gk == TOK_EOF {
-                                    break;
-                                }
+                            while gs_end < rb - 1 && tok_kind(toks, gs_end) != TOK_SEMI && tok_kind(toks, gs_end) != TOK_EOF {
                                 gs_end += 1;
                             }
-                            let is_glet: bool = prescan_is_kw_str(toks, src, bp + 1, "let") || prescan_is_kw_str(toks, src, bp + 1, "var");
+                            let is_glet: bool = tok_is_kw(toks, src, bp + 1, "let") || tok_is_kw(toks, src, bp + 1, "var");
                             errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 1, gs_end, eff_fns, n_eff, is_glet);
                             bp = gs_end;
-                            if gs_semi { bp += 1; }
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                             continue;
                         }
-                        if prescan_is_kw_str(toks, src, bp, "observe") {
+                        if tok_is_kw(toks, src, bp, "observe") {
                             var os_end: i64 = bp + 1;
-                            var os_semi: bool = false;
-                            while os_end < rb - 1 {
-                                let ok: i64 = tok_kind(toks, os_end);
-                                if ok == TOK_SEMI {
-                                    os_semi = true;
-                                    break;
-                                }
-                                if ok == TOK_EOF {
-                                    break;
-                                }
+                            while os_end < rb - 1 && tok_kind(toks, os_end) != TOK_SEMI && tok_kind(toks, os_end) != TOK_EOF {
                                 os_end += 1;
                             }
                             errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 1, os_end, eff_fns, n_eff, false);
                             bp = os_end;
-                            if os_semi { bp += 1; }
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                             continue;
                         }
                         bp += 1;
@@ -764,34 +734,33 @@ const CHK_CONTRACT_BOUNDS: i64 = 6;
 fn chk_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = pos;
-        let k0: i64 = tok_kind(toks, p);
-        if k0 == TOK_STAR {
+        if tok_kind(toks, p) == TOK_STAR {
             p += 1;
-            if prescan_is_kw_str(toks, src, p, "var") {
+            if tok_is_kw(toks, src, p, "var") {
                 p += 1;
             }
             return chk_skip_type(toks, src, p);
         }
-        if k0 == TOK_LBRACKET {
-            return skip_slice_type(toks, src, p);
+        if tok_kind(toks, p) == TOK_LBRACKET {
+            return skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
         }
-        if prescan_is_kw_str(toks, src, p, "sink") && prescan_is_kw_str(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
             return chk_skip_type(toks, src, p + 1);
         }
-        if prescan_is_kw_str(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
-            p = prescan_dot_enum_closure_rp_end(toks, p + 1);
+        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             if tok_kind(toks, p) == TOK_ARROW {
                 p = chk_skip_type(toks, src, p + 1);
             }
             return p;
         }
-        if k0 == TOK_IDENT {
+        if tok_kind(toks, p) == TOK_IDENT {
             p += 1;
             while tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
                 p += 2;
             }
             if tok_kind(toks, p) == TOK_LBRACKET {
-                p = skip_slice_type(toks, src, p);
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
             }
         }
         return p;
@@ -825,13 +794,11 @@ fn chk_parse_signed_int(toks: i64, s: i64, e: i64, inout out_val: i64) -> bool u
     if s >= e { return false; }
     var p: i64 = s;
     var neg: bool = false;
-    var pk: i64 = tok_kind(toks, p);
-    if pk == TOK_MINUS {
+    if tok_kind(toks, p) == TOK_MINUS {
         neg = true;
         p += 1;
-        pk = tok_kind(toks, p);
     }
-    if p + 1 != e || pk != TOK_INT {
+    if p + 1 != e || tok_kind(toks, p) != TOK_INT {
         return false;
     }
     let v: i64 = fmx_ast_c(toks, p);
@@ -896,23 +863,22 @@ fn chk_assume_conj(iv: i64, n_iv: i64, toks: i64, src: i64, raw_s: i64, raw_e: i
     var cur_n: i64 = n_iv;
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, s) == e {
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
         s += 1;
         e -= 1;
     }
     var seg_s: i64 = s;
     while seg_s < e {
         var seg_e: i64 = seg_s;
-        var seg_and: bool = false;
         while seg_e < e {
             let ck: i64 = tok_kind(toks, seg_e);
-            if ck == TOK_LPAREN { seg_e = prescan_dot_enum_closure_rp_end(toks, seg_e); }
-            else if ck == TOK_ANDAND { seg_and = true; break; }
+            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
+            else if ck == TOK_ANDAND { break; }
             else { seg_e += 1; }
         }
         var as: i64 = seg_s;
         var ae: i64 = seg_e;
-        while as < ae && tok_kind(toks, as) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, as) == ae {
+        while as < ae && tok_kind(toks, as) == TOK_LPAREN && skip_balanced(toks, as, TOK_LPAREN, TOK_RPAREN) == ae {
             as += 1;
             ae -= 1;
         }
@@ -927,7 +893,7 @@ fn chk_assume_conj(iv: i64, n_iv: i64, toks: i64, src: i64, raw_s: i64, raw_e: i
                 else if op == TOK_EQEQ { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs, true, rhs); }
             }
         }
-        if seg_and {
+        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
             seg_s = seg_e + 1;
         } else {
             break;
@@ -950,13 +916,13 @@ fn chk_eval_atom_with_iv(
 ) -> i64 using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, s) == e {
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
         s += 1;
         e -= 1;
     }
     if s + 1 == e {
-        if prescan_is_kw_str(toks, src, s, "true") { return CHK_PROOF_PROVEN; }
-        if prescan_is_kw_str(toks, src, s, "false") {
+        if tok_is_kw(toks, src, s, "true") { return CHK_PROOF_PROVEN; }
+        if tok_is_kw(toks, src, s, "false") {
             w_var = -1; w_val = 0; w_op = TOK_EQEQ; w_rhs = 1;
             return CHK_PROOF_VIOLATED;
         }
@@ -967,7 +933,7 @@ fn chk_eval_atom_with_iv(
     while p < e {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_LPAREN {
-            p = prescan_dot_enum_closure_rp_end(toks, p);
+            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
             continue;
         }
         if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE {
@@ -1058,7 +1024,7 @@ fn chk_eval_pred_with_iv(
 ) -> i64 using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, s) == e {
+    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
         s += 1;
         e -= 1;
     }
@@ -1066,11 +1032,10 @@ fn chk_eval_pred_with_iv(
     var seg_s: i64 = s;
     while seg_s < e {
         var seg_e: i64 = seg_s;
-        var seg_and: bool = false;
         while seg_e < e {
             let ck: i64 = tok_kind(toks, seg_e);
-            if ck == TOK_LPAREN { seg_e = prescan_dot_enum_closure_rp_end(toks, seg_e); }
-            else if ck == TOK_ANDAND { seg_and = true; break; }
+            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
+            else if ck == TOK_ANDAND { break; }
             else { seg_e += 1; }
         }
         var av: i64 = -1;
@@ -1086,7 +1051,7 @@ fn chk_eval_pred_with_iv(
             overall = CHK_PROOF_UNKNOWN;
             w_var = av; w_val = aval; w_op = aop; w_rhs = arhs;
         }
-        if seg_and {
+        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
             seg_s = seg_e + 1;
         } else {
             break;
@@ -1106,51 +1071,37 @@ fn chk_collect_contracts_and_ghosts(
 ) using (FFI) {
     // Count top-level `ghost` items
     var gp: i64 = 0;
-    while true {
-        let gpk: i64 = tok_kind(toks, gp);
-        if gpk == TOK_EOF {
-            break;
-        }
-        if gpk == TOK_AT {
+    while tok_kind(toks, gp) != TOK_EOF {
+        if tok_kind(toks, gp) == TOK_AT {
             gp = skip_decorator(toks, gp);
             continue;
         }
-        if prescan_is_kw_str(toks, src, gp, "raw") && tok_kind(toks, gp + 1) == TOK_LPAREN {
-            gp = prescan_dot_enum_closure_rp_end(toks, gp + 1);
-            if prescan_is_lbrace_tok(toks, gp) { gp = prescan_skip_lbrace_tok(toks, gp); }
+        if tok_is_kw(toks, src, gp, "raw") && tok_kind(toks, gp + 1) == TOK_LPAREN {
+            gp = skip_balanced(toks, gp + 1, TOK_LPAREN, TOK_RPAREN);
+            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
             continue;
         }
-        if prescan_is_kw_str(toks, src, gp, "comptime") && prescan_is_lbrace_tok(toks, gp + 1) {
-            gp = prescan_skip_lbrace_tok(toks, gp + 1);
+        if tok_is_kw(toks, src, gp, "comptime") && tok_kind(toks, gp + 1) == TOK_LBRACE {
+            gp = skip_balanced(toks, gp + 1, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
-        if prescan_is_kw_str(toks, src, gp, "pub") || prescan_is_kw_str(toks, src, gp, "export") {
+        if tok_is_kw(toks, src, gp, "pub") || tok_is_kw(toks, src, gp, "export") {
             gp += 1;
             if tok_kind(toks, gp) == TOK_STR { gp += 1; }
             continue;
         }
-        if prescan_is_kw_str(toks, src, gp, "ghost") {
+        if tok_is_kw(toks, src, gp, "ghost") {
             n_ghosts += 1;
             gp += 1;
-            while true {
-                if prescan_is_lbrace_tok(toks, gp) {
-                    gp = prescan_skip_lbrace_tok(toks, gp);
-                    break;
-                }
-                let gk: i64 = tok_kind(toks, gp);
-                if gk == TOK_EOF {
-                    break;
-                }
-                if gk == TOK_SEMI {
-                    gp += 1;
-                    break;
-                }
+            while tok_kind(toks, gp) != TOK_LBRACE && tok_kind(toks, gp) != TOK_SEMI && tok_kind(toks, gp) != TOK_EOF {
                 gp += 1;
             }
+            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
+            else if tok_kind(toks, gp) == TOK_SEMI { gp += 1; }
             continue;
         }
-        if prescan_is_lbrace_tok(toks, gp) {
-            gp = prescan_skip_lbrace_tok(toks, gp);
+        if tok_kind(toks, gp) == TOK_LBRACE {
+            gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
         gp += 1;
@@ -1160,49 +1111,43 @@ fn chk_collect_contracts_and_ghosts(
     var fi: i64 = 0;
     while fi < v2.n_interval_fns {
         let name_pos: i64 = fmx_ast_tag(v2.interval_fns, fi);
-        if name_pos > 0 && prescan_is_kw_str(toks, src, name_pos - 1, "fn") {
+        if name_pos > 0 && tok_is_kw(toks, src, name_pos - 1, "fn") {
             var p: i64 = name_pos + 1;
             if tok_kind(toks, p) == TOK_LBRACKET {
-                p = skip_slice_type(toks, src, p);
+                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
             }
             if tok_kind(toks, p) == TOK_LPAREN {
                 let iv: i64 = fmx_ast_new();
                 var n_iv: i64 = 0;
-                p = prescan_dot_enum_closure_rp_end(toks, p);
+                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                 if tok_kind(toks, p) == TOK_ARROW {
                     p = chk_skip_type(toks, src, p + 1);
                     if tok_kind(toks, p) == TOK_BANG {
                         p = chk_skip_type(toks, src, p + 1);
                     }
                 }
-                if prescan_is_kw_str(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
-                    p = prescan_dot_enum_closure_rp_end(toks, p + 1);
+                if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
+                    p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
                 }
-                while prescan_is_kw_str(toks, src, p, "where") {
+                while tok_is_kw(toks, src, p, "where") {
                     p += 1;
-                    while true {
-                        if prescan_is_lbrace_tok(toks, p) { break; }
-                        let wk: i64 = tok_kind(toks, p);
-                        if wk == TOK_SEMI || wk == TOK_EOF { break; }
+                    while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
                         var is_static: bool = false;
-                        if prescan_is_kw_str(toks, src, p, "static") { is_static = true; p += 1; }
-                        if prescan_is_kw_str(toks, src, p, "requires") || prescan_is_kw_str(toks, src, p, "ensures") {
-                            let is_req: bool = prescan_is_kw_str(toks, src, p, "requires");
+                        if tok_is_kw(toks, src, p, "static") { is_static = true; p += 1; }
+                        if tok_is_kw(toks, src, p, "requires") || tok_is_kw(toks, src, p, "ensures") {
+                            let is_req: bool = tok_is_kw(toks, src, p, "requires");
                             let kw_tok: i64 = p;
                             p += 1;
                             var cs: i64 = p;
                             var ce: i64 = p;
                             if tok_kind(toks, p) == TOK_LPAREN {
-                                let ap: i64 = prescan_dot_enum_closure_rp_end(toks, p);
+                                let ap: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                                 cs = p + 1;
                                 ce = ap - 1;
                                 p = ap;
                             } else {
-                                while true {
-                                    if prescan_is_lbrace_tok(toks, ce) { break; }
-                                    let ck: i64 = tok_kind(toks, ce);
-                                    if ck == TOK_COMMA || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                                    if ck == TOK_LPAREN { ce = prescan_dot_enum_closure_rp_end(toks, ce); }
+                                while tok_kind(toks, ce) != TOK_COMMA && tok_kind(toks, ce) != TOK_LBRACE && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                                     else { ce += 1; }
                                 }
                                 p = ce;
@@ -1232,37 +1177,27 @@ fn chk_collect_contracts_and_ghosts(
                                 n_contracts += 1;
                             }
                         } else {
-                            while true {
-                                if prescan_is_lbrace_tok(toks, p) { break; }
-                                let wk: i64 = tok_kind(toks, p);
-                                if wk == TOK_COMMA || wk == TOK_SEMI || wk == TOK_EOF { break; }
-                                if wk == TOK_LPAREN { p = prescan_dot_enum_closure_rp_end(toks, p); }
+                            while tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                                if tok_kind(toks, p) == TOK_LPAREN { p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); }
                                 else { p += 1; }
                             }
                         }
                         if tok_kind(toks, p) == TOK_COMMA { p += 1; } else { break; }
                     }
                 }
-                if prescan_is_lbrace_tok(toks, p) {
-                    let body_end: i64 = prescan_skip_lbrace_tok(toks, p);
+                if tok_kind(toks, p) == TOK_LBRACE {
+                    let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
                     var bp: i64 = p + 1;
-                    while true {
-                        if bp >= body_end - 1 { break; }
-                        let bk: i64 = tok_kind(toks, bp);
-                        if bk == TOK_EOF { break; }
-                        if prescan_is_kw_str(toks, src, bp, "ghost") {
+                    while bp < body_end - 1 && tok_kind(toks, bp) != TOK_EOF {
+                        if tok_is_kw(toks, src, bp, "ghost") {
                             let gtok: i64 = bp;
                             bp += 1;
-                            if prescan_is_kw_str(toks, src, bp, "assert") {
+                            if tok_is_kw(toks, src, bp, "assert") {
                                 bp += 1;
                                 let cs: i64 = bp;
                                 var ce: i64 = bp;
-                                var ce_semi: bool = false;
-                                while ce < body_end - 1 {
-                                    let ck: i64 = tok_kind(toks, ce);
-                                    if ck == TOK_SEMI { ce_semi = true; break; }
-                                    if ck == TOK_EOF { break; }
-                                    if ck == TOK_LPAREN { ce = prescan_dot_enum_closure_rp_end(toks, ce); }
+                                while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                                     else { ce += 1; }
                                 }
                                 var wv: i64 = -1;
@@ -1279,57 +1214,41 @@ fn chk_collect_contracts_and_ghosts(
                                 n_contracts += 1;
                                 n_ghosts += 1;
                                 bp = ce;
-                                if ce_semi { bp += 1; }
+                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                                 continue;
                             }
-                            if prescan_is_kw_str(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
+                            if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
                                 let gname: i64 = bp + 1;
                                 var gp2: i64 = gname + 1;
                                 if tok_kind(toks, gp2) == TOK_COLON { gp2 = chk_skip_type(toks, src, gp2 + 1); }
                                 if tok_kind(toks, gp2) == TOK_EQ { gp2 += 1; }
                                 let rs: i64 = gp2;
                                 var re: i64 = rs;
-                                var re_semi: bool = false;
-                                while re < body_end - 1 {
-                                    let rk: i64 = tok_kind(toks, re);
-                                    if rk == TOK_SEMI { re_semi = true; break; }
-                                    if rk == TOK_EOF { break; }
-                                    re += 1;
-                                }
+                                while re < body_end - 1 && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF { re += 1; }
                                 var kv: i64 = 0;
                                 if chk_parse_signed_int(toks, rs, re, inout kv) {
                                     n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
                                 }
                                 n_ghosts += 1;
                                 bp = re;
-                                if re_semi { bp += 1; }
+                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                                 continue;
                             }
-                            if prescan_is_lbrace_tok(toks, bp) {
-                                bp = prescan_skip_lbrace_tok(toks, bp);
+                            if tok_kind(toks, bp) == TOK_LBRACE {
+                                bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
                                 continue;
                             }
-                            var bp_semi: bool = false;
-                            while bp < body_end - 1 {
-                                let bk2: i64 = tok_kind(toks, bp);
-                                if bk2 == TOK_SEMI { bp_semi = true; break; }
-                                if bk2 == TOK_EOF { break; }
-                                bp += 1;
-                            }
-                            if bp_semi { bp += 1; }
+                            while bp < body_end - 1 && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF { bp += 1; }
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                             continue;
                         }
-                        if prescan_is_kw_str(toks, src, bp, "observe") {
+                        if tok_is_kw(toks, src, bp, "observe") {
                             let otok: i64 = bp;
                             bp += 1;
                             let cs: i64 = bp;
                             var ce: i64 = bp;
-                            var ce_semi: bool = false;
-                            while ce < body_end - 1 {
-                                let ok: i64 = tok_kind(toks, ce);
-                                if ok == TOK_SEMI { ce_semi = true; break; }
-                                if ok == TOK_EOF { break; }
-                                if ok == TOK_LPAREN { ce = prescan_dot_enum_closure_rp_end(toks, ce); }
+                            while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                                 else { ce += 1; }
                             }
                             var wv: i64 = -1;
@@ -1346,11 +1265,11 @@ fn chk_collect_contracts_and_ghosts(
                             n_contracts += 1;
                             n_ghosts += 1;
                             bp = ce;
-                            if ce_semi { bp += 1; }
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
                             continue;
                         }
-                        if prescan_is_lbrace_tok(toks, bp) {
-                            bp = prescan_skip_lbrace_tok(toks, bp);
+                        if tok_kind(toks, bp) == TOK_LBRACE {
+                            bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
                             continue;
                         }
                         bp += 1;

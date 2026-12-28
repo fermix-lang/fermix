@@ -18,21 +18,6 @@ import fcore_v2;
 //     deterministic LIFO `errdefer`/`defer` unwinding via `cleanup_mask`.
 // ============================================================================
 
-fn async_skip_semi(stream: i64, pos: i64) -> i64 using (FFI) {
-    if tok_kind(stream, pos) == TOK_SEMI {
-        return pos + 1;
-    }
-    return pos;
-}
-
-fn async_find_semi(stream: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    while p < end_pos && tok_kind(stream, p) != TOK_SEMI {
-        p += 1;
-    }
-    return p;
-}
-
 fn infer_async_print_val_kind(
     stream: i64, src: i64,
     ctx: i64,
@@ -68,14 +53,11 @@ fn emit_async_expr_range(
     n_fields: i64
 ) using (FFI) {
     var i: i64 = start;
-    while i < end {
+    while i < end && tok_kind(stream, i) != TOK_EOF {
         let k: i64 = tok_kind(stream, i);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_AT && i + 2 < end && prescan_dot_enum_closure_rp_end(stream, i + 2) != i + 2 && print_intrinsic_kind(stream, src, i + 1) > 0 {
+        if k == TOK_AT && i + 2 < end && tok_kind(stream, i + 2) == TOK_LPAREN && print_intrinsic_kind(stream, src, i + 1) > 0 {
             let is_kv: bool = print_intrinsic_kind(stream, src, i + 1) == 2;
-            let rp_end: i64 = prescan_dot_enum_closure_rp_end(stream, i + 2);
+            let rp_end: i64 = skip_balanced(stream, i + 2, TOK_LPAREN, TOK_RPAREN);
             let lim: i64 = rp_end - 1;
             let a0_s: i64 = i + 3;
             let a0_e: i64 = find_expr_arg_end(stream, a0_s, lim);
@@ -97,7 +79,7 @@ fn emit_async_expr_range(
             i = rp_end;
             continue;
         }
-        if k == TOK_IDENT && (i == start || !is_dot_member_at(stream, i)) {
+        if k == TOK_IDENT && (i == start || tok_kind(stream, i - 1) != TOK_DOT) {
             var matched: bool = false;
             var fi: i64 = 0;
             while fi < n_fields {
@@ -167,8 +149,8 @@ fn async_find_child_call(
 ) -> i64 using (FFI) {
     var s: i64 = expr_s;
     var e: i64 = expr_e;
-    while s < e && prescan_dot_enum_closure_rp_end(stream, s) != s {
-        let rp_end: i64 = prescan_dot_enum_closure_rp_end(stream, s);
+    while s < e && tok_kind(stream, s) == TOK_LPAREN {
+        let rp_end: i64 = skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN);
         if rp_end == e {
             s += 1;
             e -= 1;
@@ -176,8 +158,8 @@ fn async_find_child_call(
             break;
         }
     }
-    if s + 2 <= e && tok_kind(stream, s) == TOK_IDENT && prescan_dot_enum_closure_rp_end(stream, s + 1) != s + 1 {
-        let call_end: i64 = prescan_dot_enum_closure_rp_end(stream, s + 1);
+    if s + 2 <= e && tok_kind(stream, s) == TOK_IDENT && tok_kind(stream, s + 1) == TOK_LPAREN {
+        let call_end: i64 = skip_balanced(stream, s + 1, TOK_LPAREN, TOK_RPAREN);
         if call_end == e && async_is_defined_async_fn(v2, stream, src, s) {
             fmx_ast_push(out_lp, s + 1, call_end - 1, 0, 0);
             return s;
@@ -210,12 +192,8 @@ fn async_find_cleanup(cleanups: i64, n_cleanups: i64, cs: i64, ce: i64) -> i64 u
 
 fn async_scan_await_in_range(stream: i64, src: i64, start: i64, end: i64) -> i64 using (FFI) {
     var p: i64 = start;
-    while p < end {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_DOT && p + 1 < end && prescan_is_kw_str(stream, src, p + 1, "await") {
+    while p < end && tok_kind(stream, p) != TOK_EOF {
+        if tok_kind(stream, p) == TOK_DOT && p + 1 < end && tok_is_kw(stream, src, p + 1, "await") {
             return p;
         }
         p += 1;
@@ -260,37 +238,35 @@ fn async_collect_body_v2(
     inout n_subs: i64
 ) using (FFI) {
     var p: i64 = start;
-    while p < end {
-        let tk: i64 = tok_kind(stream, p);
-        if tk == TOK_EOF {
-            break;
-        }
-        if prescan_is_kw_str(stream, src, p, "defer") || prescan_is_kw_str(stream, src, p, "errdefer") {
-            let ckind: i64 = if prescan_is_kw_str(stream, src, p, "errdefer") { 1 } else { 0 };
+    while p < end && tok_kind(stream, p) != TOK_EOF {
+        if tok_is_kw(stream, src, p, "defer") || tok_is_kw(stream, src, p, "errdefer") {
+            let ckind: i64 = if tok_is_kw(stream, src, p, "errdefer") { 1 } else { 0 };
             var cs: i64 = p + 1;
             var ce: i64 = cs;
-            if prescan_is_lbrace_tok(stream, cs) {
-                let crb: i64 = prescan_skip_lbrace_tok(stream, cs);
+            if tok_kind(stream, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(stream, cs, TOK_LBRACE, TOK_RBRACE);
                 cs = cs + 1;
                 ce = crb - 1;
                 p = crb;
-                p = async_skip_semi(stream, p);
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
             } else {
-                ce = async_find_semi(stream, ce, end);
+                while tok_kind(stream, ce) != TOK_SEMI && ce < end {
+                    ce += 1;
+                }
                 p = ce;
-                p = async_skip_semi(stream, p);
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
             }
             fmx_ast_push(cleanups, ckind, cs, ce, n_cleanups);
             n_cleanups += 1;
             continue;
         }
-        if prescan_is_lbrace_tok(stream, p) {
-            let brb: i64 = prescan_skip_lbrace_tok(stream, p);
+        if tok_kind(stream, p) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
             async_collect_body_v2(v2, stream, src, p + 1, brb - 1, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
             p = brb;
             continue;
         }
-        if (prescan_is_kw_str(stream, src, p, "let") || prescan_is_kw_str(stream, src, p, "var")) && tok_kind(stream, p + 1) == TOK_IDENT {
+        if (tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var")) && tok_kind(stream, p + 1) == TOK_IDENT {
             let tident: i64 = p + 1;
             var cur: i64 = p + 2;
             var ttype: i64 = -1;
@@ -301,19 +277,22 @@ fn async_collect_body_v2(
             n_fields = async_add_field_if_new(stream, src, fields, n_fields, 0, tident, ttype);
             if tok_kind(stream, cur) == TOK_EQ {
                 let es: i64 = cur + 1;
-                let ee: i64 = async_find_semi(stream, es, end);
+                var ee: i64 = es;
+                while tok_kind(stream, ee) != TOK_SEMI && ee < end {
+                    ee += 1;
+                }
                 let aw_pos: i64 = async_scan_await_in_range(stream, src, es, ee);
                 if aw_pos >= 0 {
                     n_subs = async_try_record_sub(v2, stream, src, es, aw_pos, subs, n_subs);
                 }
                 p = ee;
-                p = async_skip_semi(stream, p);
+                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
                 continue;
             }
             p = cur;
             continue;
         }
-        if tk == TOK_DOT && p + 1 < end && prescan_is_kw_str(stream, src, p + 1, "await") {
+        if tok_kind(stream, p) == TOK_DOT && p + 1 < end && tok_is_kw(stream, src, p + 1, "await") {
             var bs: i64 = p;
             while bs > start {
                 let pk: i64 = tok_kind(stream, bs - 1);
@@ -518,16 +497,16 @@ fn async_emit_if(
 ) -> i64 using (FFI) {
     let cs: i64 = if_pos + 1;
     var lb: i64 = cs;
-    while lb < limit && !prescan_is_lbrace_tok(stream, lb) {
+    while lb < limit && tok_kind(stream, lb) != TOK_LBRACE {
         lb += 1;
     }
     if lb >= limit {
         return limit;
     }
-    let rb: i64 = prescan_skip_lbrace_tok(stream, lb);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
     let then_s: i64 = next_state;
     next_state += 1;
-    let has_else: bool = rb < limit && prescan_is_kw_str(stream, src, rb, "else");
+    let has_else: bool = rb < limit && tok_is_kw(stream, src, rb, "else");
     var after_s: i64 = shared_after_s;
     if after_s < 0 {
         after_s = next_state;
@@ -558,10 +537,10 @@ fn async_emit_if(
     if has_else {
         async_emit_case_label(out, else_s);
         var else_open: bool = true;
-        if rb + 1 < limit && prescan_is_kw_str(stream, src, rb + 1, "if") {
+        if rb + 1 < limit && tok_is_kw(stream, src, rb + 1, "if") {
             next_pos = async_emit_if(stream, src, out, ctx, name_pos, rb + 1, limit, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open, after_s);
-        } else if rb + 1 < limit && prescan_is_lbrace_tok(stream, rb + 1) {
-            let erb: i64 = prescan_skip_lbrace_tok(stream, rb + 1);
+        } else if rb + 1 < limit && tok_kind(stream, rb + 1) == TOK_LBRACE {
+            let erb: i64 = skip_balanced(stream, rb + 1, TOK_LBRACE, TOK_RBRACE);
             async_emit_stmts(stream, src, out, ctx, name_pos, rb + 2, erb - 1, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout else_open);
             if else_open {
                 async_emit_jump(out, after_s);
@@ -600,13 +579,13 @@ fn async_emit_match(
 ) -> i64 using (FFI) {
     let ss: i64 = match_pos + 1;
     var lb: i64 = ss;
-    while lb < limit && !prescan_is_lbrace_tok(stream, lb) {
+    while lb < limit && tok_kind(stream, lb) != TOK_LBRACE {
         lb += 1;
     }
     if lb >= limit {
         return limit;
     }
-    let rb: i64 = prescan_skip_lbrace_tok(stream, lb);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
     let after_s: i64 = next_state;
     next_state += 1;
 
@@ -620,19 +599,19 @@ fn async_emit_match(
     while ap < rb - 1 && tok_kind(stream, ap) != TOK_EOF {
         let pat_s: i64 = ap;
         var fa: i64 = ap;
-        while fa + 1 < rb - 1 && !is_expr_fn_arrow(stream, fa) {
+        while fa + 1 < rb - 1 && !(tok_kind(stream, fa) == TOK_EQ && tok_kind(stream, fa + 1) == TOK_GT) {
             fa += 1;
         }
         if fa + 1 >= rb - 1 {
             break;
         }
         let pat_e: i64 = fa;
-        let is_wild: i64 = if pat_e == pat_s + 1 && prescan_is_kw_str(stream, src, pat_s, "_") { 1 } else { 0 };
+        let is_wild: i64 = if pat_e == pat_s + 1 && tok_is_kw(stream, src, pat_s, "_") { 1 } else { 0 };
         var bs: i64 = fa + 2;
         var be: i64 = bs;
         var is_blk: i64 = 0;
-        if bs < rb - 1 && prescan_is_lbrace_tok(stream, bs) {
-            let brb: i64 = prescan_skip_lbrace_tok(stream, bs);
+        if bs < rb - 1 && tok_kind(stream, bs) == TOK_LBRACE {
+            let brb: i64 = skip_balanced(stream, bs, TOK_LBRACE, TOK_RBRACE);
             bs = bs + 1;
             be = brb - 1;
             is_blk = 1;
@@ -752,27 +731,25 @@ fn async_emit_stmts(
     inout is_open: bool
 ) using (FFI) {
     var sp: i64 = start;
-    while sp < end {
-        let tk: i64 = tok_kind(stream, sp);
-        if tk == TOK_EOF {
-            break;
-        }
+    while sp < end && tok_kind(stream, sp) != TOK_EOF {
         if !is_open {
             return;
         }
-        if prescan_is_kw_str(stream, src, sp, "defer") || prescan_is_kw_str(stream, src, sp, "errdefer") {
+        if tok_is_kw(stream, src, sp, "defer") || tok_is_kw(stream, src, sp, "errdefer") {
             var cs: i64 = sp + 1;
             var ce: i64 = cs;
-            if prescan_is_lbrace_tok(stream, cs) {
-                let crb: i64 = prescan_skip_lbrace_tok(stream, cs);
+            if tok_kind(stream, cs) == TOK_LBRACE {
+                let crb: i64 = skip_balanced(stream, cs, TOK_LBRACE, TOK_RBRACE);
                 cs = cs + 1;
                 ce = crb - 1;
                 sp = crb;
-                sp = async_skip_semi(stream, sp);
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             } else {
-                ce = async_find_semi(stream, ce, end);
+                while tok_kind(stream, ce) != TOK_SEMI && ce < end {
+                    ce += 1;
+                }
                 sp = ce;
-                sp = async_skip_semi(stream, sp);
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             }
             let ci: i64 = async_find_cleanup(cleanups, n_cleanups, cs, ce);
             if ci >= 0 {
@@ -782,20 +759,20 @@ fn async_emit_stmts(
             }
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "if") {
+        if tok_is_kw(stream, src, sp, "if") {
             sp = async_emit_if(stream, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open, -1);
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "while") {
+        if tok_is_kw(stream, src, sp, "while") {
             let cs: i64 = sp + 1;
             var lb: i64 = cs;
-            while lb < end && !prescan_is_lbrace_tok(stream, lb) {
+            while lb < end && tok_kind(stream, lb) != TOK_LBRACE {
                 lb += 1;
             }
             if lb >= end {
                 return;
             }
-            let rb: i64 = prescan_skip_lbrace_tok(stream, lb);
+            let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
             let hdr_s: i64 = next_state;
             let body_s: i64 = next_state + 1;
             let after_s: i64 = next_state + 2;
@@ -820,9 +797,9 @@ fn async_emit_stmts(
             sp = rb;
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "loop") && sp + 1 < end && prescan_is_lbrace_tok(stream, sp + 1) {
+        if tok_is_kw(stream, src, sp, "loop") && sp + 1 < end && tok_kind(stream, sp + 1) == TOK_LBRACE {
             let lb: i64 = sp + 1;
-            let rb: i64 = prescan_skip_lbrace_tok(stream, lb);
+            let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
             let body_s: i64 = next_state;
             let after_s: i64 = next_state + 1;
             next_state += 2;
@@ -838,31 +815,34 @@ fn async_emit_stmts(
             sp = rb;
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "match") {
+        if tok_is_kw(stream, src, sp, "match") {
             sp = async_emit_match(stream, src, out, ctx, name_pos, sp, end, fields, n_fields, cleanups, n_cleanups, subs, n_subs, break_s, cont_s, inout next_state, inout next_leaf, inout is_open);
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "break") {
+        if tok_is_kw(stream, src, sp, "break") {
             sp += 1;
-            if sp < end { sp = async_skip_semi(stream, sp); }
+            if sp < end && tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             if break_s >= 0 {
                 async_emit_jump(out, break_s);
                 is_open = false;
             }
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "continue") {
+        if tok_is_kw(stream, src, sp, "continue") {
             sp += 1;
-            if sp < end { sp = async_skip_semi(stream, sp); }
+            if sp < end && tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             if cont_s >= 0 {
                 async_emit_jump(out, cont_s);
                 is_open = false;
             }
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "fail") {
+        if tok_is_kw(stream, src, sp, "fail") {
             let es: i64 = sp + 1;
-            let ee: i64 = async_find_semi(stream, es, end);
+            var ee: i64 = es;
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
             fmx_str_push_cstr(out, "        {\n            int32_t _err = (int32_t)(");
             if ee > es {
                 emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
@@ -874,12 +854,15 @@ fn async_emit_stmts(
             fmx_str_push_cstr(out, "_unwind(self, true);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = _err };\n        }\n");
             is_open = false;
             sp = ee;
-            sp = async_skip_semi(stream, sp);
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
-        if prescan_is_kw_str(stream, src, sp, "return") {
+        if tok_is_kw(stream, src, sp, "return") {
             let es: i64 = sp + 1;
-            let ee: i64 = async_find_semi(stream, es, end);
+            var ee: i64 = es;
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
             fmx_str_push_cstr(out, "        {\n            int64_t _ret = (int64_t)(");
             if ee > es {
                 emit_async_expr_range(stream, src, out, ctx, es, ee, fields, n_fields);
@@ -891,10 +874,10 @@ fn async_emit_stmts(
             fmx_str_push_cstr(out, "_unwind(self, false);\n            self->state = 0xFFFFFFFEU;\n            return (FmxPollI64){ .tag = FMX_POLL_READY_OK, .value = _ret, .err = 0 };\n        }\n");
             is_open = false;
             sp = ee;
-            sp = async_skip_semi(stream, sp);
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
-        if (prescan_is_kw_str(stream, src, sp, "let") || prescan_is_kw_str(stream, src, sp, "var")) && tok_kind(stream, sp + 1) == TOK_IDENT {
+        if (tok_is_kw(stream, src, sp, "let") || tok_is_kw(stream, src, sp, "var")) && tok_kind(stream, sp + 1) == TOK_IDENT {
             let tident: i64 = sp + 1;
             var cur: i64 = sp + 2;
             if tok_kind(stream, cur) == TOK_COLON {
@@ -902,27 +885,36 @@ fn async_emit_stmts(
             }
             if tok_kind(stream, cur) == TOK_EQ {
                 let es: i64 = cur + 1;
-                let ee: i64 = async_find_semi(stream, es, end);
+                var ee: i64 = es;
+                while tok_kind(stream, ee) != TOK_SEMI && ee < end {
+                    ee += 1;
+                }
                 async_emit_simple_stmt(stream, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
                 sp = ee;
-                sp = async_skip_semi(stream, sp);
+                if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
                 continue;
             }
         }
-        if tk == TOK_IDENT && sp + 1 < end && tok_kind(stream, sp + 1) == TOK_EQ {
+        if tok_kind(stream, sp) == TOK_IDENT && sp + 1 < end && tok_kind(stream, sp + 1) == TOK_EQ {
             let tident: i64 = sp;
             let es: i64 = sp + 2;
-            let ee: i64 = async_find_semi(stream, es, end);
+            var ee: i64 = es;
+            while tok_kind(stream, ee) != TOK_SEMI && ee < end {
+                ee += 1;
+            }
             async_emit_simple_stmt(stream, src, out, ctx, name_pos, es, ee, tident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
             sp = ee;
-            sp = async_skip_semi(stream, sp);
+            if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
             continue;
         }
         let ss: i64 = sp;
-        let se: i64 = async_find_semi(stream, ss, end);
+        var se: i64 = ss;
+        while tok_kind(stream, se) != TOK_SEMI && se < end {
+            se += 1;
+        }
         async_emit_simple_stmt(stream, src, out, ctx, name_pos, ss, se, -1, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
         sp = se;
-        sp = async_skip_semi(stream, sp);
+        if tok_kind(stream, sp) == TOK_SEMI { sp += 1; }
     }
 }
 
@@ -1107,24 +1099,20 @@ fn emit_async_future_c23(
 ) using (FFI) {
     var lp: i64 = name_pos + 1;
     if tok_kind(stream, lp) == TOK_LBRACKET {
-        lp = skip_slice_type(stream, src, lp);
+        lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
     }
-    if prescan_dot_enum_closure_rp_end(stream, lp) == lp {
+    if tok_kind(stream, lp) != TOK_LPAREN {
         return;
     }
-    let rp: i64 = prescan_dot_enum_closure_rp_end(stream, lp);
+    let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
     var lb: i64 = rp;
-    while !prescan_is_lbrace_tok(stream, lb) {
-        let bk: i64 = tok_kind(stream, lb);
-        if bk == TOK_SEMI || bk == TOK_EOF {
-            break;
-        }
+    while tok_kind(stream, lb) != TOK_LBRACE && tok_kind(stream, lb) != TOK_SEMI && tok_kind(stream, lb) != TOK_EOF {
         lb += 1;
     }
-    if !prescan_is_lbrace_tok(stream, lb) {
+    if tok_kind(stream, lb) != TOK_LBRACE {
         return;
     }
-    let rb: i64 = prescan_skip_lbrace_tok(stream, lb);
+    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
 
     // fields: tag=is_param(1)/local(0), a=ident_pos, b=type_pos, c=0
     let fields: i64 = fmx_ast_new();
@@ -1132,7 +1120,7 @@ fn emit_async_future_c23(
     var n_params: i64 = 0;
     var pp: i64 = lp + 1;
     while pp < rp - 1 {
-        if prescan_is_kw_str(stream, src, pp, "inout") || prescan_is_kw_str(stream, src, pp, "in") || prescan_is_kw_str(stream, src, pp, "sink") || prescan_is_kw_str(stream, src, pp, "let") || prescan_is_kw_str(stream, src, pp, "var") {
+        if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "in") || tok_is_kw(stream, src, pp, "sink") || tok_is_kw(stream, src, pp, "let") || tok_is_kw(stream, src, pp, "var") {
             pp += 1;
         }
         if tok_kind(stream, pp) == TOK_IDENT && tok_kind(stream, pp + 1) == TOK_COLON {

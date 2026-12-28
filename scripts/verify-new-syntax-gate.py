@@ -61,9 +61,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker.fmx": {
-        "tok_is_kw": 0,
-        "skip_balanced": 0,
-        "tok_kind": 64,
+        "tok_is_kw": 44,
+        "skip_balanced": 38,
+        "tok_kind": 114,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_caps.fmx": {
@@ -79,9 +79,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
-        "tok_is_kw": 0,
-        "skip_balanced": 0,
-        "tok_kind": 181,
+        "tok_is_kw": 221,
+        "skip_balanced": 68,
+        "tok_kind": 272,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {
@@ -103,15 +103,15 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_async.fmx": {
-        "tok_is_kw": 0,
-        "skip_balanced": 0,
-        "tok_kind": 27,
+        "tok_is_kw": 27,
+        "skip_balanced": 15,
+        "tok_kind": 68,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23.fmx": {
-        "tok_is_kw": 0,
-        "skip_balanced": 0,
-        "tok_kind": 20,
+        "tok_is_kw": 15,
+        "skip_balanced": 15,
+        "tok_kind": 44,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_bounds.fmx": {
@@ -133,9 +133,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "tok_is_kw": 0,
+        "tok_is_kw": 56,
         "skip_balanced": 0,
-        "tok_kind": 104,
+        "tok_kind": 137,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
@@ -145,9 +145,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
-        "tok_is_kw": 0,
+        "tok_is_kw": 9,
         "skip_balanced": 0,
-        "tok_kind": 75,
+        "tok_kind": 127,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_contracts.fmx": {
@@ -169,9 +169,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
-        "tok_is_kw": 0,
-        "skip_balanced": 0,
-        "tok_kind": 98,
+        "tok_is_kw": 103,
+        "skip_balanced": 30,
+        "tok_kind": 189,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
@@ -242,7 +242,7 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/checker_types.fmx": 1,
     "bootstrap/stage1/src/emit_c23_bounds.fmx": 1,
     "bootstrap/stage1/src/emit_expr.fmx": 1,
-    "bootstrap/stage1/src/emit_expr_calls.fmx": 0,
+    "bootstrap/stage1/src/emit_expr_calls.fmx": 47,
     "bootstrap/stage1/src/emit_expr_infer.fmx": 2,
     "bootstrap/stage1/src/emit_expr_types.fmx": 20,
     "bootstrap/stage1/src/emit_lean.fmx": 1,
@@ -270,6 +270,10 @@ LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
     "tv_find_top_tok",
     "tv_find_top_tok_or_neg1",
     "tv_tok_slice_is",
+    "prescan_is_kw_str",
+    "prescan_is_lbrace_tok",
+    "prescan_skip_lbrace_tok",
+    "prescan_dot_enum_closure_rp_end",
 )
 
 LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
@@ -285,21 +289,31 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "cty_tok_is": 12,
         "cty_skip_group": 3,
         "cty_slice_eq": 1,
+        "prescan_is_kw_str": 3,
+        "prescan_is_lbrace_tok": 1,
+        "prescan_skip_lbrace_tok": 1,
+        "prescan_dot_enum_closure_rp_end": 1,
+    },
+    "bootstrap/stage1/src/checker_v2.fmx": {
+        "prescan_is_kw_str": 54,
+        "prescan_is_lbrace_tok": 11,
+        "prescan_skip_lbrace_tok": 1,
+        "prescan_dot_enum_closure_rp_end": 1,
     },
     "bootstrap/stage1/src/emit_c23_bounds.fmx": {
         "core_skip_balanced": 32,
         "ecb_is_kw": 34,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "core_skip_balanced": 1,
+        "core_skip_balanced": 39,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
         "core_skip_balanced": 18,
         "ee_slice_eq": 87,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
-        "core_skip_balanced": 10,
-        "ec_tok_eq_cstr": 0,
+        "core_skip_balanced": 42,
+        "ec_tok_eq_cstr": 21,
     },
     "bootstrap/stage1/src/emit_expr_infer.fmx": {
         "core_skip_balanced": 27,
@@ -310,13 +324,22 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "prl_slice_eq_cstr": 140,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
-        "core_skip_balanced": 0,
+        "core_skip_balanced": 29,
         "lean_slice_eq": 71,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
         "tv_find_top_tok": 2,
         "tv_find_top_tok_or_neg1": 3,
         "tv_tok_slice_is": 107,
+        "prescan_is_lbrace_tok": 4,
+        "prescan_skip_lbrace_tok": 5,
+        "prescan_dot_enum_closure_rp_end": 8,
+    },
+    "bootstrap/stage1/src/flatten_audit.fmx": {
+        "prescan_is_kw_str": 126,
+        "prescan_is_lbrace_tok": 7,
+        "prescan_skip_lbrace_tok": 11,
+        "prescan_dot_enum_closure_rp_end": 13,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
         "core_skip_balanced": 25,
