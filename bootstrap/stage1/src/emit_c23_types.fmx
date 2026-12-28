@@ -1452,6 +1452,8 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
     }
 
     if is_iface {
+        var if_name_found: i64 = -1;
+        let if_lb_found: i64 = find_interface_body_lb(ctx, stream, src, trait_pos, inout if_name_found);
         let iface_di: i64 = fc2_iface_decl_find_by_name(v2, stream, src, trait_pos);
         if iface_di >= 0 {
             var imi: i64 = 0;
