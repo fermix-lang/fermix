@@ -7,8 +7,10 @@ on:
 permissions:
   contents: read
 
+# Keep per-run concurrency groups so rapid opened+labeled webhook bursts never
+# evict/cancel queued pending runs for the 6s auto-merge evaluator.
 concurrency:
-  group: pr-auto-merge-${{ github.event.pull_request.number }}
+  group: pr-auto-merge-${{ github.event.pull_request.number }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
