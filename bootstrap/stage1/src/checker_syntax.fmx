@@ -1475,7 +1475,7 @@ fn check_dyn_iface_caps(
                 let idx: i64 = fm + mi;
                 if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
                     let mname: i64 = fc2_iface_method_name(v2, idx);
-                    let mq: i64 = fc2_iface_method_lp(v2, idx);
+                    let mq: i64 = fc2_iface_method_lparen(v2, idx);
                     if mq >= 0 && tok_kind(toks, mq) == TOK_LPAREN {
                         let irp: i64 = skip_balanced(toks, mq, TOK_LPAREN, TOK_RPAREN);
                         let iafter_ret: i64 = skip_fn_ret(toks, src, irp);
@@ -1490,7 +1490,7 @@ fn check_dyn_iface_caps(
                                     if fc2_iface_method_owner(v2, imi) == iface_di && (fc2_iface_method_flags(v2, imi) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
                                         let fm_name: i64 = fc2_iface_method_name(v2, imi);
                                         if fm_name >= 0 && tok_eq_tok(toks, src, fm_name, mname) {
-                                            let flp: i64 = fc2_iface_method_lp(v2, imi);
+                                            let flp: i64 = fc2_iface_method_lparen(v2, imi);
                                             if flp >= 0 && tok_kind(toks, flp) == TOK_LPAREN {
                                                 let frp: i64 = skip_balanced(toks, flp, TOK_LPAREN, TOK_RPAREN);
                                                 let fafter_ret: i64 = skip_fn_ret(toks, src, frp);
@@ -1588,7 +1588,7 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
             }
             let mname: i64 = fc2_iface_method_name(v2, idx);
             let op_kind: i64 = operator_method_op(toks, src, mname);
-            let lp: i64 = fc2_iface_method_lp(v2, idx);
+            let lp: i64 = fc2_iface_method_lparen(v2, idx);
             if op_kind == 0 || lp < 0 || tok_kind(toks, lp) != TOK_LPAREN {
                 mi_op += 1;
                 continue;
@@ -1991,7 +1991,7 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                     }
                     if (mflags & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
                         let req_mname: i64 = fc2_iface_method_name(v2, mi);
-                        let req_lp: i64 = fc2_iface_method_lp(v2, mi);
+                        let req_lp: i64 = fc2_iface_method_lparen(v2, mi);
                         if tok_kind(toks, req_mname) == TOK_IDENT {
                             var req_rp: i64 = req_lp;
                             var req_arity: i64 = 0;
@@ -2024,7 +2024,7 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                                 errs += 1;
                             } else {
                                 let found_mname: i64 = fc2_iface_method_name(v2, found_idx);
-                                let imp_lp: i64 = fc2_iface_method_lp(v2, found_idx);
+                                let imp_lp: i64 = fc2_iface_method_lparen(v2, found_idx);
                                 if imp_lp >= 0 && tok_kind(toks, imp_lp) == TOK_LPAREN {
                                     let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
                                     let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
@@ -2052,7 +2052,7 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                         }
                     } else {
                         let req_sub_name: i64 = fc2_iface_method_name(v2, mi);
-                        let req_lp: i64 = fc2_iface_method_lp(v2, mi);
+                        let req_lp: i64 = fc2_iface_method_lparen(v2, mi);
                         let req_is_named: bool = tok_kind(toks, req_sub_name) == TOK_IDENT;
                         if req_lp >= 0 && tok_kind(toks, req_lp) == TOK_LPAREN {
                             let req_rp: i64 = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
@@ -2088,7 +2088,7 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                             } else {
                                 let found_sub_name: i64 = fc2_iface_method_name(v2, found_idx);
                                 let found_sub: i64 = if found_sub_name > 0 { found_sub_name - 1 } else { found_sub_name };
-                                let imp_lp: i64 = fc2_iface_method_lp(v2, found_idx);
+                                let imp_lp: i64 = fc2_iface_method_lparen(v2, found_idx);
                                 let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
                                 let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
                                 let imp_p0_inout: bool = tok_is_kw(toks, src, imp_lp + 1, "inout");
