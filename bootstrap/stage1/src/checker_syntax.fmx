@@ -1458,7 +1458,6 @@ fn check_dyn_iface_caps(
     src: i64,
     diag_out: i64,
     iname: i64,
-    if_lb: i64,
     dyn_using_lp: i64,
     dyn_using_rp: i64
 ) -> i64 using (FFI) {
@@ -1558,7 +1557,7 @@ fn check_dyn_interfaces(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, c
             let lb: i64 = syn_find_iface_lbrace(ctx, toks, src, p + 1);
             if lb >= 0 {
                 errs += check_iface_object_safety(toks, src, diag_out, p, p + 1, lb);
-                errs += check_dyn_iface_caps(v2, toks, src, diag_out, p + 1, lb, dyn_using_lp, dyn_using_rp);
+                errs += check_dyn_iface_caps(v2, toks, src, diag_out, p + 1, dyn_using_lp, dyn_using_rp);
             }
             p = skip_dyn_iface_type(toks, src, p);
             continue;
