@@ -136,7 +136,7 @@ fn main() -> i64 {
         self.assertIn("Type.{ field: val }", diags[0]["hint"])
         self.assertEqual(diags[0]["fix_id"], "use_dot_struct_literal")
 
-    def test_missing_in_call_site_mode_emits_e1007_help_and_json_fix_id(self) -> None:
+    def test_deprecated_in_param_mode_emits_e1005_help(self) -> None:
         src = """\
 fn take_in(in x: i64) -> i64 {
     return x;
@@ -150,17 +150,14 @@ fn main() -> i64 {
         human = _run_check(self.compiler, src)
         combined = human.stdout + human.stderr
         self.assertNotEqual(human.returncode, 0, f"expected failure, got:\n{combined}")
-        self.assertIn("E1007", combined)
-        self.assertIn("help: add explicit 'in' at call site: pass 'in a'", combined)
+        self.assertIn("E1005", combined)
+        self.assertIn("deprecated `in` parameter mode has been removed", combined)
         self.assertNotIn("hint: help:", combined)
 
         js = _run_check(self.compiler, src, json_format=True)
         self.assertNotEqual(js.returncode, 0)
         diags = _parse_json_diags(js)
-        self.assertEqual(len(diags), 1)
-        self.assertEqual(diags[0]["code"], "E1007")
-        self.assertIn("pass 'in a'", diags[0]["hint"])
-        self.assertEqual(diags[0]["fix_id"], "add_call_site_in")
+        self.assertTrue(any(d["code"] == "E1005" for d in diags), diags)
 
     def test_missing_inout_call_site_mode_emits_e1007_help_and_json_fix_id(self) -> None:
         src = """\

@@ -54,10 +54,6 @@ subscript ring_slot(idx: i64) -> inout i64 using(inout ring: IoRing) {
     yield inout ring.val;
 }
 
-subscript cfg_base_in(idx: i64) -> i64 using(in cfg: Cfg) {
-    yield cfg.base + idx;
-}
-
 subscript cfg_base_ro(idx: i64) -> i64 using(cfg: Cfg) {
     yield cfg.base + idx;
 }
@@ -66,10 +62,8 @@ fn main() -> i32 {
     var ring: IoRing = IoRing.{ val: 10 };
     let cfg: Cfg = Cfg.{ base: 100 };
     ring_slot(0) = 42;
-    let a: i64 = cfg_base_in(5);
     let b: i64 = cfg_base_ro(7);
     if ring.val != 42 { return 1; }
-    if a != 105 { return 2; }
     if b != 107 { return 3; }
     return 0;
 }
@@ -78,10 +72,8 @@ fn main() -> i32 {
         self.assertEqual(run_res.returncode, 0, run_res.stderr)
         self.assertIsNone(re.search(r"\binout\b", c_src), "inout leaked into C23 output")
         self.assertIn("IoRing * FMX_RESTRICT ring", c_src)
-        self.assertIn("const Cfg * FMX_RESTRICT cfg", c_src)
         self.assertIn("Cfg cfg", c_src)
         self.assertIn("ring_slot(0, &ring)", c_src)
-        self.assertIn("cfg_base_in(5, &cfg)", c_src)
         self.assertIn("cfg_base_ro(7, cfg)", c_src)
 
     def test_legacy_postfix_inout_and_in_preserved(self) -> None:

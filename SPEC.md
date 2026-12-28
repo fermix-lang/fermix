@@ -106,7 +106,7 @@ Every parameter in a function, method, or `subscript` signature has an explicit 
 Local bindings:
 - `let x: T = expr;` — immutable local value binding. The `: T` annotation may be omitted when the RHS type is uniquely determined (E1): struct literals (`let p = Point.{ x: 1, y: 2 };`), calls with an explicit concrete return type (`let n = count();`), suffixed literals (`let n = 42u64;`), explicit or inferred generic container calls (`let v = vec_new.[i64]();`), method-call results. Function parameters, return types, and ABI boundaries remain fully explicit.
 - `var x: T = expr;` — mutable local value binding (eligible for `inout x` projections and assignments); the same E1 inference boundary applies. Note: Fermix uses `var` (and `*var T` for mutable raw pointers), never `let mut` or `*mut T`.
-- Parameter modes are never inferred: default read-only parameters are written `x: T` (not `in x: T` or `let x: T`), exclusive mutation as `inout x: T`, ownership transfer as `sink x: T`.
+- Parameter modes are never inferred: default read-only parameters are written `x: T` (legacy `in` is removed and rejected at parameter declarations, `using(...)` bindings, and call sites; `let x: T` is a deprecated read-only alias), exclusive mutation as `inout x: T`, ownership transfer as `sink x: T`.
 
 ### 3.2 Deterministic `Drop`, `defer`, and `@must_use` (ADR-01)
 - **Built-in `Drop` interface:**
@@ -504,7 +504,7 @@ GenericParam   = [ "comptime" ] Ident [ ":" TypeExpr ] ;
 
 ParamList      = Param { "," Param } [ "," ] ;
 Param          = [ ParamMode ] Ident ":" TypeExpr ;
-ParamMode      = "inout" | "sink" | "comptime" | "in" | "let" ; (* `in` and `let` are deprecated read-only aliases being retired pre-1.0; canonical read-only omits any modifier (Route A: `x: T`) and `fermix-fmt` strips them *)
+ParamMode      = "inout" | "sink" | "comptime" | "in" | "let" ; (* `in` and `let` are retired/deprecated read-only aliases being removed pre-1.0; the checker hard-rejects `in` at declarations and call sites; canonical read-only omits any modifier (Route A: `x: T`) and `fermix-fmt` strips `let` *)
 
 UsingClause    = "using" "(" [ CapParam { "," CapParam } [ "," ] ] ")" ;
 CapParam       = [ "inout" ] ( Ident ":" TypeExpr | TypeExpr ) ;
@@ -618,7 +618,7 @@ OwnedClosureExpr = "sink" [ "[" Ident { "," Ident } [ "," ] "]" ]
                    "fn" "(" [ Param { "," Param } [ "," ] ] ")"
                    [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 YieldExpr      = "yield" [ "inout" ] Expr ;
-CallArg        = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is deprecated/retiring pre-1.0; plain `x` is canonical *)
+CallArg        = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is removed and hard-rejected pre-1.0; plain `x` is canonical *)
 WithExpr       = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
 WithBinding    = [ "inout" ] [ Ident "=" ] Expr ;
 

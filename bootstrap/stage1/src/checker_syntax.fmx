@@ -88,7 +88,6 @@ fn syn_is_diverging_kw(toks: i64, src: i64, p: i64) -> bool using (FFI) {
 
 fn syn_is_param_mode_kw(toks: i64, src: i64, p: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, p, "inout")
-        || tok_is_kw(toks, src, p, "in")
         || tok_is_kw(toks, src, p, "sink");
 }
 
@@ -726,6 +725,7 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
         if k == TOK_EOF { break; }
         let k1: i64 = tok_kind(toks, p + 1);
         let k2: i64 = tok_kind(toks, p + 2);
+        let prev_tok_kind: i64 = if p > 0 { tok_kind(toks, p - 1) } else { TOK_EOF };
         if k == TOK_BAD_LIT {
             let ba: i64 = fmx_ast_a(toks, p);
             let bb: i64 = fmx_ast_b(toks, p);
@@ -813,6 +813,24 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
                 continue;
             }
         }
+        if k == TOK_IDENT && (prev_tok_kind == TOK_LPAREN || prev_tok_kind == TOK_COMMA)
+            && tok_is_ident_named(toks, src, p, "in") {
+            let is_in_self: bool = k1 == TOK_IDENT
+                && tok_is_ident_named(toks, src, p + 1, "self")
+                && (k2 == TOK_COMMA || k2 == TOK_RPAREN || k2 == TOK_COLON);
+            if (k1 == TOK_IDENT && k2 == TOK_COLON) || is_in_self {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "the deprecated `in` parameter mode has been removed", "help: remove `in`; write `x: Type` for the default read-only parameter (use `inout x: Type` or `sink x: Type`)");
+                errs += 1;
+                p += 1;
+                continue;
+            }
+            if k1 != TOK_LPAREN && k1 != TOK_RPAREN && k1 != TOK_COMMA && k1 != TOK_COLON {
+                emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "the deprecated `in` call-site marker has been removed", "help: remove `in`; arguments are read-only by default");
+                errs += 1;
+                p += 1;
+                continue;
+            }
+        }
         if k == TOK_IDENT && k1 == TOK_LBRACE && core_is_bare_struct_lit_brace(toks, src, p + 1, -1) {
             let prev_is_decl_kw: bool = p > 0 && (
                 tok_is_kw(toks, src, p - 1, "struct") || tok_is_kw(toks, src, p - 1, "enum")
@@ -823,7 +841,7 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             let ark: i64 = tok_kind(toks, after_rb);
             let is_match_pat: bool = (ark == TOK_EQ && tok_kind(toks, after_rb + 1) == TOK_GT) || ark == TOK_PIPE;
             let is_pat_bind_pat: bool = ark == TOK_EQ;
-            let pk_prev: i64 = if p > 0 { tok_kind(toks, p - 1) } else { TOK_EOF };
+            let pk_prev: i64 = prev_tok_kind;
             let is_enum_variant_decl: bool = (pk_prev == TOK_COMMA || pk_prev == TOK_LBRACE) && (ark == TOK_COMMA || ark == TOK_RBRACE);
             if !prev_is_decl_kw && !is_match_pat && !is_pat_bind_pat && !is_enum_variant_decl {
                 if p >= 2 && pk_prev == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT && ctx_is_enum(ctx, toks, src, p - 2) {
@@ -1096,7 +1114,6 @@ fn find_impl_method_param0_mode(v2: FcoreV2Module, toks: i64, src: i64, recv_tp:
                             let lp: i64 = fc2_iface_method_lparen(v2, idx);
                             if lp >= 0 && tok_kind(toks, lp) == TOK_LPAREN {
                                 if tok_is_kw(toks, src, lp + 1, "inout") { return PARAM_INOUT; }
-                                if tok_is_kw(toks, src, lp + 1, "in") { return PARAM_IN; }
                                 if tok_is_kw(toks, src, lp + 1, "sink") {
                                     is_sink = true;
                                     return PARAM_VAL;
