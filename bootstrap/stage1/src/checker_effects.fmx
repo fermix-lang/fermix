@@ -2576,45 +2576,21 @@ fn check_fail_in_range(
     return errs;
 }
 
-fn check_fail_effect_signature(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_IDENT {
-            let ps: i64 = fmx_ast_a(toks, p);
-            let plen: i64 = fmx_ast_b(toks, p) - ps;
-            if ce_tok_slice_is(src, ps, plen, "extern") {
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if ce_tok_slice_is(src, ps, plen, "struct") || ce_tok_slice_is(src, ps, plen, "enum") || ce_tok_slice_is(src, ps, plen, "interface") {
-                p = ce_skip_if_lbrace(toks, ce_skip_to_lbrace_or_semi(toks, p + 1));
-                continue;
-            }
-            if (ce_tok_slice_is(src, ps, plen, "fn") || ce_tok_slice_is(src, ps, plen, "subscript")) && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fn_pos: i64 = p + 1;
-                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
-                if tok_kind(toks, lp) != TOK_LPAREN {
-                    p += 1;
-                    continue;
-                }
-                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
-                let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
-                let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
-                var cur: i64 = skip_using_clause(toks, src, ret_end);
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
-                    p = body_end;
-                    continue;
-                }
-            }
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
+        let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if fn_pos >= 0 && rp_end >= 0 && cur >= 0 && tok_kind(toks, fn_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
+            let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+            let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
+            let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
+            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+            errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
         }
-        p += 1;
+        hi += 1;
     }
     return errs;
 }

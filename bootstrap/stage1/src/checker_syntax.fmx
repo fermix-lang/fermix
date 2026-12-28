@@ -1077,28 +1077,26 @@ fn check_fmt_intrinsics(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
 }
 
 
-fn find_impl_method_param0_mode(toks: i64, src: i64, recv_tp: i64, mpos: i64, inout is_sink: bool) -> i64 using (FFI) {
+fn find_impl_method_param0_mode(v2: FcoreV2Module, toks: i64, src: i64, recv_tp: i64, mpos: i64, inout is_sink: bool) -> i64 using (FFI) {
     is_sink = false;
     if recv_tp < 0 || mpos < 0 {
         return -1;
     }
-    var p: i64 = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if tok_is_kw(toks, src, p, "impl") && tok_kind(toks, p + 1) != TOK_LBRACKET {
-            var trait_p: i64 = -1;
-            var tp: i64 = -1;
-            var lb: i64 = -1;
-            if impl_parse_header(toks, src, p, inout trait_p, inout tp, inout lb) {
-                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                if tp >= 0 && tok_eq_tok(toks, src, tp, recv_tp) {
-                    var cur: i64 = lb + 1;
-                    while cur < rb - 1 {
-                        let ck: i64 = tok_kind(toks, cur);
-                        if ck == TOK_EOF { break; }
-                        if tok_is_kw(toks, src, cur, "fn") && tok_kind(toks, cur + 1) == TOK_IDENT && tok_eq_tok(toks, src, cur + 1, mpos) {
-                            let lp: i64 = syn_skip_opt_group(toks, cur + 2, TOK_LBRACKET, TOK_RBRACKET);
-                            if tok_kind(toks, lp) == TOK_LPAREN {
+    var ib: i64 = 0;
+    while ib < v2.n_impl_bindings {
+        if (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) == 0 {
+            let tp: i64 = fc2_impl_type_tok(v2, ib);
+            if tp >= 0 && tok_eq_tok(toks, src, tp, recv_tp) {
+                let fm: i64 = fc2_impl_first_method(v2, ib);
+                let mc: i64 = fc2_impl_method_count(v2, ib);
+                var mi: i64 = 0;
+                while mi < mc {
+                    let idx: i64 = fm + mi;
+                    if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                        let mname: i64 = fc2_iface_method_name(v2, idx);
+                        if mname >= 0 && tok_kind(toks, mname) == TOK_IDENT && tok_eq_tok(toks, src, mname, mpos) {
+                            let lp: i64 = fc2_iface_method_lparen(v2, idx);
+                            if lp >= 0 && tok_kind(toks, lp) == TOK_LPAREN {
                                 if tok_is_kw(toks, src, lp + 1, "inout") { return PARAM_INOUT; }
                                 if tok_is_kw(toks, src, lp + 1, "in") { return PARAM_IN; }
                                 if tok_is_kw(toks, src, lp + 1, "sink") {
@@ -1108,18 +1106,12 @@ fn find_impl_method_param0_mode(toks: i64, src: i64, recv_tp: i64, mpos: i64, in
                                 return PARAM_VAL;
                             }
                         }
-                        if ck == TOK_LBRACE {
-                            cur = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                        } else {
-                            cur += 1;
-                        }
                     }
+                    mi += 1;
                 }
-                p = rb;
-                continue;
             }
         }
-        p += 1;
+        ib += 1;
     }
     return -1;
 }
@@ -1172,7 +1164,7 @@ fn check_method_call_modes(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64
                                 let recv_s: i64 = prescan_find_recv_start(toks, q);
                                 let recv_tp: i64 = prescan_infer_expr_type(toks, src, ctx, env, env_n, recv_s, q, -1, -1, -1, -1);
                                 var is_sink: bool = false;
-                                var declared: i64 = find_impl_method_param0_mode(toks, src, recv_tp, mpos, inout is_sink);
+                                var declared: i64 = find_impl_method_param0_mode(v2, toks, src, recv_tp, mpos, inout is_sink);
                                 if declared < 0 {
                                     let recv_base: i64 = if recv_tp >= 0 { ctx_type_base_tok(ctx, toks, src, recv_tp) } else { -1 };
                                     let skip_concat: bool = prescan_method_recv_is_generic_param_or_iface(ctx, toks, src, p, recv_base);
