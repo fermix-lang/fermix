@@ -1294,15 +1294,15 @@ fn fc2_classify_attr_kind(toks: i64, src: i64, name_tok: i64) -> i64 using (FFI)
     return FC2_ATTR_CUSTOM;
 }
 
-fn fc2_attach_pending_attrs(inout m: FcoreV2Module, pending: i64, inout n_pending: i64, owner_decl_idx: i64) using (FFI) {
-    var i: i64 = 0;
-    while i < n_pending {
+fn fc2_attach_pending_attrs(inout m: FcoreV2Module, pending: i64, inout pending_start: i64, pending_end: i64, owner_decl_idx: i64) using (FFI) {
+    var i: i64 = pending_start;
+    while i < pending_end {
         let ak: i64 = fmx_ast_tag(pending, i);
         let name_tok: i64 = fmx_ast_a(pending, i);
         let _aid: i64 = fc2_push_attr(inout m, owner_decl_idx, ak, name_tok, -1, 0, 0, -1);
         i += 1;
     }
-    n_pending = 0;
+    pending_start = pending_end;
 }
 
 fn fc2_decl_has_attr(m: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, attr_name: str) -> bool using (FFI) {
@@ -2854,7 +2854,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     var p: i64 = 0;
     var pending_export: bool = false;
     let pending_attrs: i64 = fmx_ast_new();
-    var n_pending_attrs: i64 = 0;
+    var pending_start: i64 = 0;
+    var pending_end: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if tok_kind(toks, p) == TOK_AT {
             if tok_is_kw(toks, src, p + 1, "global_asm") {
@@ -2865,14 +2866,14 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                     pending_export = true;
                 }
                 fmx_ast_push(pending_attrs, fc2_classify_attr_kind(toks, src, p + 1), p + 1, 0, 0);
-                n_pending_attrs += 1;
+                pending_end += 1;
             }
             p = skip_decorator(toks, p);
             continue;
         }
         if tok_is_kw(toks, src, p, "raw") && tok_kind(toks, p + 1) == TOK_LPAREN {
             pending_export = false;
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             if tok_kind(toks, p) == TOK_LBRACE {
                 fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, p, 0, 0);
@@ -2883,7 +2884,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "comptime") && tok_kind(toks, p + 1) == TOK_LBRACE {
             pending_export = false;
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, p + 1, 0, 0);
             m.n_decls += 1;
             p = skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
@@ -2891,20 +2892,20 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "module") {
             pending_export = false;
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
         if tok_is_kw(toks, src, p, "ghost") {
             pending_export = false;
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             m.n_top_ghosts += 1;
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
         if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
             pending_export = false;
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             p = skip_extern_decl(toks, p + 2);
             continue;
         }
@@ -2945,7 +2946,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
 
         if tok_is_kw(toks, src, p, "ghost") {
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             m.n_top_ghosts += 1;
             p = skip_extern_decl(toks, p + 1);
             continue;
@@ -2956,7 +2957,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             if tok_is_kw(toks, src, np, "frozen") || tok_is_kw(toks, src, np, "resilient") { np += 1; }
             if tok_is_kw(toks, src, np, "enum") {
                 let edef_idx: i64 = m.n_decls;
-                fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, edef_idx);
+                fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, np + 1, 0);
                 m.n_decls += 1;
                 while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -2970,17 +2971,17 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             if !is_gen {
                 let sdef_idx: i64 = m.n_decls;
-                fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, sdef_idx);
+                fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, sdef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_STRUCT, kw_pos, np, 0);
                 m.n_decls += 1;
             } else {
-                n_pending_attrs = 0;
+                pending_start = pending_end;
             }
             continue;
         }
         if tok_is_kw(toks, src, p, "enum") {
             let edef_idx: i64 = m.n_decls;
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, edef_idx);
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
             fmx_ast_push(m.decls, FC2_DECL_ENUM, p, p + 1, 0);
             m.n_decls += 1;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -2990,7 +2991,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "interface") {
             let iface_decl_idx: i64 = m.n_decls;
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, iface_decl_idx);
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, iface_decl_idx);
             fmx_ast_push(m.decls, FC2_DECL_IFACE, p, 0, 0);
             m.n_decls += 1;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
@@ -3003,7 +3004,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             continue;
         }
         if tok_is_kw(toks, src, p, "type") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_EQ {
-            n_pending_attrs = 0;
+            pending_start = pending_end;
             if !tok_is_kw(toks, src, p + 3, "using") {
                 fmx_ast_push(m.decls, FC2_DECL_TYPE, p, p + 1, p + 3);
                 m.n_decls += 1;
@@ -3013,7 +3014,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "impl") {
             let impl_decl_idx: i64 = m.n_decls;
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, impl_decl_idx);
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, impl_decl_idx);
             fmx_ast_push(m.decls, FC2_DECL_IMPL, p, if tok_kind(toks, p + 1) == TOK_LBRACKET { 1 } else { 0 }, 0);
             m.n_decls += 1;
             fc2_collect_impl_binding(inout m, toks, src, impl_decl_idx, p);
@@ -3080,7 +3081,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             }
             if is_const { dflags = dflags | FC2_DFLAG_CONST; }
             let gdef_idx: i64 = m.n_decls;
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, gdef_idx);
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, gdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_GLOBAL, decl_start, p, dflags);
             m.n_decls += 1;
             p = skip_extern_decl(toks, p + 1);
@@ -3103,7 +3104,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             }
             if tok_is_kw(toks, src, fn_name_pos, "main") { dflags = dflags | FC2_DFLAG_MAIN; }
             let fdef_idx: i64 = m.n_decls;
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, fdef_idx);
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, fdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_FN, decl_start, p, dflags);
             m.n_decls += 1;
             let fn_name: i64 = p + 1;
