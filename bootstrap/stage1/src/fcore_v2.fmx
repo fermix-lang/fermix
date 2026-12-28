@@ -4851,11 +4851,33 @@ fn fc2_body_dump_links(b: Fc2Body, head_link: i64, toks: i64, src: i64, out: i64
             if nb == CORE_DROP_DEFER {
                 fmx_str_push_cstr(out, "CORE_DROP[defer] ");
                 fc2_body_dump_tok_span(toks, src, out, na, en);
+            } else if nb == CORE_DROP_ERRDEFER {
+                fmx_str_push_cstr(out, "CORE_DROP[errdefer] ");
+                fc2_body_dump_tok_span(toks, src, out, na, en);
             } else {
                 fmx_str_push_cstr(out, "CORE_DROP[auto] ");
                 emit_tok_text(toks, src, out, na);
             }
             fmx_str_push_cstr(out, "\n");
+        } else if tag == CORE_LOOP {
+            fmx_str_push_cstr(out, "CORE_LOOP {\n");
+            fc2_body_dump_links(b, nb, toks, src, out, depth + 1);
+            fc2_body_dump_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+        } else if tag == CORE_BREAK {
+            fmx_str_push_cstr(out, "CORE_BREAK\n");
+        } else if tag == CORE_CONTINUE {
+            fmx_str_push_cstr(out, "CORE_CONTINUE\n");
+        } else if tag == CORE_PRINT {
+            fmx_str_push_cstr(out, "CORE_VALUE expr(@ ");
+            if nc != 0 {
+                fmx_str_push_cstr(out, "println");
+            } else {
+                fmx_str_push_cstr(out, "print");
+            }
+            fmx_str_push_cstr(out, " ( ");
+            fc2_body_dump_tok_span_ev(b, toks, src, out, na, nb);
+            fmx_str_push_cstr(out, " ) )\n");
         } else if tag == CORE_ASSERT {
             let cond_end: i64 = fmx_ast_tag(b.extras, nc);
             let is_static: i64 = fmx_ast_a(b.extras, nc);
