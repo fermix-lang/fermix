@@ -273,7 +273,7 @@ fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, na
         if tok_kind(toks, lp) != TOK_LPAREN {
             return 0;
         }
-        let cur: i64 = fc2_fn_hdr_after_params(v2, hi);
+        let cur: i64 = skip_fn_ret(toks, src, fc2_fn_hdr_after_params(v2, hi));
         let flags: i64 = parse_using_flags(toks, src, cur);
         if !has_flag_asm(flags) {
             emit_diag_with_hint(
