@@ -158,6 +158,9 @@ class TestRunTestsParallelSharding(unittest.TestCase):
         )
         self.assertIn("Run Stage-1 quality gate (shard 3/4)", ci_text)
         self.assertIn("Run standalone fermix-pkg tests (shard 4/4)", ci_text)
+        self.assertIn("FERMIX_STAGE2_BIN", ci_text)
+        self.assertIn("id: seed-cache-gov", ci_text)
+        self.assertNotIn('FERMIX_STAGE2_OPT: "-O2"', ci_text)
 
         # Every actions/cache usage must be SHA-pinned.
         cache_uses = re.findall(r"uses:\s*(actions/cache@\S+)", ci_text)
