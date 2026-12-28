@@ -79,21 +79,21 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
-        "tok_is_kw": 203,
+        "tok_is_kw": 199,
         "skip_balanced": 59,
-        "tok_kind": 237,
+        "tok_kind": 233,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {
-        "tok_is_kw": 168,
-        "skip_balanced": 61,
-        "tok_kind": 227,
+        "tok_is_kw": 164,
+        "skip_balanced": 60,
+        "tok_kind": 221,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 1,
-        "tok_kind": 479,
+        "tok_kind": 477,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_v2.fmx": {

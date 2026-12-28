@@ -1210,48 +1210,24 @@ fn check_p32_p33_block(
     return errs;
 }
 
-fn check_no_recursion_cycles(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_no_recursion_cycles(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     // Collect all module functions: tag = 1 if `@no_recursion` else 0, a = name_pos, b = body_lbrace, c = body_end
     let fns: i64 = fmx_ast_new();
     var fn_count: i64 = 0;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        var no_rec: i64 = 0;
-        while tok_kind(toks, p) == TOK_AT {
-            if tok_is_kw(toks, src, p + 1, "no_recursion") {
-                no_rec = 1;
-            }
-            p = skip_decorator(toks, p);
-        }
-        if tok_is_kw(toks, src, p, "export") {
-            p += 1;
-            if tok_kind(toks, p) == TOK_STR { p += 1; }
-        }
-        if tok_is_kw(toks, src, p, "pub") { p += 1; }
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if cl_is_fn_decl(toks, src, p) {
-            let name_pos: i64 = p + 1;
-            let lp: i64 = cl_skip_balanced_opt(toks, name_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let cur: i64 = cl_skip_fn_header(toks, src, lp);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    fmx_ast_push(fns, no_rec, name_pos, cur, body_end);
-                    fn_count += 1;
-                    p = body_end;
-                    continue;
-                }
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) == 0 {
+            let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
+            let cur: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
+            if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
+                let no_rec: i64 = if fc2_decl_has_attr(v2, toks, src, di, "no_recursion") { 1 } else { 0 };
+                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                fmx_ast_push(fns, no_rec, name_pos, cur, body_end);
+                fn_count += 1;
             }
         }
-        let next_p: i64 = cl_skip_balanced_opt(toks, p, TOK_LBRACE, TOK_RBRACE);
-        if next_p != p {
-            p = next_p;
-            continue;
-        }
-        p += 1;
+        di += 1;
     }
 
     // Collect direct call edges: tag = caller_idx, a = callee_idx
@@ -1429,7 +1405,7 @@ fn check_static_var_block(
 fn check_p32_p33(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     errs += check_p32_decls(toks, src, diag_out);
-    errs += check_no_recursion_cycles(toks, src, diag_out);
+    errs += check_no_recursion_cycles(v2, toks, src, diag_out);
     let static_vars: i64 = fmx_ast_new();
     var sv_count: i64 = 0;
     var di: i64 = 0;
