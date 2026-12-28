@@ -165,7 +165,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_expr_types.fmx": {
         "tok_is_kw": 17,
         "skip_balanced": 8,
-        "tok_kind": 119,
+        "tok_kind": 117,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {

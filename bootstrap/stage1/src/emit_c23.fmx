@@ -1150,20 +1150,22 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                     mi_i += 1;
                 }
                 if trait_pos >= 0 && ctx_is_interface(ctx, stream, src, trait_pos) {
-                    var if_name_d: i64 = -1;
-                    let if_lb_d: i64 = find_interface_body_lb(ctx, stream, src, trait_pos, inout if_name_d);
-                    if if_lb_d >= 0 {
-                        var mp_b: i64 = if_lb_d + 1;
-                        while mp_b >= 0 {
-                            var mname_b: i64 = -1;
-                            var mlp_b: i64 = -1;
-                            var mend_ret_b: i64 = -1;
-                            var has_def_b: bool = false;
-                            mp_b = next_iface_method_decl(stream, src, mp_b, inout mname_b, inout mlp_b, inout mend_ret_b, inout has_def_b);
-                            if mname_b >= 0 && has_def_b && !impl_block_has_method(v2, stream, src, impl_lb, rb, mname_b) {
-                                let self_tok_b: i64 = find_self_type_pos(stream, src, mlp_b + 1, mend_ret_b);
-                                emit_single_fn_body(v2, stream, src, out, ctx, mname_b, LINK_STATIC, type_pos, -1, self_tok_b, type_pos, is_drop_impl);
+                    let iface_di_b: i64 = fc2_iface_decl_find_by_name(v2, stream, src, trait_pos);
+                    if iface_di_b >= 0 {
+                        var imi_b: i64 = 0;
+                        while imi_b < v2.n_iface_methods {
+                            if fc2_iface_method_owner(v2, imi_b) == iface_di_b && (fc2_iface_method_flags(v2, imi_b) & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0 {
+                                let mname_b: i64 = fc2_iface_method_name(v2, imi_b);
+                                let mhi_b: i64 = fc2_find_fn_hdr(v2, mname_b);
+                                let mlp_b: i64 = if mhi_b >= 0 { fc2_fn_hdr_lparen(v2, mhi_b) } else { fc2_iface_method_lparen(v2, imi_b) };
+                                let mrp_b: i64 = if mhi_b >= 0 { fc2_fn_hdr_after_params(v2, mhi_b) } else { -1 };
+                                let mend_ret_b: i64 = if mrp_b >= 0 { skip_fn_ret(stream, src, mrp_b) } else { mlp_b };
+                                if mname_b >= 0 && !impl_block_has_method(v2, stream, src, impl_lb, rb, mname_b) {
+                                    let self_tok_b: i64 = find_self_type_pos(stream, src, mlp_b + 1, mend_ret_b);
+                                    emit_single_fn_body(v2, stream, src, out, ctx, mname_b, LINK_STATIC, type_pos, -1, self_tok_b, type_pos, is_drop_impl);
+                                }
                             }
+                            imi_b += 1;
                         }
                     }
                 }
