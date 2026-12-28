@@ -736,22 +736,27 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                 head = fmx_ast_push(env, cs + 2, cs, 14, head);
                             }
                         }
-                    } else if ce - cs == 5 {
-                        let k0: i64 = tok_kind(toks, cs);
-                        let k1: i64 = tok_kind(toks, cs + 1);
-                        let k2: i64 = tok_kind(toks, cs + 2);
-                        let k3: i64 = tok_kind(toks, cs + 3);
-                        let k4: i64 = tok_kind(toks, cs + 4);
-                        if k0 == TOK_IDENT && core_eff_cmp_op(k1, is_neg) == TOK_LT && k2 == TOK_IDENT && k3 == TOK_DOT && tok_is_kw(toks, src, cs + 4, "len") {
-                            if core_env_is_nonneg(env, head, toks, src, cs) {
-                                head = fmx_ast_push(env, cs, cs + 2, 7, head);
-                            }
-                        } else if k0 == TOK_IDENT && k1 == TOK_DOT && tok_is_kw(toks, src, cs + 2, "len") && core_eff_cmp_op(k3, is_neg) == TOK_GT && k4 == TOK_IDENT {
-                            if core_env_is_nonneg(env, head, toks, src, cs + 4) {
-                                head = fmx_ast_push(env, cs + 4, cs, 7, head);
+                    } else {
+                        var handled5: bool = false;
+                        if ce - cs == 5 {
+                            let k0: i64 = tok_kind(toks, cs);
+                            let k1: i64 = tok_kind(toks, cs + 1);
+                            let k2: i64 = tok_kind(toks, cs + 2);
+                            let k3: i64 = tok_kind(toks, cs + 3);
+                            let k4: i64 = tok_kind(toks, cs + 4);
+                            if k0 == TOK_IDENT && core_eff_cmp_op(k1, is_neg) == TOK_LT && k2 == TOK_IDENT && k3 == TOK_DOT && tok_is_kw(toks, src, cs + 4, "len") {
+                                handled5 = true;
+                                if core_env_is_nonneg(env, head, toks, src, cs) {
+                                    head = fmx_ast_push(env, cs, cs + 2, 7, head);
+                                }
+                            } else if k0 == TOK_IDENT && k1 == TOK_DOT && tok_is_kw(toks, src, cs + 2, "len") && core_eff_cmp_op(k3, is_neg) == TOK_GT && k4 == TOK_IDENT {
+                                handled5 = true;
+                                if core_env_is_nonneg(env, head, toks, src, cs + 4) {
+                                    head = fmx_ast_push(env, cs + 4, cs, 7, head);
+                                }
                             }
                         }
-                    } else {
+                        if !handled5 {
                         let wcmp: i64 = core_find_top_cmp_op(toks, cs, ce);
                         if wcmp > cs && wcmp + 1 < ce {
                             let wop: i64 = core_eff_cmp_op(tok_kind(toks, wcmp), is_neg);
@@ -883,6 +888,7 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
                                     head = fmx_ast_push(env, sl10r, base10r * 16777216 + (ce - 1), 15, head);
                                 }
                             }
+                        }
                         }
                     }
                 }
