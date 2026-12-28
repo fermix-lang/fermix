@@ -1548,135 +1548,126 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
     let seen_types: i64 = fmx_ast_new();
     let seen_ops: i64 = fmx_ast_new();
     var seen_n: i64 = 0;
-    var ib: i64 = 0;
-    while ib < v2.n_impl_bindings {
+    var oi: i64 = 0;
+    while oi < v2.n_op_overloads {
+        let op_decl: i64 = fc2_op_overload_impl(v2, oi);
+        let op_kind: i64 = fc2_op_overload_op(v2, oi);
+        let mname: i64 = fc2_op_overload_method(v2, oi);
+        let ib: i64 = fc2_find_impl_binding_by_decl(v2, op_decl);
+        let op_hi: i64 = fc2_find_fn_hdr(v2, mname);
+        let lp: i64 = if op_hi >= 0 { fc2_fn_hdr_lparen(v2, op_hi) } else { -1 };
+        if op_kind == 0 || ib < 0 || lp < 0 || op_hi < 0 {
+            oi += 1;
+            continue;
+        }
         let itype: i64 = fc2_impl_type_tok(v2, ib);
         let rb: i64 = fc2_impl_body_rb(v2, ib);
-        let fm: i64 = fc2_impl_first_method(v2, ib);
-        let mc: i64 = fc2_impl_method_count(v2, ib);
-        var mi_op: i64 = 0;
-        while mi_op < mc {
-            let idx: i64 = fm + mi_op;
-            if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_SUBSCRIPT) != 0 {
-                mi_op += 1;
-                continue;
-            }
-            let mname: i64 = fc2_iface_method_name(v2, idx);
-            let op_kind: i64 = operator_method_op(toks, src, mname);
-            let lp: i64 = fc2_iface_method_lparen(v2, idx);
-            let op_hi: i64 = fc2_find_fn_hdr(v2, mname);
-            if op_kind == 0 || lp < 0 || op_hi < 0 {
-                mi_op += 1;
-                continue;
-            }
-            if check_operator_target_value_type(v2, toks, src, diag_out, itype) == 0 {
-                errs += 1;
-            }
-            // Duplicate operator definition guard per value type.
-            var dup: bool = false;
-            var si: i64 = 0;
-            while si < seen_n {
-                if fmx_ast_a(seen_ops, si) == op_kind && tok_eq_tok(toks, src, fmx_ast_tag(seen_types, si), itype) {
-                    dup = true;
-                }
-                si += 1;
-            }
-            if dup {
-                emit_diag(diag_out, src, toks, mname, "E1006", itype, "duplicate operator overload for the same value type");
-                errs += 1;
-            } else {
-                fmx_ast_push(seen_types, itype, 0, 0, 0);
-                fmx_ast_push(seen_ops, op_kind, 0, 0, 0);
-                seen_n += 1;
-            }
-            let rp: i64 = fc2_fn_hdr_after_params(v2, op_hi);
-            var pcount: i64 = 0;
-            var q: i64 = lp + 1;
-            while q < rp - 1 {
-                var qk: i64 = tok_kind(toks, q);
-                if qk == TOK_EOF { break; }
-                if syn_is_param_mode_kw(toks, src, q) {
-                    emit_diag(diag_out, src, toks, q, "E1006", itype, "operator overloads require by-value parameters (no `inout`/`in`/`sink` modes)");
-                    errs += 1;
-                    q += 1;
-                    qk = tok_kind(toks, q);
-                } else if tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var") {
-                    q += 1;
-                    qk = tok_kind(toks, q);
-                }
-                if qk == TOK_IDENT {
-                    q += 1;
-                    qk = tok_kind(toks, q);
-                    if qk == TOK_COLON {
-                        q += 1;
-                        qk = tok_kind(toks, q);
-                    }
-                    if syn_is_value_type_banned_tok(toks, src, q, qk) {
-                        emit_diag(diag_out, src, toks, q, "E1006", itype, "operator parameters must be inline value types");
-                        errs += 1;
-                    }
-                    q = skip_type_simple(toks, q);
-                    pcount += 1;
-                }
-                if q < rp - 1 {
-                    q += 1;
-                }
-            }
-            let expected: i64 = if op_kind == OP_KIND_NEG { 1 } else { 2 };
-            if pcount != expected {
-                emit_diag(diag_out, src, toks, mname, "E1006", itype, "operator overload arity mismatch (binary ops take 2 by-value operands, unary `neg` takes 1)");
-                errs += 1;
-            }
-            // Purity: no `using(...)` capabilities in operator signatures (via v2.fn_hdrs).
-            if fc2_fn_hdr_has_using(v2, op_hi) {
-                let u_pos: i64 = skip_fn_ret(toks, src, rp);
-                if u_pos + 2 < rb && tok_kind(toks, u_pos + 1) == TOK_LPAREN && tok_kind(toks, u_pos + 2) != TOK_RPAREN {
-                    emit_diag(diag_out, src, toks, u_pos, "E1006", itype, "operator overloads must be pure: remove `using(...)` capabilities");
-                    errs += 1;
-                }
-            }
-            // Return type contract: comparisons return bool, arithmetic returns the value type itself.
-            if fc2_fn_hdr_has_ret(v2, op_hi) {
-                let ret_tp: i64 = rp + 1;
-                if operator_kind_is_cmp(op_kind) {
-                    if !tok_is_kw(toks, src, ret_tp, "bool") {
-                        emit_diag(diag_out, src, toks, ret_tp, "E1006", itype, "comparison operator overload must return `bool`");
-                        errs += 1;
-                    }
-                } else {
-                    if tok_kind(toks, ret_tp) != TOK_IDENT || !tok_eq_tok(toks, src, ret_tp, itype) {
-                        emit_diag(diag_out, src, toks, ret_tp, "E1006", itype, "arithmetic operator overload must return the declaring value type");
-                        errs += 1;
-                    }
-                }
-            } else {
-                emit_diag(diag_out, src, toks, mname, "E1006", itype, "operator overload must return a value");
-                errs += 1;
-            }
-            let after: i64 = fc2_fn_hdr_body_pos(v2, op_hi);
-            if after >= 0 && after < rb && tok_kind(toks, after) == TOK_LBRACE {
-                let body_rb: i64 = skip_balanced(toks, after, TOK_LBRACE, TOK_RBRACE);
-                var bp: i64 = after + 1;
-                while bp < body_rb - 1 {
-                    let bpk: i64 = tok_kind(toks, bp);
-                    if bpk == TOK_EOF { break; }
-                    if tok_is_kw(toks, src, bp, "raw") {
-                        let bp1k: i64 = tok_kind(toks, bp + 1);
-                        if bp1k == TOK_LPAREN || bp1k == TOK_LBRACE {
-                            emit_diag(diag_out, src, toks, bp, "E1006", itype, "operator implementation must be pure (no `raw(...)` side effects)");
-                            errs += 1;
-                        }
-                    }
-                    if bpk == TOK_AT && (tok_is_kw(toks, src, bp + 1, "asm") || tok_is_kw(toks, src, bp + 1, "global_asm")) {
-                        emit_diag(diag_out, src, toks, bp, "E1006", itype, "operator implementation must be pure (no `@asm` side effects)");
-                        errs += 1;
-                    }
-                    bp += 1;
-                }
-            }
-            mi_op += 1;
+        if check_operator_target_value_type(v2, toks, src, diag_out, itype) == 0 {
+            errs += 1;
         }
-        ib += 1;
+        // Duplicate operator definition guard per value type.
+        var dup: bool = false;
+        var si: i64 = 0;
+        while si < seen_n {
+            if fmx_ast_a(seen_ops, si) == op_kind && tok_eq_tok(toks, src, fmx_ast_tag(seen_types, si), itype) {
+                dup = true;
+            }
+            si += 1;
+        }
+        if dup {
+            emit_diag(diag_out, src, toks, mname, "E1006", itype, "duplicate operator overload for the same value type");
+            errs += 1;
+        } else {
+            fmx_ast_push(seen_types, itype, 0, 0, 0);
+            fmx_ast_push(seen_ops, op_kind, 0, 0, 0);
+            seen_n += 1;
+        }
+        let rp: i64 = fc2_fn_hdr_after_params(v2, op_hi);
+        var pcount: i64 = 0;
+        var q: i64 = lp + 1;
+        while q < rp - 1 {
+            var qk: i64 = tok_kind(toks, q);
+            if qk == TOK_EOF { break; }
+            if syn_is_param_mode_kw(toks, src, q) {
+                emit_diag(diag_out, src, toks, q, "E1006", itype, "operator overloads require by-value parameters (no `inout`/`in`/`sink` modes)");
+                errs += 1;
+                q += 1;
+                qk = tok_kind(toks, q);
+            } else if tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var") {
+                q += 1;
+                qk = tok_kind(toks, q);
+            }
+            if qk == TOK_IDENT {
+                q += 1;
+                qk = tok_kind(toks, q);
+                if qk == TOK_COLON {
+                    q += 1;
+                    qk = tok_kind(toks, q);
+                }
+                if syn_is_value_type_banned_tok(toks, src, q, qk) {
+                    emit_diag(diag_out, src, toks, q, "E1006", itype, "operator parameters must be inline value types");
+                    errs += 1;
+                }
+                q = skip_type_simple(toks, q);
+                pcount += 1;
+            }
+            if q < rp - 1 {
+                q += 1;
+            }
+        }
+        let expected: i64 = if op_kind == OP_KIND_NEG { 1 } else { 2 };
+        if pcount != expected {
+            emit_diag(diag_out, src, toks, mname, "E1006", itype, "operator overload arity mismatch (binary ops take 2 by-value operands, unary `neg` takes 1)");
+            errs += 1;
+        }
+        // Purity: no `using(...)` capabilities in operator signatures (via v2.fn_hdrs).
+        if fc2_fn_hdr_has_using(v2, op_hi) {
+            let u_pos: i64 = skip_fn_ret(toks, src, rp);
+            if u_pos + 2 < rb && skip_using_clause(toks, src, u_pos) > u_pos + 3 {
+                emit_diag(diag_out, src, toks, u_pos, "E1006", itype, "operator overloads must be pure: remove `using(...)` capabilities");
+                errs += 1;
+            }
+        }
+        // Return type contract: comparisons return bool, arithmetic returns the value type itself.
+        if fc2_fn_hdr_has_ret(v2, op_hi) {
+            let ret_tp: i64 = rp + 1;
+            if operator_kind_is_cmp(op_kind) {
+                if !tok_is_kw(toks, src, ret_tp, "bool") {
+                    emit_diag(diag_out, src, toks, ret_tp, "E1006", itype, "comparison operator overload must return `bool`");
+                    errs += 1;
+                }
+            } else {
+                if !tok_eq_tok(toks, src, ret_tp, itype) {
+                    emit_diag(diag_out, src, toks, ret_tp, "E1006", itype, "arithmetic operator overload must return the declaring value type");
+                    errs += 1;
+                }
+            }
+        } else {
+            emit_diag(diag_out, src, toks, mname, "E1006", itype, "operator overload must return a value");
+            errs += 1;
+        }
+        let after: i64 = fc2_fn_hdr_body_pos(v2, op_hi);
+        if after >= 0 && after < rb && tok_kind(toks, after) == TOK_LBRACE {
+            let body_rb: i64 = skip_fn_body(toks, after);
+            var bp: i64 = after + 1;
+            while bp < body_rb - 1 {
+                let bpk: i64 = tok_kind(toks, bp);
+                if bpk == TOK_EOF { break; }
+                if tok_is_kw(toks, src, bp, "raw") {
+                    let bp1k: i64 = tok_kind(toks, bp + 1);
+                    if bp1k == TOK_LPAREN || bp1k == TOK_LBRACE {
+                        emit_diag(diag_out, src, toks, bp, "E1006", itype, "operator implementation must be pure (no `raw(...)` side effects)");
+                        errs += 1;
+                    }
+                }
+                if bpk == TOK_AT && (tok_is_kw(toks, src, bp + 1, "asm") || tok_is_kw(toks, src, bp + 1, "global_asm")) {
+                    emit_diag(diag_out, src, toks, bp, "E1006", itype, "operator implementation must be pure (no `@asm` side effects)");
+                    errs += 1;
+                }
+                bp += 1;
+            }
+        }
+        oi += 1;
     }
     fmx_ast_free(seen_ops);
     fmx_ast_free(seen_types);
@@ -2239,7 +2230,7 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
             cur = body_pos;
 
             if n_gv > 0 && tok_kind(toks, cur) == TOK_LBRACE {
-                let body_rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+                let body_rb: i64 = skip_fn_body(toks, cur);
                 var bp: i64 = cur + 1;
                 while bp < body_rb - 1 {
                     let bpk: i64 = tok_kind(toks, bp);
