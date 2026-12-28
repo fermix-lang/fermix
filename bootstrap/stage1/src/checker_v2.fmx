@@ -346,6 +346,18 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
             }
             si_td += 1;
         }
+        let gs_arr: i64 = fmx_ast_tag(ctx, CTX_GENERIC_STRUCTS);
+        let gs_n: i64 = fmx_ast_a(ctx, CTX_GENERIC_STRUCTS);
+        var gi_td: i64 = 0;
+        while gi_td < gs_n {
+            let tlb_g: i64 = fmx_ast_tag(gs_arr, gi_td);
+            let tname_g: i64 = fmx_ast_a(gs_arr, gi_td);
+            if tname_g >= 0 && tlb_g >= 0 {
+                fmx_ast_push(type_defs, 1, tname_g, tlb_g, 0);
+                td_count += 1;
+            }
+            gi_td += 1;
+        }
     }
     var di_td: i64 = 0;
     while di_td < v2.n_decls {
