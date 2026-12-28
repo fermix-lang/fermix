@@ -32,11 +32,7 @@ REQUIRED_JSON_KEYS = {
 }
 
 # Strict monotonic ratchet: remove entries once fixed; NEVER add new ones.
-KNOWN_DOTLESS_STRUCT_HINT_FILES: frozenset[str] = frozenset(
-    {
-        "bootstrap/stage1/src/checker_effects.fmx",
-    }
-)
+KNOWN_DOTLESS_STRUCT_HINT_FILES: frozenset[str] = frozenset()
 
 
 def _find_stage1_bin() -> str:
