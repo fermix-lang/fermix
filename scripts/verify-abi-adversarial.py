@@ -1136,7 +1136,7 @@ def main(argv: list[str] | None = None) -> int:
 SUBSCRIPT_PWT_V1_FMX_SOURCE = """export module sub_pwt_adv;
 
 pub interface IndexStore {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
     subscript(inout self, idx: usize) -> inout i64;
 }
 """
@@ -1144,9 +1144,9 @@ pub interface IndexStore {
 SUBSCRIPT_PWT_V2_FMX_SOURCE = """export module sub_pwt_adv;
 
 pub interface IndexStore {
-    subscript(in self, idx: usize) -> i64;
+    subscript(self, idx: usize) -> i64;
     subscript(inout self, idx: usize) -> inout i64;
-    fn len(in self) -> usize {
+    fn len(self) -> usize {
         return 0;
     }
 }

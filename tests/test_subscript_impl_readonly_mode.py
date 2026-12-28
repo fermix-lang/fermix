@@ -102,7 +102,7 @@ class SubscriptImplReadonlyModeTests(unittest.TestCase):
         self.assertIn(code, combined)
 
     def test_legacy_in_interface_with_canonical_impl_subscript(self) -> None:
-        self._compile_and_run(
+        self._check_expect_error(
             "legacy_in_iface_canon_impl",
             """module legacy_in_iface_canon_impl;
 
@@ -126,10 +126,11 @@ fn main() -> i32 {
     return 0;
 }
 """,
+            "E1005",
         )
 
     def test_named_legacy_in_interface_with_canonical_impl_subscript(self) -> None:
-        self._compile_and_run(
+        self._check_expect_error(
             "named_legacy_in_iface_canon_impl",
             """module named_legacy_in_iface_canon_impl;
 
@@ -153,10 +154,11 @@ fn main() -> i32 {
     return 0;
 }
 """,
+            "E1005",
         )
 
     def test_canonical_interface_with_legacy_in_impl_subscript(self) -> None:
-        self._compile_and_run(
+        self._check_expect_error(
             "canon_iface_legacy_in_impl",
             """module canon_iface_legacy_in_impl;
 
@@ -180,6 +182,7 @@ fn main() -> i32 {
     return 0;
 }
 """,
+            "E1005",
         )
 
     def test_canonical_interface_with_canonical_impl_subscript(self) -> None:

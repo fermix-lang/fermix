@@ -815,13 +815,16 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
         }
         if k == TOK_IDENT && (prev_tok_kind == TOK_LPAREN || prev_tok_kind == TOK_COMMA)
             && tok_is_ident_named(toks, src, p, "in") {
-            if k1 == TOK_IDENT && k2 == TOK_COLON {
+            let is_in_self: bool = k1 == TOK_IDENT
+                && tok_is_ident_named(toks, src, p + 1, "self")
+                && (k2 == TOK_COMMA || k2 == TOK_RPAREN || k2 == TOK_COLON);
+            if (k1 == TOK_IDENT && k2 == TOK_COLON) || is_in_self {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "the deprecated `in` parameter mode has been removed", "help: remove `in`; write `x: Type` for the default read-only parameter (use `inout x: Type` or `sink x: Type`)");
                 errs += 1;
                 p += 1;
                 continue;
             }
-            if k1 != TOK_LPAREN {
+            if k1 != TOK_LPAREN && k1 != TOK_RPAREN && k1 != TOK_COMMA && k1 != TOK_COLON {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "the deprecated `in` call-site marker has been removed", "help: remove `in`; arguments are read-only by default");
                 errs += 1;
                 p += 1;
