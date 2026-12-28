@@ -1910,11 +1910,6 @@ fn fc2_is_expr_delim_at(toks: i64, p: i64) -> bool using (FFI) {
         || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF;
 }
 
-fn fc2_expr_flags(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
-    if !expr_id_is_valid(eid) || eid.idx >= m.n_exprs { return 0; }
-    return fmx_ast_a(m.expr_aux, eid.idx);
-}
-
 // ============================================================================
 // Table 3 Builder: Explicit Typed Expr / Load / Store Lowering
 // ============================================================================
