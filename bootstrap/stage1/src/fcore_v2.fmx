@@ -9,6 +9,7 @@ import ir_defs;
 import ir_const;
 import ir_facts;
 import ir_intervals;
+import fcore_v2_stmt;
 
 // ============================================================================
 // F-Core v2 Wave 2.1 — Four-Table Metadata Schema (Types, Layouts, FnSigs, Globals)
@@ -175,6 +176,27 @@ pub struct SymId {
     pub idx: i64,
 }
 
+pub struct Fc2Body {
+    pub nodes: i64,
+    pub n_nodes: i64,
+    pub links: i64,
+    pub n_links: i64,
+    pub extras: i64,
+    pub n_extras: i64,
+    pub fns: i64,
+    pub n_fns: i64,
+    pub folded_consts: i64,
+    pub eliminated_asserts: i64,
+    pub abi_mode: i64,
+    pub next_loop_id: i64,
+    pub enum_vals: i64,
+    pub n_enum_vals: i64,
+    pub pay_vars: i64,
+    pub n_pay_vars: i64,
+    pub next_for_id: i64,
+    pub next_match_id: i64,
+}
+
 pub struct FcoreV2Module {
     // types[id]: (kind, elem_or_name_pos, count_or_lanes, layout_id)
     // type_flags[id]: (flags, aux_a, aux_b, 0)
@@ -231,6 +253,11 @@ pub struct FcoreV2Module {
     pub n_interval_fns: i64,
     pub contracts: i64,
     pub n_contracts: i64,
+    // Unified sub-containers (lazily initialized on demand)
+    pub has_body: bool,
+    pub body: Fc2Body,
+    pub has_stmt_arena: bool,
+    pub stmt_arena: Fc2StmtArena,
 }
 
 fn type_id_new(v: i64) -> TypeId { return TypeId.{ idx: v }; }
@@ -433,6 +460,48 @@ fn fc2_store_val(m: FcoreV2Module, sid: StoreId) -> ExprId using (FFI) {
     return expr_id_new(fmx_ast_b(m.stores, sid.idx));
 }
 
+fn fc2_body_empty() -> Fc2Body {
+    return Fc2Body.{
+        nodes: 0,
+        n_nodes: 0,
+        links: 0,
+        n_links: 0,
+        extras: 0,
+        n_extras: 0,
+        fns: 0,
+        n_fns: 0,
+        folded_consts: 0,
+        eliminated_asserts: 0,
+        abi_mode: CORE_ABI_STATIC,
+        next_loop_id: 0,
+        enum_vals: 0,
+        n_enum_vals: 0,
+        pay_vars: 0,
+        n_pay_vars: 0,
+        next_for_id: 0,
+        next_match_id: 0,
+    };
+}
+
+fn fc2_stmt_arena_empty() -> Fc2StmtArena {
+    return Fc2StmtArena.{
+        stmts: 0,
+        stmt_aux: 0,
+        blocks: 0,
+        block_items: 0,
+        sym_offsets: 0,
+        type_offsets: 0,
+        expr_offsets: 0,
+        str_blob: 0,
+        n_stmts: 0,
+        n_blocks: 0,
+        n_block_items: 0,
+        n_syms: 0,
+        n_types: 0,
+        n_exprs: 0,
+    };
+}
+
 fn fc2_module_new() -> FcoreV2Module using (FFI) {
     let m: FcoreV2Module = FcoreV2Module.{
         types: fmx_ast_new(),
@@ -475,6 +544,10 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_interval_fns: 0,
         contracts: fmx_ast_new(),
         n_contracts: 0,
+        has_body: false,
+        body: fc2_body_empty(),
+        has_stmt_arena: false,
+        stmt_arena: fc2_stmt_arena_empty(),
     };
     return m;
 }
@@ -503,6 +576,17 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.interval_extras);
     fmx_ast_free(m.interval_fns);
     fmx_ast_free(m.contracts);
+    if m.has_body {
+        fmx_ast_free(m.body.nodes);
+        fmx_ast_free(m.body.links);
+        fmx_ast_free(m.body.extras);
+        fmx_ast_free(m.body.fns);
+        fmx_ast_free(m.body.enum_vals);
+        fmx_ast_free(m.body.pay_vars);
+    }
+    if m.has_stmt_arena {
+        fc2_stmt_arena_free(m.stmt_arena);
+    }
 }
 
 fn fc2_align_up(val: i64, align: i64) -> i64 {
@@ -2789,27 +2873,6 @@ fn fc2_try_emit_anf_i64_expr_c23(
 }
 // ============================================================================
 
-struct Fc2Body {
-    nodes: i64,
-    n_nodes: i64,
-    links: i64,
-    n_links: i64,
-    extras: i64,
-    n_extras: i64,
-    fns: i64,
-    n_fns: i64,
-    folded_consts: i64,
-    eliminated_asserts: i64,
-    abi_mode: i64,
-    next_loop_id: i64,
-    enum_vals: i64,
-    n_enum_vals: i64,
-    pay_vars: i64,
-    n_pay_vars: i64,
-    next_for_id: i64,
-    next_match_id: i64,
-}
-
 
 const FC2_ANF_OP_STORE: i64 = 100;
 
@@ -4039,6 +4102,20 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
         p += 1;
     }
     return b;
+}
+
+fn fc2_mod_ensure_body(inout m: FcoreV2Module, toks: i64, src: i64, do_opt: bool) using (FFI) {
+    if !m.has_body {
+        m.body = fc2_body_lower_module(toks, src, do_opt);
+        m.has_body = true;
+    }
+}
+
+fn fc2_mod_ensure_stmt_arena(inout m: FcoreV2Module) using (FFI) {
+    if !m.has_stmt_arena {
+        m.stmt_arena = fc2_stmt_arena_new();
+        m.has_stmt_arena = true;
+    }
 }
 
 fn fc2_body_dump_indent(out: i64, depth: i64) using (FFI) {
