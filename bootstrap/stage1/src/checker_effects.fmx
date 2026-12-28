@@ -97,9 +97,15 @@ fn ce_skip_to_semi(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
 
 fn ce_skip_if_lbrace(toks: i64, pos: i64) -> i64 using (FFI) {
     if tok_kind(toks, pos) == TOK_LBRACE {
-        return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+        return skip_fn_body(toks, pos);
     }
     return pos;
+}
+
+fn ce_skip_paren_or_bracket(toks: i64, p: i64, k: i64) -> i64 using (FFI) {
+    if k == TOK_LPAREN { return skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); }
+    if k == TOK_LBRACKET { return skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET); }
+    return p + 1;
 }
 
 fn ce_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -1596,7 +1602,7 @@ fn ct_check_comptime_for(
 
     // Case A: Array literal `[c0, c1, ...]`
     if tok_kind(toks, iter_s) == TOK_LBRACKET {
-        let rb_end: i64 = skip_balanced(toks, iter_s, TOK_LBRACKET, TOK_RBRACKET);
+        let rb_end: i64 = ce_skip_paren_or_bracket(toks, iter_s, TOK_LBRACKET);
         if tok_kind(toks, rb_end) != TOK_LBRACE {
             emit_diag_with_hint(
                 diag_out, src, toks, rb_end, "E0401", cur_fn_pos,
@@ -1607,7 +1613,7 @@ fn ct_check_comptime_for(
             return 1;
         }
         let body_lb: i64 = rb_end;
-        let body_rb: i64 = skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+        let body_rb: i64 = skip_fn_body(toks, body_lb);
         out_next_p = body_rb;
 
         let elems: i64 = fmx_ast_new();
@@ -1620,9 +1626,11 @@ fn ct_check_comptime_for(
                 let ek: i64 = tok_kind(toks, ee);
                 if ek == TOK_EOF { ep_eof = true; break; }
                 if ek == TOK_COMMA { break; }
-                if ek == TOK_LPAREN { ee = skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); continue; }
-                if ek == TOK_LBRACKET { ee = skip_balanced(toks, ee, TOK_LBRACKET, TOK_RBRACKET); continue; }
-                if ek == TOK_LBRACE { ee = skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); continue; }
+                if ek == TOK_LPAREN || ek == TOK_LBRACKET {
+                    ee = ce_skip_paren_or_bracket(toks, ee, ek);
+                    continue;
+                }
+                if ek == TOK_LBRACE { ee = skip_fn_body(toks, ee); continue; }
                 ee += 1;
             }
             if ee > ep {
@@ -1686,8 +1694,10 @@ fn ct_check_comptime_for(
     while true {
         let dk: i64 = tok_kind(toks, dot_pos);
         if dk == TOK_EOF || dk == TOK_LBRACE { break; }
-        if dk == TOK_LPAREN { dot_pos = skip_balanced(toks, dot_pos, TOK_LPAREN, TOK_RPAREN); continue; }
-        if dk == TOK_LBRACKET { dot_pos = skip_balanced(toks, dot_pos, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        if dk == TOK_LPAREN || dk == TOK_LBRACKET {
+            dot_pos = ce_skip_paren_or_bracket(toks, dot_pos, dk);
+            continue;
+        }
         if dk == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_DOT { dot_next_dot = true; break; }
         dot_pos += 1;
     }
@@ -1711,8 +1721,10 @@ fn ct_check_comptime_for(
     while true {
         hk = tok_kind(toks, hi_e);
         if hk == TOK_EOF || hk == TOK_LBRACE { break; }
-        if hk == TOK_LPAREN { hi_e = skip_balanced(toks, hi_e, TOK_LPAREN, TOK_RPAREN); continue; }
-        if hk == TOK_LBRACKET { hi_e = skip_balanced(toks, hi_e, TOK_LBRACKET, TOK_RBRACKET); continue; }
+        if hk == TOK_LPAREN || hk == TOK_LBRACKET {
+            hi_e = ce_skip_paren_or_bracket(toks, hi_e, hk);
+            continue;
+        }
         hi_e += 1;
     }
     if hk != TOK_LBRACE {
@@ -2071,7 +2083,7 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_pos >= 0 && cur >= 0 && tok_kind(toks, fn_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+            let body_end: i64 = skip_fn_body(toks, cur);
             var q: i64 = cur + 1;
             while q < body_end - 1 {
                 let qk: i64 = tok_kind(toks, q);
@@ -2079,7 +2091,7 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
                 if qk == TOK_AT && ce_is_asm_at(toks, src, q) {
                     q += 2;
                     if tok_kind(toks, q) == TOK_LPAREN {
-                        q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                        q = ce_skip_paren_or_bracket(toks, q, TOK_LPAREN);
                     }
                     continue;
                 }
@@ -2088,14 +2100,14 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
                     if prev_k != TOK_DOT {
                     var call_lp: i64 = q + 1;
                     if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
-                        call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
+                        call_lp = ce_skip_paren_or_bracket(toks, call_lp + 1, TOK_LBRACKET);
                     }
                     if tok_kind(toks, call_lp) == TOK_LPAREN {
                         let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, q);
                         if rtp >= 0 {
                             let after_ok: i64 = skip_type_simple(toks, rtp);
                             if tok_kind(toks, after_ok) == TOK_BANG {
-                                let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
+                                let call_rp: i64 = ce_skip_paren_or_bracket(toks, call_lp, TOK_LPAREN);
                                 let crk: i64 = tok_kind(toks, call_rp);
                                 let cr1k: i64 = tok_kind(toks, call_rp + 1);
                                 var handled: bool = crk == TOK_QUESTION || tok_is_kw(toks, src, call_rp, "catch");
@@ -2552,7 +2564,7 @@ fn check_fail_in_range(
         if qk == TOK_AT && ce_is_asm_at(toks, src, q) {
             q += 2;
             if q < end_p && tok_kind(toks, q) == TOK_LPAREN {
-                q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                q = ce_skip_paren_or_bracket(toks, q, TOK_LPAREN);
             }
             continue;
         }
@@ -2566,7 +2578,7 @@ fn check_fail_in_range(
             }
         }
         if cl_fn >= 0 && cl_fn < end_p {
-            let cl_rp: i64 = skip_balanced(toks, cl_fn + 1, TOK_LPAREN, TOK_RPAREN);
+            let cl_rp: i64 = ce_skip_paren_or_bracket(toks, cl_fn + 1, TOK_LPAREN);
             let cl_ret_end: i64 = skip_closure_ret(toks, src, cl_rp);
             let cl_is_fallible: bool = tok_kind(toks, cl_rp) == TOK_ARROW && fn_ret_has_bang(toks, cl_rp + 1, cl_ret_end);
             let cl_err_tp: i64 = if cl_is_fallible { fn_ret_err_type_pos(toks, cl_rp + 1, cl_ret_end) } else { -1 };
@@ -2574,7 +2586,7 @@ fn check_fail_in_range(
             cl_after = skip_where_clause(toks, src, cl_after);
             let ak: i64 = tok_kind(toks, cl_after);
             if cl_after < end_p && ak == TOK_LBRACE {
-                let cl_end: i64 = skip_balanced(toks, cl_after, TOK_LBRACE, TOK_RBRACE);
+                let cl_end: i64 = skip_fn_body(toks, cl_after);
                 errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
