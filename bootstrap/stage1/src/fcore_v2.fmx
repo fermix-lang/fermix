@@ -139,6 +139,16 @@ const FC2_ATTR_C_PRELUDE: i64 = 9;
 const FC2_ATTR_MAX_FUTURE_BYTES: i64 = 10;
 const FC2_ATTR_CUSTOM: i64 = 99;
 
+// P7: Effect / capability / closure / fallible-site flags (`Fc2EffectContractTable`)
+const FC2_CAP_NAMED: i64 = 1;
+const FC2_CAP_REQUIRED: i64 = 2;
+const FC2_CL_OWNED: i64 = 1;
+const FC2_CL_BLOCK_BODY: i64 = 2;
+const FC2_CL_FALLIBLE: i64 = 4;
+const FC2_FALLIBLE_TRY: i64 = 1;
+const FC2_FALLIBLE_FAIL: i64 = 2;
+const FC2_FALLIBLE_CATCH: i64 = 3;
+
 const FC2_MEM_CHECKED: i64 = 1;
 const FC2_MEM_ELIDED_EXACT: i64 = 2;
 const FC2_MEM_VOLATILE: i64 = 4;
@@ -359,6 +369,24 @@ pub struct FcoreV2Module {
     pub n_attrs: i64,
     pub attr_args: i64,
     pub n_attr_args: i64,
+    // P7: Effect, capability, closure & fallible-site tables (`Fc2EffectContractTable`)
+    // using_clauses[id]: (fn_idx, eff_mask, cap_start, cap_count)
+    // cap_uses[id]:      (owner_fn_idx, cap_tok, provider_tok_or_neg1, flags)
+    // closures[id]:      (cl_tok, body_tok, param_start, cap_start)
+    // closure_aux[id]:   (param_count, cap_count, ret_tok_or_neg1, flags)
+    // closure_caps[id]:  (closure_id, name_tok, type_tok_or_neg1, flags)
+    // fallible_sites[id]:(fn_idx, site_kind, tok_pos, err_type_or_neg1)
+    pub using_clauses: i64,
+    pub n_using_clauses: i64,
+    pub cap_uses: i64,
+    pub n_cap_uses: i64,
+    pub closures: i64,
+    pub closure_aux: i64,
+    pub n_closures: i64,
+    pub closure_caps: i64,
+    pub n_closure_caps: i64,
+    pub fallible_sites: i64,
+    pub n_fallible_sites: i64,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
     pub body: Fc2Body,
@@ -690,6 +718,17 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_attrs: 0,
         attr_args: fmx_ast_new(),
         n_attr_args: 0,
+        using_clauses: fmx_ast_new(),
+        n_using_clauses: 0,
+        cap_uses: fmx_ast_new(),
+        n_cap_uses: 0,
+        closures: fmx_ast_new(),
+        closure_aux: fmx_ast_new(),
+        n_closures: 0,
+        closure_caps: fmx_ast_new(),
+        n_closure_caps: 0,
+        fallible_sites: fmx_ast_new(),
+        n_fallible_sites: 0,
         has_body: false,
         body: fc2_body_empty(),
         has_stmt_arena: false,
@@ -745,6 +784,12 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.attrs);
     fmx_ast_free(m.attr_aux);
     fmx_ast_free(m.attr_args);
+    fmx_ast_free(m.using_clauses);
+    fmx_ast_free(m.cap_uses);
+    fmx_ast_free(m.closures);
+    fmx_ast_free(m.closure_aux);
+    fmx_ast_free(m.closure_caps);
+    fmx_ast_free(m.fallible_sites);
     if m.has_body {
         fmx_ast_free(m.body.nodes);
         fmx_ast_free(m.body.links);
@@ -1108,6 +1153,78 @@ fn fc2_attr_arg_start(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
 fn fc2_attr_arg_count(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
     if id < 0 || id >= m.n_attrs { return 0; }
     return fmx_ast_tag(m.attr_aux, id);
+}
+
+// ---- P7: Effect, Capability, Closure & Fallible-Site Builders / Accessors ----
+fn fc2_push_using_clause(inout m: FcoreV2Module, fn_idx: i64, eff_mask: i64, cap_start: i64, cap_count: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_using_clauses;
+    fmx_ast_push(m.using_clauses, fn_idx, eff_mask, cap_start, cap_count);
+    m.n_using_clauses += 1;
+    return id;
+}
+
+fn fc2_push_cap_use(inout m: FcoreV2Module, owner_fn_idx: i64, cap_tok: i64, provider_tok: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_cap_uses;
+    fmx_ast_push(m.cap_uses, owner_fn_idx, cap_tok, provider_tok, flags);
+    m.n_cap_uses += 1;
+    return id;
+}
+
+fn fc2_push_closure(
+    inout m: FcoreV2Module,
+    cl_tok: i64,
+    body_tok: i64,
+    param_start: i64,
+    cap_start: i64,
+    param_count: i64,
+    cap_count: i64,
+    ret_tok: i64,
+    flags: i64,
+) -> i64 using (FFI) {
+    let id: i64 = m.n_closures;
+    fmx_ast_push(m.closures, cl_tok, body_tok, param_start, cap_start);
+    fmx_ast_push(m.closure_aux, param_count, cap_count, ret_tok, flags);
+    m.n_closures += 1;
+    return id;
+}
+
+fn fc2_push_closure_cap(inout m: FcoreV2Module, closure_id: i64, name_tok: i64, type_tok: i64, flags: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_closure_caps;
+    fmx_ast_push(m.closure_caps, closure_id, name_tok, type_tok, flags);
+    m.n_closure_caps += 1;
+    return id;
+}
+
+fn fc2_push_fallible_site(inout m: FcoreV2Module, fn_idx: i64, site_kind: i64, tok_pos: i64, err_type_tok: i64) -> i64 using (FFI) {
+    let id: i64 = m.n_fallible_sites;
+    fmx_ast_push(m.fallible_sites, fn_idx, site_kind, tok_pos, err_type_tok);
+    m.n_fallible_sites += 1;
+    return id;
+}
+
+fn fc2_using_eff_mask(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_using_clauses { return 0; }
+    return fmx_ast_a(m.using_clauses, id);
+}
+
+fn fc2_cap_use_tok(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_cap_uses { return -1; }
+    return fmx_ast_a(m.cap_uses, id);
+}
+
+fn fc2_closure_tok(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_closures { return -1; }
+    return fmx_ast_tag(m.closures, id);
+}
+
+fn fc2_closure_flags(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_closures { return 0; }
+    return fmx_ast_c(m.closure_aux, id);
+}
+
+fn fc2_fallible_site_kind(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_fallible_sites { return 0; }
+    return fmx_ast_a(m.fallible_sites, id);
 }
 
 fn fc2_align_up(val: i64, align: i64) -> i64 {
