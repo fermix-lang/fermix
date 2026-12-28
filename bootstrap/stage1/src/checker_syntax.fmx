@@ -1453,6 +1453,7 @@ fn check_iface_object_safety(toks: i64, src: i64, diag_out: i64, use_pos: i64, i
 }
 
 fn check_dyn_iface_caps(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1462,85 +1463,83 @@ fn check_dyn_iface_caps(
     dyn_using_rp: i64
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if tok_is_kw(toks, src, p, "impl") {
-            var trait_pos: i64 = -1;
-            var itype: i64 = -1;
-            var impl_lb: i64 = -1;
-            if impl_parse_header(toks, src, p, inout trait_pos, inout itype, inout impl_lb) {
-                if trait_pos >= 0 && tok_eq_tok(toks, src, trait_pos, iname) {
-                    let impl_rb: i64 = skip_balanced(toks, impl_lb, TOK_LBRACE, TOK_RBRACE);
-                    var im: i64 = impl_lb + 1;
-                    while im < impl_rb - 1 && tok_kind(toks, im) != TOK_EOF {
-                        if tok_is_kw(toks, src, im, "fn") && tok_kind(toks, im + 1) == TOK_IDENT {
-                            let mname: i64 = im + 1;
-                            let mq: i64 = syn_skip_opt_group(toks, mname + 1, TOK_LBRACKET, TOK_RBRACKET);
-                            if tok_kind(toks, mq) == TOK_LPAREN {
-                                let irp: i64 = skip_balanced(toks, mq, TOK_LPAREN, TOK_RPAREN);
-                                let iafter_ret: i64 = skip_fn_ret(toks, src, irp);
-                                if tok_is_kw(toks, src, iafter_ret, "using") && tok_kind(toks, iafter_ret + 1) == TOK_LPAREN {
-                                    let iu_lp: i64 = iafter_ret + 1;
-                                    let iu_rp: i64 = skip_balanced(toks, iu_lp, TOK_LPAREN, TOK_RPAREN);
-                                    var if_u_lp: i64 = -1;
-                                    var if_u_rp: i64 = -1;
-                                    var fm: i64 = if_lb + 1;
-                                    while true {
-                                        let fmk: i64 = tok_kind(toks, fm);
-                                        if fmk == TOK_RBRACE || fmk == TOK_EOF { break; }
-                                        if tok_is_kw(toks, src, fm, "fn") && tok_eq_tok(toks, src, fm + 1, mname) && tok_kind(toks, fm + 2) == TOK_LPAREN {
-                                            let frp: i64 = skip_balanced(toks, fm + 2, TOK_LPAREN, TOK_RPAREN);
-                                            let fafter_ret: i64 = skip_fn_ret(toks, src, frp);
-                                            if tok_is_kw(toks, src, fafter_ret, "using") && tok_kind(toks, fafter_ret + 1) == TOK_LPAREN {
-                                                if_u_lp = fafter_ret + 1;
-                                                if_u_rp = skip_balanced(toks, if_u_lp, TOK_LPAREN, TOK_RPAREN);
+    let iface_di: i64 = fc2_iface_decl_find_by_name(v2, toks, src, iname);
+    var ib: i64 = 0;
+    while ib < v2.n_impl_bindings {
+        let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
+        if trait_pos >= 0 && tok_eq_tok(toks, src, trait_pos, iname) {
+            let fm: i64 = fc2_impl_first_method(v2, ib);
+            let mc: i64 = fc2_impl_method_count(v2, ib);
+            var mi: i64 = 0;
+            while mi < mc {
+                let idx: i64 = fm + mi;
+                if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                    let mname: i64 = fc2_iface_method_name(v2, idx);
+                    let mq: i64 = fc2_iface_method_lp(v2, idx);
+                    if mq >= 0 && tok_kind(toks, mq) == TOK_LPAREN {
+                        let irp: i64 = skip_balanced(toks, mq, TOK_LPAREN, TOK_RPAREN);
+                        let iafter_ret: i64 = skip_fn_ret(toks, src, irp);
+                        if tok_is_kw(toks, src, iafter_ret, "using") && tok_kind(toks, iafter_ret + 1) == TOK_LPAREN {
+                            let iu_lp: i64 = iafter_ret + 1;
+                            let iu_rp: i64 = skip_balanced(toks, iu_lp, TOK_LPAREN, TOK_RPAREN);
+                            var if_u_lp: i64 = -1;
+                            var if_u_rp: i64 = -1;
+                            if iface_di >= 0 {
+                                var imi: i64 = 0;
+                                while imi < v2.n_iface_methods {
+                                    if fc2_iface_method_owner(v2, imi) == iface_di && (fc2_iface_method_flags(v2, imi) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                                        let fm_name: i64 = fc2_iface_method_name(v2, imi);
+                                        if fm_name >= 0 && tok_eq_tok(toks, src, fm_name, mname) {
+                                            let flp: i64 = fc2_iface_method_lp(v2, imi);
+                                            if flp >= 0 && tok_kind(toks, flp) == TOK_LPAREN {
+                                                let frp: i64 = skip_balanced(toks, flp, TOK_LPAREN, TOK_RPAREN);
+                                                let fafter_ret: i64 = skip_fn_ret(toks, src, frp);
+                                                if tok_is_kw(toks, src, fafter_ret, "using") && tok_kind(toks, fafter_ret + 1) == TOK_LPAREN {
+                                                    if_u_lp = fafter_ret + 1;
+                                                    if_u_rp = skip_balanced(toks, if_u_lp, TOK_LPAREN, TOK_RPAREN);
+                                                }
                                             }
                                             break;
                                         }
-                                        fm += 1;
                                     }
-                                    var cq: i64 = iu_lp + 1;
-                                    while cq < iu_rp - 1 {
-                                        let cqk: i64 = tok_kind(toks, cq);
-                                        if cqk == TOK_EOF { break; }
-                                        if cqk == TOK_IDENT && !tok_is_kw(toks, src, cq, "inout") && !tok_is_kw(toks, src, cq, "let") && !tok_is_kw(toks, src, cq, "var") && !tok_is_kw(toks, src, cq, "sink") {
-                                            if tok_kind(toks, cq + 1) == TOK_COLON {
-                                                cq += 1;
-                                            } else {
-                                                var allowed: bool = false;
-                                                if if_u_lp >= 0 && using_clause_contains_cap(toks, src, if_u_lp, if_u_rp, cq) {
-                                                    allowed = true;
-                                                }
-                                                if dyn_using_lp >= 0 && using_clause_contains_cap(toks, src, dyn_using_lp, dyn_using_rp, cq) {
-                                                    allowed = true;
-                                                }
-                                                if !allowed {
-                                                    emit_diag(diag_out, src, toks, cq, "E2001", mname, "impl method requires capability not declared on interface method or `dyn Interface using(...)`");
-                                                    errs += 1;
-                                                }
-                                            }
-                                        }
+                                    imi += 1;
+                                }
+                            }
+                            var cq: i64 = iu_lp + 1;
+                            while cq < iu_rp - 1 {
+                                let cqk: i64 = tok_kind(toks, cq);
+                                if cqk == TOK_EOF { break; }
+                                if cqk == TOK_IDENT && !tok_is_kw(toks, src, cq, "inout") && !tok_is_kw(toks, src, cq, "let") && !tok_is_kw(toks, src, cq, "var") && !tok_is_kw(toks, src, cq, "sink") {
+                                    if tok_kind(toks, cq + 1) == TOK_COLON {
                                         cq += 1;
+                                    } else {
+                                        var allowed: bool = false;
+                                        if if_u_lp >= 0 && using_clause_contains_cap(toks, src, if_u_lp, if_u_rp, cq) {
+                                            allowed = true;
+                                        }
+                                        if dyn_using_lp >= 0 && using_clause_contains_cap(toks, src, dyn_using_lp, dyn_using_rp, cq) {
+                                            allowed = true;
+                                        }
+                                        if !allowed {
+                                            emit_diag(diag_out, src, toks, cq, "E2001", mname, "impl method requires capability not declared on interface method or `dyn Interface using(...)`");
+                                            errs += 1;
+                                        }
                                     }
                                 }
-                                im = syn_skip_opt_block(toks, skip_where_clause(toks, src, skip_using_clause(toks, src, iafter_ret)));
-                                continue;
+                                cq += 1;
                             }
                         }
-                        im += 1;
                     }
-                    p = impl_rb;
-                    continue;
                 }
+                mi += 1;
             }
         }
-        p += 1;
+        ib += 1;
     }
     return errs;
 }
 
-fn check_dyn_interfaces(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_dyn_interfaces(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     if fmx_ast_a(ctx, CTX_INTERFACES) == 0 {
         return 0;
@@ -1559,7 +1558,7 @@ fn check_dyn_interfaces(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 usi
             let lb: i64 = syn_find_iface_lbrace(ctx, toks, src, p + 1);
             if lb >= 0 {
                 errs += check_iface_object_safety(toks, src, diag_out, p, p + 1, lb);
-                errs += check_dyn_iface_caps(toks, src, diag_out, p + 1, lb, dyn_using_lp, dyn_using_rp);
+                errs += check_dyn_iface_caps(v2, toks, src, diag_out, p + 1, lb, dyn_using_lp, dyn_using_rp);
             }
             p = skip_dyn_iface_type(toks, src, p);
             continue;

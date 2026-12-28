@@ -1426,83 +1426,50 @@ fn check_static_var_block(
     return errs;
 }
 
-fn check_p32_p33(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_p32_p33(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     errs += check_p32_decls(toks, src, diag_out);
     errs += check_no_recursion_cycles(toks, src, diag_out);
     let static_vars: i64 = fmx_ast_new();
     var sv_count: i64 = 0;
-    var sp: i64 = 0;
-    while tok_kind(toks, sp) != TOK_EOF {
-        if tok_kind(toks, sp) == TOK_AT {
-            sp = skip_decorator(toks, sp);
-            continue;
-        }
-        if tok_is_kw(toks, src, sp, "pub") { sp += 1; continue; }
-        if tok_is_kw(toks, src, sp, "export") {
-            sp += 1;
-            if tok_kind(toks, sp) == TOK_STR { sp += 1; }
-            continue;
-        }
-        if tok_is_kw(toks, src, sp, "extern") {
-            var ep: i64 = sp + 1;
-            if tok_kind(toks, ep) == TOK_STR { ep += 1; }
-            if tok_is_kw(toks, src, ep, "static") && tok_is_kw(toks, src, ep + 1, "var") && tok_kind(toks, ep + 2) == TOK_IDENT {
-                fmx_ast_push(static_vars, 1, ep + 2, 0, 0);
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let df: i64 = fmx_ast_c(v2.decls, di);
+        if dk == FC2_DECL_GLOBAL && (df & FC2_DFLAG_CONST) == 0 {
+            let gp: i64 = fmx_ast_b(v2.decls, di);
+            if tok_is_kw(toks, src, gp, "static") && tok_is_kw(toks, src, gp + 1, "var") && tok_kind(toks, gp + 2) == TOK_IDENT {
+                fmx_ast_push(static_vars, 1, gp + 2, 0, 0);
                 sv_count += 1;
             }
-            sp = skip_extern_decl(toks, sp + 1);
-            continue;
         }
-        if tok_is_kw(toks, src, sp, "static") && tok_is_kw(toks, src, sp + 1, "var") && tok_kind(toks, sp + 2) == TOK_IDENT {
-            fmx_ast_push(static_vars, 1, sp + 2, 0, 0);
-            sv_count += 1;
-            sp = skip_extern_decl(toks, sp + 1);
-            continue;
-        }
-        if tok_kind(toks, sp) == TOK_LBRACE {
-            sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        sp += 1;
+        di += 1;
     }
     let mmio_env: i64 = fmx_ast_new();
     let ptr_env: i64 = fmx_ast_new();
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if cl_is_fn_or_sub_decl(toks, src, p) {
-            let name_pos: i64 = p + 1;
-            let lp: i64 = cl_skip_balanced_opt(toks, name_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            if tok_kind(toks, lp) != TOK_LPAREN {
-                p += 1;
-                continue;
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
+        let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if name_pos >= 0 && lp >= 0 && cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
+            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+            var fn_ptr_env: i64 = ptr_env;
+            var ptr_head: i64 = -1;
+            if tok_kind(toks, name_pos + 1) != TOK_LBRACKET {
+                ptr_head = collect_param_ptr_env(toks, src, lp, ptr_env);
+            } else {
+                fn_ptr_env = -1;
             }
-            let cur: i64 = cl_skip_fn_header(toks, src, lp);
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                var fn_ptr_env: i64 = ptr_env;
-                var ptr_head: i64 = -1;
-                if tok_kind(toks, name_pos + 1) != TOK_LBRACKET {
-                    ptr_head = collect_param_ptr_env(toks, src, lp, ptr_env);
-                } else {
-                    fn_ptr_env = -1;
-                }
-                errs += check_p32_p33_block(toks, src, diag_out, cur, body_end, name_pos, 0, 0, mmio_env, -1, fn_ptr_env, ptr_head);
-                if sv_count > 0 {
-                    let sv_env: i64 = fmx_ast_new();
-                    let phead: i64 = bind_fn_params(toks, src, lp, sv_env);
-                    errs += check_static_var_block(toks, src, diag_out, cur, body_end, name_pos, 0, static_vars, sv_count, sv_env, phead);
-                    fmx_ast_free(sv_env);
-                }
-                p = body_end;
-                continue;
+            errs += check_p32_p33_block(toks, src, diag_out, cur, body_end, name_pos, 0, 0, mmio_env, -1, fn_ptr_env, ptr_head);
+            if sv_count > 0 {
+                let sv_env: i64 = fmx_ast_new();
+                let phead: i64 = bind_fn_params(toks, src, lp, sv_env);
+                errs += check_static_var_block(toks, src, diag_out, cur, body_end, name_pos, 0, static_vars, sv_count, sv_env, phead);
+                fmx_ast_free(sv_env);
             }
         }
-        p += 1;
+        hi += 1;
     }
     fmx_ast_free(mmio_env);
     fmx_ast_free(ptr_env);
@@ -2477,7 +2444,7 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     }
 
     fmx_ast_free(consts);
-    errs += check_vla_surface_and_abi(toks, src, diag_out);
+    errs += check_vla_surface_and_abi(v2, toks, src, diag_out);
     errs += check_bitset_types(v2, toks, src, diag_out);
     return errs;
 }
@@ -2559,7 +2526,7 @@ fn cl_check_vla_layout_query(
     return -1;
 }
 
-fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
 
     // Pass 1: Validate every `Vla[T]` occurrence (scalar numeric element, no fixed lane count).
@@ -2589,45 +2556,16 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
         p += 1;
     }
 
-    // Pass 2: Extended `E6002` — forbid `Vla[T]` in `sizeof`/`alignof`/`offset_of` (direct type arg)
-    //         and in `struct` fields (including `frozen` and `resilient` structs) and across C/FMX1 ABI.
-    p = 0;
-    var pending_at_export: bool = false;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_AT {
-            if tok_is_kw(toks, src, p + 1, "export") {
-                pending_at_export = true;
-            }
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
-            pending_at_export = false;
-            p = skip_extern_decl(toks, p + 2);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "ghost") {
-            pending_at_export = false;
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-
-        var is_c_abi_fn: bool = pending_at_export;
-        pending_at_export = false;
-        var _is_pub: bool = false;
-        var _is_frozen: bool = false;
-        var _is_res: bool = false;
-        p = cl_skip_decl_mods(toks, src, p, inout _is_pub, inout is_c_abi_fn, inout _is_frozen, inout _is_res);
-
-        // Forbid `Vla[T]` in ANY struct field (regular, `frozen`, or `resilient`).
-        if tok_is_kw(toks, src, p, "struct") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let sname_pos: i64 = p + 1;
+    // Pass 2: Extended `E6002` — forbid `Vla[T]` in `sizeof`/`alignof`/`offset_of`,
+    //         in `struct` fields, and across C/FMX1 ABI using v2.decls.
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let df: i64 = fmx_ast_c(v2.decls, di);
+        if dk == FC2_DECL_STRUCT {
+            let sname_pos: i64 = fmx_ast_b(v2.decls, di);
             let lb: i64 = cl_skip_to_brace(toks, sname_pos + 1);
-            if tok_kind(toks, lb) == TOK_LBRACE {
+            if sname_pos >= 0 && tok_kind(toks, lb) == TOK_LBRACE {
                 let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
                 var fp: i64 = lb + 1;
                 while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
@@ -2658,19 +2596,17 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                     }
                     fp += 1;
                 }
-                p = rb;
-                continue;
             }
-        }
-
-        // Check function signatures (C/FMX1 ABI prohibition) and bodies (`sizeof`/`alignof`/`offset_of`).
-        if cl_is_fn_decl(toks, src, p) {
-            let fn_pos: i64 = p + 1;
+        } else if dk == FC2_DECL_FN {
+            let is_c_abi_fn: bool = (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN)) != 0;
+            let fn_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let hi: i64 = fc2_find_fn_hdr(v2, fn_pos);
+            let lp: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
+            let rp_end: i64 = if hi >= 0 { fc2_fn_hdr_after_params(v2, hi) } else { -1 };
+            let cur: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
             let vla_vars: i64 = fmx_ast_new();
             var n_vla_vars: i64 = 0;
-            let lp: i64 = cl_skip_balanced_opt(toks, fn_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            if lp >= 0 && rp_end >= 0 && tok_kind(toks, lp) == TOK_LPAREN {
                 var pp: i64 = lp + 1;
                 while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
                     if is_ellipsis_tok(toks, pp) {
@@ -2718,8 +2654,7 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                         errs += 1;
                     }
                 }
-                let cur: i64 = cl_skip_fn_header(toks, src, lp);
-                if tok_kind(toks, cur) == TOK_LBRACE {
+                if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
                     let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                     var bq: i64 = cur + 1;
                     while bq < body_end - 1 && tok_kind(toks, bq) != TOK_EOF {
@@ -2742,29 +2677,25 @@ fn check_vla_surface_and_abi(toks: i64, src: i64, diag_out: i64) -> i64 using (F
                         }
                         bq += 1;
                     }
-                    fmx_ast_free(vla_vars);
-                    p = body_end;
-                    continue;
                 }
             }
             fmx_ast_free(vla_vars);
-        }
-
-        // Catch direct layout queries on `Vla[T]` outside function bodies (e.g., top-level `const`).
-        if is_layout_query_kw(toks, src, p) {
-            let next_p: i64 = cl_check_vla_layout_query(toks, src, diag_out, -1, p, 0, 0, inout errs);
-            if next_p >= 0 {
-                p = next_p;
-                continue;
+        } else if dk == FC2_DECL_GLOBAL {
+            let gp_s: i64 = fmx_ast_b(v2.decls, di);
+            let gp_e: i64 = if di + 1 < v2.n_decls { fmx_ast_a(v2.decls, di + 1) } else { gp_s + 16 };
+            var gq: i64 = gp_s;
+            while gq < gp_e && tok_kind(toks, gq) != TOK_EOF {
+                if is_layout_query_kw(toks, src, gq) {
+                    let next_gq: i64 = cl_check_vla_layout_query(toks, src, diag_out, -1, gq, 0, 0, inout errs);
+                    if next_gq >= 0 {
+                        gq = next_gq;
+                        continue;
+                    }
+                }
+                gq += 1;
             }
         }
-
-        let next_b: i64 = cl_skip_balanced_opt(toks, p, TOK_LBRACE, TOK_RBRACE);
-        if next_b != p {
-            p = next_b;
-            continue;
-        }
-        p += 1;
+        di += 1;
     }
 
     return errs;

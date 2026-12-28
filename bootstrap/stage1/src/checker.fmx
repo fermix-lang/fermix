@@ -217,9 +217,9 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_match_exhaustiveness(toks, src, diag_out, ctx);
     errs += check_const_array_oob(toks, src, diag_out);
     errs += check_arith_intrinsics(toks, src, diag_out, ctx);
-    errs += check_p32_p33(toks, src, diag_out);
+    errs += check_p32_p33(v2, toks, src, diag_out);
     errs += check_packed_atomic_ops(toks, src, diag_out);
-    errs += check_closures_and_aliases(toks, src, diag_out);
+    errs += check_closures_and_aliases(v2, toks, src, diag_out);
     errs += check_bare_ref_types(toks, src, diag_out);
     errs += check_v2_inout_and_projection_safety(v2, toks, src, ctx, diag_out);
     errs += check_must_use(v2, toks, src, diag_out, ctx);
@@ -230,12 +230,12 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_resilient_c_abi(v2, toks, src, diag_out);
     errs += check_simd_surface_and_abi(v2, toks, src, diag_out);
     errs += check_operator_overloads(v2, toks, src, diag_out);
-    errs += check_dyn_interfaces(toks, src, diag_out, ctx);
+    errs += check_dyn_interfaces(v2, toks, src, diag_out, ctx);
     errs += check_impl_interface_conformance(v2, toks, src, diag_out, ctx);
     errs += check_generic_def_site_bounds(toks, src, diag_out, ctx);
     errs += check_owned_closures(v2, toks, src, diag_out);
     errs += check_extern_c_fn_ptr_captures(toks, src, diag_out);
-    errs += check_async_futures(toks, src, diag_out);
+    errs += check_async_futures(v2, toks, src, diag_out);
     errs += check_ghost_purity(v2, toks, src, diag_out);
     errs += check_embed_bytes(toks, src, base_path, diag_out);
     errs += check_static_contracts(v2, toks, src, diag_out);
