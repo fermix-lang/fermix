@@ -31,59 +31,41 @@ import emit_c23_types;
 //   - Full module definitions pass (`emit_definitions_pass`)
 // ============================================================================
 
-fn emit_using_clause_has_ident(stream: i64, src: i64, using_pos: i64, cap: str) -> bool using (FFI) {
-    if !tok_is_kw(stream, src, using_pos, "using") {
-        return false;
-    }
-    var p: i64 = using_pos + 1;
-    if tok_kind(stream, p) == TOK_LPAREN {
-        let end_p: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN) - 1;
-        p += 1;
-        while p < end_p && tok_kind(stream, p) != TOK_EOF {
-            if classify_named_using_item(stream, src, p, end_p) == 0
-                && tok_kind(stream, p) == TOK_IDENT
-                && tok_is_kw(stream, src, p, cap) {
-                return true;
-            }
-            p = skip_using_item_to_comma(stream, p, end_p);
-        }
-        return false;
-    }
-    return tok_kind(stream, p) == TOK_IDENT && tok_is_kw(stream, src, p, cap);
-}
-
-fn emit_closure_enclosing_fn_using_pos(stream: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
-    var best_using: i64 = -1;
+fn emit_closure_enclosing_fn_has_alloc(v2: FcoreV2Module, stream: i64, src: i64, cl_pos: i64) -> bool using (FFI) {
+    var best_fid: FnId = fn_id_none();
+    var best_eff: i64 = 0;
     var best_span: i64 = -1;
-    var p: i64 = 0;
-    while tok_kind(stream, p) != TOK_EOF {
-        if tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_IDENT {
-            var lp: i64 = p + 2;
-            if tok_kind(stream, lp) == TOK_LBRACKET {
-                lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(stream, lp) == TOK_LPAREN {
-                let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
-                let using_pos: i64 = skip_fn_ret(stream, src, rp);
-                let lb: i64 = skip_where_clause(stream, src, skip_using_clause(stream, src, using_pos));
-                if tok_kind(stream, lb) == TOK_LBRACE {
-                    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
-                    if cl_pos > lb && cl_pos < rb {
-                        let span: i64 = rb - lb;
-                        if best_span < 0 || span < best_span {
-                            best_span = span;
-                            best_using = using_pos;
-                        }
-                    }
-                }
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        let lb: i64 = fc2_fn_body_start(v2, fid);
+        let rb: i64 = fc2_fn_body_end(v2, fid);
+        if lb >= 0 && rb > lb && cl_pos > lb && cl_pos < rb {
+            let span: i64 = rb - lb;
+            if best_span < 0 || span < best_span {
+                best_span = span;
+                best_fid = fid;
+                best_eff = fc2_fn_eff_mask(v2, fid);
             }
         }
-        p += 1;
+        fi += 1;
     }
-    return best_using;
+    if (best_eff & CORE_EFF_ALLOC) != 0 {
+        return true;
+    }
+    if fn_id_is_valid(best_fid) {
+        let lp: i64 = fc2_fn_lparen_pos(v2, best_fid);
+        if lp >= 0 {
+            let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+            let using_pos: i64 = skip_fn_ret(stream, src, rp);
+            return (fc2_parse_using_mask(stream, src, using_pos) & CORE_EFF_ALLOC) != 0;
+        }
+    }
+    return false;
 }
 
 fn emit_fcore_lifted_closure(
+    v2: FcoreV2Module,
     stream: i64, src: i64,
     out: i64,
     ctx: i64,
@@ -114,8 +96,7 @@ fn emit_fcore_lifted_closure(
         fmx_ast_push(caps, 1, cname, ctype, 0);
         ci += 1;
     }
-    let encl_using_pos: i64 = emit_closure_enclosing_fn_using_pos(stream, src, cl_pos);
-    let has_alloc: bool = emit_using_clause_has_ident(stream, src, encl_using_pos, "Alloc");
+    let has_alloc: bool = emit_closure_enclosing_fn_has_alloc(v2, stream, src, cl_pos);
     if is_owned && cap_n > 0 && !has_alloc {
         fmx_str_push_cstr(out, "#error \"fermix: escaping sink fn closure with captures requires using(Alloc)\"\n");
     } else if is_owned && cap_n > 0 && ctx_is_freestanding(ctx) {
@@ -460,7 +441,7 @@ fn emit_lifted_closures_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: Fcor
             let p_start: i64 = fmx_ast_tag(cl_ranges, meta_idx);
             let c_start: i64 = fmx_ast_a(cl_ranges, meta_idx);
             let is_owned: bool = fmx_ast_b(cl_ranges, meta_idx) != 0;
-            emit_fcore_lifted_closure(stream, src, out, ctx, cl_pos, body_s, is_block, ret_pos, cl_params, p_start, cp_n, cl_caps, c_start, cap_n, v2.matches, v2.n_matches, is_owned);
+            emit_fcore_lifted_closure(v2, stream, src, out, ctx, cl_pos, body_s, is_block, ret_pos, cl_params, p_start, cp_n, cl_caps, c_start, cap_n, v2.matches, v2.n_matches, is_owned);
             i += 1;
         }
     }
@@ -861,24 +842,19 @@ fn emit_checked_discriminant_helpers(stream: i64, src: i64, out: i64, ctx: i64) 
                 if !dup {
                     fmx_ast_push(seen, 0, 0, 0, tp);
                     seen_n += 1;
-                    // Locate `enum <Name> { ... }`
-                    var ep: i64 = 0;
+                    // Locate `enum <Name> { ... }` via prescan CTX_ENUM_DEFS table
                     var enum_lb: i64 = -1;
-                    while tok_kind(stream, ep) != TOK_EOF {
-                        if tok_is_kw(stream, src, ep, "enum") && tok_kind(stream, ep + 1) == TOK_IDENT
-                            && type_tok_eq(stream, src, ep + 1, tp) {
-                            var bp: i64 = ep + 2;
-                            var bpk: i64 = tok_kind(stream, bp);
-                            while bpk != TOK_LBRACE && bpk != TOK_SEMI && bpk != TOK_EOF {
-                                bp += 1;
-                                bpk = tok_kind(stream, bp);
-                            }
-                            if bpk == TOK_LBRACE {
-                                enum_lb = bp;
+                    if ctx >= 0 {
+                        let ed_arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
+                        let ed_n: i64 = fmx_ast_a(ctx, CTX_ENUM_DEFS);
+                        var ei: i64 = 0;
+                        while ei < ed_n {
+                            if type_tok_eq(stream, src, fmx_ast_a(ed_arr, ei), tp) {
+                                enum_lb = fmx_ast_b(ed_arr, ei);
                                 break;
                             }
+                            ei += 1;
                         }
-                        ep += 1;
                     }
                     if enum_lb >= 0 {
                         let enum_end: i64 = skip_balanced(stream, enum_lb, TOK_LBRACE, TOK_RBRACE) - 1;
@@ -1097,7 +1073,7 @@ fn emit_single_fn_body_2_lib(
         let w_locals_head: i64 = register_param_locals_self(stream, src, lparen_pos, ctx, fc, allow_const_ptr, prefix_pos);
         lower_where_clauses(stream, src, out, w_where, ctx, fc, w_locals_head, 1);
         fmx_str_push_cstr(out, "    ");
-        if tok_kind(stream, after_params) == TOK_ARROW {
+        if has_ret_arrow {
             fmx_str_push_cstr(out, "return ");
         }
         fmx_str_push_cstr(out, "__fmx_unchecked_");
@@ -1247,7 +1223,10 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                         fmx_str_push_cstr(out, "    fermix_os_init_args(argc, argv);\n");
                     }
                     var mp: i64 = skip_balanced(stream, name_pos + 1, TOK_LPAREN, TOK_RPAREN);
-                    let main_has_ret: bool = tok_kind(stream, mp) == TOK_ARROW;
+                    let main_fid: FnId = fc2_find_fn_id(v2, stream, src, sym_id_new(name_pos));
+                    let main_ret_tid: TypeId = fc2_fn_ret_type(v2, main_fid);
+                    let main_has_ret: bool = fn_id_is_valid(main_fid) && type_id_is_valid(main_ret_tid)
+                        && !(fmx_ast_tag(v2.types, main_ret_tid.idx) == FC2_TY_PRIM && fmx_ast_a(v2.types, main_ret_tid.idx) == ABI_PRIM_VOID);
                     let main_expr_ret: bool = main_has_ret && !is_expr_fn_unit_ret(stream, src, mp);
                     mp = skip_fn_ret(stream, src, mp);
                     mp = skip_using_clause(stream, src, mp);
@@ -1285,34 +1264,21 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
             let slb: i64 = fmx_ast_b(d_arr, di);
             let drop_fields: i64 = fmx_ast_new();
             var df_count: i64 = 0;
-            var fp: i64 = slb + 1;
-            while tok_kind(stream, fp) != TOK_RBRACE && tok_kind(stream, fp) != TOK_EOF {
-                if tok_is_kw(stream, src, fp, "pub") {
-                    fp += 1;
-                }
-                let fname_pos: i64 = fp;
-                fp += 1;
-                if tok_kind(stream, fp) == TOK_COLON {
-                    fp += 1;
-                }
-                let ftype_pos: i64 = fp;
-                if tok_kind(stream, ftype_pos) == TOK_IDENT && ctx_is_drop_type(ctx, stream, src, ftype_pos) {
+            let s_fields: i64 = fmx_ast_new();
+            let s_fdefs: i64 = fmx_ast_new();
+            let s_fcount: i64 = struct_lbrace_collect_fields(stream, src, slb, s_fields, s_fdefs);
+            var sfi: i64 = 0;
+            while sfi < s_fcount {
+                let fname_pos: i64 = fmx_ast_a(s_fields, sfi);
+                let ftype_pos: i64 = fmx_ast_b(s_fields, sfi);
+                if ctx_is_drop_type(ctx, stream, src, ftype_pos) {
                     fmx_ast_push(drop_fields, 1, fname_pos, ftype_pos, 0);
                     df_count += 1;
                 }
-                while tok_kind(stream, fp) != TOK_COMMA && tok_kind(stream, fp) != TOK_SEMI && tok_kind(stream, fp) != TOK_RBRACE && tok_kind(stream, fp) != TOK_EOF {
-                    if tok_kind(stream, fp) == TOK_LBRACKET {
-                        fp = skip_balanced(stream, fp, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if tok_kind(stream, fp) == TOK_LPAREN {
-                        fp = skip_balanced(stream, fp, TOK_LPAREN, TOK_RPAREN);
-                    } else {
-                        fp += 1;
-                    }
-                }
-                if tok_kind(stream, fp) == TOK_COMMA || tok_kind(stream, fp) == TOK_SEMI {
-                    fp += 1;
-                }
+                sfi += 1;
             }
+            fmx_ast_free(s_fdefs);
+            fmx_ast_free(s_fields);
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
             emit_tok_text(stream, src, out, sname_pos);
             fmx_str_push_cstr(out, "_drop(");

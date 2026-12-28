@@ -4,6 +4,7 @@ import runtime;
 import lexer;
 import prescan;
 import emit_expr;
+import fcore_v2;
 
 // ---- Lowering constants ----
 const CLEANUP_ERRDEFER: i64 = 0;
@@ -104,65 +105,130 @@ fn emit_indent(out: i64, depth: i64) using (FFI) {
 // and `emit_block_body` (supporting `@print`, `@assert`, `@panic`, `let`/`var`, `if`, etc.).
 
 // ---- `where [static] requires <expr>` contract lowering ----
-fn eval_const_int_operand(toks: i64, pos: i64, out_arena: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    var sign: i64 = 1;
-    if tok_kind(toks, p) == TOK_MINUS {
-        sign = -1;
-        p += 1;
+fn eval_fc2_int_expr(m: FcoreV2Module, eid: ExprId, inout out_val: i64, inout fuel: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || fuel <= 0 {
+        return false;
     }
-    if tok_kind(toks, p) == TOK_INT {
-        let v: i64 = sign * fmx_ast_c(toks, p);
-        return fmx_ast_push(out_arena, 1, v, p + 1, 0);
+    fuel -= 1;
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_CONST_INT {
+        out_val = fc2_expr_aux(m, eid);
+        return true;
     }
-    return fmx_ast_push(out_arena, 0, 0, pos, 0);
-}
-
-fn eval_const_int_expr_fuel(toks: i64, pos: i64, out_arena: i64, fuel_limit: i64) -> i64 using (FFI) {
-    var steps: i64 = 1;
-    if steps > fuel_limit {
-        return fmx_ast_push(out_arena, 0, 0, pos, 0);
-    }
-    let first_id: i64 = eval_const_int_operand(toks, pos, out_arena);
-    if fmx_ast_tag(out_arena, first_id) == 0 {
-        return first_id;
-    }
-    var acc: i64 = fmx_ast_a(out_arena, first_id);
-    var p: i64 = fmx_ast_b(out_arena, first_id);
-
-    while true {
-        let op: i64 = tok_kind(toks, p);
-        if op == TOK_PLUS || op == TOK_MINUS || op == TOK_STAR {
-            steps += 1;
-            if steps > fuel_limit {
-                return fmx_ast_push(out_arena, 0, 0, pos, 0);
+    if op == FC2_EXPR_UNOP {
+        let u_op: i64 = fc2_expr_aux(m, eid);
+        if u_op == TOK_MINUS {
+            var inner: i64 = 0;
+            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout inner, inout fuel) {
+                return false;
             }
-            let rhs_id: i64 = eval_const_int_operand(toks, p + 1, out_arena);
-            if fmx_ast_tag(out_arena, rhs_id) == 0 {
-                return fmx_ast_push(out_arena, 0, 0, pos, 0);
+            out_val = 0 - inner;
+            return true;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP {
+        let b_op: i64 = fc2_expr_aux(m, eid);
+        if b_op == TOK_PLUS || b_op == TOK_MINUS || b_op == TOK_STAR {
+            var lv: i64 = 0;
+            var rv: i64 = 0;
+            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout lv, inout fuel) {
+                return false;
             }
-            let rhs: i64 = fmx_ast_a(out_arena, rhs_id);
-            if op == TOK_PLUS {
-                acc = acc + rhs;
-            } else if op == TOK_MINUS {
-                acc = acc - rhs;
+            if !eval_fc2_int_expr(m, fc2_expr_rhs(m, eid), inout rv, inout fuel) {
+                return false;
+            }
+            if b_op == TOK_PLUS {
+                out_val = lv + rv;
+            } else if b_op == TOK_MINUS {
+                out_val = lv - rv;
             } else {
-                acc = acc * rhs;
+                out_val = lv * rv;
             }
-            p = fmx_ast_b(out_arena, rhs_id);
-        } else {
-            break;
+            return true;
         }
     }
-    return fmx_ast_push(out_arena, 1, acc, p, 0);
+    return false;
 }
 
-fn eval_const_int_expr(toks: i64, pos: i64, out_arena: i64) -> i64 using (FFI) {
-    return eval_const_int_expr_fuel(toks, pos, out_arena, DEFAULT_COMPTIME_FUEL);
-}
-
-fn is_cmp_op(k: i64) -> bool {
-    return k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE;
+fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || fuel <= 0 {
+        return PROOF_UNKNOWN;
+    }
+    fuel -= 1;
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_CONST_BOOL {
+        if fc2_expr_aux(m, eid) != 0 {
+            return PROOF_PROVEN;
+        }
+        return PROOF_VIOLATED;
+    }
+    if op == FC2_EXPR_UNOP {
+        if fc2_expr_aux(m, eid) == TOK_BANG {
+            let inner: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
+            if inner == PROOF_PROVEN {
+                return PROOF_VIOLATED;
+            }
+            if inner == PROOF_VIOLATED {
+                return PROOF_PROVEN;
+            }
+        }
+        return PROOF_UNKNOWN;
+    }
+    if op == FC2_EXPR_BINOP {
+        let b_op: i64 = fc2_expr_aux(m, eid);
+        if b_op == TOK_ANDAND {
+            let ls: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
+            let rs: i64 = eval_fc2_bool_expr(m, fc2_expr_rhs(m, eid), inout fuel);
+            if ls == PROOF_VIOLATED || rs == PROOF_VIOLATED {
+                return PROOF_VIOLATED;
+            }
+            if ls == PROOF_PROVEN && rs == PROOF_PROVEN {
+                return PROOF_PROVEN;
+            }
+            return PROOF_UNKNOWN;
+        }
+        if b_op == TOK_OROR {
+            let ls: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
+            let rs: i64 = eval_fc2_bool_expr(m, fc2_expr_rhs(m, eid), inout fuel);
+            if ls == PROOF_PROVEN || rs == PROOF_PROVEN {
+                return PROOF_PROVEN;
+            }
+            if ls == PROOF_VIOLATED && rs == PROOF_VIOLATED {
+                return PROOF_VIOLATED;
+            }
+            return PROOF_UNKNOWN;
+        }
+        if b_op == TOK_LT || b_op == TOK_LE || b_op == TOK_GT || b_op == TOK_GE || b_op == TOK_EQEQ || b_op == TOK_NE {
+            var lv: i64 = 0;
+            var rv: i64 = 0;
+            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout lv, inout fuel) {
+                return PROOF_UNKNOWN;
+            }
+            if !eval_fc2_int_expr(m, fc2_expr_rhs(m, eid), inout rv, inout fuel) {
+                return PROOF_UNKNOWN;
+            }
+            var holds: bool = false;
+            if b_op == TOK_LT {
+                holds = lv < rv;
+            } else if b_op == TOK_LE {
+                holds = lv <= rv;
+            } else if b_op == TOK_GT {
+                holds = lv > rv;
+            } else if b_op == TOK_GE {
+                holds = lv >= rv;
+            } else if b_op == TOK_EQEQ {
+                holds = lv == rv;
+            } else {
+                holds = lv != rv;
+            }
+            if holds {
+                return PROOF_PROVEN;
+            }
+            return PROOF_VIOLATED;
+        }
+    }
+    return PROOF_UNKNOWN;
 }
 
 fn is_contract_end(toks: i64, pos: i64) -> bool using (FFI) {
@@ -170,69 +236,31 @@ fn is_contract_end(toks: i64, pos: i64) -> bool using (FFI) {
     return k == TOK_RPAREN || k == TOK_LBRACE || k == TOK_COMMA || k == TOK_SEMI || k == TOK_EOF;
 }
 
-fn fold_contract_condition(toks: i64, src: i64, cond_pos: i64) -> i64 using (FFI) {
-    if tok_is_kw(toks, src, cond_pos, "true") && is_contract_end(toks, cond_pos + 1) {
-        return PROOF_PROVEN;
-    }
-    if tok_is_kw(toks, src, cond_pos, "false") && is_contract_end(toks, cond_pos + 1) {
-        return PROOF_VIOLATED;
-    }
-
-    let scratch: i64 = fmx_ast_new();
-    let lhs_id: i64 = eval_const_int_expr(toks, cond_pos, scratch);
-    if fmx_ast_tag(scratch, lhs_id) == 0 {
-        fmx_ast_free(scratch);
+fn fold_contract_condition(toks: i64, src: i64, cond_pos: i64, cond_end: i64) -> i64 using (FFI) {
+    if cond_pos >= cond_end {
         return PROOF_UNKNOWN;
     }
-    let lhs_val: i64 = fmx_ast_a(scratch, lhs_id);
-    let op_pos: i64 = fmx_ast_b(scratch, lhs_id);
-    let op: i64 = tok_kind(toks, op_pos);
-    if !is_cmp_op(op) {
-        fmx_ast_free(scratch);
-        return PROOF_UNKNOWN;
+    var m: FcoreV2Module = fc2_module_new();
+    var root_id: i64 = -1;
+    let end_p: i64 = fc2_parse_expr_bin(inout m, toks, src, cond_pos, cond_end, -1, inout root_id, 0, 0);
+    var status: i64 = PROOF_UNKNOWN;
+    if end_p == cond_end && root_id >= 0 {
+        var fuel: i64 = DEFAULT_COMPTIME_FUEL;
+        status = eval_fc2_bool_expr(m, expr_id_new(root_id), inout fuel);
     }
-
-    let rhs_id: i64 = eval_const_int_expr(toks, op_pos + 1, scratch);
-    if fmx_ast_tag(scratch, rhs_id) == 0 {
-        fmx_ast_free(scratch);
-        return PROOF_UNKNOWN;
-    }
-    let rhs_val: i64 = fmx_ast_a(scratch, rhs_id);
-    let end_pos: i64 = fmx_ast_b(scratch, rhs_id);
-    fmx_ast_free(scratch);
-
-    if !is_contract_end(toks, end_pos) {
-        return PROOF_UNKNOWN;
-    }
-
-    var holds: bool = false;
-    if op == TOK_LT {
-        holds = lhs_val < rhs_val;
-    } else if op == TOK_LE {
-        holds = lhs_val <= rhs_val;
-    } else if op == TOK_GT {
-        holds = lhs_val > rhs_val;
-    } else if op == TOK_GE {
-        holds = lhs_val >= rhs_val;
-    } else if op == TOK_EQEQ {
-        holds = lhs_val == rhs_val;
-    } else if op == TOK_NE {
-        holds = lhs_val != rhs_val;
-    } else {
-        holds = false;
-    }
-
-    if holds {
-        return PROOF_PROVEN;
-    }
-    return PROOF_VIOLATED;
+    fc2_module_free(m);
+    return status;
 }
 
 fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, depth: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     while tok_is_kw(toks, src, p, "where") {
         p += 1;
-        while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && !is_expr_fn_arrow(toks, p) && tok_kind(toks, p) != TOK_EOF {
+        while true {
+            let cur_k: i64 = tok_kind(toks, p);
+            if cur_k == TOK_LBRACE || cur_k == TOK_SEMI || cur_k == TOK_EOF || is_expr_fn_arrow(toks, p) {
+                break;
+            }
             if tok_is_kw(toks, src, p, "static") {
                 p += 1;
             }
@@ -241,19 +269,21 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                 let is_audit: bool = ctx_is_audit(ctx);
                 p += 1;
                 var has_outer_parens: bool = false;
+                var after_par_end: i64 = -1;
                 if tok_kind(toks, p) == TOK_LPAREN {
                     let after_par: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                     if is_contract_end(toks, after_par) {
                         has_outer_parens = true;
+                        after_par_end = after_par;
                     }
                 }
                 if has_outer_parens {
                     let cond_pos: i64 = p + 1;
-                    let after_par_end: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                    let cond_end: i64 = after_par_end - 1;
                     if is_requires {
-                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, after_par_end - 1);
+                        var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, cond_end);
                         if status == CONTRACT_PROOF_UNKNOWN {
-                            status = fold_contract_condition(toks, src, cond_pos);
+                            status = fold_contract_condition(toks, src, cond_pos, cond_end);
                         }
                         if is_audit || status != PROOF_PROVEN {
                             let cond_buf: i64 = fmx_str_new();
@@ -275,7 +305,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                             fmx_str_free(cond_buf);
                         }
                     }
-                    p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+                    p = after_par_end;
                 } else {
                     let cond_pos: i64 = p;
                     let cond_buf: i64 = fmx_str_new();
@@ -283,7 +313,7 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                     if is_requires {
                         var status: i64 = contract_prove_pred(toks, src, fc, locals_head, cond_pos, p);
                         if status == CONTRACT_PROOF_UNKNOWN {
-                            status = fold_contract_condition(toks, src, cond_pos);
+                            status = fold_contract_condition(toks, src, cond_pos, p);
                         }
                         if is_audit || status != PROOF_PROVEN {
                             emit_indent(out, depth);
@@ -306,8 +336,12 @@ fn lower_where_clauses(toks: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i6
                 }
             } else {
                 // Generic trait bound such as `T: Measurable`
-                while tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                    if tok_kind(toks, p) == TOK_LPAREN {
+                while true {
+                    let bk: i64 = tok_kind(toks, p);
+                    if bk == TOK_COMMA || bk == TOK_LBRACE || bk == TOK_SEMI || bk == TOK_EOF {
+                        break;
+                    }
+                    if bk == TOK_LPAREN {
                         p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                     } else {
                         p += 1;
