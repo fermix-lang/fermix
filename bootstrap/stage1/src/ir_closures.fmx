@@ -5,6 +5,7 @@ import lexer;
 import loader;
 import ir_defs;
 import ir_const;
+import prescan;
 
 // ============================================================================
 // Stage-1 Shared IR Closure Lifting & Check-Phase Validator (v1-free, #447)
@@ -601,6 +602,17 @@ fn core_collect_closures_in_range(
     }
 }
 
+fn core_fc2_sig_for_lparen(v2: FcoreV2Module, lp: i64) -> i64 using (FFI) {
+    var si: i64 = 0;
+    while si < v2.n_fn_sigs {
+        if fc2_fn_lparen_pos(v2, fn_id_new(si)) == lp {
+            return si;
+        }
+        si += 1;
+    }
+    return -1;
+}
+
 fn core_collect_module_closures(
     toks: i64,
     src: i64,
@@ -615,69 +627,76 @@ fn core_collect_module_closures(
     var cl_cnt: i64 = 0;
     var p_total: i64 = 0;
     var c_total: i64 = 0;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_name_pos: i64 = p + 1;
-            var q: i64 = p + 2;
-            if tok_kind(toks, q) == TOK_LBRACKET {
-                q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, q) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            let plp: i64 = q;
-            let prp: i64 = core_skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
-            q = prp;
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
-            if tok_kind(toks, q) != TOK_LBRACE {
-                p = q + 1;
-                continue;
-            }
-            let brb: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+    let v2_ctx: i64 = prescan_module(toks, src, false);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, v2_ctx);
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if bp >= 0 && tok_kind(toks, bp) == TOK_LBRACE && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
+            let fn_name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+            let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
+            let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
+            let si: i64 = core_fc2_sig_for_lparen(v2, plp);
+            var brb: i64 = core_skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
             let outer_locals: i64 = fmx_ast_new();
             var outer_n: i64 = 0;
-            var pp: i64 = plp + 1;
-            while pp < prp - 1 && tok_kind(toks, pp) != TOK_EOF {
-                var is_inout_p: bool = false;
-                if tok_is_kw(toks, src, pp, "inout") {
-                    is_inout_p = true;
-                    pp += 1;
-                } else if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
-                    pp += 1;
-                }
-                if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
-                    let pname: i64 = pp;
-                    let ptype: i64 = pp + 2;
-                    var pflag: i64 = 0;
-                    if is_inout_p || core_is_slice_type_tok(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
-                        pflag = 1;
+            if si >= 0 {
+                let fid: FnId = fn_id_new(si);
+                brb = fc2_fn_body_end(v2, fid);
+                let pcount: i64 = fc2_fn_param_count(v2, fid);
+                var pi: i64 = 0;
+                while pi < pcount {
+                    let pname: i64 = sym_id_idx(fc2_fn_param_name_sym(v2, fid, pi));
+                    if pname >= 0 && tok_kind(toks, pname) == TOK_IDENT && tok_kind(toks, pname + 1) == TOK_COLON {
+                        let ptype: i64 = pname + 2;
+                        var pflag: i64 = 0;
+                        if fc2_fn_param_mode(v2, fid, pi) == FC2_PM_INOUT || core_is_slice_type_tok(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
+                            pflag = 1;
+                        }
+                        fmx_ast_push(outer_locals, pflag, pname, ptype, 0);
+                        outer_n += 1;
                     }
-                    fmx_ast_push(outer_locals, pflag, pname, ptype, 0);
-                    outer_n += 1;
-                    pp = core_skip_type(toks, src, ptype);
-                } else {
-                    pp += 1;
+                    pi += 1;
                 }
-                if tok_kind(toks, pp) == TOK_COMMA {
-                    pp += 1;
+            } else {
+                var pp: i64 = plp + 1;
+                while pp < prp - 1 && tok_kind(toks, pp) != TOK_EOF {
+                    var is_inout_p: bool = false;
+                    if tok_is_kw(toks, src, pp, "inout") {
+                        is_inout_p = true;
+                        pp += 1;
+                    } else if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                        pp += 1;
+                    }
+                    if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                        let pname: i64 = pp;
+                        let ptype: i64 = pp + 2;
+                        var pflag: i64 = 0;
+                        if is_inout_p || core_is_slice_type_tok(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
+                            pflag = 1;
+                        }
+                        fmx_ast_push(outer_locals, pflag, pname, ptype, 0);
+                        outer_n += 1;
+                        pp = core_skip_type(toks, src, ptype);
+                    } else {
+                        pp += 1;
+                    }
+                    if tok_kind(toks, pp) == TOK_COMMA {
+                        pp += 1;
+                    }
                 }
             }
             core_collect_closures_in_range(
-                toks, src, q + 1, brb - 1,
+                toks, src, bp + 1, brb - 1,
                 outer_locals, outer_n, fn_name_pos,
                 cl_out, cl_meta, cl_ranges, cl_params_out, cl_caps_out, cl_errs_out,
                 inout cl_cnt, inout p_total, inout c_total, inout err_cnt
             );
             fmx_ast_free(outer_locals);
-            p = brb;
-            continue;
         }
-        p += 1;
+        hi += 1;
     }
+    fc2_module_free(v2);
     return cl_cnt;
 }
 
