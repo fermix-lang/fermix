@@ -4,6 +4,7 @@ import runtime;
 import lexer;
 import prescan;
 import fcore_v2;
+import emit_expr_types;
 
 // ============================================================================
 // Thin C23 Backend Slice 1: Typed F-Core v2 Table 3 -> C23 Expression Emitter
@@ -41,22 +42,20 @@ const C23_TY_F32: i64 = 12;
 const C23_TY_F64: i64 = 13;
 
 fn c23_ir_type_from_tok(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
-    if tp < 0 || tok_kind(stream, tp) != TOK_IDENT {
-        return C23_TY_UNKNOWN;
-    }
-    if tok_is_kw(stream, src, tp, "bool") { return C23_TY_BOOL; }
-    if tok_is_kw(stream, src, tp, "i8") { return C23_TY_I8; }
-    if tok_is_kw(stream, src, tp, "i16") { return C23_TY_I16; }
-    if tok_is_kw(stream, src, tp, "i32") { return C23_TY_I32; }
-    if tok_is_kw(stream, src, tp, "i64") { return C23_TY_I64; }
-    if tok_is_kw(stream, src, tp, "isize") { return C23_TY_ISIZE; }
-    if tok_is_kw(stream, src, tp, "u8") { return C23_TY_U8; }
-    if tok_is_kw(stream, src, tp, "u16") { return C23_TY_U16; }
-    if tok_is_kw(stream, src, tp, "u32") { return C23_TY_U32; }
-    if tok_is_kw(stream, src, tp, "u64") { return C23_TY_U64; }
-    if tok_is_kw(stream, src, tp, "usize") { return C23_TY_USIZE; }
-    if tok_is_kw(stream, src, tp, "f32") { return C23_TY_F32; }
-    if tok_is_kw(stream, src, tp, "f64") { return C23_TY_F64; }
+    let ep: i64 = et_classify_prim(stream, src, tp);
+    if ep == ET_PRIM_BOOL { return C23_TY_BOOL; }
+    if ep == ET_PRIM_I8 { return C23_TY_I8; }
+    if ep == ET_PRIM_I16 { return C23_TY_I16; }
+    if ep == ET_PRIM_I32 { return C23_TY_I32; }
+    if ep == ET_PRIM_I64 { return C23_TY_I64; }
+    if ep == ET_PRIM_ISIZE { return C23_TY_ISIZE; }
+    if ep == ET_PRIM_U8 { return C23_TY_U8; }
+    if ep == ET_PRIM_U16 { return C23_TY_U16; }
+    if ep == ET_PRIM_U32 { return C23_TY_U32; }
+    if ep == ET_PRIM_U64 { return C23_TY_U64; }
+    if ep == ET_PRIM_USIZE { return C23_TY_USIZE; }
+    if ep == ET_PRIM_F32 { return C23_TY_F32; }
+    if ep == ET_PRIM_F64 { return C23_TY_F64; }
     return C23_TY_UNKNOWN;
 }
 

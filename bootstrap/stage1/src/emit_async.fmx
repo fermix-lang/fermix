@@ -26,7 +26,7 @@ fn infer_async_print_val_kind(
     fields: i64,
     n_fields: i64
 ) -> i64 using (FFI) {
-    if end == start + 1 && tok_kind(stream, start) == TOK_IDENT {
+    if end == start + 1 {
         var fi: i64 = 0;
         while fi < n_fields {
             if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), start) {
@@ -458,9 +458,18 @@ fn async_emit_simple_stmt(
         async_emit_await_action(stream, src, out, ctx, name_pos, es, aw_pos, target_ident, fields, n_fields, subs, n_subs, inout next_state, inout next_leaf);
         return;
     }
-    if ee > es && tok_kind(stream, ee - 1) == TOK_QUESTION {
-        async_emit_try_assign(stream, src, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
-        return;
+    if ee > es {
+        var m: FcoreV2Module = fc2_module_new();
+        m.default_i64_tid = type_id_new(0);
+        m.default_bool_tid = type_id_new(1);
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout m, stream, src, es, ee, 0, inout root_id, 0, 0);
+        let is_try: bool = np == ee && root_id >= 0 && fmx_ast_tag(m.exprs, root_id) == FC2_EXPR_TRY;
+        fc2_module_free(m);
+        if is_try {
+            async_emit_try_assign(stream, src, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
+            return;
+        }
     }
     if target_ident >= 0 {
         fmx_str_push_cstr(out, "        self->");
@@ -1097,40 +1106,36 @@ fn emit_async_future_c23(
     fn_kw_pos: i64,
     name_pos: i64
 ) using (FFI) {
-    var lp: i64 = name_pos + 1;
-    if tok_kind(stream, lp) == TOK_LBRACKET {
-        lp = skip_balanced(stream, lp, TOK_LBRACKET, TOK_RBRACKET);
+    var fid: i64 = -1;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let sig_name: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        if sig_name == name_pos || tok_eq_tok(stream, src, sig_name, name_pos) {
+            fid = fi;
+            break;
+        }
+        fi += 1;
     }
-    if tok_kind(stream, lp) != TOK_LPAREN {
+    if fid < 0 {
         return;
     }
-    let rp: i64 = skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
-    var lb: i64 = rp;
-    while tok_kind(stream, lb) != TOK_LBRACE && tok_kind(stream, lb) != TOK_SEMI && tok_kind(stream, lb) != TOK_EOF {
-        lb += 1;
-    }
-    if tok_kind(stream, lb) != TOK_LBRACE {
+    let lb: i64 = fmx_ast_a(v2.fn_spans, fid);
+    let rb: i64 = fmx_ast_b(v2.fn_spans, fid);
+    if lb < 0 || rb <= lb + 1 {
         return;
     }
-    let rb: i64 = skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
 
     // fields: tag=is_param(1)/local(0), a=ident_pos, b=type_pos, c=0
     let fields: i64 = fmx_ast_new();
     var n_fields: i64 = 0;
-    var n_params: i64 = 0;
-    var pp: i64 = lp + 1;
-    while pp < rp - 1 {
-        if tok_is_kw(stream, src, pp, "inout") || tok_is_kw(stream, src, pp, "in") || tok_is_kw(stream, src, pp, "sink") || tok_is_kw(stream, src, pp, "let") || tok_is_kw(stream, src, pp, "var") {
-            pp += 1;
-        }
-        if tok_kind(stream, pp) == TOK_IDENT && tok_kind(stream, pp + 1) == TOK_COLON {
-            fmx_ast_push(fields, 1, pp, pp + 2, 0);
-            n_fields += 1;
-            n_params += 1;
-            pp = skip_c_type_tokens(stream, src, pp + 2);
-        } else {
-            pp += 1;
-        }
+    let pstart: i64 = fmx_ast_b(v2.fn_sigs, fid);
+    let n_params: i64 = fmx_ast_c(v2.fn_sigs, fid);
+    var pi: i64 = 0;
+    while pi < n_params {
+        let pname: i64 = fmx_ast_b(v2.fn_params, pstart + pi);
+        fmx_ast_push(fields, 1, pname, pname + 2, 0);
+        n_fields += 1;
+        pi += 1;
     }
 
     let cleanups: i64 = fmx_ast_new();
