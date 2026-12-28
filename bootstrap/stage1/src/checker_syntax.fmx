@@ -2117,53 +2117,40 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
         if !fc2_fn_hdr_is_unnamed_sub(v2, hi_g) && fn_pos >= 0 && tok_kind(toks, fn_pos + 1) == TOK_LBRACKET {
             let gb_lp: i64 = fn_pos + 1;
             let gb_rp: i64 = fc2_fn_hdr_lparen(v2, hi_g);
-            let gb_lim: i64 = gb_rp - 1;
 
-            // Collect generic type parameter names (skip `comptime N: usize`)
-            // and inline interface bounds `[T: Iface1 + Iface2, ...]`.
+            // Consume generic type parameter names (skip `comptime N: usize`)
+            // and inline interface bounds `[T: Iface1 + Iface2, ...]` from the
+            // populated FcoreV2Module declaration tables.
             let tparams: i64 = fmx_ast_new();
             let bounds: i64 = fmx_ast_new();
             var n_tp: i64 = 0;
             var n_bounds: i64 = 0;
-            var gp: i64 = gb_lp + 1;
-            while gp < gb_lim {
-                let gpk: i64 = tok_kind(toks, gp);
-                if gpk == TOK_EOF { break; }
-                if tok_is_kw(toks, src, gp, "comptime") {
-                    while gp < gb_lim && tok_kind(toks, gp) != TOK_COMMA { gp += 1; }
-                    if gp < gb_lim { gp += 1; }
-                    continue;
-                }
-                if gpk == TOK_IDENT {
+            let g_decl_idx: i64 = fc2_decl_find_by_fn_name(v2, fn_pos);
+            let use_decl_owner: bool = g_decl_idx >= 0 && fc2_decl_gen_param_count(v2, g_decl_idx) > 0;
+            var gpid: i64 = 0;
+            while gpid < v2.n_gen_params {
+                let gname_tok: i64 = fc2_gen_param_name(v2, gpid);
+                let owner_ok: bool = if use_decl_owner {
+                    fc2_gen_param_decl(v2, gpid) == g_decl_idx
+                } else {
+                    gname_tok > gb_lp && gname_tok < gb_rp
+                };
+                if owner_ok && fc2_gen_param_kind(v2, gpid) == 0 {
                     let tp_idx: i64 = n_tp;
-                    fmx_ast_push(tparams, gp, 0, 0, 0);
+                    fmx_ast_push(tparams, gname_tok, 0, 0, 0);
                     n_tp += 1;
-                    gp += 1;
-                    var bk: i64 = if gp < gb_lim { tok_kind(toks, gp) } else { TOK_EOF };
-                    if bk == TOK_COLON {
-                        gp += 1;
-                        while gp < gb_lim {
-                            bk = tok_kind(toks, gp);
-                            if bk == TOK_COMMA || bk == TOK_EOF { break; }
-                            if bk == TOK_IDENT {
-                                fmx_ast_push(bounds, tp_idx, gp, 0, 0);
+                    if fc2_gen_param_where_bound_count(v2, gpid) > 0 {
+                        var wbi: i64 = 0;
+                        while wbi < v2.n_where_bounds {
+                            if fc2_where_bound_param(v2, wbi) == gpid {
+                                fmx_ast_push(bounds, tp_idx, fc2_where_bound_trait(v2, wbi), 0, 0);
                                 n_bounds += 1;
                             }
-                            gp += 1;
-                            if gp < gb_lim {
-                                bk = tok_kind(toks, gp);
-                                if bk == TOK_PLUS { gp += 1; } else { break; }
-                            } else {
-                                break;
-                            }
+                            wbi += 1;
                         }
                     }
-                    while gp < gb_lim && bk != TOK_COMMA {
-                        gp += 1;
-                        if gp < gb_lim { bk = tok_kind(toks, gp); }
-                    }
                 }
-                gp += 1;
+                gpid += 1;
             }
 
             if n_tp == 0 || gb_rp < 0 {
