@@ -133,13 +133,6 @@ fn cl_skip_stmt_in_body(toks: i64, p: i64, limit: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn cl_skip_fn_header(toks: i64, src: i64, lp: i64) -> i64 using (FFI) {
-    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-    var cur: i64 = skip_fn_ret(toks, src, rp_end);
-    cur = skip_using_clause(toks, src, cur);
-    return skip_where_clause(toks, src, cur);
-}
-
 fn cl_scan_raw_block_caps(toks: i64, src: i64, q: i64, inout has_mem: bool, inout has_asm: bool) -> i64 using (FFI) {
     if !tok_is_kw(toks, src, q, "raw") || tok_kind(toks, q + 1) != TOK_LPAREN {
         return -1;

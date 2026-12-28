@@ -149,6 +149,7 @@ const FC2_ATTR_EXTERN: i64 = 7;
 const FC2_ATTR_RESILIENT: i64 = 8;
 const FC2_ATTR_C_PRELUDE: i64 = 9;
 const FC2_ATTR_MAX_FUTURE_BYTES: i64 = 10;
+const FC2_ATTR_BITFIELD: i64 = 11;
 const FC2_ATTR_CUSTOM: i64 = 99;
 
 // P7: Effect / capability / closure / fallible-site flags (`Fc2EffectContractTable`)
@@ -1323,6 +1324,7 @@ fn fc2_classify_attr_kind(toks: i64, src: i64, name_tok: i64) -> i64 using (FFI)
     if tok_is_kw(toks, src, name_tok, "resilient") { return FC2_ATTR_RESILIENT; }
     if tok_is_kw(toks, src, name_tok, "c_prelude") { return FC2_ATTR_C_PRELUDE; }
     if tok_is_kw(toks, src, name_tok, "max_future_bytes") { return FC2_ATTR_MAX_FUTURE_BYTES; }
+    if tok_is_kw(toks, src, name_tok, "bitfield") { return FC2_ATTR_BITFIELD; }
     return FC2_ATTR_CUSTOM;
 }
 
@@ -1331,10 +1333,34 @@ fn fc2_attach_pending_attrs(inout m: FcoreV2Module, pending: i64, inout pending_
     while i < pending_end {
         let ak: i64 = fmx_ast_tag(pending, i);
         let name_tok: i64 = fmx_ast_a(pending, i);
-        let _aid: i64 = fc2_push_attr(inout m, owner_decl_idx, ak, name_tok, -1, 0, 0, -1);
+        let arg0_tok: i64 = fmx_ast_b(pending, i);
+        var arg_start: i64 = -1;
+        var arg_count: i64 = 0;
+        if arg0_tok >= 0 {
+            arg_start = fc2_push_attr_arg(inout m, arg0_tok, 0, 0);
+            arg_count = 1;
+        }
+        let _aid: i64 = fc2_push_attr(inout m, owner_decl_idx, ak, name_tok, arg_start, arg_count, 0, -1);
         i += 1;
     }
     pending_start = pending_end;
+}
+
+fn fc2_decl_bitfield_arg_tok(m: FcoreV2Module, decl_idx: i64) -> i64 using (FFI) {
+    if decl_idx < 0 { return -1; }
+    var i: i64 = 0;
+    while i < m.n_attrs {
+        if fmx_ast_tag(m.attrs, i) == decl_idx && fmx_ast_a(m.attrs, i) == FC2_ATTR_BITFIELD {
+            let a_start: i64 = fmx_ast_c(m.attrs, i);
+            let a_count: i64 = fmx_ast_tag(m.attr_aux, i);
+            if a_count > 0 && a_start >= 0 && a_start < m.n_attr_args {
+                return fmx_ast_tag(m.attr_args, a_start);
+            }
+            return -1;
+        }
+        i += 1;
+    }
+    return -1;
 }
 
 fn fc2_decl_has_attr(m: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, attr_name: str) -> bool using (FFI) {
@@ -2914,7 +2940,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if tok_is_kw(toks, src, p + 1, "export") {
                     pending_export = true;
                 }
-                fmx_ast_push(pending_attrs, fc2_classify_attr_kind(toks, src, p + 1), p + 1, 0, 0);
+                let attr_arg0: i64 = if tok_kind(toks, p + 2) == TOK_LPAREN { p + 3 } else { -1 };
+                fmx_ast_push(pending_attrs, fc2_classify_attr_kind(toks, src, p + 1), p + 1, attr_arg0, 0);
                 pending_end += 1;
             }
             p = skip_decorator(toks, p);

@@ -1668,45 +1668,6 @@ fn is_primitive_value_type_name_tok(stream: i64, src: i64, tp: i64) -> bool usin
     return false;
 }
 
-fn expr_operator_type_pos(stream: i64, src: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    var pk: i64 = tok_kind(stream, p);
-    while pk == TOK_LPAREN {
-        p += 1;
-        pk = tok_kind(stream, p);
-    }
-    if pk != TOK_IDENT {
-        return -1;
-    }
-    let p1_k: i64 = tok_kind(stream, p + 1);
-    if is_simd_type_tok_ss(stream, src, p) {
-        return p;
-    }
-    if p1_k == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACE {
-        return p;
-    }
-    if p1_k == TOK_LPAREN {
-        if ctx >= 0 {
-            let rtp: i64 = ctx_find_fn_ret(ctx, stream, src, p);
-            if rtp >= 0 && rtp < INFER_TY_BASE && tok_kind(stream, rtp) == TOK_IDENT {
-                return rtp;
-            }
-        }
-        return -1;
-    }
-    if p1_k == TOK_LBRACKET {
-        return -1;
-    }
-    if fc >= 0 {
-        let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
-        let tp: i64 = local_tag_type(ltag);
-        if tp >= 0 && tp < INFER_TY_BASE && tok_kind(stream, tp) == TOK_IDENT {
-            return tp;
-        }
-    }
-    return -1;
-}
-
 fn emit_mul_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
     let lhs_start: i64 = pos;
     var lhs_buf: i64 = fmx_str_new();

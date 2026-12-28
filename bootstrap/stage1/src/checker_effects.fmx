@@ -109,22 +109,6 @@ fn ce_skip_if_lbrace(toks: i64, pos: i64) -> i64 using (FFI) {
     return pos;
 }
 
-fn ce_skip_where_item(toks: i64, pos: i64) -> i64 using (FFI) {
-    var cur: i64 = pos;
-    while true {
-        let k: i64 = tok_kind(toks, cur);
-        if k == TOK_COMMA || k == TOK_LBRACE || k == TOK_SEMI || k == TOK_EOF {
-            return cur;
-        }
-        if k == TOK_LPAREN {
-            cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN);
-        } else {
-            cur += 1;
-        }
-    }
-    return cur;
-}
-
 fn ce_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if tok_kind(toks, pos) != TOK_IDENT {
         return false;
@@ -406,7 +390,7 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
     var errs: i64 = 0;
     let drop_names: i64 = fmx_ast_new();
     let drop_flags_arr: i64 = fmx_ast_new();
-    let drop_n: i64 = collect_drop_map(toks, src, drop_names, drop_flags_arr);
+    let drop_n: i64 = collect_drop_map(v2, toks, src, drop_names, drop_flags_arr);
     let cap_names: i64 = fmx_ast_new();
     let cap_flags_arr: i64 = fmx_ast_new();
     let cap_n: i64 = collect_cap_map(v2, toks, src, cap_names, cap_flags_arr);
@@ -611,30 +595,24 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
     return errs;
 }
 
-fn cap_enclosing_fn_using_pos(toks: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
+fn cap_enclosing_fn_using_pos(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
     var best_using: i64 = -1;
     var best_span: i64 = -1;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let lp: i64 = ce_skip_opt_generics(toks, p + 2);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                let using_pos: i64 = skip_fn_ret(toks, src, rp);
-                let lb: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, using_pos));
-                if tok_kind(toks, lb) == TOK_LBRACE {
-                    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                    if cl_pos > lb && cl_pos < rb {
-                        let span: i64 = rb - lb;
-                        if best_span < 0 || span < best_span {
-                            best_span = span;
-                            best_using = using_pos;
-                        }
-                    }
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+        let lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if !fc2_fn_hdr_is_subscript(v2, hi) && rp >= 0 && lb >= 0 && tok_kind(toks, lb) == TOK_LBRACE {
+            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            if cl_pos > lb && cl_pos < rb {
+                let span: i64 = rb - lb;
+                if best_span < 0 || span < best_span {
+                    best_span = span;
+                    best_using = skip_fn_ret(toks, src, rp);
                 }
             }
         }
-        p += 1;
+        hi += 1;
     }
     return best_using;
 }
@@ -707,7 +685,9 @@ fn check_owned_closure_alloc_contract(toks: i64, src: i64, diag_out: i64, ctx: i
         let cap_n: i64 = fmx_ast_c(cl_meta, meta_idx);
         let is_owned: bool = fmx_ast_b(cl_ranges, meta_idx) != 0;
         if is_owned && cap_n > 0 {
-            let using_pos: i64 = cap_enclosing_fn_using_pos(toks, src, cl_pos);
+            let v2_cl: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+            let using_pos: i64 = cap_enclosing_fn_using_pos(v2_cl, toks, src, cl_pos);
+            fc2_module_free(v2_cl);
             let flags: i64 = parse_using_flags(toks, src, using_pos);
             if !has_flag_alloc(flags) {
                 if ctx >= 0 && ctx_is_freestanding(ctx) {
@@ -2295,38 +2275,23 @@ fn is_prim_err_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return is_prim_type_kw_tok(toks, src, pos);
 }
 
-fn enum_has_variant_tok(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
-    let lb: i64 = ctx_find_enum_lbrace(ctx, toks, src, enum_pos);
-    if lb < 0 {
-        return false;
-    }
-    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE) - 1;
-    var p: i64 = lb + 1;
-    while p < rb {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_IDENT {
-            if tok_eq_tok(toks, src, p, var_pos) {
-                return true;
+fn enum_has_variant_tok(v2: FcoreV2Module, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_ENUM {
+            let enm: i64 = fmx_ast_b(v2.decls, di);
+            if enm >= 0 && tok_eq_tok(toks, src, enm, enum_pos) {
+                var vi: i64 = 0;
+                while vi < v2.n_enum_variants {
+                    if fmx_ast_tag(v2.enum_variants, vi) == di && tok_eq_tok(toks, src, fmx_ast_a(v2.enum_variants, vi), var_pos) {
+                        return true;
+                    }
+                    vi += 1;
+                }
+                return false;
             }
-            p += 1;
-            let nk: i64 = tok_kind(toks, p);
-            if nk == TOK_LPAREN {
-                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            } else if nk == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            while p < rb {
-                let ck: i64 = tok_kind(toks, p);
-                if ck == TOK_COMMA || ck == TOK_EOF { break; }
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_COMMA {
-                p += 1;
-            }
-        } else {
-            p += 1;
         }
+        di += 1;
     }
     return false;
 }
@@ -2363,6 +2328,7 @@ fn is_fail_stmt_end(k: i64) -> bool {
 }
 
 fn check_fail_expr_compat(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2393,7 +2359,7 @@ fn check_fail_expr_compat(
         // Case 1: Enum variant `OtherErr.Variant` (unit, payload, or struct-payload)
         if ek2 == TOK_IDENT
             && ctx_is_enum(ctx, toks, src, ep)
-            && (enum_has_variant_tok(ctx, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
+            && (enum_has_variant_tok(v2, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
             if !tok_eq_tok(toks, src, ep, err_type_pos) {
                 emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
                 return 1;
@@ -2474,6 +2440,7 @@ fn find_arrow_closure_expr_end(toks: i64, start_p: i64, limit_p: i64) -> i64 usi
 }
 
 fn check_fail_in_range(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2516,13 +2483,13 @@ fn check_fail_in_range(
             let ak: i64 = tok_kind(toks, cl_after);
             if cl_after < end_p && ak == TOK_LBRACE {
                 let cl_end: i64 = skip_balanced(toks, cl_after, TOK_LBRACE, TOK_RBRACE);
-                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
+                errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
             }
             if cl_after < end_p && ak == TOK_EQ && tok_kind(toks, cl_after + 1) == TOK_GT {
                 let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, end_p);
-                errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
+                errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
             }
@@ -2567,7 +2534,7 @@ fn check_fail_in_range(
                     }
                     errs += 1;
                 } else {
-                    errs += check_fail_expr_compat(toks, src, diag_out, ctx, fn_pos, q, q + 1, err_type_pos);
+                    errs += check_fail_expr_compat(v2, toks, src, diag_out, ctx, fn_pos, q, q + 1, err_type_pos);
                 }
             }
         }
@@ -2588,7 +2555,7 @@ fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
             let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
             let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
             let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-            errs += check_fail_in_range(toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
+            errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
         }
         hi += 1;
     }
