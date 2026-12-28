@@ -37,11 +37,7 @@ except ModuleNotFoundError:
 
 
 # Strict monotonic ratchet: remove entries as real fixes land; NEVER add new ones.
-KNOWN_PRE1_BEHAVIOR_FAILURES: frozenset[str] = frozenset(
-    {
-        "generic_turbofish_named_using_arg_threading",
-    }
-)
+KNOWN_PRE1_BEHAVIOR_FAILURES: frozenset[str] = frozenset()
 
 
 class Pre1LanguageFoundationContractTests(Stage1TestCase):

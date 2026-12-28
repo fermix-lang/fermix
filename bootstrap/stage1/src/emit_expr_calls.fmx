@@ -1038,7 +1038,18 @@ fn emit_call_args(
     fn_name_pos: i64
 ) -> i64 using (FFI) {
     fmx_str_push_cstr(out, "(");
-    return emit_call_args_from(stream, src, out, pos + 1, ctx, fc, locals_head, cur_top, fn_name_pos, 0, false);
+    var resolved_name_pos: i64 = fn_name_pos;
+    if resolved_name_pos == -1 {
+        var q: i64 = pos - 3;
+        while q >= 0 {
+            if is_turbofish_call_at(stream, q) && method_turbofish_lparen_at(stream, q) == pos {
+                resolved_name_pos = q;
+                break;
+            }
+            q -= 1;
+        }
+    }
+    return emit_call_args_from(stream, src, out, pos + 1, ctx, fc, locals_head, cur_top, resolved_name_pos, 0, false);
 }
 
 fn emit_atomic_order(stream: i64, src: i64, out: i64, pos: i64) using (FFI) {
