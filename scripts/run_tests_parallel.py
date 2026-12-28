@@ -11,6 +11,7 @@ and ensures decoupled-seed PRs editing `bootstrap/stage1/` test their own change
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import shutil
@@ -28,33 +29,49 @@ EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 ALLOWED_STAGE2_OPT_FLAGS = frozenset({"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og"})
 DEFAULT_MODULE_WEIGHT = 1.0
 
-# Relative weight estimates (approximate cost units) for known heavy test modules
-# so deterministic LPT sharding spreads slow compiler/subprocess suites evenly
-# across CI shards. Unknown modules default to DEFAULT_MODULE_WEIGHT (1.0).
+# Relative weight estimates (approximate cost units, grounded in PR #883 CI timings)
+# for known heavy test modules so deterministic LPT sharding spreads slow
+# compiler/subprocess suites evenly across CI shards. Unknown modules default to
+# DEFAULT_MODULE_WEIGHT (1.0).
 HEAVY_MODULE_WEIGHTS: dict[str, float] = {
-    "test_stage1_c23_codegen_hygiene": 45.0,
-    "test_hir_cfg_alias_projection": 40.0,
+    "test_stage1_c23_codegen_hygiene": 80.0,
+    "test_cli_contract_matrix": 60.0,
+    "test_fcore_tv_schema_offline": 59.0,
     "test_sugar_dot_enum_match_or": 35.0,
     "test_abi_diff": 35.0,
     "test_stage1_library_trap_hook": 30.0,
+    "test_fcore_v2_simd_and_capability_lowering": 29.0,
     "test_c23_dead_prelude_pruning": 28.0,
+    "test_native_subslice_lowering": 28.0,
     "test_runtime_sync_safety": 26.0,
+    "test_hir_cfg_alias_projection": 40.0,
+    "test_fcore_v2_chained_elseif": 38.0,
     "test_stage1_hot_loop_contract_folding": 24.0,
     "test_signed_wrap_zero_ub_codegen": 24.0,
     "test_sugar_pattern_bindings": 22.0,
+    "test_abi_three_way_layout": 20.0,
     "test_stage1_eval_order_mmio_enum": 20.0,
     "test_std_library": 20.0,
-    "test_cli_contract_matrix": 18.0,
+    "test_native_x86_64_struct_enum_parity": 19.0,
     "test_tcb_seed_hygiene": 18.0,
+    "test_fcore_v2_for_enum_match_parity": 17.0,
+    "test_native_x86_64_agg_return_slot_parity": 16.0,
     "test_stage1_wrap_arith_tv_stdio": 16.0,
     "test_abi_header_portability": 16.0,
+    "test_abi_v2_e2e": 15.0,
     "test_c23_ir_expr_lowering": 15.0,
     "test_interface_default_method_codegen": 14.0,
-    "test_abi_v2_e2e": 14.0,
     "test_stage1_flatten_obs1_guards": 14.0,
     "test_fcore_v2_anf_eval_order_tv": 14.0,
+    "test_abi_classifier_vectors": 14.0,
     "test_install_sh_security": 12.0,
     "test_seed_refresh_automation": 12.0,
+    "test_native_x86_64_enum_param_and_payload_parity": 12.0,
+    "test_native_payload_enum_sse_parity": 12.0,
+    "test_native_x86_64_control_flow_parity": 11.0,
+    "test_native_match_binder_scoping": 11.0,
+    "test_new_syntax_gate": 11.0,
+    "test_native_c23_differential_parity": 11.0,
     "test_verify_governance": 10.0,
     "test_verify_translation_validation": 10.0,
     "test_stage1_parity_diagnostics_comptime": 10.0,
@@ -319,11 +336,18 @@ def compile_c_binary(
     opt_flag: str = "-O2",
     *,
     shards: int | None = None,
+    extra_cflags: tuple[str, ...] | list[str] = (),
+    extra_ldflags: tuple[str, ...] | list[str] = (),
+    include_fwrapv: bool = True,
+    std_candidates: tuple[str, ...] = ("c23", "c2x"),
+    cwd: Path | None = None,
 ) -> None:
     rt_c = runtime_dir / "fermix_std.c"
     num_shards = _default_tu_shards() if shards is None else max(1, shards)
+    run_cwd = ROOT if cwd is None else cwd
+    wrapv = ["-fwrapv"] if include_fwrapv else []
     last_err = ""
-    for std in ("c23", "c2x"):
+    for std in std_candidates:
         if num_shards >= 2:
             with tempfile.TemporaryDirectory(prefix="fmx_multitu_") as split_tmp:
                 split_dir = Path(split_tmp)
@@ -336,7 +360,8 @@ def compile_c_binary(
                     base_flags = [
                         f"-std={std}",
                         opt_flag,
-                        "-fwrapv",
+                        *wrapv,
+                        *extra_cflags,
                         "-pipe",
                         f"-I{split_dir}",
                         f"-I{runtime_dir}",
@@ -347,7 +372,7 @@ def compile_c_binary(
                         src_p, obj_p = job
                         proc = subprocess.run(
                             [cc, *flags, str(src_p), "-o", str(obj_p)],
-                            cwd=ROOT,
+                            cwd=run_cwd,
                             capture_output=True,
                             text=True,
                             check=False,
@@ -365,8 +390,8 @@ def compile_c_binary(
                     if not failed:
                         objs = [str(obj_p) for _, obj_p in compile_jobs]
                         link_proc = subprocess.run(
-                            [cc, f"-std={std}", opt_flag, "-fwrapv", *objs, "-o", str(out)],
-                            cwd=ROOT,
+                            [cc, f"-std={std}", opt_flag, *wrapv, *objs, *extra_ldflags, "-o", str(out)],
+                            cwd=run_cwd,
                             capture_output=True,
                             text=True,
                             check=False,
@@ -378,17 +403,19 @@ def compile_c_binary(
 
         common = [
             opt_flag,
-            "-fwrapv",
+            *wrapv,
+            *extra_cflags,
             "-pipe",
             f"-I{runtime_dir}",
             str(c_src),
             str(rt_c),
+            *extra_ldflags,
             "-o",
             str(out),
         ]
         proc = subprocess.run(
             [cc, f"-std={std}", *common],
-            cwd=ROOT,
+            cwd=run_cwd,
             capture_output=True,
             text=True,
             check=False,
@@ -399,8 +426,51 @@ def compile_c_binary(
     raise RuntimeError(f"Failed to compile {c_src} with {cc}:\n{last_err}")
 
 
-def bootstrap_shared_stage2(root: Path, work: Path, stage2_opt: str | None = None) -> Path:
-    """Compile seed -> emit current stage1 source -> compile shared stage2 binary."""
+def _try_reuse_cached_seed(
+    root: Path,
+    cc: str,
+    seed_c: Path,
+    runtime_dir: Path,
+    seed_bin: Path,
+    seed_cache_dir: Path | None,
+) -> bool:
+    """Reuse precompiled Stage-1 seed binary from `verify-bootstrap.py` cache when available."""
+    resolved_dir_str = os.environ.get("FERMIX_SEED_CACHE_DIR")
+    cache_dir = seed_cache_dir if seed_cache_dir is not None else (Path(resolved_dir_str) if resolved_dir_str else None)
+    if cache_dir is None:
+        return False
+    vb_path = root / "scripts" / "verify-bootstrap.py"
+    if not vb_path.is_file():
+        return False
+    spec = importlib.util.spec_from_file_location("fermix_verify_bootstrap_cache", vb_path)
+    if spec is None or spec.loader is None:
+        return False
+    vb_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vb_mod)
+    std_c = runtime_dir / "fermix_std.c"
+    return bool(
+        vb_mod._compile_seed_with_cache(
+            cc,
+            seed_c,
+            std_c,
+            runtime_dir,
+            seed_bin,
+            root,
+            opt_level="O1",
+            use_cache=True,
+            cache_dir=cache_dir,
+        )
+    )
+
+
+def bootstrap_shared_stage2(
+    root: Path,
+    work: Path,
+    stage2_opt: str | None = None,
+    *,
+    seed_cache_dir: Path | None = None,
+) -> Path:
+    """Compile seed (or reuse cached seed) -> emit current stage1 source -> compile shared stage2 binary."""
     seed_c = root / "bootstrap" / "seed" / "fermix1.c"
     stage1_fmx = root / "bootstrap" / "stage1" / "fermix1.fmx"
     runtime_dir = root / "runtime"
@@ -418,7 +488,15 @@ def bootstrap_shared_stage2(root: Path, work: Path, stage2_opt: str | None = Non
     stage2_c = work / "fermix1_stage2.c"
     stage2_bin = work / f"fermix1_stage2{EXE_SUFFIX}"
 
-    compile_c_binary(cc, seed_c, runtime_dir, seed_bin, opt_flag="-O2")
+    t_seed = time.monotonic()
+    used_cache = False
+    if seed_cache_dir is not None or os.environ.get("FERMIX_SEED_CACHE_DIR"):
+        used_cache = _try_reuse_cached_seed(root, cc, seed_c, runtime_dir, seed_bin, seed_cache_dir)
+    else:
+        compile_c_binary(cc, seed_c, runtime_dir, seed_bin, opt_flag="-O1")
+    seed_elapsed = time.monotonic() - t_seed
+
+    t_emit = time.monotonic()
     emit = subprocess.run(
         [str(seed_bin), "emit", str(stage1_fmx), str(stage2_c)],
         cwd=root,
@@ -429,10 +507,21 @@ def bootstrap_shared_stage2(root: Path, work: Path, stage2_opt: str | None = Non
     if emit.returncode != 0 or not stage2_c.is_file():
         err = (emit.stderr or emit.stdout).strip()
         raise RuntimeError(f"Stage-1 emit of {stage1_fmx} failed (rc={emit.returncode}):\n{err}")
+    emit_elapsed = time.monotonic() - t_emit
 
+    t_s2 = time.monotonic()
     compile_c_binary(cc, stage2_c, runtime_dir, stage2_bin, opt_flag=resolved_opt)
+    s2_elapsed = time.monotonic() - t_s2
+
     elapsed = time.monotonic() - t0
-    print(f"Bootstrapped shared Stage-2 compiler in {elapsed:.2f}s ({stage2_bin.name}, {resolved_opt})", flush=True)
+    cache_tag = "hit" if used_cache else "miss"
+    print(
+        f"Bootstrapped shared Stage-2 compiler in {elapsed:.2f}s "
+        f"({stage2_bin.name}, {resolved_opt}; "
+        f"seed={seed_elapsed:.2f}s cache={cache_tag}, "
+        f"emit_stage2={emit_elapsed:.2f}s, stage2_compile={s2_elapsed:.2f}s)",
+        flush=True,
+    )
     return stage2_bin
 
 
@@ -574,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
             stage2_bin = bootstrap_shared_stage2(ROOT, Path(tmp_dir))
             child_env["FERMIX1_BIN"] = str(stage2_bin)
             child_env["FERMIX_STAGE1_BIN"] = str(stage2_bin)
+            child_env["FERMIX_STAGE2_BIN"] = str(stage2_bin)
 
         if args.shard_count > 1:
             print(

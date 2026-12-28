@@ -80,6 +80,14 @@ jobs:
           ROUTE_MODE: ${{ needs.route.outputs.mode }}
         run: echo "CI route docs-only fast-path skipped bootstrap cache, example compile, and seed tarball dry-run (mode=${ROUTE_MODE})."
 
+      - name: Cache precompiled Stage-1 seed binary (Linux)
+        id: seed-cache-gov
+        if: needs.route.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fermix/seed
+          key: fermix-seed-${{ runner.os }}-${{ hashFiles('bootstrap/seed/fermix1.c', 'runtime/**') }}
+
       - name: Cache Stage-2 bootstrap compiler
         id: bootstrap-cache
         if: needs.route.outputs.docs_only != 'true'
@@ -91,16 +99,20 @@ jobs:
       - name: Build Stage-2 bootstrap compiler (on cache miss)
         if: needs.route.outputs.docs_only != 'true' && steps.bootstrap-cache.outputs.cache-hit != 'true'
         env:
-          FERMIX_STAGE2_OPT: "-O2"
+          FERMIX_STAGE2_OPT: "-O1"
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.cache/fermix-bootstrap"
+          mkdir -p "$HOME/.cache/fermix-bootstrap" "$HOME/.cache/fermix/seed"
           python3 - <<'PY'
           from pathlib import Path
           import sys
           sys.path.insert(0, "scripts")
           from run_tests_parallel import bootstrap_shared_stage2
-          bootstrap_shared_stage2(Path(".").resolve(), Path.home() / ".cache" / "fermix-bootstrap")
+          bootstrap_shared_stage2(
+              Path(".").resolve(),
+              Path.home() / ".cache" / "fermix-bootstrap",
+              seed_cache_dir=Path.home() / ".cache" / "fermix" / "seed",
+          )
           PY
 
       - name: Verify documented Fermix examples
@@ -158,7 +170,7 @@ jobs:
       - name: Build Stage-2 bootstrap compiler (on cache miss)
         if: needs.route.outputs.docs_only != 'true' && steps.bootstrap-cache.outputs.cache-hit != 'true'
         env:
-          FERMIX_STAGE2_OPT: "-O2"
+          FERMIX_STAGE2_OPT: "-O1"
         run: |
           set -euo pipefail
           if [ ! -x "$HOME/.cache/fermix-bootstrap/fermix1_stage2" ]; then
@@ -179,6 +191,7 @@ jobs:
         run: |
           export FERMIX1_BIN="$HOME/.cache/fermix-bootstrap/fermix1_stage2"
           export FERMIX_STAGE1_BIN="$HOME/.cache/fermix-bootstrap/fermix1_stage2"
+          export FERMIX_STAGE2_BIN="$HOME/.cache/fermix-bootstrap/fermix1_stage2"
           python3 scripts/run_tests_parallel.py --shard-index "$SHARD_INDEX" --shard-count 4
 
       - name: Run Stage-1 ABI RC & showcase gates (shard 1/4)
