@@ -1413,12 +1413,15 @@ fn fc2_impl_has_method(m: FcoreV2Module, toks: i64, src: i64, impl_lb: i64, rb: 
     if ib < 0 { return false; }
     let want_hdr: i64 = fc2_find_fn_hdr(m, mname);
     let want_unnamed: bool = if want_hdr >= 0 { fc2_fn_hdr_is_unnamed_sub(m, want_hdr) } else { tok_kind(toks, mname) == TOK_LPAREN };
-    let want_inout_ret: bool = want_unnamed && (
-        if want_hdr >= 0 { fc2_fn_hdr_is_inout_ret(m, want_hdr) } else {
+    var want_inout_ret: bool = false;
+    if want_unnamed {
+        if want_hdr >= 0 {
+            want_inout_ret = fc2_fn_hdr_is_inout_ret(m, want_hdr);
+        } else {
             let wrp: i64 = skip_balanced(toks, mname, TOK_LPAREN, TOK_RPAREN);
-            tok_kind(toks, wrp) == TOK_ARROW && tok_is_kw(toks, src, wrp + 1, "inout")
+            want_inout_ret = tok_kind(toks, wrp) == TOK_ARROW && tok_is_kw(toks, src, wrp + 1, "inout");
         }
-    );
+    }
     let fm: i64 = fc2_impl_first_method(m, ib);
     let mc: i64 = fc2_impl_method_count(m, ib);
     var i: i64 = 0;

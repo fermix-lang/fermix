@@ -1580,8 +1580,6 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
             fmx_str_push_cstr(out, " };\n}\n");
         }
     }
-
-    return rb;
 }
 
 // ---- Deterministic bounded evaluator for top-level `const` initializers calling `comptime fn` ----
