@@ -199,14 +199,14 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_vendor_attributes(toks, src, diag_out, false);
     errs += check_syntax_ergonomics(v2, toks, src, diag_out);
     errs += check_chained_cmp_syntax(toks, src, diag_out);
-    errs += check_struct_update_and_defaults(toks, src, diag_out, ctx);
+    errs += check_struct_update_and_defaults(v2, toks, src, diag_out, ctx);
     errs += check_let_else_divergence(toks, src, diag_out);
     errs += check_print_intrinsics(toks, src, diag_out);
     errs += check_fmt_intrinsics(toks, src, diag_out);
     errs += check_method_call_modes(v2, toks, src, diag_out, ctx);
-    errs += check_loop_control(toks, src, diag_out);
-    errs += check_scoped_raw(toks, src, diag_out);
-    errs += check_capability_propagation(toks, src, diag_out);
+    errs += check_loop_control(v2, toks, src, diag_out);
+    errs += check_scoped_raw(v2, toks, src, diag_out);
+    errs += check_capability_propagation(v2, toks, src, diag_out);
     errs += check_unused_capabilities(v2, toks, src, diag_out);
     errs += check_named_using_and_with(v2, toks, src, diag_out);
     errs += check_mvs_immutability_and_aliasing(v2, toks, src, diag_out, ctx);
@@ -232,7 +232,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_operator_overloads(v2, toks, src, diag_out);
     errs += check_dyn_interfaces(v2, toks, src, diag_out, ctx);
     errs += check_impl_interface_conformance(v2, toks, src, diag_out, ctx);
-    errs += check_generic_def_site_bounds(toks, src, diag_out, ctx);
+    errs += check_generic_def_site_bounds(v2, toks, src, diag_out);
     errs += check_owned_closures(v2, toks, src, diag_out);
     errs += check_extern_c_fn_ptr_captures(toks, src, diag_out);
     errs += check_async_futures(v2, toks, src, diag_out);
@@ -596,56 +596,43 @@ fn check_ghost_purity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> 
             di += 1;
         }
 
-        // Pass 2: Validate `ghost fn` declarations and in-body `ghost` / `observe` statements
+        // Pass 2: Validate `ghost fn` declarations and in-body `ghost` / `observe` statements via v2.decls/fn_hdr
         var errs: i64 = 0;
-        var p: i64 = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            if tok_kind(toks, p) == TOK_AT { p = skip_decorator(toks, p); continue; }
-            if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
-                p = skip_extern_decl(toks, p + 2);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "ghost") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_IDENT {
-                let gfn: i64 = p + 2;
-                var cur: i64 = gfn + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
-                if tok_kind(toks, cur) == TOK_LPAREN {
-                    let rp: i64 = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN);
-                    var pp: i64 = cur + 1;
-                    while pp < rp - 1 {
-                        if tok_is_kw(toks, src, pp, "inout") {
-                            emit_diag(diag_out, src, toks, pp, "E4002", gfn, "`ghost fn` cannot take `inout` mutable parameters");
-                            errs += 1;
+        var di2: i64 = 0;
+        while di2 < v2.n_decls {
+            let dk2: i64 = fmx_ast_tag(v2.decls, di2);
+            if dk2 == FC2_DECL_GHOST_FN {
+                let gfn: i64 = fmx_ast_b(v2.decls, di2) + 1;
+                let ghi: i64 = fc2_find_fn_hdr(v2, gfn);
+                if ghi >= 0 {
+                    let glp: i64 = fc2_fn_hdr_lparen(v2, ghi);
+                    let grp: i64 = fc2_fn_hdr_after_params(v2, ghi);
+                    if glp >= 0 && grp >= 0 && tok_kind(toks, glp) == TOK_LPAREN {
+                        var pp: i64 = glp + 1;
+                        while pp < grp - 1 {
+                            if tok_is_kw(toks, src, pp, "inout") {
+                                emit_diag(diag_out, src, toks, pp, "E4002", gfn, "`ghost fn` cannot take `inout` mutable parameters");
+                                errs += 1;
+                            }
+                            pp += 1;
                         }
-                        pp += 1;
                     }
-                    cur = rp;
+                    if fc2_fn_hdr_has_using(v2, ghi) {
+                        let up: i64 = skip_fn_ret(toks, src, grp);
+                        emit_diag(diag_out, src, toks, up, "E4002", gfn, "`ghost fn` cannot declare `using(...)` runtime effects");
+                        errs += 1;
+                    }
+                    let gbp: i64 = fc2_fn_hdr_body_pos(v2, ghi);
+                    if gbp >= 0 && tok_kind(toks, gbp) == TOK_LBRACE {
+                        let grb: i64 = skip_balanced(toks, gbp, TOK_LBRACE, TOK_RBRACE);
+                        errs += check_ghost_span_purity(toks, src, diag_out, gfn, gbp + 1, grb - 1, eff_fns, n_eff, true);
+                    }
                 }
-                cur = skip_fn_ret(toks, src, cur);
-                if tok_is_kw(toks, src, cur, "using") {
-                    emit_diag(diag_out, src, toks, cur, "E4002", gfn, "`ghost fn` cannot declare `using(...)` runtime effects");
-                    errs += 1;
-                    cur = skip_using_clause(toks, src, cur);
-                }
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    let rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    errs += check_ghost_span_purity(toks, src, diag_out, gfn, cur + 1, rb - 1, eff_fns, n_eff, true);
-                    p = rb;
-                    continue;
-                }
-                p = cur;
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fname: i64 = p + 1;
-                var cur: i64 = fname + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
-                if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
-                cur = skip_fn_ret(toks, src, cur);
-                cur = skip_using_clause(toks, src, cur);
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
+            } else if dk2 == FC2_DECL_FN && (fmx_ast_c(v2.decls, di2) & (FC2_DFLAG_EXTERN | FC2_DFLAG_SUBSCRIPT)) == 0 {
+                let fname: i64 = fmx_ast_b(v2.decls, di2) + 1;
+                let hi: i64 = fc2_find_fn_hdr(v2, fname);
+                let cur: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
+                if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
                     let rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                     var bp: i64 = cur + 1;
                     while bp < rb - 1 && tok_kind(toks, bp) != TOK_EOF {
@@ -678,13 +665,9 @@ fn check_ghost_purity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> 
                         }
                         bp += 1;
                     }
-                    p = rb;
-                    continue;
                 }
-                p = cur;
-                continue;
             }
-            p += 1;
+            di2 += 1;
         }
         fmx_ast_free(eff_fns);
         return errs;

@@ -56,25 +56,6 @@ fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, pos, "void");
 }
 
-fn core_is_primitive_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    while true {
-        if tok_kind(toks, pos) != TOK_IDENT {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "i8") || tok_is_kw(toks, src, pos, "i16") || tok_is_kw(toks, src, pos, "i32") || tok_is_kw(toks, src, pos, "i64") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "u8") || tok_is_kw(toks, src, pos, "u16") || tok_is_kw(toks, src, pos, "u32") || tok_is_kw(toks, src, pos, "u64") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "isize") || tok_is_kw(toks, src, pos, "usize") || tok_is_kw(toks, src, pos, "bool") || tok_is_kw(toks, src, pos, "f32") || tok_is_kw(toks, src, pos, "f64") || tok_is_kw(toks, src, pos, "str") || tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void") {
-            return true;
-        }
-        return false;
-    }
-    return false;
-}
-
 fn core_parse_cap_bit(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     while true {
         if tok_is_kw(toks, src, pos, "Mem") { return CORE_EFF_MEM; }

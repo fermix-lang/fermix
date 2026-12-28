@@ -1293,6 +1293,7 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
 }
 
 fn emit_iface_method_trampoline(
+    v2: FcoreV2Module,
     stream: i64, src: i64,
     out: i64,
     ctx: i64,
@@ -1301,16 +1302,19 @@ fn emit_iface_method_trampoline(
     mname: i64,
     fc: i64
 ) using (FFI) {
-    var lp: i64 = -1;
-    var rp: i64 = -1;
-    iface_method_lp_rp(stream, mname, inout lp, inout rp);
+    let mhi: i64 = fc2_find_fn_hdr(v2, mname);
+    var lp: i64 = if mhi >= 0 { fc2_fn_hdr_lparen(v2, mhi) } else { -1 };
+    var rp: i64 = if mhi >= 0 { fc2_fn_hdr_after_params(v2, mhi) } else { -1 };
+    if lp < 0 || rp < 0 {
+        iface_method_lp_rp(stream, mname, inout lp, inout rp);
+    }
     let recv_mut: bool = abi_pwt_recv_is_mut(stream, src, lp);
     let recv_inout: bool = abi_pwt_recv_is_inout(stream, src, lp);
     let lp_is_lparen: bool = tok_kind(stream, lp) == TOK_LPAREN;
     let recv_in: bool = lp_is_lparen && tok_is_kw(stream, src, lp + 1, "in");
     let recv_var: bool = lp_is_lparen && tok_is_kw(stream, src, lp + 1, "var");
     let ret_is_arrow: bool = tok_kind(stream, rp) == TOK_ARROW;
-    let ret_is_inout: bool = ret_is_arrow && tok_is_kw(stream, src, rp + 1, "inout");
+    let ret_is_inout: bool = if mhi >= 0 { fc2_fn_hdr_is_inout_ret(v2, mhi) } else { ret_is_arrow && tok_is_kw(stream, src, rp + 1, "inout") };
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
     if ret_is_arrow {
         if ret_is_inout {
@@ -1442,7 +1446,7 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
         emit_fn_sig_full(stream, src, out, ctx, mname, LINK_STATIC, type_pos, -1, -1);
         fmx_str_push_cstr(out, ";\n");
         if is_iface {
-            emit_iface_method_trampoline(stream, src, out, ctx, trait_pos, type_pos, mname, -1);
+            emit_iface_method_trampoline(v2, stream, src, out, ctx, trait_pos, type_pos, mname, -1);
         }
         mi_p += 1;
     }
@@ -1450,23 +1454,26 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
     if is_iface {
         var if_name_found: i64 = -1;
         let if_lb_found: i64 = find_interface_body_lb(ctx, stream, src, trait_pos, inout if_name_found);
-
-        if if_lb_found >= 0 {
-            var mp_d: i64 = if_lb_found + 1;
-            while mp_d >= 0 {
-                var mname_d: i64 = -1;
-                var mlp_d: i64 = -1;
-                var mend_ret_d: i64 = -1;
-                var has_def_d: bool = false;
-                mp_d = next_iface_method_decl(stream, src, mp_d, inout mname_d, inout mlp_d, inout mend_ret_d, inout has_def_d);
-                if mname_d >= 0 && has_def_d && !impl_block_has_method(v2, stream, src, lb, rb, mname_d) {
-                    let self_tok: i64 = find_self_type_pos(stream, src, mlp_d + 1, mend_ret_d);
-                    let def_fc: i64 = make_fn_ctx(self_tok, type_pos, -1, -1, -1, -1);
-                    emit_fn_sig_full_2(stream, src, out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
-                    fmx_str_push_cstr(out, ";\n");
-                    emit_iface_method_trampoline(stream, src, out, ctx, trait_pos, type_pos, mname_d, def_fc);
-                    fmx_ast_free(def_fc);
+        let iface_di: i64 = fc2_iface_decl_find_by_name(v2, stream, src, trait_pos);
+        if iface_di >= 0 {
+            var imi: i64 = 0;
+            while imi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, imi) == iface_di && (fc2_iface_method_flags(v2, imi) & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0 {
+                    let mname_d: i64 = fc2_iface_method_name(v2, imi);
+                    let mhi_d: i64 = fc2_find_fn_hdr(v2, mname_d);
+                    let mlp_d: i64 = if mhi_d >= 0 { fc2_fn_hdr_lparen(v2, mhi_d) } else { fc2_iface_method_lparen(v2, imi) };
+                    let mrp_d: i64 = if mhi_d >= 0 { fc2_fn_hdr_after_params(v2, mhi_d) } else { -1 };
+                    let mend_ret_d: i64 = if mrp_d >= 0 { skip_fn_ret(stream, src, mrp_d) } else { mlp_d };
+                    if mname_d >= 0 && !impl_block_has_method(v2, stream, src, lb, rb, mname_d) {
+                        let self_tok: i64 = find_self_type_pos(stream, src, mlp_d + 1, mend_ret_d);
+                        let def_fc: i64 = make_fn_ctx(self_tok, type_pos, -1, -1, -1, -1);
+                        emit_fn_sig_full_2(stream, src, out, ctx, mname_d, LINK_STATIC, type_pos, -1, -1, def_fc);
+                        fmx_str_push_cstr(out, ";\n");
+                        emit_iface_method_trampoline(v2, stream, src, out, ctx, trait_pos, type_pos, mname_d, def_fc);
+                        fmx_ast_free(def_fc);
+                    }
                 }
+                imi += 1;
             }
         }
 
@@ -1489,17 +1496,18 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
             c23_emit_iface_init_entry(stream, src, out, trait_pos, type_pos, mname_i, mlp_i);
             mi_init += 1;
         }
-        if if_lb_found >= 0 {
-            var mp_init: i64 = if_lb_found + 1;
-            while mp_init >= 0 {
-                var mname_init: i64 = -1;
-                var mlp_init: i64 = -1;
-                var mend_ret_init: i64 = -1;
-                var has_def_init: bool = false;
-                mp_init = next_iface_method_decl(stream, src, mp_init, inout mname_init, inout mlp_init, inout mend_ret_init, inout has_def_init);
-                if mname_init >= 0 && has_def_init && !impl_block_has_method(v2, stream, src, lb, rb, mname_init) {
-                    c23_emit_iface_init_entry(stream, src, out, trait_pos, type_pos, mname_init, mlp_init);
+        if iface_di >= 0 {
+            var imi_init: i64 = 0;
+            while imi_init < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, imi_init) == iface_di && (fc2_iface_method_flags(v2, imi_init) & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0 {
+                    let mname_init: i64 = fc2_iface_method_name(v2, imi_init);
+                    let mhi_init: i64 = fc2_find_fn_hdr(v2, mname_init);
+                    let mlp_init: i64 = if mhi_init >= 0 { fc2_fn_hdr_lparen(v2, mhi_init) } else { fc2_iface_method_lparen(v2, imi_init) };
+                    if mname_init >= 0 && !impl_block_has_method(v2, stream, src, lb, rb, mname_init) {
+                        c23_emit_iface_init_entry(stream, src, out, trait_pos, type_pos, mname_init, mlp_init);
+                    }
                 }
+                imi_init += 1;
             }
         }
         fmx_str_push_cstr(out, " };\n}\n");
@@ -1527,18 +1535,15 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
             fmx_str_push_cstr(out, "U,\n        0U,\n        FMX_PWT_HASH_");
             abi_pwt_emit_prefix(stream, src, ctx, iname, out);
             fmx_str_push_cstr(out, ",\n        UINT64_C(0)\n    },\n    NULL");
-            var mp: i64 = if_lb + 1;
-            while mp >= 0 {
-                var mname: i64 = -1;
-                var mlp: i64 = -1;
-                var mend_ret: i64 = -1;
-                var has_def: bool = false;
-                mp = next_iface_method_decl(stream, src, mp, inout mname, inout mlp, inout mend_ret, inout has_def);
-                if mname >= 0 {
+            var imi_p: i64 = 0;
+            while iface_di >= 0 && imi_p < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, imi_p) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, imi_p);
+                    let mflags_p: i64 = fc2_iface_method_flags(v2, imi_p);
+                    let has_def: bool = (mflags_p & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0;
+                    let is_mut_p: bool = (mflags_p & FC2_IFACE_MFLAG_INOUT_RET) != 0;
                     fmx_str_push_cstr(out, ",\n    ");
                     if impl_block_has_method(v2, stream, src, lb, rb, mname) || has_def {
-                        let mrp_p: i64 = core_skip_balanced(stream, mlp, TOK_LPAREN, TOK_RPAREN);
-                        let is_mut_p: bool = c23_ret_is_inout(stream, src, mrp_p);
                         emit_tok_text(stream, src, out, trait_pos);
                         fmx_str_push_cstr(out, "_for_");
                         emit_tok_text(stream, src, out, type_pos);
@@ -1548,6 +1553,7 @@ fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, ou
                         fmx_str_push_cstr(out, "NULL");
                     }
                 }
+                imi_p += 1;
             }
             fmx_str_push_cstr(out, "\n};\n");
             if abi_pwt_is_exported_iface(stream, src, iname) {
@@ -2482,15 +2488,12 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                     abi_pwt_emit_prefix(stream, src, ctx, iname, out);
                     fmx_str_push_cstr(out, ",\n        UINT64_C(0)\n    },\n    NULL");
 
-                    var mp: i64 = if_lb + 1;
-                    while true {
-                        let mpk: i64 = tok_kind(stream, mp);
-                        if mpk == TOK_RBRACE || mpk == TOK_EOF { break; }
-                        if abi_is_pwt_member_kw(stream, src, mp) {
-                            let mname: i64 = mp + 1;
-                            let lp: i64 = if tok_kind(stream, mname) == TOK_LPAREN { mname } else { mname + 1 };
-                            let rp: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
-                            let ret_is_inout: bool = c23_ret_is_inout(stream, src, rp);
+                    let iface_di_p: i64 = fc2_iface_decl_find_by_name(v2, stream, src, iname);
+                    var imi_p: i64 = 0;
+                    while iface_di_p >= 0 && imi_p < v2.n_iface_methods {
+                        if fc2_iface_method_owner(v2, imi_p) == iface_di_p {
+                            let mname: i64 = fc2_iface_method_name(v2, imi_p);
+                            let ret_is_inout: bool = (fc2_iface_method_flags(v2, imi_p) & FC2_IFACE_MFLAG_INOUT_RET) != 0;
                             fmx_str_push_cstr(out, ",\n    ");
                             if impl_block_has_method(v2, stream, src, impl_lb, impl_rb, mname) {
                                 emit_tok_text(stream, src, out, trait_pos);
@@ -2501,10 +2504,8 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                             } else {
                                 fmx_str_push_cstr(out, "NULL");
                             }
-                            mp = abi_pwt_skip_after_sig(stream, skip_where_clause(stream, src, skip_using_clause(stream, src, skip_fn_ret(stream, src, rp))));
-                            continue;
                         }
-                        mp += 1;
+                        imi_p += 1;
                     }
                     fmx_str_push_cstr(out, "\n};\nFMX_EXPORT const FmxPwt_");
                     abi_pwt_emit_prefix(stream, src, ctx, iname, out);

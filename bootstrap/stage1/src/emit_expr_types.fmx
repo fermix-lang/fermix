@@ -1339,51 +1339,6 @@ fn find_interface_body_lb(ctx: i64, stream: i64, src: i64, trait_pos: i64, inout
     return -1;
 }
 
-fn next_iface_method_decl(
-    stream: i64,
-    src: i64,
-    cur: i64,
-    inout out_mname: i64,
-    inout out_mlp: i64,
-    inout out_mend_ret: i64,
-    inout out_has_default: bool
-) -> i64 using (FFI) {
-    var mp: i64 = cur;
-    while true {
-        let mk: i64 = tok_kind(stream, mp);
-        if mk == TOK_RBRACE || mk == TOK_EOF {
-            break;
-        }
-        if mk == TOK_IDENT && (et_tok_slice_eq(stream, src, mp, "fn") || et_tok_slice_eq(stream, src, mp, "subscript")) {
-            let mname: i64 = mp + 1;
-            var mlp: i64 = 0;
-            var mrp: i64 = 0;
-            iface_method_lp_rp(stream, mname, inout mlp, inout mrp);
-            let mend_ret: i64 = skip_fn_ret(stream, src, mrp);
-            let mafter: i64 = skip_where_clause(stream, src, skip_using_clause(stream, src, mend_ret));
-            out_mname = mname;
-            out_mlp = mlp;
-            out_mend_ret = mend_ret;
-            let ak: i64 = tok_kind(stream, mafter);
-            if ak == TOK_LBRACE {
-                out_has_default = true;
-                return core_skip_balanced(stream, mafter, TOK_LBRACE, TOK_RBRACE);
-            }
-            out_has_default = false;
-            if ak == TOK_SEMI {
-                return mafter + 1;
-            }
-            return mafter;
-        }
-        mp += 1;
-    }
-    out_mname = -1;
-    out_mlp = -1;
-    out_mend_ret = -1;
-    out_has_default = false;
-    return -1;
-}
-
 fn skip_trampoline_param_mods(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if et_is_param_mod(stream, src, pos, false) {
         return pos + 1;

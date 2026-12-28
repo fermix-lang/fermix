@@ -333,44 +333,43 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     let ns_arr: i64 = fmx_ast_new();
     var ns_count: i64 = 0;
 
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if prescan_is_kw_str(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        var tkind_new: i64 = 0;
-        let is_mod: bool = prescan_is_kw_str(toks, src, p, "frozen") || prescan_is_kw_str(toks, src, p, "resilient");
-        if is_mod {
-            p += 1;
-        }
-        if prescan_is_kw_str(toks, src, p, "struct") {
-            tkind_new = 1;
-        } else if !is_mod && prescan_is_kw_str(toks, src, p, "enum") {
-            tkind_new = 2;
-        }
-        if tkind_new > 0 {
-            let tname: i64 = p + 1;
-            p = cv2_find_lbrace(toks, tname);
-            if tok_kind(toks, tname) == TOK_IDENT && prescan_is_lbrace_tok(toks, p) {
-                fmx_ast_push(type_defs, tkind_new, tname, p, 0);
+    if ctx >= 0 {
+        let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
+        let sd_n: i64 = fmx_ast_a(ctx, CTX_STRUCT_DEFS);
+        var si_td: i64 = 0;
+        while si_td < sd_n {
+            let tname_s: i64 = fmx_ast_a(sd_arr, si_td);
+            let tlb_s: i64 = fmx_ast_b(sd_arr, si_td);
+            if tname_s >= 0 && prescan_is_lbrace_tok(toks, tlb_s) {
+                fmx_ast_push(type_defs, 1, tname_s, tlb_s, 0);
                 td_count += 1;
             }
-            p = cv2_skip_any_balanced(toks, src, p, TOK_LBRACE);
-            continue;
+            si_td += 1;
         }
-        if !is_mod && (prescan_is_kw_str(toks, src, p, "fn") || prescan_is_kw_str(toks, src, p, "subscript")) {
-            p = cv2_skip_to_stop(toks, src, p, 1000000000, TOK_LBRACE, TOK_SEMI, TOK_EOF, false);
-            if prescan_is_lbrace_tok(toks, p) {
-                p = cv2_skip_any_balanced(toks, src, p, TOK_LBRACE);
-            } else {
-                p += 1;
+        let gs_arr: i64 = fmx_ast_tag(ctx, CTX_GENERIC_STRUCTS);
+        let gs_n: i64 = fmx_ast_a(ctx, CTX_GENERIC_STRUCTS);
+        var gi_td: i64 = 0;
+        while gi_td < gs_n {
+            let tlb_g: i64 = fmx_ast_tag(gs_arr, gi_td);
+            let tname_g: i64 = fmx_ast_a(gs_arr, gi_td);
+            if tname_g >= 0 && tlb_g >= 0 {
+                fmx_ast_push(type_defs, 1, tname_g, tlb_g, 0);
+                td_count += 1;
             }
-            continue;
+            gi_td += 1;
         }
-        p += 1;
+    }
+    var di_td: i64 = 0;
+    while di_td < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di_td) == FC2_DECL_ENUM {
+            let tname: i64 = fmx_ast_b(v2.decls, di_td);
+            let tlb: i64 = cv2_find_lbrace(toks, tname);
+            if tname >= 0 && tok_kind(toks, tname) == TOK_IDENT && prescan_is_lbrace_tok(toks, tlb) {
+                fmx_ast_push(type_defs, 2, tname, tlb, 0);
+                td_count += 1;
+            }
+        }
+        di_td += 1;
     }
 
     var changed: bool = true;

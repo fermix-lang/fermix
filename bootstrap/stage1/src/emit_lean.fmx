@@ -2463,52 +2463,24 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
     let efns: i64 = fmx_ast_new();
     var n_efns: i64 = 0;
     var ob_id: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_AT {
-            p = skip_decorator(stream, p);
-            continue;
-        }
-        if pk != TOK_IDENT {
-            p += 1;
-            continue;
-        }
-        let pst: i64 = fmx_ast_a(stream, p);
-        let plen: i64 = fmx_ast_b(stream, p) - pst;
-        if plen == 6 && lean_slice_eq(src, pst, plen, "export") && lean_tok_is_ident_eq(stream, src, p + 1, "module") {
-            p = skip_extern_decl(stream, p + 2);
-            continue;
-        }
-        var is_extern_fn: bool = false;
-        var is_ghost_fn: bool = false;
-        var is_fn: bool = false;
-        if plen == 6 && lean_slice_eq(src, pst, plen, "extern") && tok_kind(stream, p + 1) == TOK_STR && lean_tok_is_ident_eq(stream, src, p + 2, "fn") && tok_kind(stream, p + 3) == TOK_IDENT {
-            is_extern_fn = true;
-            is_fn = true;
-            p += 2;
-        } else if plen == 5 && lean_slice_eq(src, pst, plen, "ghost") && lean_tok_is_ident_eq(stream, src, p + 1, "fn") && tok_kind(stream, p + 2) == TOK_IDENT {
-            is_ghost_fn = true;
-            is_fn = true;
-            p += 1;
-        } else if plen == 2 && lean_slice_eq(src, pst, plen, "fn") && tok_kind(stream, p + 1) == TOK_IDENT {
-            is_fn = true;
-        }
+    var di_l: i64 = 0;
+    while di_l < v2mod.n_decls {
+        let dk_l: i64 = fmx_ast_tag(v2mod.decls, di_l);
+        let df_l: i64 = fmx_ast_c(v2mod.decls, di_l);
+        let is_extern_fn: bool = dk_l == FC2_DECL_FN && (df_l & FC2_DFLAG_EXTERN) != 0;
+        let is_ghost_fn: bool = dk_l == FC2_DECL_GHOST_FN;
+        let is_fn: bool = (dk_l == FC2_DECL_FN && (df_l & FC2_DFLAG_SUBSCRIPT) == 0) || is_ghost_fn;
         if is_fn {
-            let fn_name_pos: i64 = p + 1;
-            var cur: i64 = fn_name_pos + 1;
-            var is_generic: bool = false;
-            var ck: i64 = tok_kind(stream, cur);
-            if ck == TOK_LBRACKET {
-                is_generic = true;
-                cur = core_skip_balanced(stream, cur, TOK_LBRACKET, TOK_RBRACKET);
-                ck = tok_kind(stream, cur);
+            let fn_name_pos: i64 = fmx_ast_b(v2mod.decls, di_l) + 1;
+            let hi_l: i64 = fc2_find_fn_hdr(v2mod, fn_name_pos);
+            let lparen: i64 = if hi_l >= 0 { fc2_fn_hdr_lparen(v2mod, hi_l) } else { -1 };
+            var cur: i64 = if hi_l >= 0 { fc2_fn_hdr_after_params(v2mod, hi_l) } else { -1 };
+            let is_generic: bool = tok_kind(stream, fn_name_pos + 1) == TOK_LBRACKET;
+            if lparen < 0 || cur < 0 || tok_kind(stream, lparen) != TOK_LPAREN {
+                di_l += 1;
+                continue;
             }
-            if ck != TOK_LPAREN { p += 1; continue; }
-            let lparen: i64 = cur;
-            cur = core_skip_balanced(stream, lparen, TOK_LPAREN, TOK_RPAREN);
-            ck = tok_kind(stream, cur);
+            var ck: i64 = tok_kind(stream, cur);
 
             // Parse return type
             var ret_kind: i64 = 0;
@@ -2706,7 +2678,6 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 if all_params_pure && ret_kind > 0 && !is_main_fn {
                     n_efns = lean_emit_tcb_boundary(amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, true);
                 }
-                p = cur + 1;
             } else if ck == TOK_LBRACE {
                 let body_end: i64 = core_skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
                 let is_tcb: bool = lean_fn_is_tcb(stream, src, using_s, using_e, cur, body_end);
@@ -2956,9 +2927,6 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         cci += 1;
                     }
                 }
-                p = body_end;
-            } else {
-                p = cur;
             }
 
             var fi_free: i64 = 0;
@@ -2973,34 +2941,17 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             fmx_ast_free(req_ranges);
             fmx_ast_free(req_strs);
             fmx_ast_free(ptab);
-            continue;
         }
-        p += 1;
+        di_l += 1;
     }
 
     // 4. Bitfield `@bitfield(T)` / `@bits(offset, width)` bit-width range propositions (#43 P3.2)
-    var bp: i64 = 0;
-    while true {
-        var bpk: i64 = tok_kind(stream, bp);
-        if bpk == TOK_EOF { break; }
-        var bf_bits: i64 = 0;
-        while bpk == TOK_AT {
-            if lean_tok_is_ident_eq(stream, src, bp + 1, "bitfield") && tok_kind(stream, bp + 2) == TOK_LPAREN {
-                bf_bits = unsigned_fixed_bits_at(stream, src, bp + 3);
-            }
-            bp = skip_decorator(stream, bp);
-            bpk = tok_kind(stream, bp);
-        }
-        if bpk == TOK_IDENT && lean_ident_eq(stream, src, bp, "pub") {
-            bp += 1;
-            bpk = tok_kind(stream, bp);
-        }
-        if bpk == TOK_IDENT && (lean_ident_eq(stream, src, bp, "frozen") || lean_ident_eq(stream, src, bp, "resilient")) {
-            bp += 1;
-            bpk = tok_kind(stream, bp);
-        }
-        if bpk == TOK_IDENT && lean_ident_eq(stream, src, bp, "struct") && tok_kind(stream, bp + 1) == TOK_IDENT {
-            let sname: i64 = bp + 1;
+    var di_bf: i64 = 0;
+    while di_bf < v2mod.n_decls {
+        if fmx_ast_tag(v2mod.decls, di_bf) == FC2_DECL_STRUCT {
+            let sname: i64 = fmx_ast_b(v2mod.decls, di_bf);
+            let bf_arg_tok: i64 = fc2_decl_bitfield_arg_tok(v2mod, di_bf);
+            var bf_bits: i64 = if bf_arg_tok >= 0 { unsigned_fixed_bits_at(stream, src, bf_arg_tok) } else { 0 };
             var lb: i64 = sname + 1;
             var lbk: i64 = TOK_EOF;
             while true {
@@ -3045,15 +2996,9 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                     }
                     fp += 1;
                 }
-                bp = rb;
-                continue;
             }
         }
-        if bpk == TOK_LBRACE {
-            bp = core_skip_balanced(stream, bp, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        bp += 1;
+        di_bf += 1;
     }
 
     if ob_id == 0 {
