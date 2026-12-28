@@ -2120,7 +2120,7 @@ fn gds_list_find_tok(arr: i64, n: i64, toks: i64, src: i64, target: i64) -> i64 
     return -1;
 }
 
-fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
     while true {
@@ -2290,13 +2290,22 @@ fn check_generic_def_site_bounds(toks: i64, src: i64, diag_out: i64, ctx: i64) -
                                 if fmx_ast_tag(bounds, bi) == tp_idx {
                                     tp_bound_count += 1;
                                     let bname: i64 = fmx_ast_a(bounds, bi);
-                                    let iface_lb: i64 = syn_find_iface_lbrace(ctx, toks, src, bname);
-                                    if iface_lb < 0 {
+                                    let iface_di_g: i64 = fc2_iface_decl_find_by_name(v2, toks, src, bname);
+                                    if iface_di_g < 0 {
                                         all_bounds_known = false;
                                     } else {
-                                        let iface_rb: i64 = skip_balanced(toks, iface_lb, TOK_LBRACE, TOK_RBRACE);
-                                        if iface_find_method_in_body(toks, src, iface_lb, iface_rb, mtok) >= 0 {
-                                            method_ok = true;
+                                        var imi_g: i64 = 0;
+                                        while imi_g < v2.n_iface_methods {
+                                            if fc2_iface_method_owner(v2, imi_g) == iface_di_g && (fc2_iface_method_flags(v2, imi_g) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                                                let fm_g: i64 = fc2_iface_method_name(v2, imi_g);
+                                                if fm_g >= 0 && tok_eq_tok(toks, src, fm_g, mtok) {
+                                                    method_ok = true;
+                                                    break;
+                                                }
+                                            }
+                                            imi_g += 1;
+                                        }
+                                        if method_ok {
                                             break;
                                         }
                                     }

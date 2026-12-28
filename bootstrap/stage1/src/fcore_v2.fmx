@@ -189,6 +189,7 @@ const FC2_DECL_GLOBAL: i64 = 5;
 const FC2_DECL_FN: i64 = 6;
 const FC2_DECL_IMPL: i64 = 7;
 const FC2_DECL_RAW_ASM: i64 = 8;
+const FC2_DECL_GHOST_FN: i64 = 9;
 
 const FC2_DFLAG_PUB: i64 = 1;
 const FC2_DFLAG_EXPORT: i64 = 2;
@@ -2948,6 +2949,18 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             pending_export = false;
             pending_start = pending_end;
             m.n_top_ghosts += 1;
+            if tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_IDENT {
+                fmx_ast_push(m.decls, FC2_DECL_GHOST_FN, p, p + 1, 0);
+                m.n_decls += 1;
+                let _gh_id: i64 = fc2_record_fn_hdr(inout m, toks, src, p + 2);
+                if _gh_id >= 0 {
+                    let gh_bp: i64 = fc2_fn_hdr_body_pos(m, _gh_id);
+                    if gh_bp >= 0 && (tok_kind(toks, gh_bp) == TOK_LBRACE || is_expr_fn_arrow(toks, gh_bp)) {
+                        p = skip_fn_body(toks, gh_bp);
+                        continue;
+                    }
+                }
+            }
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
@@ -2996,6 +3009,18 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         if tok_is_kw(toks, src, p, "ghost") {
             pending_start = pending_end;
             m.n_top_ghosts += 1;
+            if tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_IDENT {
+                fmx_ast_push(m.decls, FC2_DECL_GHOST_FN, decl_start, p + 1, dflags);
+                m.n_decls += 1;
+                let _gh_id2: i64 = fc2_record_fn_hdr(inout m, toks, src, p + 2);
+                if _gh_id2 >= 0 {
+                    let gh_bp2: i64 = fc2_fn_hdr_body_pos(m, _gh_id2);
+                    if gh_bp2 >= 0 && (tok_kind(toks, gh_bp2) == TOK_LBRACE || is_expr_fn_arrow(toks, gh_bp2)) {
+                        p = skip_fn_body(toks, gh_bp2);
+                        continue;
+                    }
+                }
+            }
             p = skip_extern_decl(toks, p + 1);
             continue;
         }
