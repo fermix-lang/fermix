@@ -2933,9 +2933,9 @@ fn fc_init_lib_ctx(
                 break;
             }
             if sk == TOK_LPAREN {
-                p = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
+                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
             } else if sk == TOK_LBRACKET {
-                p = core_skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
+                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
             } else {
                 p += 1;
             }
