@@ -56,8 +56,8 @@ GATED_GLOB_PATTERNS: tuple[str, ...] = (
 HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/abi_ir.fmx": {
         "tok_is_kw": 141,
-        "skip_balanced": 49,
-        "tok_kind": 276,
+        "skip_balanced": 48,
+        "tok_kind": 270,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker.fmx": {
@@ -127,9 +127,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
-        "tok_is_kw": 277,
+        "tok_is_kw": 252,
         "skip_balanced": 111,
-        "tok_kind": 546,
+        "tok_kind": 535,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {

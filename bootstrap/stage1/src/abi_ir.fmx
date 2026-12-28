@@ -442,41 +442,21 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
             }
             let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
             var has_payload: bool = false;
-            var vp: i64 = lb + 1;
-            while vp < rb - 1 && tok_kind(toks, vp) != TOK_EOF {
-                vp += 1;
-                if tok_kind(toks, vp) == TOK_LPAREN {
-                    has_payload = true;
-                    vp = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
-                } else if tok_kind(toks, vp) == TOK_EQ {
-                    vp += 1;
-                    if tok_kind(toks, vp) == TOK_MINUS {
-                        vp += 1;
-                    }
-                    if tok_kind(toks, vp) == TOK_INT {
-                        vp += 1;
-                    }
-                }
-                if tok_kind(toks, vp) == TOK_COMMA {
-                    vp += 1;
-                }
-            }
-            if has_payload {
-                flags = flags | ABI_FLAG_PAYLOAD_ENUM;
-            }
             let first_v: i64 = amod.n_variants;
             var vcount: i64 = 0;
             var next_disc: i64 = 0;
-            vp = lb + 1;
+            var vp: i64 = lb + 1;
             while vp < rb - 1 && tok_kind(toks, vp) != TOK_EOF {
                 let vname_pos: i64 = vp;
                 var disc_val: i64 = next_disc;
-                var unused_has_payload: bool = false;
-                vp = et_skip_enum_variant_tail(toks, vp + 1, next_disc, inout disc_val, inout unused_has_payload);
+                vp = et_skip_enum_variant_tail(toks, vp + 1, next_disc, inout disc_val, inout has_payload);
                 fmx_ast_push(amod.variants, disc_val, vname_pos, 0, 0);
                 amod.n_variants += 1;
                 vcount += 1;
                 next_disc = disc_val + 1;
+            }
+            if has_payload {
+                flags = flags | ABI_FLAG_PAYLOAD_ENUM;
             }
             fmx_ast_push(amod.enums, flags, name_pos, first_v, vcount);
             amod.n_enums += 1;
@@ -2164,38 +2144,6 @@ fn abi_emit_res_guard_name(toks: i64, src: i64, ctx: i64, out: i64, ok_pos: i64,
     fmx_str_push_cstr(out, "_");
     emit_tok_text(toks, src, out, err_pos);
     fmx_str_push_cstr(out, "_DEFINED");
-}
-
-fn abi_header_needs_str(amod: AbiModule) -> bool using (FFI) {
-    var ti: i64 = 0;
-    while ti < amod.n_types {
-        if fmx_ast_tag(amod.types, ti) == 0 && (fmx_ast_a(amod.types, ti) == ABI_PRIM_STR || fmx_ast_a(amod.types, ti) == ABI_PRIM_CSTR) {
-            return true;
-        }
-        ti += 1;
-    }
-    return false;
-}
-
-fn abi_header_needs_atomics(amod: AbiModule, has_resilient: bool, has_closure: bool) -> bool using (FFI) {
-    if has_resilient || has_closure {
-        return true;
-    }
-    var ti: i64 = 0;
-    while ti < amod.n_types {
-        let tag: i64 = fmx_ast_tag(amod.types, ti);
-        if tag == 2 || tag == 3 || tag == 6 {
-            return true;
-        }
-        if tag == 0 {
-            let p: i64 = fmx_ast_a(amod.types, ti);
-            if p == ABI_PRIM_STR || p == ABI_PRIM_CSTR || p == ABI_PRIM_CLOSURE || p == ABI_PRIM_USIZE || p == ABI_PRIM_ISIZE {
-                return true;
-            }
-        }
-        ti += 1;
-    }
-    return false;
 }
 
 const ABI_CL_STR: i64 = 1;
