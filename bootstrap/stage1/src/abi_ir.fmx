@@ -1045,58 +1045,6 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
     return false;
 }
 
-fn abi_emit_type_aliases(amod: AbiModule, toks: i64, src: i64, h_out: i64, include_internal: bool, after_structs: bool) using (FFI) {
-    var _once: bool = true;
-    while _once {
-        _once = false;
-        var p: i64 = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            if tok_kind(toks, p) == TOK_AT {
-                p = skip_decorator(toks, p);
-                continue;
-            }
-            var is_pub: bool = false;
-            if tok_is_kw(toks, src, p, "pub") {
-                is_pub = true;
-                p += 1;
-            }
-            if tok_is_kw(toks, src, p, "type") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_EQ {
-                if (include_internal || is_pub) && !tok_is_kw(toks, src, p + 3, "using") {
-                    let refs_user: bool = abi_is_declared_user_type(amod, toks, src, p + 3);
-                    if refs_user == after_structs {
-                        fmx_str_push_cstr(h_out, "typedef ");
-                        if tok_kind(toks, p + 3) == TOK_LBRACKET {
-                            var ap: i64 = emit_c_type(toks, src, h_out, p + 4);
-                            fmx_str_push_cstr(h_out, " ");
-                            emit_tok_text(toks, src, h_out, p + 1);
-                            fmx_str_push_cstr(h_out, "[");
-                            if tok_kind(toks, ap) == TOK_SEMI {
-                                ap += 1;
-                            }
-                            if tok_kind(toks, ap) != TOK_RBRACKET {
-                                emit_expr(toks, src, h_out, ap);
-                            }
-                            fmx_str_push_cstr(h_out, "];\n");
-                        } else {
-                            emit_c_type(toks, src, h_out, p + 3);
-                            fmx_str_push_cstr(h_out, " ");
-                            emit_tok_text(toks, src, h_out, p + 1);
-                            fmx_str_push_cstr(h_out, ";\n");
-                        }
-                    }
-                }
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-            p += 1;
-        }
-    }
-}
-
 fn abi_emit_exported_statics(toks: i64, src: i64, h_out: i64, ctx: i64) using (FFI) {
     var _once: bool = true;
     while _once {

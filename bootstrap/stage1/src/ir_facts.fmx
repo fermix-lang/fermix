@@ -137,38 +137,6 @@ fn core_fixed_array_len_const(toks: i64, src: i64, pos: i64) -> i64 using (FFI) 
     return res;
 }
 
-fn core_array_lit_len(toks: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
-    if e - s < 2 || tok_kind(toks, s) != TOK_LBRACKET {
-        return -1;
-    }
-    if core_skip_balanced(toks, s, TOK_LBRACKET, TOK_RBRACKET) != e {
-        return -1;
-    }
-    if core_is_fixed_array_type(toks, src, s) {
-        return core_fixed_array_len_const(toks, src, s);
-    }
-    if s + 2 == e {
-        return 0;
-    }
-    var count: i64 = 1;
-    var p: i64 = s + 1;
-    var depth: i64 = 0;
-    while p < e - 1 {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
-            depth += 1;
-        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
-            if depth > 0 { depth -= 1; }
-        } else if k == TOK_COMMA && depth == 0 {
-            if p + 1 < e - 1 {
-                count += 1;
-            }
-        }
-        p += 1;
-    }
-    return count;
-}
-
 fn core_is_unsigned_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, pos, "u8") || tok_is_kw(toks, src, pos, "u16") || tok_is_kw(toks, src, pos, "u32") || tok_is_kw(toks, src, pos, "u64") || tok_is_kw(toks, src, pos, "usize");
 }
@@ -928,47 +896,6 @@ fn core_collect_guard_facts_ext(toks: i64, src: i64, raw_s: i64, raw_e: i64, env
 
 fn core_collect_guard_facts(toks: i64, src: i64, raw_s: i64, raw_e: i64, env: i64, env_head: i64) -> i64 using (FFI) {
     return core_collect_guard_facts_ext(toks, src, raw_s, raw_e, env, env_head, false);
-}
-
-fn core_seed_fn_param_env(toks: i64, src: i64, name_pos: i64, env: i64) -> i64 using (FFI) {
-    var head: i64 = -1;
-    var p: i64 = name_pos + 1;
-    if tok_kind(toks, p) == TOK_LBRACKET {
-        p = core_skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-    }
-    if tok_kind(toks, p) != TOK_LPAREN {
-        return -1;
-    }
-    let after_p: i64 = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-    var pp: i64 = p + 1;
-    while pp < after_p - 1 && tok_kind(toks, pp) != TOK_EOF {
-        if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
-            pp += 1;
-        }
-        if pp < after_p - 1 && tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
-            let ty_pos: i64 = pp + 2;
-            if core_is_fixed_array_type(toks, src, ty_pos) {
-                let n: i64 = core_fixed_array_len_const(toks, src, ty_pos);
-                if n > 0 {
-                    head = fmx_ast_push(env, pp, n, 4, head);
-                }
-            } else if core_is_unsigned_type_tok(toks, src, ty_pos) {
-                head = fmx_ast_push(env, pp, 0, 8, head);
-                if tok_is_kw(toks, src, ty_pos, "u8") {
-                    head = fmx_ast_push(env, pp, 255, 2, head);
-                } else if tok_is_kw(toks, src, ty_pos, "u16") {
-                    head = fmx_ast_push(env, pp, 65535, 2, head);
-                }
-            }
-        }
-        while pp < after_p - 1 && tok_kind(toks, pp) != TOK_COMMA && tok_kind(toks, pp) != TOK_EOF {
-            if tok_kind(toks, pp) == TOK_LBRACKET { pp = core_skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET); }
-            else if tok_kind(toks, pp) == TOK_LPAREN { pp = core_skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN); }
-            else { pp += 1; }
-        }
-        if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
-    }
-    return head;
 }
 
 fn core_eval_index_interval(

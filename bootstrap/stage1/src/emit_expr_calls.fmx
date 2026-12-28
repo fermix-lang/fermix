@@ -66,21 +66,6 @@ fn ec_skip_balanced_any(stream: i64, p: i64) -> i64 using (FFI) {
     return p + 1;
 }
 
-fn ec_skip_to_comma(stream: i64, p: i64, limit: i64) -> i64 using (FFI) {
-    var cur: i64 = p;
-    while cur < limit {
-        let k: i64 = tok_kind(stream, cur);
-        if k == TOK_COMMA || k == TOK_EOF {
-            break;
-        }
-        cur = ec_skip_balanced_any(stream, cur);
-    }
-    if cur < limit && tok_kind(stream, cur) == TOK_COMMA {
-        cur += 1;
-    }
-    return cur;
-}
-
 fn ec_is_fn_ptr_tok(stream: i64, src: i64, p: i64) -> bool using (FFI) {
     return tok_is_kw(stream, src, p, "fn") && tok_kind(stream, p + 1) == TOK_LPAREN;
 }
