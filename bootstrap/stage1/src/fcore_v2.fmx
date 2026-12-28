@@ -2966,7 +2966,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             if !is_gen {
-                fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, m.n_decls);
+                let sdef_idx: i64 = m.n_decls;
+                fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, sdef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_STRUCT, kw_pos, np, 0);
                 m.n_decls += 1;
             } else {
@@ -3075,7 +3076,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 m.n_globals += 1;
             }
             if is_const { dflags = dflags | FC2_DFLAG_CONST; }
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, m.n_decls);
+            let gdef_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, gdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_GLOBAL, decl_start, p, dflags);
             m.n_decls += 1;
             p = skip_extern_decl(toks, p + 1);
@@ -3097,7 +3099,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if fn_is_export_generic(toks, src, p) { dflags = dflags | FC2_DFLAG_EXPORT_GENERIC; }
             }
             if tok_is_kw(toks, src, fn_name_pos, "main") { dflags = dflags | FC2_DFLAG_MAIN; }
-            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, m.n_decls);
+            let fdef_idx: i64 = m.n_decls;
+            fc2_attach_pending_attrs(inout m, pending_attrs, inout n_pending_attrs, fdef_idx);
             fmx_ast_push(m.decls, FC2_DECL_FN, decl_start, p, dflags);
             m.n_decls += 1;
             let fn_name: i64 = p + 1;
