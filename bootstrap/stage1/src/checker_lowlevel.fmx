@@ -55,7 +55,7 @@ fn cl_fn_body_end_v2(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64, body
             return be;
         }
     }
-    return skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+    return skip_fn_body(toks, body_lb);
 }
 
 fn cl_skip_turbofish_opt(toks: i64, p: i64) -> i64 using (FFI) {
@@ -259,18 +259,21 @@ fn check_top_level_asm_block(toks: i64, src: i64, diag_out: i64, lb: i64) -> i64
     return 0;
 }
 
-fn check_naked_fn_decl(toks: i64, src: i64, diag_out: i64, naked_at: i64, fn_kw_pos: i64) -> i64 using (FFI) {
+fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, naked_at: i64, fn_kw_pos: i64) -> i64 using (FFI) {
     var _once: bool = true;
     while _once {
         _once = false;
         var errs: i64 = 0;
         let fn_pos: i64 = fn_kw_pos + 1;
-        let lp: i64 = cl_skip_balanced_opt(toks, fn_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+        let hi: i64 = fc2_find_fn_hdr(v2, fn_pos);
+        if hi < 0 {
+            return 0;
+        }
+        let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
         if tok_kind(toks, lp) != TOK_LPAREN {
             return 0;
         }
-        var cur: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-        cur = skip_fn_ret(toks, src, cur);
+        let cur: i64 = fc2_fn_hdr_after_params(v2, hi);
         let flags: i64 = parse_using_flags(toks, src, cur);
         if !has_flag_asm(flags) {
             emit_diag_with_hint(
@@ -280,13 +283,11 @@ fn check_naked_fn_decl(toks: i64, src: i64, diag_out: i64, naked_at: i64, fn_kw_
             );
             errs += 1;
         }
-        cur = skip_using_clause(toks, src, cur);
-        cur = skip_where_clause(toks, src, cur);
-        if tok_kind(toks, cur) != TOK_LBRACE {
+        let lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if lb < 0 || tok_kind(toks, lb) != TOK_LBRACE {
             return errs;
         }
-        let lb: i64 = cur;
-        let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+        let rb: i64 = skip_fn_body(toks, lb);
         var bp: i64 = lb + 1;
         var asm_count: i64 = 0;
         var body_errs: i64 = 0;
@@ -394,7 +395,7 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                     errs += 1;
                 }
                 if owner_k == FC2_DECL_FN {
-                    errs += check_naked_fn_decl(toks, src, diag_out, p, fmx_ast_b(v2.decls, owner));
+                    errs += check_naked_fn_decl(v2, toks, src, diag_out, p, fmx_ast_b(v2.decls, owner));
                 } else {
                     emit_diag(diag_out, src, toks, p, "E1006", -1, "`@naked` attribute is only valid on `fn` declarations");
                     errs += 1;
