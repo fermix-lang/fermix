@@ -266,6 +266,7 @@ LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
     "ec_tok_eq_cstr",
     "ei_slice_eq",
     "prl_slice_eq_cstr",
+    "et_tok_slice_eq",
     "lean_slice_eq",
     "tv_find_top_tok",
     "tv_find_top_tok_or_neg1",
@@ -326,6 +327,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_expr_types.fmx": {
         "core_skip_balanced": 19,
         "prl_slice_eq_cstr": 140,
+        "et_tok_slice_eq": 45,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
         "core_skip_balanced": 29,
@@ -400,7 +402,7 @@ LEGACY_TOKEN_SCAN_WRAPPER_DEFS: dict[str, tuple[str, ...]] = {
         "is_fixed_arith_tok_or_infer",
         "find_infer_expr_end",
     ),
-    "bootstrap/stage1/src/emit_expr_types.fmx": ("prl_slice_eq_cstr",),
+    "bootstrap/stage1/src/emit_expr_types.fmx": ("prl_slice_eq_cstr", "et_tok_slice_eq"),
     "bootstrap/stage1/src/emit_lean.fmx": (
         "lean_slice_eq",
         "lean_emit_ident",

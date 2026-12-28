@@ -1591,7 +1591,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             if tok_is_kw(toks, src, np, "frozen") || tok_is_kw(toks, src, np, "resilient") { np += 1; }
             if tok_is_kw(toks, src, np, "enum") {
                 let edef_idx: i64 = m.n_decls;
-                fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, 0, 0);
+                fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, np + 1, 0);
                 m.n_decls += 1;
                 while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
                 fc2_collect_enum_variants(inout m, toks, edef_idx, p);
@@ -1610,7 +1610,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         }
         if tok_is_kw(toks, src, p, "enum") {
             let edef_idx: i64 = m.n_decls;
-            fmx_ast_push(m.decls, FC2_DECL_ENUM, p, 0, 0);
+            fmx_ast_push(m.decls, FC2_DECL_ENUM, p, p + 1, 0);
             m.n_decls += 1;
             while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
             fc2_collect_enum_variants(inout m, toks, edef_idx, p);
@@ -1886,6 +1886,33 @@ fn fc2_find_fn_idx(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> i64
 
 fn fc2_find_fn_id(v2: FcoreV2Module, toks: i64, src: i64, name: SymId) -> FnId using (FFI) {
     return fn_id_new(fc2_find_fn_idx(v2, toks, src, name.idx));
+}
+
+fn fc2_find_fn_sig_idx(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let sig_name: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        if sig_name == name_pos || tok_eq_tok(toks, src, sig_name, name_pos) {
+            return fi;
+        }
+        fi += 1;
+    }
+    return -1;
+}
+
+fn fc2_find_fn_sig_id(v2: FcoreV2Module, toks: i64, src: i64, name: SymId) -> FnId using (FFI) {
+    return fn_id_new(fc2_find_fn_sig_idx(v2, toks, src, name.idx));
+}
+
+fn fc2_is_expr_delim_at(toks: i64, p: i64) -> bool using (FFI) {
+    let k: i64 = tok_kind(toks, p);
+    return k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET
+        || k == TOK_RBRACE || k == TOK_LBRACE || k == TOK_EOF;
+}
+
+fn fc2_expr_flags(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || eid.idx >= m.n_exprs { return 0; }
+    return fmx_ast_a(m.expr_aux, eid.idx);
 }
 
 // ============================================================================
