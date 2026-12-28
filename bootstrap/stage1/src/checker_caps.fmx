@@ -1261,7 +1261,7 @@ fn tok_name_has_method_suffix(toks: i64, src: i64, fn_tok_pos: i64, method_tok_p
     );
 }
 
-fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     let ext_env: i64 = fmx_ast_new();
     var ext_head: i64 = -1;
     let cap_env: i64 = fmx_ast_new();
@@ -1270,50 +1270,32 @@ fn check_unused_capabilities(toks: i64, src: i64, diag_out: i64) -> i64 using (F
     let fn_end: i64 = fmx_ast_new();
     var fn_count: i64 = 0;
 
-    var p: i64 = 0;
-    while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_AT {
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        if k == TOK_IDENT && cap_tok_eq(toks, src, p, "extern") {
-            var ep: i64 = p + 1;
-            if tok_kind(toks, ep) == TOK_STR {
-                ep += 1;
-            }
-            if cap_is_kw(toks, src, ep, "fn") && tok_kind(toks, ep + 1) == TOK_IDENT {
-                let np: i64 = ep + 1;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0 {
+            let np: i64 = fmx_ast_b(v2.decls, di) + 1;
+            if tok_kind(toks, np) == TOK_IDENT {
                 ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
             }
-            p = skip_extern_decl(toks, p + 1);
-            continue;
         }
-        if cap_is_fn_hdr_at(toks, src, p, k) {
-            let name_pos: i64 = p + 1;
-            var q: i64 = cap_skip_opt_group(toks, name_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            if tok_kind(toks, q) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            q = skip_fn_ret(toks, src, core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN));
-            let using_pos: i64 = q;
-            let flags: i64 = parse_using_flags(toks, src, q);
-            q = skip_where_clause(toks, src, skip_using_clause(toks, src, q));
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let body_end: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                cap_head = fmx_ast_push(cap_env, fn_count + 1, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), cap_head);
-                fmx_ast_push(fn_meta, flags, name_pos, using_pos, q);
-                fmx_ast_push(fn_end, body_end, 0, 0, 0);
-                fn_count += 1;
-                p = body_end;
-                continue;
-            }
+        di += 1;
+    }
+
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+        let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if name_pos >= 0 && rp >= 0 && q >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, q) == TOK_LBRACE {
+            let using_pos: i64 = skip_fn_ret(toks, src, rp);
+            let flags: i64 = parse_using_flags(toks, src, using_pos);
+            let body_end: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            cap_head = fmx_ast_push(cap_env, fn_count + 1, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), cap_head);
+            fmx_ast_push(fn_meta, flags, name_pos, using_pos, q);
+            fmx_ast_push(fn_end, body_end, 0, 0, 0);
+            fn_count += 1;
         }
-        p += 1;
+        hi += 1;
     }
 
     let fn_direct: i64 = fmx_ast_new();
@@ -2012,7 +1994,7 @@ fn nu_chk_body(
     }
 }
 
-fn check_named_using_and_with(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     if nu_chk_has_legacy_postfix_inout(toks, src) {
         return 0;
     }
@@ -2056,30 +2038,17 @@ fn check_named_using_and_with(toks: i64, src: i64, diag_out: i64) -> i64 using (
     var used_head: i64 = -1;
     var errs: i64 = 0;
 
-    // Pass 1: Collect top-level `fn` declarations with named `using(...)` capabilities
-    var brace_depth: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_EOF { break; }
-        if tk == TOK_LBRACE { brace_depth += 1; p += 1; continue; }
-        if tk == TOK_RBRACE { brace_depth -= 1; p += 1; continue; }
-        if brace_depth == 0 && tk == TOK_IDENT && cap_tok_eq(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_name_tok: i64 = p + 1;
-            let lp: i64 = cap_skip_opt_group(toks, p + 2, TOK_LBRACKET, TOK_RBRACKET);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let after_lp: i64 = core_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var q: i64 = after_lp;
-                while true {
-                    let qk: i64 = tok_kind(toks, q);
-                    if qk == TOK_EOF || qk == TOK_LBRACE || qk == TOK_SEMI {
-                        break;
-                    }
-                    if qk == TOK_IDENT && (cap_tok_eq(toks, src, q, "using") || cap_tok_eq(toks, src, q, "where")) {
-                        break;
-                    }
-                    q = cap_skip_paren_or_bracket(toks, q, qk);
-                }
+    // Pass 1: Collect top-level `fn` declarations with named `using(...)` capabilities via v2.decls/fn_hdr
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let df: i64 = fmx_ast_c(v2.decls, di);
+        if dk == FC2_DECL_FN && (df & FC2_DFLAG_SUBSCRIPT) == 0 {
+            let fn_name_tok: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let hi: i64 = fc2_find_fn_hdr(v2, fn_name_tok);
+            if hi >= 0 && fc2_fn_hdr_has_using(v2, hi) {
+                let after_lp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                let q: i64 = skip_fn_ret(toks, src, after_lp);
                 if cap_is_kw(toks, src, q, "using") && tok_kind(toks, q + 1) == TOK_LPAREN {
                     let after_u: i64 = core_skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
                     let using_rp: i64 = after_u - 1;
@@ -2105,10 +2074,10 @@ fn check_named_using_and_with(toks: i64, src: i64, diag_out: i64) -> i64 using (
                             it = it_end + 1;
                         }
                         let cap_head: i64 = nu_chk_reverse_list(cap_tmp, rev_caps, cap_pool);
-                        let bq: i64 = cap_skip_to_lbrace(toks, after_u, -1, true);
+                        let bq: i64 = fc2_fn_hdr_body_pos(v2, hi);
                         var lb_pos: i64 = -1;
                         var rb_pos: i64 = -1;
-                        if tok_kind(toks, bq) == TOK_LBRACE {
+                        if bq >= 0 && tok_kind(toks, bq) == TOK_LBRACE {
                             lb_pos = bq;
                             rb_pos = core_skip_balanced(toks, bq, TOK_LBRACE, TOK_RBRACE) - 1;
                         }
@@ -2116,23 +2085,17 @@ fn check_named_using_and_with(toks: i64, src: i64, diag_out: i64) -> i64 using (
                         fn_count += 1;
                         fn_head = fmx_ast_push(fn_list, fid, fn_name_tok, 0, fn_head);
                         fmx_ast_push(fn_sig, fn_name_tok, lb_pos, rb_pos, cap_head);
-                        if rb_pos >= 0 {
-                            p = rb_pos + 1;
-                            continue;
-                        }
-                        p = bq + 1;
-                        continue;
                     }
                 }
             }
         }
-        p += 1;
+        di += 1;
     }
 
     // Pass 2: Validate every top-level `fn` body for `with(...)`, `E1003`, `E1004`, `E1007`, `E2001`, and usage
     let vt_pool: i64 = fmx_ast_new();
-    brace_depth = 0;
-    p = 0;
+    var brace_depth: i64 = 0;
+    var p: i64 = 0;
     while true {
         let tk: i64 = tok_kind(toks, p);
         if tk == TOK_EOF { break; }

@@ -561,75 +561,48 @@ fn tok_list_contains(arr: i64, n: i64, toks: i64, src: i64, pos: i64) -> bool us
 // Issue #393 Item 1).
 
 
-fn check_must_use(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     let mu_fns: i64 = fmx_ast_new();
     var muf_n: i64 = 0;
     let mu_types: i64 = fmx_ast_new();
     var mut_n: i64 = 0;
 
-    var p: i64 = 0;
-    var has_mu: bool = false;
-    while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_AT {
-            if tok_is_kw(toks, src, p + 1, "must_use") {
-                has_mu = true;
-            }
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "pub") || tok_is_kw(toks, src, p, "frozen") || tok_is_kw(toks, src, p, "resilient") || tok_is_kw(toks, src, p, "comptime") {
-            p += 1;
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "export") || tok_is_kw(toks, src, p, "extern") {
-            if tok_kind(toks, p + 1) == TOK_STR {
-                p += 2;
-                continue;
-            }
-            has_mu = false;
-            p += 1;
-            continue;
-        }
-        if (tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum")) && tok_kind(toks, p + 1) == TOK_IDENT {
-            if has_mu {
-                fmx_ast_push(mu_types, 1, p + 1, 0, 0);
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        if (dk == FC2_DECL_STRUCT || dk == FC2_DECL_ENUM) && fc2_decl_has_attr(v2, toks, src, di, "must_use") {
+            let tname: i64 = fmx_ast_b(v2.decls, di);
+            if tname >= 0 && tok_kind(toks, tname) == TOK_IDENT {
+                fmx_ast_push(mu_types, 1, tname, 0, 0);
                 mut_n += 1;
             }
-            has_mu = false;
-            p = syn_skip_opt_block(toks, syn_skip_to_lbrace_plain(toks, p + 2));
-            continue;
-        }
-        if syn_is_fn_or_sub(toks, src, p) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_name: i64 = p + 1;
-            if has_mu {
-                fmx_ast_push(mu_fns, 1, fn_name, 0, 0);
+        } else if dk == FC2_DECL_FN && fc2_decl_has_attr(v2, toks, src, di, "must_use") {
+            let fp: i64 = fmx_ast_b(v2.decls, di);
+            if tok_kind(toks, fp + 1) == TOK_IDENT {
+                fmx_ast_push(mu_fns, 1, fp + 1, 0, 0);
                 muf_n += 1;
             }
-            has_mu = false;
-            let cur: i64 = syn_skip_fn_hdr_after_name(toks, src, fn_name + 1);
-            if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-                p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-            p += 1;
-            continue;
         }
-        if tok_is_kw(toks, src, p, "impl") {
-            has_mu = false;
-            while true {
-                let ik: i64 = tok_kind(toks, p);
-                if ik == TOK_LBRACE || ik == TOK_EOF { break; }
-                p += 1;
+        di += 1;
+    }
+
+    var ib: i64 = 0;
+    while ib < v2.n_impl_bindings {
+        let fm: i64 = fc2_impl_first_method(v2, ib);
+        let mc: i64 = fc2_impl_method_count(v2, ib);
+        var mi: i64 = 0;
+        while mi < mc {
+            let idx: i64 = fm + mi;
+            if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_MUST_USE) != 0 {
+                let mname: i64 = fc2_iface_method_name(v2, idx);
+                if mname >= 0 && tok_kind(toks, mname) == TOK_IDENT {
+                    fmx_ast_push(mu_fns, 1, mname, 0, 0);
+                    muf_n += 1;
+                }
             }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p += 1;
-            }
-            continue;
+            mi += 1;
         }
-        has_mu = false;
-        p += 1;
+        ib += 1;
     }
 
     if muf_n == 0 && mut_n == 0 {
@@ -639,39 +612,27 @@ fn check_must_use(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FF
     }
 
     if mut_n > 0 {
-        p = 0;
-        while true {
-            if tok_kind(toks, p) == TOK_EOF { break; }
-            if syn_is_fn_or_sub(toks, src, p) && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fn_name: i64 = p + 1;
-                let lp: i64 = syn_skip_opt_group(toks, fn_name + 1, TOK_LBRACKET, TOK_RBRACKET);
-                if tok_kind(toks, lp) == TOK_LPAREN {
-                    let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                    if tok_kind(toks, rp) == TOK_ARROW && tok_kind(toks, rp + 1) == TOK_IDENT {
-                        if tok_list_contains(mu_types, mut_n, toks, src, rp + 1) && !tok_list_contains(mu_fns, muf_n, toks, src, fn_name) {
-                            fmx_ast_push(mu_fns, 1, fn_name, 0, 0);
-                            muf_n += 1;
-                        }
-                    }
+        var hi2: i64 = 0;
+        while hi2 < v2.n_fn_hdrs {
+            let fn_name2: i64 = fc2_fn_hdr_name(v2, hi2);
+            let rp2: i64 = fc2_fn_hdr_after_params(v2, hi2);
+            if fn_name2 >= 0 && rp2 >= 0 && tok_kind(toks, fn_name2) == TOK_IDENT && tok_kind(toks, rp2) == TOK_ARROW && tok_kind(toks, rp2 + 1) == TOK_IDENT {
+                if tok_list_contains(mu_types, mut_n, toks, src, rp2 + 1) && !tok_list_contains(mu_fns, muf_n, toks, src, fn_name2) {
+                    fmx_ast_push(mu_fns, 1, fn_name2, 0, 0);
+                    muf_n += 1;
                 }
             }
-            p += 1;
+            hi2 += 1;
         }
     }
 
     var errs: i64 = 0;
-    p = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if tok_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if syn_is_fn_or_sub(toks, src, p) && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_name: i64 = p + 1;
-            let cur: i64 = syn_skip_fn_hdr_after_name(toks, src, fn_name + 1);
-            if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
+        let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if fn_name >= 0 && cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
+            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                 var q: i64 = cur + 1;
                 while q < body_end - 1 {
                     let qk: i64 = tok_kind(toks, q);
@@ -738,11 +699,8 @@ fn check_must_use(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FF
                     }
                     q += 1;
                 }
-                p = body_end;
-                continue;
-            }
         }
-        p += 1;
+        hi += 1;
     }
     fmx_ast_free(mu_fns);
     fmx_ast_free(mu_types);
@@ -1611,44 +1569,29 @@ fn check_dyn_interfaces(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 usi
     return errs;
 }
 
-fn check_operator_overloads(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let seen_types: i64 = fmx_ast_new();
     let seen_ops: i64 = fmx_ast_new();
     var seen_n: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if !tok_is_kw(toks, src, p, "impl") {
-            p += 1;
-            continue;
-        }
-        var trait_pos: i64 = -1;
-        var itype: i64 = -1;
-        var lb: i64 = -1;
-        if !impl_parse_header(toks, src, p, inout trait_pos, inout itype, inout lb) {
-            p += 1;
-            continue;
-        }
-        let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-        var cur: i64 = lb + 1;
-        while cur < rb - 1 && tok_kind(toks, cur) != TOK_EOF {
-            if !tok_is_kw(toks, src, cur, "fn") {
-                cur += 1;
+    var ib: i64 = 0;
+    while ib < v2.n_impl_bindings {
+        let itype: i64 = fc2_impl_type_tok(v2, ib);
+        let rb: i64 = fc2_impl_body_rb(v2, ib);
+        let fm: i64 = fc2_impl_first_method(v2, ib);
+        let mc: i64 = fc2_impl_method_count(v2, ib);
+        var mi_op: i64 = 0;
+        while mi_op < mc {
+            let idx: i64 = fm + mi_op;
+            if (fc2_iface_method_flags(v2, idx) & FC2_IFACE_MFLAG_SUBSCRIPT) != 0 {
+                mi_op += 1;
                 continue;
             }
-            let mname: i64 = cur + 1;
+            let mname: i64 = fc2_iface_method_name(v2, idx);
             let op_kind: i64 = operator_method_op(toks, src, mname);
-            let lp: i64 = syn_skip_opt_group(toks, mname + 1, TOK_LBRACKET, TOK_RBRACKET);
-            if op_kind == 0 || tok_kind(toks, lp) != TOK_LPAREN {
-                if tok_kind(toks, lp) == TOK_LPAREN {
-                    let sk: i64 = syn_skip_clauses(toks, src, skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN));
-                    if tok_kind(toks, sk) == TOK_LBRACE {
-                        cur = skip_balanced(toks, sk, TOK_LBRACE, TOK_RBRACE);
-                        continue;
-                    }
-                }
-                cur += 1;
+            let lp: i64 = fc2_iface_method_lp(v2, idx);
+            if op_kind == 0 || lp < 0 || tok_kind(toks, lp) != TOK_LPAREN {
+                mi_op += 1;
                 continue;
             }
             if check_operator_target_value_type(toks, src, diag_out, itype) == 0 {
@@ -1761,12 +1704,10 @@ fn check_operator_overloads(toks: i64, src: i64, diag_out: i64) -> i64 using (FF
                     }
                     bp += 1;
                 }
-                cur = body_rb;
-                continue;
             }
-            cur = after;
+            mi_op += 1;
         }
-        p = rb;
+        ib += 1;
     }
     fmx_ast_free(seen_ops);
     fmx_ast_free(seen_types);
@@ -2024,129 +1965,121 @@ fn iface_find_method_in_body(toks: i64, src: i64, lb: i64, rb: i64, target_name:
     return -1;
 }
 
-fn check_impl_interface_conformance(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     if fmx_ast_a(ctx, CTX_INTERFACES) == 0 {
         return 0;
     }
-    var p: i64 = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if !tok_is_kw(toks, src, p, "impl") {
-            p += 1;
-            continue;
-        }
-        var trait_pos: i64 = -1;
-        var itype: i64 = -1;
-        var impl_lb: i64 = -1;
-        if !impl_parse_header(toks, src, p, inout trait_pos, inout itype, inout impl_lb) {
-            p += 1;
-            continue;
-        }
-        let impl_rb: i64 = skip_balanced(toks, impl_lb, TOK_LBRACE, TOK_RBRACE);
+    var ib: i64 = 0;
+    while ib < v2.n_impl_bindings {
+        let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
+        let itype: i64 = fc2_impl_type_tok(v2, ib);
+        let imp_fm: i64 = fc2_impl_first_method(v2, ib);
+        let imp_mc: i64 = fc2_impl_method_count(v2, ib);
         if trait_pos >= 0 {
-            let iface_lb: i64 = syn_find_iface_lbrace(ctx, toks, src, trait_pos);
-            if iface_lb >= 0 {
-                let iface_rb: i64 = skip_balanced(toks, iface_lb, TOK_LBRACE, TOK_RBRACE);
-                var ip: i64 = iface_lb + 1;
-                while ip < iface_rb - 1 && tok_kind(toks, ip) != TOK_EOF {
-                    if tok_is_kw(toks, src, ip, "fn") && tok_kind(toks, ip + 1) == TOK_IDENT {
-                        let req_mname: i64 = ip + 1;
-                        let req_lp: i64 = syn_skip_opt_group(toks, req_mname + 1, TOK_LBRACKET, TOK_RBRACKET);
-                        var req_rp: i64 = req_lp;
-                        var req_arity: i64 = 0;
-                        if tok_kind(toks, req_lp) == TOK_LPAREN {
-                            req_rp = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
-                            req_arity = count_fn_sig_params(toks, req_lp, req_rp);
-                        }
-                        let req_ret_is_arrow: bool = tok_kind(toks, req_rp) == TOK_ARROW;
-                        let req_ret_pos: i64 = if req_ret_is_arrow { req_rp + 1 } else { -1 };
-                        let cur_after: i64 = syn_skip_clauses(toks, src, req_rp);
-                        // Skip default methods that have a body `{ ... }` in the interface itself
-                        if tok_kind(toks, cur_after) == TOK_LBRACE {
-                            ip = skip_balanced(toks, cur_after, TOK_LBRACE, TOK_RBRACE);
-                            continue;
-                        }
+            let iface_di: i64 = fc2_iface_decl_find_by_name(v2, toks, src, trait_pos);
+            if iface_di >= 0 {
+                var mi: i64 = 0;
+                while mi < v2.n_iface_methods {
+                    if fc2_iface_method_owner(v2, mi) != iface_di {
+                        mi += 1;
+                        continue;
+                    }
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    if (mflags & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0 {
+                        mi += 1;
+                        continue;
+                    }
+                    if (mflags & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                        let req_mname: i64 = fc2_iface_method_name(v2, mi);
+                        let req_lp: i64 = fc2_iface_method_lp(v2, mi);
+                        if tok_kind(toks, req_mname) == TOK_IDENT {
+                            var req_rp: i64 = req_lp;
+                            var req_arity: i64 = 0;
+                            if req_lp >= 0 && tok_kind(toks, req_lp) == TOK_LPAREN {
+                                req_rp = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
+                                req_arity = count_fn_sig_params(toks, req_lp, req_rp);
+                            }
+                            let req_ret_is_arrow: bool = req_rp >= 0 && tok_kind(toks, req_rp) == TOK_ARROW;
+                            let req_ret_pos: i64 = if req_ret_is_arrow { req_rp + 1 } else { -1 };
 
-                        let found_mname: i64 = iface_find_method_in_body(toks, src, impl_lb, impl_rb, req_mname);
-                        if found_mname < 0 {
-                            emit_diag_ident_with_hint(
-                                diag_out, src, toks, itype, "E3006", trait_pos,
-                                "`impl` is missing required interface method `", req_mname, "`",
-                                "implement all required methods declared by the interface"
-                            );
-                            errs += 1;
-                        } else {
-                            let imp_lp: i64 = syn_skip_opt_group(toks, found_mname + 1, TOK_LBRACKET, TOK_RBRACKET);
-                            if tok_kind(toks, imp_lp) == TOK_LPAREN {
-                                let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
-                                let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
-                                if imp_arity != req_arity {
-                                    emit_diag_ident_with_hint(
-                                        diag_out, src, toks, found_mname, "E3006", trait_pos,
-                                        "method `", found_mname, "` in `impl` has mismatched parameter count compared to interface signature",
-                                        "match the parameter list of the interface method declaration"
-                                    );
-                                    errs += 1;
+                            var found_idx: i64 = -1;
+                            var ji: i64 = 0;
+                            while ji < imp_mc {
+                                let cidx: i64 = imp_fm + ji;
+                                if (fc2_iface_method_flags(v2, cidx) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                                    let cm: i64 = fc2_iface_method_name(v2, cidx);
+                                    if cm >= 0 && tok_kind(toks, cm) == TOK_IDENT && tok_eq_tok(toks, src, cm, req_mname) {
+                                        found_idx = cidx;
+                                        break;
+                                    }
                                 }
-                                let imp_ret_is_arrow: bool = tok_kind(toks, imp_rp) == TOK_ARROW;
-                                if req_ret_is_arrow != imp_ret_is_arrow {
-                                    emit_diag_ident_with_hint(
-                                        diag_out, src, toks, found_mname, "E3006", trait_pos,
-                                        "method `", found_mname, "` in `impl` has mismatched return type compared to interface signature",
-                                        "match the return type of the interface method declaration"
-                                    );
-                                    errs += 1;
-                                } else if req_ret_is_arrow {
-                                    errs += syn_check_iface_ret_match(toks, src, diag_out, trait_pos, itype, found_mname, req_ret_pos, imp_rp + 1, false);
+                                ji += 1;
+                            }
+                            if found_idx < 0 {
+                                emit_diag_ident_with_hint(
+                                    diag_out, src, toks, itype, "E3006", trait_pos,
+                                    "`impl` is missing required interface method `", req_mname, "`",
+                                    "implement all required methods declared by the interface"
+                                );
+                                errs += 1;
+                            } else {
+                                let found_mname: i64 = fc2_iface_method_name(v2, found_idx);
+                                let imp_lp: i64 = fc2_iface_method_lp(v2, found_idx);
+                                if imp_lp >= 0 && tok_kind(toks, imp_lp) == TOK_LPAREN {
+                                    let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
+                                    let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
+                                    if imp_arity != req_arity {
+                                        emit_diag_ident_with_hint(
+                                            diag_out, src, toks, found_mname, "E3006", trait_pos,
+                                            "method `", found_mname, "` in `impl` has mismatched parameter count compared to interface signature",
+                                            "match the parameter list of the interface method declaration"
+                                        );
+                                        errs += 1;
+                                    }
+                                    let imp_ret_is_arrow: bool = tok_kind(toks, imp_rp) == TOK_ARROW;
+                                    if req_ret_is_arrow != imp_ret_is_arrow {
+                                        emit_diag_ident_with_hint(
+                                            diag_out, src, toks, found_mname, "E3006", trait_pos,
+                                            "method `", found_mname, "` in `impl` has mismatched return type compared to interface signature",
+                                            "match the return type of the interface method declaration"
+                                        );
+                                        errs += 1;
+                                    } else if req_ret_is_arrow {
+                                        errs += syn_check_iface_ret_match(toks, src, diag_out, trait_pos, itype, found_mname, req_ret_pos, imp_rp + 1, false);
+                                    }
                                 }
                             }
                         }
-                        ip = if tok_kind(toks, cur_after) == TOK_SEMI { cur_after + 1 } else { cur_after };
-                        continue;
-                    }
-                    if tok_is_kw(toks, src, ip, "subscript") {
-                        let ip1k: i64 = tok_kind(toks, ip + 1);
-                        if ip1k == TOK_LPAREN || (ip1k == TOK_IDENT && tok_kind(toks, ip + 2) == TOK_LPAREN) {
-                            let req_is_named: bool = ip1k == TOK_IDENT;
-                            let req_sub_name: i64 = ip + 1;
-                            let req_lp: i64 = if req_is_named { ip + 2 } else { ip + 1 };
+                    } else {
+                        let req_sub_name: i64 = fc2_iface_method_name(v2, mi);
+                        let req_lp: i64 = fc2_iface_method_lp(v2, mi);
+                        let req_is_named: bool = tok_kind(toks, req_sub_name) == TOK_IDENT;
+                        if req_lp >= 0 && tok_kind(toks, req_lp) == TOK_LPAREN {
                             let req_rp: i64 = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
                             let req_arity: i64 = count_fn_sig_params(toks, req_lp, req_rp);
                             let req_p0_inout: bool = tok_is_kw(toks, src, req_lp + 1, "inout");
                             let req_ret_is_arrow: bool = tok_kind(toks, req_rp) == TOK_ARROW;
-                            let req_ret_is_inout: bool = req_ret_is_arrow && tok_is_kw(toks, src, req_rp + 1, "inout");
+                            let req_ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
                             let req_ret_pos: i64 = if req_ret_is_inout { req_rp + 2 } else if req_ret_is_arrow { req_rp + 1 } else { -1 };
-                            let cur_after: i64 = syn_skip_clauses(toks, src, req_rp);
-                            if tok_kind(toks, cur_after) == TOK_LBRACE {
-                                ip = skip_balanced(toks, cur_after, TOK_LBRACE, TOK_RBRACE);
-                                continue;
-                            }
-                            // Search impl body for matching subscript
-                            var found_sub: i64 = -1;
-                            var sp: i64 = impl_lb + 1;
-                            while sp < impl_rb - 1 {
-                                let spk: i64 = tok_kind(toks, sp);
-                                if spk == TOK_EOF { break; }
-                                if tok_is_kw(toks, src, sp, "subscript") {
-                                    let sp1k: i64 = tok_kind(toks, sp + 1);
-                                    if sp1k == TOK_LPAREN || (sp1k == TOK_IDENT && tok_kind(toks, sp + 2) == TOK_LPAREN) {
-                                        let imp_is_named: bool = sp1k == TOK_IDENT;
-                                        if imp_is_named == req_is_named {
-                                            if !req_is_named || tok_eq_tok(toks, src, sp + 1, req_sub_name) {
-                                                found_sub = sp;
-                                                break;
-                                            }
+
+                            var found_idx: i64 = -1;
+                            var ji: i64 = 0;
+                            while ji < imp_mc {
+                                let cidx: i64 = imp_fm + ji;
+                                if (fc2_iface_method_flags(v2, cidx) & FC2_IFACE_MFLAG_SUBSCRIPT) != 0 {
+                                    let cm: i64 = fc2_iface_method_name(v2, cidx);
+                                    let imp_is_named: bool = tok_kind(toks, cm) == TOK_IDENT;
+                                    if imp_is_named == req_is_named {
+                                        if !req_is_named || tok_eq_tok(toks, src, cm, req_sub_name) {
+                                            found_idx = cidx;
+                                            break;
                                         }
                                     }
                                 }
-                                if spk == TOK_LBRACE {
-                                    sp = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
-                                } else {
-                                    sp += 1;
-                                }
+                                ji += 1;
                             }
-                            if found_sub < 0 {
+                            if found_idx < 0 {
                                 emit_diag_ident_with_hint(
                                     diag_out, src, toks, itype, "E3006", trait_pos,
                                     "`impl` is missing required interface `subscript` for `", itype, "`",
@@ -2154,12 +2087,14 @@ fn check_impl_interface_conformance(toks: i64, src: i64, diag_out: i64, ctx: i64
                                 );
                                 errs += 1;
                             } else {
-                                let imp_lp: i64 = if req_is_named { found_sub + 2 } else { found_sub + 1 };
+                                let found_sub_name: i64 = fc2_iface_method_name(v2, found_idx);
+                                let found_sub: i64 = if found_sub_name > 0 { found_sub_name - 1 } else { found_sub_name };
+                                let imp_lp: i64 = fc2_iface_method_lp(v2, found_idx);
                                 let imp_rp: i64 = skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN);
                                 let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
                                 let imp_p0_inout: bool = tok_is_kw(toks, src, imp_lp + 1, "inout");
                                 let imp_ret_is_arrow: bool = tok_kind(toks, imp_rp) == TOK_ARROW;
-                                let imp_ret_is_inout: bool = imp_ret_is_arrow && tok_is_kw(toks, src, imp_rp + 1, "inout");
+                                let imp_ret_is_inout: bool = (fc2_iface_method_flags(v2, found_idx) & FC2_IFACE_MFLAG_INOUT_RET) != 0;
                                 let imp_ret_pos: i64 = if imp_ret_is_inout { imp_rp + 2 } else if imp_ret_is_arrow { imp_rp + 1 } else { -1 };
                                 if imp_arity != req_arity {
                                     emit_diag_ident_with_hint(
@@ -2188,15 +2123,13 @@ fn check_impl_interface_conformance(toks: i64, src: i64, diag_out: i64, ctx: i64
                                     errs += syn_check_iface_ret_match(toks, src, diag_out, trait_pos, itype, itype, req_ret_pos, imp_ret_pos, true);
                                 }
                             }
-                            ip = if tok_kind(toks, cur_after) == TOK_SEMI { cur_after + 1 } else { cur_after };
-                            continue;
                         }
                     }
-                    ip += 1;
+                    mi += 1;
                 }
             }
         }
-        p = impl_rb;
+        ib += 1;
     }
     return errs;
 }
