@@ -260,7 +260,7 @@ fn lower_where_clauses_v2(
     depth: i64
 ) -> i64 using (FFI) {
     if !fc2_fn_is_valid(v2, fid) {
-        return pos;
+        return skip_where_clause(toks, src, pos);
     }
     let w_end: i64 = fc2_fn_where_end(v2, fid);
     let w_first: i64 = fc2_fn_where_first(v2, fid);

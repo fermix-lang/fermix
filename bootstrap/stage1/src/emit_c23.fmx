@@ -31,7 +31,7 @@ import emit_c23_types;
 //   - Full module definitions pass (`emit_definitions_pass`)
 // ============================================================================
 
-fn emit_closure_enclosing_fn_has_alloc(v2: FcoreV2Module, stream: i64, src: i64, cl_pos: i64) -> bool using (FFI) {
+fn emit_closure_enclosing_fn_has_alloc(v2: FcoreV2Module, cl_pos: i64) -> bool using (FFI) {
     var best_eff: i64 = 0;
     var best_span: i64 = -1;
     var fi: i64 = 0;
@@ -83,7 +83,7 @@ fn emit_fcore_lifted_closure(
         fmx_ast_push(caps, 1, cname, ctype, 0);
         ci += 1;
     }
-    let has_alloc: bool = emit_closure_enclosing_fn_has_alloc(v2, stream, src, cl_pos);
+    let has_alloc: bool = emit_closure_enclosing_fn_has_alloc(v2, cl_pos);
     if is_owned && cap_n > 0 && !has_alloc {
         fmx_str_push_cstr(out, "#error \"fermix: escaping sink fn closure with captures requires using(Alloc)\"\n");
     } else if is_owned && cap_n > 0 && ctx_is_freestanding(ctx) {
