@@ -1223,7 +1223,16 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                         fmx_str_push_cstr(out, "    fermix_os_init_args(argc, argv);\n");
                     }
                     var mp: i64 = skip_balanced(stream, name_pos + 1, TOK_LPAREN, TOK_RPAREN);
-                    let main_fid: FnId = fc2_find_fn_id(v2, stream, src, sym_id_new(name_pos));
+                    var main_fid: FnId = fn_id_none();
+                    var mfi: i64 = 0;
+                    while mfi < v2.n_fn_sigs {
+                        let msig_name: i64 = fmx_ast_tag(v2.fn_sigs, mfi);
+                        if msig_name == name_pos || tok_eq_tok(stream, src, msig_name, name_pos) {
+                            main_fid = fn_id_new(mfi);
+                            break;
+                        }
+                        mfi += 1;
+                    }
                     let main_ret_tid: TypeId = fc2_fn_ret_type(v2, main_fid);
                     let main_has_ret: bool = fn_id_is_valid(main_fid) && type_id_is_valid(main_ret_tid)
                         && !(fmx_ast_tag(v2.types, main_ret_tid.idx) == FC2_TY_PRIM && fmx_ast_a(v2.types, main_ret_tid.idx) == ABI_PRIM_VOID);

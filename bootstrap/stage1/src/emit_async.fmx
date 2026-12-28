@@ -1106,7 +1106,16 @@ fn emit_async_future_c23(
     fn_kw_pos: i64,
     name_pos: i64
 ) using (FFI) {
-    let fid: i64 = fc2_find_fn_idx(v2, stream, src, name_pos);
+    var fid: i64 = -1;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let sig_name: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        if sig_name == name_pos || tok_eq_tok(stream, src, sig_name, name_pos) {
+            fid = fi;
+            break;
+        }
+        fi += 1;
+    }
     if fid < 0 {
         return;
     }
