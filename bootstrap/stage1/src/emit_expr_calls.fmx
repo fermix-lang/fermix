@@ -92,6 +92,11 @@ fn ec_skip_block_close(stream: i64, p: i64) -> i64 using (FFI) {
     return cur;
 }
 
+fn ec_is_turbofish_scan_boundary(stream: i64, p: i64) -> bool using (FFI) {
+    let k: i64 = tok_kind(stream, p);
+    return k == TOK_SEMI || k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_EOF;
+}
+
 fn ec_is_drop_ident_arg(stream: i64, src: i64, fc: i64, cur_top: i64, p: i64) -> bool using (FFI) {
     return fc >= 0 && ec_is_ident_arg_end(stream, p) && is_drop_local(stream, src, fc_cleanups(fc), cur_top, p);
 }
@@ -1042,6 +1047,9 @@ fn emit_call_args(
     if resolved_name_pos == -1 {
         var q: i64 = pos - 3;
         while q >= 0 {
+            if ec_is_turbofish_scan_boundary(stream, q) {
+                break;
+            }
             if is_turbofish_call_at(stream, q) && method_turbofish_lparen_at(stream, q) == pos {
                 resolved_name_pos = q;
                 break;
@@ -1471,8 +1479,9 @@ fn emit_closure_var_call(
         emit_tok_text(stream, src, out, ident_pos);
         fmx_str_push_cstr(out, ").env");
         var ap: i64 = lp + 1;
+        var apk: i64 = TOK_EOF;
         while true {
-            let apk: i64 = tok_kind(stream, ap);
+            apk = tok_kind(stream, ap);
             if apk == TOK_RPAREN || apk == TOK_EOF {
                 break;
             }
@@ -1483,7 +1492,7 @@ fn emit_closure_var_call(
         var cl_nu_first: bool = false;
         emit_nu_call_args(stream, src, out, nu_fn_type_using_pos(stream, src, fn_tp), fc, locals_head, inout cl_nu_first);
         fmx_str_push_cstr(out, ")");
-        if tok_kind(stream, ap) == TOK_RPAREN {
+        if apk == TOK_RPAREN {
             ap += 1;
         }
         return ap;
