@@ -21,6 +21,10 @@ const CORE_ASSERT: i64 = 7;
 const CORE_TAGGED_RET: i64 = 8;
 const CORE_EFFECT_CALL: i64 = 9;
 const CORE_BIND: i64 = 10;
+const CORE_LOOP: i64 = 11;
+const CORE_BREAK: i64 = 12;
+const CORE_CONTINUE: i64 = 13;
+const CORE_PRINT: i64 = 14;
 
 // ---- Binding flags (CORE_LET) ----
 const CORE_LET_IMMUT: i64 = 0;
@@ -47,6 +51,11 @@ const CORE_INOUT_COMPOUND: i64 = 2;
 // ---- Drop kinds (CORE_DROP) ----
 const CORE_DROP_AUTO: i64 = 1;
 const CORE_DROP_DEFER: i64 = 2;
+const CORE_DROP_ERRDEFER: i64 = 3;
+
+// ---- FC2 Expression Literal Flags (expr_aux.flags) ----
+const FC2_EXPR_INT_FLAG_HAS_SUFFIX: i64 = 1;
+const FC2_EXPR_INT_FLAG_NEG_OVERFLOW: i64 = 2;
 
 // ---- Assert trap codes (CORE_ASSERT) ----
 const CORE_TRAP_CONTRACT: i64 = 1;
