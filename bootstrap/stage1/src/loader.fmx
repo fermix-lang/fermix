@@ -145,41 +145,6 @@ fn visited_contains(visited_buf: i64, path_h: i64) -> bool using (FFI) {
     return false;
 }
 
-fn skip_dot_import_tail(toks: i64, start_pos: i64) -> i64 using (FFI) {
-    var q: i64 = start_pos + 1;
-    while tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_IDENT {
-        q += 2;
-    }
-    if tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_LBRACE {
-        q += 2;
-        var depth: i64 = 1;
-        while tok_kind(toks, q) != TOK_EOF && depth > 0 {
-            let tk: i64 = tok_kind(toks, q);
-            if tk == TOK_LBRACE {
-                depth += 1;
-            } else if tk == TOK_RBRACE {
-                depth -= 1;
-            }
-            q += 1;
-        }
-    }
-    return q;
-}
-
-fn build_dot_import_rel(toks: i64, file_src: i64, start_pos: i64) -> i64 using (FFI) {
-    let rel_h: i64 = fmx_str_new();
-    var q: i64 = start_pos;
-    emit_tok_text(toks, file_src, rel_h, q);
-    q += 1;
-    while tok_kind(toks, q) == TOK_DOT && tok_kind(toks, q + 1) == TOK_IDENT {
-        fmx_str_push_byte(rel_h, 47);
-        emit_tok_text(toks, file_src, rel_h, q + 1);
-        q += 2;
-    }
-    fmx_str_push_cstr(rel_h, ".fmx");
-    return rel_h;
-}
-
 fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mod: i64) -> i64 using (FFI) {
     let norm: i64 = normalize_path(path_h);
     if visited_contains(visited_buf, norm) {
@@ -201,12 +166,18 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mo
         scan_entry_module_name(toks, file_src, out_entry_mod);
     }
 
-    // First, recursively splice all imported files in dependency order
+    // Single pass: recursively splice imported files in dependency order while
+    // lazily buffering this file's source with `module ...;` and `import ...;` stripped.
+    let flen: i64 = fmx_str_len(file_src);
     var p: i64 = 0;
     var brace_depth: i64 = 0;
-    var has_strip: bool = false;
-    while tok_kind(toks, p) != TOK_EOF {
+    var copy_pos: i64 = 0;
+    var self_src: i64 = -1;
+    while true {
         let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_EOF {
+            break;
+        }
         if tk == TOK_LBRACE {
             brace_depth += 1;
             p += 1;
@@ -219,138 +190,122 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mo
             p += 1;
             continue;
         }
-        if brace_depth == 0 && tok_is_kw(toks, file_src, p, "module") && tok_kind(toks, p + 1) == TOK_IDENT && !(p > 0 && tok_is_kw(toks, file_src, p - 1, "export")) {
-            has_strip = true;
-            p += 1;
-            while tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
-            }
-            if tok_kind(toks, p) == TOK_SEMI {
-                p += 1;
-            }
-            continue;
-        }
-        if brace_depth == 0 && tok_is_kw(toks, file_src, p, "import") && tok_kind(toks, p + 1) == TOK_STR {
-            has_strip = true;
-            let raw_a: i64 = fmx_ast_a(toks, p + 1) + 1;
-            let raw_b: i64 = fmx_ast_b(toks, p + 1) - 1;
-            if raw_b >= raw_a {
-                let rel_h: i64 = fmx_str_slice(file_src, raw_a, raw_b);
-                let dep_path: i64 = resolve_import_path(norm, rel_h);
-                fmx_str_free(rel_h);
-                let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
-                fmx_str_free(dep_path);
-                if rc < 0 {
-                    fmx_ast_free(toks);
-                    fmx_str_free(file_src);
-                    fmx_str_free(norm);
-                    return -1;
-                }
-            }
-            p += 2;
-            if tok_kind(toks, p) == TOK_SEMI {
-                p += 1;
-            }
-            continue;
-        }
-        if brace_depth == 0 && tok_is_kw(toks, file_src, p, "import") && tok_kind(toks, p + 1) == TOK_IDENT {
-            has_strip = true;
-            let rel_h: i64 = build_dot_import_rel(toks, file_src, p + 1);
-            let dep_path: i64 = resolve_import_path(norm, rel_h);
-            fmx_str_free(rel_h);
-            let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
-            fmx_str_free(dep_path);
-            if rc < 0 {
-                fmx_ast_free(toks);
-                fmx_str_free(file_src);
-                fmx_str_free(norm);
-                return -1;
-            }
-            p = skip_dot_import_tail(toks, p + 1);
-            if tok_kind(toks, p) == TOK_SEMI {
-                p += 1;
-            }
-            continue;
-        }
-        p += 1;
-    }
-
-    // Second, append this file's source with `module ...;` and `import ...;` statements stripped
-    if !has_strip {
-        fmx_str_push_handle(out_src, file_src);
-        fmx_str_push_byte(out_src, 10);
-    } else {
-        let flen: i64 = fmx_str_len(file_src);
-        var copy_pos: i64 = 0;
-        p = 0;
-        brace_depth = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            let tk: i64 = tok_kind(toks, p);
-            if tk == TOK_LBRACE {
-                brace_depth += 1;
-                p += 1;
-                continue;
-            }
-            if tk == TOK_RBRACE {
-                if brace_depth > 0 {
-                    brace_depth -= 1;
-                }
-                p += 1;
-                continue;
-            }
-            if brace_depth == 0 && tok_is_kw(toks, file_src, p, "module") && tok_kind(toks, p + 1) == TOK_IDENT && !(p > 0 && tok_is_kw(toks, file_src, p - 1, "export")) {
+        if brace_depth == 0 {
+            if tok_is_kw(toks, file_src, p, "module") && tok_kind(toks, p + 1) == TOK_IDENT && !(p > 0 && tok_is_kw(toks, file_src, p - 1, "export")) {
                 let mod_start: i64 = fmx_ast_a(toks, p);
+                if self_src < 0 {
+                    self_src = fmx_str_new();
+                }
                 if mod_start > copy_pos {
                     let chunk: i64 = fmx_str_slice(file_src, copy_pos, mod_start);
-                    fmx_str_push_handle(out_src, chunk);
+                    fmx_str_push_handle(self_src, chunk);
                     fmx_str_free(chunk);
                 }
                 p += 1;
-                while tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+                var mtk: i64 = TOK_EOF;
+                while true {
+                    mtk = tok_kind(toks, p);
+                    if mtk == TOK_SEMI || mtk == TOK_EOF {
+                        break;
+                    }
                     p += 1;
                 }
                 var mod_end: i64 = fmx_ast_b(toks, p - 1);
-                if tok_kind(toks, p) == TOK_SEMI {
+                if mtk == TOK_SEMI {
                     mod_end = fmx_ast_b(toks, p);
                     p += 1;
                 }
                 copy_pos = mod_end;
                 continue;
             }
-            if brace_depth == 0 && tok_is_kw(toks, file_src, p, "import") && tok_kind(toks, p + 1) == TOK_STR {
-                let imp_start: i64 = fmx_ast_a(toks, p);
-                if imp_start > copy_pos {
-                    let chunk: i64 = fmx_str_slice(file_src, copy_pos, imp_start);
-                    fmx_str_push_handle(out_src, chunk);
-                    fmx_str_free(chunk);
+            if tok_is_kw(toks, file_src, p, "import") {
+                let next_tk: i64 = tok_kind(toks, p + 1);
+                if next_tk == TOK_STR || next_tk == TOK_IDENT {
+                    let imp_start: i64 = fmx_ast_a(toks, p);
+                    if self_src < 0 {
+                        self_src = fmx_str_new();
+                    }
+                    if imp_start > copy_pos {
+                        let chunk: i64 = fmx_str_slice(file_src, copy_pos, imp_start);
+                        fmx_str_push_handle(self_src, chunk);
+                        fmx_str_free(chunk);
+                    }
+                    var dep_path: i64 = -1;
+                    if next_tk == TOK_STR {
+                        let raw_a: i64 = fmx_ast_a(toks, p + 1) + 1;
+                        let raw_b: i64 = fmx_ast_b(toks, p + 1) - 1;
+                        if raw_b >= raw_a {
+                            let rel_h: i64 = fmx_str_slice(file_src, raw_a, raw_b);
+                            dep_path = resolve_import_path(norm, rel_h);
+                            fmx_str_free(rel_h);
+                        }
+                        p += 2;
+                    } else {
+                        let rel_h: i64 = fmx_str_new();
+                        emit_tok_text(toks, file_src, rel_h, p + 1);
+                        var q: i64 = p + 2;
+                        while tok_kind(toks, q) == TOK_DOT {
+                            let next_tk: i64 = tok_kind(toks, q + 1);
+                            if next_tk == TOK_IDENT {
+                                fmx_str_push_byte(rel_h, 47);
+                                emit_tok_text(toks, file_src, rel_h, q + 1);
+                                q += 2;
+                                continue;
+                            }
+                            if next_tk == TOK_LBRACE {
+                                q += 2;
+                                var depth: i64 = 1;
+                                while depth > 0 {
+                                    let btk: i64 = tok_kind(toks, q);
+                                    if btk == TOK_EOF {
+                                        break;
+                                    }
+                                    if btk == TOK_LBRACE {
+                                        depth += 1;
+                                    } else if btk == TOK_RBRACE {
+                                        depth -= 1;
+                                    }
+                                    q += 1;
+                                }
+                                break;
+                            }
+                            break;
+                        }
+                        fmx_str_push_cstr(rel_h, ".fmx");
+                        p = q;
+                        dep_path = resolve_import_path(norm, rel_h);
+                        fmx_str_free(rel_h);
+                    }
+                    if dep_path >= 0 {
+                        let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
+                        fmx_str_free(dep_path);
+                        if rc < 0 {
+                            fmx_str_free(self_src);
+                            fmx_ast_free(toks);
+                            fmx_str_free(file_src);
+                            fmx_str_free(norm);
+                            return -1;
+                        }
+                    }
+                    var imp_end: i64 = fmx_ast_b(toks, p - 1);
+                    if tok_kind(toks, p) == TOK_SEMI {
+                        imp_end = fmx_ast_b(toks, p);
+                        p += 1;
+                    }
+                    copy_pos = imp_end;
+                    continue;
                 }
-                p += 2;
-                var imp_end: i64 = fmx_ast_b(toks, p - 1);
-                if tok_kind(toks, p) == TOK_SEMI {
-                    imp_end = fmx_ast_b(toks, p);
-                    p += 1;
-                }
-                copy_pos = imp_end;
-                continue;
             }
-            if brace_depth == 0 && tok_is_kw(toks, file_src, p, "import") && tok_kind(toks, p + 1) == TOK_IDENT {
-                let imp_start: i64 = fmx_ast_a(toks, p);
-                if imp_start > copy_pos {
-                    let chunk: i64 = fmx_str_slice(file_src, copy_pos, imp_start);
-                    fmx_str_push_handle(out_src, chunk);
-                    fmx_str_free(chunk);
-                }
-                p = skip_dot_import_tail(toks, p + 1);
-                var imp_end: i64 = fmx_ast_b(toks, p - 1);
-                if tok_kind(toks, p) == TOK_SEMI {
-                    imp_end = fmx_ast_b(toks, p);
-                    p += 1;
-                }
-                copy_pos = imp_end;
-                continue;
-            }
-            p += 1;
         }
+        p += 1;
+    }
+
+    if self_src < 0 {
+        fmx_str_push_handle(out_src, file_src);
+        fmx_str_push_byte(out_src, 10);
+    } else {
+        fmx_str_push_handle(out_src, self_src);
+        fmx_str_free(self_src);
         if copy_pos < flen {
             let tail: i64 = fmx_str_slice(file_src, copy_pos, flen);
             fmx_str_push_handle(out_src, tail);

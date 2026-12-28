@@ -103,15 +103,15 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_async.fmx": {
-        "tok_is_kw": 27,
-        "skip_balanced": 15,
-        "tok_kind": 68,
+        "tok_is_kw": 22,
+        "skip_balanced": 12,
+        "tok_kind": 58,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23.fmx": {
-        "tok_is_kw": 15,
-        "skip_balanced": 15,
-        "tok_kind": 44,
+        "tok_is_kw": 9,
+        "skip_balanced": 10,
+        "tok_kind": 16,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_bounds.fmx": {
@@ -121,9 +121,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_ir.fmx": {
-        "tok_is_kw": 16,
+        "tok_is_kw": 3,
         "skip_balanced": 0,
-        "tok_kind": 2,
+        "tok_kind": 1,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
@@ -211,15 +211,15 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/loader.fmx": {
-        "tok_is_kw": 8,
+        "tok_is_kw": 3,
         "skip_balanced": 0,
-        "tok_kind": 28,
+        "tok_kind": 8,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/lowering.fmx": {
-        "tok_is_kw": 7,
-        "skip_balanced": 4,
-        "tok_kind": 15,
+        "tok_is_kw": 5,
+        "skip_balanced": 2,
+        "tok_kind": 5,
         "desugar_passes": 0,
     },
 }
@@ -274,6 +274,8 @@ LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
     "prescan_is_lbrace_tok",
     "prescan_skip_lbrace_tok",
     "prescan_dot_enum_closure_rp_end",
+    "prescan_is_fat_arrow_tok",
+    "prescan_trim_semi_end",
 )
 
 LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
@@ -293,6 +295,8 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "prescan_is_lbrace_tok": 1,
         "prescan_skip_lbrace_tok": 1,
         "prescan_dot_enum_closure_rp_end": 1,
+        "prescan_is_fat_arrow_tok": 1,
+        "prescan_trim_semi_end": 1,
     },
     "bootstrap/stage1/src/checker_v2.fmx": {
         "prescan_is_kw_str": 54,
