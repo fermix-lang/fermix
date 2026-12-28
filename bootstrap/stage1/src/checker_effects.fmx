@@ -95,13 +95,6 @@ fn ce_skip_to_semi(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn ce_skip_opt_generics(toks: i64, pos: i64) -> i64 using (FFI) {
-    if tok_kind(toks, pos) == TOK_LBRACKET {
-        return skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
-    }
-    return pos;
-}
-
 fn ce_skip_if_lbrace(toks: i64, pos: i64) -> i64 using (FFI) {
     if tok_kind(toks, pos) == TOK_LBRACE {
         return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
@@ -1026,14 +1019,16 @@ fn ct_env_lookup(env: i64, head: i64, toks: i64, src: i64, name_tok: i64, inout 
     return false;
 }
 
-// `ct_fns` arena nodes: (fn_name_tok, param_lp, body_lb, 0)
+// `ct_fns` arena stores two nodes per comptime fn (even base index = callee handle):
+//   even: (fn_name_tok, param_lp, body_lb, param_rp)
+//   odd:  (body_rb, 0, 0, 0)
 fn ct_find_fn(ct_fns: i64, n_ct_fns: i64, toks: i64, src: i64, name_tok: i64) -> i64 using (FFI) {
     var i: i64 = 0;
-    while i < n_ct_fns {
+    while i < n_ct_fns * 2 {
         if tok_eq_tok(toks, src, fmx_ast_tag(ct_fns, i), name_tok) {
             return i;
         }
-        i += 1;
+        i += 2;
     }
     return -1;
 }
@@ -1067,9 +1062,9 @@ fn ct_eval_call(
         return false;
     }
     let fn_lp: i64 = fmx_ast_a(ct_fns, fi);
-    let fn_rp: i64 = skip_balanced(toks, fn_lp, TOK_LPAREN, TOK_RPAREN);
     let fn_lb: i64 = fmx_ast_b(ct_fns, fi);
-    let fn_rb: i64 = skip_balanced(toks, fn_lb, TOK_LBRACE, TOK_RBRACE);
+    let fn_rp: i64 = fmx_ast_c(ct_fns, fi);
+    let fn_rb: i64 = fmx_ast_tag(ct_fns, fi + 1);
 
     // Evaluate arguments in caller env and bind to callee parameter names
     var callee_head: i64 = -1;
@@ -1799,28 +1794,34 @@ fn ct_check_comptime_for(
 }
 
 fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
-    // Pass 1: Collect `comptime fn` definitions for bounded evaluation + recursion tracking
+    let cf_ctx: i64 = prescan_module(toks, src, false);
+    let cf_v2: FcoreV2Module = fcore_v2_build(toks, src, cf_ctx);
+    // Pass 1: Collect `comptime fn` definitions from FcoreV2 fn header/span tables
     let ct_fns: i64 = fmx_ast_new();
     var n_ct_fns: i64 = 0;
-    var sp: i64 = 0;
-    while tok_kind(toks, sp) != TOK_EOF {
-        if tok_is_kw(toks, src, sp, "comptime") && tok_is_kw(toks, src, sp + 1, "fn") && tok_kind(toks, sp + 2) == TOK_IDENT {
-            let fname: i64 = sp + 2;
-            let lp: i64 = ce_skip_opt_generics(toks, fname + 1);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var cur: i64 = skip_fn_ret(toks, src, rp);
-                cur = skip_using_clause(toks, src, cur);
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    fmx_ast_push(ct_fns, fname, lp, cur, 0);
-                    n_ct_fns += 1;
-                    sp = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    continue;
+    var chi: i64 = 0;
+    while chi < cf_v2.n_fn_hdrs {
+        let fname: i64 = fc2_fn_hdr_name(cf_v2, chi);
+        if fname >= 2 && tok_is_kw(toks, src, fname - 2, "comptime") && tok_is_kw(toks, src, fname - 1, "fn") {
+            let lp: i64 = fc2_fn_hdr_lparen(cf_v2, chi);
+            let rp: i64 = fc2_fn_hdr_after_params(cf_v2, chi);
+            let lb: i64 = fc2_fn_hdr_body_pos(cf_v2, chi);
+            if lp >= 0 && rp >= 0 && lb >= 0 && tok_kind(toks, lp) == TOK_LPAREN && tok_kind(toks, lb) == TOK_LBRACE {
+                var si: i64 = 0;
+                while si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, si) != lp {
+                    si += 1;
+                }
+                if si < cf_v2.n_fn_sigs {
+                    let rb: i64 = fc2_fn_body_end(cf_v2, fn_id_new(si));
+                    if rb > lb {
+                        fmx_ast_push(ct_fns, fname, lp, lb, rp);
+                        fmx_ast_push(ct_fns, rb, 0, 0, 0);
+                        n_ct_fns += 1;
+                    }
                 }
             }
         }
-        sp += 1;
+        chi += 1;
     }
 
     let env: i64 = fmx_ast_new();
@@ -1844,10 +1845,20 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
             let plen: i64 = fmx_ast_b(toks, p) - ps;
             let p1k: i64 = tok_kind(toks, p + 1);
             if ce_tok_slice_is(src, ps, plen, "fn") && p1k == TOK_IDENT {
-                cur_fn_pos = p + 1;
-                let bp: i64 = ce_skip_to_lbrace_or_semi(toks, p + 2);
-                if tok_kind(toks, bp) == TOK_LBRACE {
-                    fn_body_end = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                let cf_hi: i64 = fc2_find_fn_hdr(cf_v2, p + 1);
+                if cf_hi >= 0 {
+                    let cf_lp: i64 = fc2_fn_hdr_lparen(cf_v2, cf_hi);
+                    let cf_lb: i64 = fc2_fn_hdr_body_pos(cf_v2, cf_hi);
+                    if cf_lp >= 0 && cf_lb >= 0 && tok_kind(toks, cf_lb) == TOK_LBRACE {
+                        var cf_si: i64 = 0;
+                        while cf_si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, cf_si) != cf_lp {
+                            cf_si += 1;
+                        }
+                        if cf_si < cf_v2.n_fn_sigs {
+                            cur_fn_pos = p + 1;
+                            fn_body_end = fc2_fn_body_end(cf_v2, fn_id_new(cf_si));
+                        }
+                    }
                 }
                 p += 2;
                 continue;
@@ -1873,12 +1884,16 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                         emit_comptime_depth_diag(diag_out, src, toks, cpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(cf_v2);
+                        ctx_free(cf_ctx);
                         return 1;
                     }
                     if err_kind == 1 {
                         emit_comptime_fuel_diag(diag_out, src, toks, cpos, cur_fn_pos, fuel_limit);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(cf_v2);
+                        ctx_free(cf_ctx);
                         return 1;
                     }
                     if eval_ok && cur_fn_pos < 0 {
@@ -1889,6 +1904,8 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                         if !ct_charge_fallback_fuel(toks, src, diag_out, cpos, cur_fn_pos, es, ee, inout fuel_used, fuel_limit) {
                             fmx_ast_free(env);
                             fmx_ast_free(ct_fns);
+                            fc2_module_free(cf_v2);
+                            ctx_free(cf_ctx);
                             return 1;
                         }
                     }
@@ -1909,6 +1926,8 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                     if cf_errs > 0 {
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(cf_v2);
+                        ctx_free(cf_ctx);
                         return cf_errs;
                     }
                     p = next_p;
@@ -1927,12 +1946,16 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                         emit_comptime_depth_diag(diag_out, src, toks, p, cur_fn_pos, MAX_COMPTIME_DEPTH);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(cf_v2);
+                        ctx_free(cf_ctx);
                         return 1;
                     }
                     if err_kind == 1 {
                         emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(cf_v2);
+                        ctx_free(cf_ctx);
                         return 1;
                     }
                     if !eval_ok {
@@ -1940,6 +1963,8 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                         if !ct_charge_fallback_fuel(toks, src, diag_out, p, cur_fn_pos, blb + 1, bend - 1, inout fuel_used, fuel_limit) {
                             fmx_ast_free(env);
                             fmx_ast_free(ct_fns);
+                            fc2_module_free(cf_v2);
+                            ctx_free(cf_ctx);
                             return 1;
                         }
                     }
@@ -1966,12 +1991,16 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                                 emit_comptime_depth_diag(diag_out, src, toks, wpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                                 fmx_ast_free(env);
                                 fmx_ast_free(ct_fns);
+                                fc2_module_free(cf_v2);
+                                ctx_free(cf_ctx);
                                 return 1;
                             }
                             if err_kind == 1 {
                                 emit_comptime_fuel_diag(diag_out, src, toks, wpos, cur_fn_pos, fuel_limit);
                                 fmx_ast_free(env);
                                 fmx_ast_free(ct_fns);
+                                fc2_module_free(cf_v2);
+                                ctx_free(cf_ctx);
                                 return 1;
                             }
                             if !eval_ok {
@@ -1979,6 +2008,8 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
                                 if !ct_charge_fallback_fuel(toks, src, diag_out, wpos, cur_fn_pos, q + 1, wend - 1, inout fuel_used, fuel_limit) {
                                     fmx_ast_free(env);
                                     fmx_ast_free(ct_fns);
+                                    fc2_module_free(cf_v2);
+                                    ctx_free(cf_ctx);
                                     return 1;
                                 }
                             }
@@ -1996,6 +2027,8 @@ fn check_comptime_fuel(toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i
     }
     fmx_ast_free(env);
     fmx_ast_free(ct_fns);
+    fc2_module_free(cf_v2);
+    ctx_free(cf_ctx);
     return 0;
 }
 
