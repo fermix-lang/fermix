@@ -2793,201 +2793,138 @@ fn sc_var_is_guarded(guards: i64, n_guards: i64, toks: i64, src: i64, var_tok: i
     return false;
 }
 
-fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     // Collect top-level scalar constants for constant evaluation of `static requires(...)`
     let ct_fns: i64 = fmx_ast_new();
     let const_env: i64 = fmx_ast_new();
     var const_head: i64 = -1;
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
+    var gi: i64 = 0;
+    while gi < v2.n_globals {
+        let gf: i64 = fmx_ast_c(v2.globals, gi);
+        let gname: i64 = fmx_ast_tag(v2.globals, gi);
+        let gkind: i64 = fmx_ast_b(v2.globals, gi);
+        if (gf & FC2_GFLAG_CONST) != 0 && gkind == FC2_GLOBAL_CONST_INT {
+            let gval: i64 = fmx_ast_tag(v2.global_aux, gi);
+            const_head = fmx_ast_push(const_env, gname, gval, const_head, 0);
         }
-        if pk == TOK_IDENT && tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let cpos: i64 = p + 1;
-            var q: i64 = p + 2;
-            while true {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_EQ || qk == TOK_SEMI || qk == TOK_EOF { break; }
-                q += 1;
-            }
-            if tok_kind(toks, q) == TOK_EQ {
-                let ee: i64 = ce_skip_to_semi(toks, q + 1, 2147483647);
-                var ec: i64 = q + 1;
-                var cv: i64 = 0;
-                var fu: i64 = 0;
-                var ek: i64 = 0;
-                var ep: i64 = -1;
-                if ct_eval_expr(toks, src, ct_fns, 0, inout ec, ee, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout cv) {
-                    const_head = fmx_ast_push(const_env, cpos, cv, const_head, 0);
-                }
-                p = ee + 1;
-                continue;
-            }
-        }
-        p += 1;
+        gi += 1;
     }
 
-    // Pass 1: Check declaration-level `static requires` and record param-based ones for call-site checks.
+    // Pass 1: Check declaration-level `static requires` from v2.fn_sigs + v2.where_clauses.
     // `reqs` nodes: (callee_fn_tok, param_idx, cmp_op, rhs_val)
     let reqs: i64 = fmx_ast_new();
     var n_reqs: i64 = 0;
-    p = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_IDENT {
-            let ps: i64 = fmx_ast_a(toks, p);
-            let plen: i64 = fmx_ast_b(toks, p) - ps;
-            if ce_tok_slice_is(src, ps, plen, "extern") {
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if ce_tok_slice_is(src, ps, plen, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fn_pos: i64 = p + 1;
-                let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
-                if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
-                let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var cur: i64 = skip_fn_ret(toks, src, rp);
-                cur = skip_using_clause(toks, src, cur);
-                while tok_is_kw(toks, src, cur, "where") {
-                    cur += 1;
-                    while true {
-                        let ck: i64 = tok_kind(toks, cur);
-                        if ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                        var is_static: bool = false;
-                        if tok_is_kw(toks, src, cur, "static") { is_static = true; cur += 1; }
-                        if is_static && tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
-                            let req_kw: i64 = cur;
-                            let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
-                            let cs: i64 = cur + 2;
-                            let ce: i64 = ap - 1;
-                            // Case A: simple parameter comparison `param op const_expr`
-                            var matched_param: bool = false;
-                            let op_k: i64 = tok_kind(toks, cs + 1);
-                            if tok_kind(toks, cs) == TOK_IDENT && cs + 2 < ce && sc_is_cmp_op(op_k) {
-                                let pidx: i64 = sc_find_param_idx(toks, src, lp, rp, cs);
-                                if pidx >= 0 {
-                                    var rcur: i64 = cs + 2;
-                                    var rval: i64 = 0;
-                                    var fu: i64 = 0;
-                                    var ek: i64 = 0;
-                                    var ep: i64 = -1;
-                                    if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
-                                        fmx_ast_push(reqs, fn_pos, pidx, op_k, rval);
-                                        n_reqs += 1;
-                                        matched_param = true;
-                                    }
-                                }
-                            }
-                            if !matched_param {
-                                // Case B: constant/closed predicate (no parameters referenced)
-                                var has_param: bool = false;
-                                var kq: i64 = cs;
-                                while kq < ce {
-                                    if tok_kind(toks, kq) == TOK_IDENT && sc_find_param_idx(toks, src, lp, rp, kq) >= 0 {
-                                        has_param = true;
-                                        break;
-                                    }
-                                    kq += 1;
-                                }
-                                if !has_param {
-                                    var ec: i64 = cs;
-                                    var pv: i64 = 0;
-                                    var fu: i64 = 0;
-                                    var ek: i64 = 0;
-                                    var ep: i64 = -1;
-                                    let ok: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
-                                    if !ok {
-                                        emit_diag_with_hint(
-                                            diag_out, src, toks, req_kw, "E3007", fn_pos,
-                                            "`where static requires` contract could not be statically proven (Unknown)",
-                                            "use a compile-time provable predicate or switch to runtime `where requires(...)`"
-                                        );
-                                        errs += 1;
-                                    } else if pv == 0 {
-                                        emit_diag_with_hint(
-                                            diag_out, src, toks, req_kw, "E3004", fn_pos,
-                                            "`where static requires` contract is statically violated",
-                                            "fix the constant precondition so it evaluates to true at compile time"
-                                        );
-                                        errs += 1;
-                                    }
-                                }
-                            }
-                            cur = ap;
-                            if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                            continue;
+    var fi1: i64 = 0;
+    while fi1 < v2.n_fn_sigs {
+        let fid1: FnId = fn_id_new(fi1);
+        let fn_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi1);
+        let hi1: i64 = fc2_find_fn_hdr(v2, fn_pos);
+        let lp: i64 = fc2_fn_hdr_lparen(v2, hi1);
+        let rp: i64 = fc2_fn_hdr_after_params(v2, hi1);
+        let w_first: i64 = fc2_fn_where_first(v2, fid1);
+        let w_count: i64 = fc2_fn_where_count(v2, fid1);
+        var wi: i64 = 0;
+        while wi < w_count {
+            let widx: i64 = w_first + wi;
+            if fc2_where_is_static(v2, widx) && fc2_where_kind(v2, widx) == CORE_CONTRACT_REQUIRES && fc2_where_has_outer_parens(v2, widx) {
+                let cs: i64 = fc2_where_cond_pos(v2, widx);
+                let ce: i64 = fc2_where_cond_end(v2, widx);
+                let req_kw: i64 = if cs >= 2 { cs - 2 } else { cs };
+                // Case A: simple parameter comparison `param op const_expr`
+                var matched_param: bool = false;
+                let op_k: i64 = tok_kind(toks, cs + 1);
+                if tok_kind(toks, cs) == TOK_IDENT && cs + 2 < ce && sc_is_cmp_op(op_k) {
+                    let pidx: i64 = sc_find_param_idx(toks, src, lp, rp, cs);
+                    if pidx >= 0 {
+                        var rcur: i64 = cs + 2;
+                        var rval: i64 = 0;
+                        var fu: i64 = 0;
+                        var ek: i64 = 0;
+                        var ep: i64 = -1;
+                        if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                            fmx_ast_push(reqs, fn_pos, pidx, op_k, rval);
+                            n_reqs += 1;
+                            matched_param = true;
                         }
-                        cur = ce_skip_where_item(toks, cur);
-                        if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
                     }
                 }
-                p = ce_skip_if_lbrace(toks, cur);
-                continue;
+                if !matched_param {
+                    // Case B: constant/closed predicate (no parameters referenced)
+                    var has_param: bool = false;
+                    var kq: i64 = cs;
+                    while kq < ce {
+                        if tok_kind(toks, kq) == TOK_IDENT && sc_find_param_idx(toks, src, lp, rp, kq) >= 0 {
+                            has_param = true;
+                            break;
+                        }
+                        kq += 1;
+                    }
+                    if !has_param {
+                        var ec: i64 = cs;
+                        var pv: i64 = 0;
+                        var fu: i64 = 0;
+                        var ek: i64 = 0;
+                        var ep: i64 = -1;
+                        let ok: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
+                        if !ok {
+                            emit_diag_with_hint(
+                                diag_out, src, toks, req_kw, "E3007", fn_pos,
+                                "`where static requires` contract could not be statically proven (Unknown)",
+                                "use a compile-time provable predicate or switch to runtime `where requires(...)`"
+                            );
+                            errs += 1;
+                        } else if pv == 0 {
+                            emit_diag_with_hint(
+                                diag_out, src, toks, req_kw, "E3004", fn_pos,
+                                "`where static requires` contract is statically violated",
+                                "fix the constant precondition so it evaluates to true at compile time"
+                            );
+                            errs += 1;
+                        }
+                    }
+                }
             }
+            wi += 1;
         }
-        p += 1;
+        fi1 += 1;
     }
 
     // Pass 2: Verify call sites to functions with parameter-based `static requires(p op K)`
     if n_reqs > 0 {
-        p = 0;
-        while true {
-            let pk: i64 = tok_kind(toks, p);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_IDENT {
-                let ps: i64 = fmx_ast_a(toks, p);
-                let plen: i64 = fmx_ast_b(toks, p) - ps;
-                if ce_tok_slice_is(src, ps, plen, "extern") {
-                    p = skip_extern_decl(toks, p + 1);
-                    continue;
-                }
-                if ce_tok_slice_is(src, ps, plen, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-                    let fn_pos: i64 = p + 1;
-                    let lp: i64 = ce_skip_opt_generics(toks, fn_pos + 1);
-                    if tok_kind(toks, lp) != TOK_LPAREN { p += 1; continue; }
-                    let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                    var cur: i64 = skip_fn_ret(toks, src, rp);
-                    cur = skip_using_clause(toks, src, cur);
-                    let guards: i64 = fmx_ast_new();
-                    var n_guards: i64 = 0;
-                    // Collect caller's own `requires` / `static requires` guards
-                    while tok_is_kw(toks, src, cur, "where") {
-                        cur += 1;
-                        while true {
-                            let ck: i64 = tok_kind(toks, cur);
-                            if ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                            if tok_is_kw(toks, src, cur, "static") { cur += 1; }
-                            if tok_is_kw(toks, src, cur, "requires") && tok_kind(toks, cur + 1) == TOK_LPAREN {
-                                let ap: i64 = skip_balanced(toks, cur + 1, TOK_LPAREN, TOK_RPAREN);
-                                let gs: i64 = cur + 2;
-                                let ge: i64 = ap - 1;
-                                let gop: i64 = tok_kind(toks, gs + 1);
-                                if tok_kind(toks, gs) == TOK_IDENT && gs + 2 < ge && sc_is_cmp_op(gop) {
-                                    var rcur: i64 = gs + 2;
-                                    var rval: i64 = 0;
-                                    var fu: i64 = 0;
-                                    var ek: i64 = 0;
-                                    var ep: i64 = -1;
-                                    if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
-                                        fmx_ast_push(guards, gs, gop, rval, 0);
-                                        n_guards += 1;
-                                    }
-                                }
-                                cur = ap;
-                                if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
-                                continue;
-                            }
-                            cur = ce_skip_where_item(toks, cur);
-                            if tok_kind(toks, cur) == TOK_COMMA { cur += 1; } else { break; }
+        var fi2: i64 = 0;
+        while fi2 < v2.n_fn_sigs {
+            let fid2: FnId = fn_id_new(fi2);
+            let fn_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi2);
+            let hi2: i64 = fc2_find_fn_hdr(v2, fn_pos);
+            let cur: i64 = fc2_fn_hdr_body_pos(v2, hi2);
+            let guards: i64 = fmx_ast_new();
+            var n_guards: i64 = 0;
+            // Collect caller's own `requires` / `static requires` guards from v2.where_clauses
+            let w_first2: i64 = fc2_fn_where_first(v2, fid2);
+            let w_count2: i64 = fc2_fn_where_count(v2, fid2);
+            var wi2: i64 = 0;
+            while wi2 < w_count2 {
+                let widx2: i64 = w_first2 + wi2;
+                if fc2_where_kind(v2, widx2) == CORE_CONTRACT_REQUIRES && fc2_where_has_outer_parens(v2, widx2) {
+                    let gs: i64 = fc2_where_cond_pos(v2, widx2);
+                    let ge: i64 = fc2_where_cond_end(v2, widx2);
+                    let gop: i64 = tok_kind(toks, gs + 1);
+                    if tok_kind(toks, gs) == TOK_IDENT && gs + 2 < ge && sc_is_cmp_op(gop) {
+                        var rcur: i64 = gs + 2;
+                        var rval: i64 = 0;
+                        var fu: i64 = 0;
+                        var ek: i64 = 0;
+                        var ep: i64 = -1;
+                        if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                            fmx_ast_push(guards, gs, gop, rval, 0);
+                            n_guards += 1;
                         }
                     }
-                    if tok_kind(toks, cur) == TOK_LBRACE {
+                }
+                wi2 += 1;
+            }
+            if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
                         let body_rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
                         var q: i64 = cur + 1;
                         while q < body_rb - 1 {
@@ -3069,16 +3006,11 @@ fn check_static_contracts(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI)
                             }
                             q += 1;
                         }
-                        fmx_ast_free(guards);
-                        p = body_rb;
-                        continue;
-                    }
                     fmx_ast_free(guards);
-                    p = cur;
-                    continue;
-                }
+            } else {
+                fmx_ast_free(guards);
             }
-            p += 1;
+            fi2 += 1;
         }
     }
     fmx_ast_free(reqs);

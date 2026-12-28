@@ -236,9 +236,9 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_owned_closures(toks, src, diag_out);
     errs += check_extern_c_fn_ptr_captures(toks, src, diag_out);
     errs += check_async_futures(toks, src, diag_out);
-    errs += check_ghost_purity(toks, src, diag_out);
+    errs += check_ghost_purity(v2, toks, src, diag_out);
     errs += check_embed_bytes(toks, src, base_path, diag_out);
-    errs += check_static_contracts(toks, src, diag_out);
+    errs += check_static_contracts(v2, toks, src, diag_out);
     errs += check_comptime_fuel(toks, src, diag_out, fuel_limit);
     fc2_module_free(v2);
     return errs;
@@ -572,54 +572,33 @@ fn check_ghost_span_purity(
     return 0;
 }
 
-fn check_ghost_purity(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_ghost_purity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     while true {
-        // Pass 1: Collect all effectful (`using(...)`) and `extern` function names
+        // Pass 1: Collect all effectful (`using(...)`) and `extern` function names from FcoreV2Module
         let eff_fns: i64 = fmx_ast_new();
         var n_eff: i64 = 0;
-        var p: i64 = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            if tok_kind(toks, p) == TOK_AT { p = skip_decorator(toks, p); continue; }
-            if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
-                p = skip_extern_decl(toks, p + 2);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "extern") {
-                var ep: i64 = p + 1;
-                if tok_kind(toks, ep) == TOK_STR { ep += 1; }
-                if tok_is_kw(toks, src, ep, "fn") && tok_kind(toks, ep + 1) == TOK_IDENT {
-                    fmx_ast_push(eff_fns, 1, ep + 1, 0, 0);
+        var di: i64 = 0;
+        while di < v2.n_decls {
+            if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
+                let df: i64 = fmx_ast_c(v2.decls, di);
+                let fn_name: i64 = fmx_ast_b(v2.decls, di) + 1;
+                if (df & FC2_DFLAG_EXTERN) != 0 {
+                    fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
                     n_eff += 1;
+                } else {
+                    let hi: i64 = fc2_find_fn_hdr(v2, fn_name);
+                    if fc2_fn_hdr_has_using(v2, hi) {
+                        fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
+                        n_eff += 1;
+                    }
                 }
-                p = skip_extern_decl(toks, p + 1);
-                continue;
             }
-            if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-                let fname: i64 = p + 1;
-                var cur: i64 = fname + 1;
-                if tok_kind(toks, cur) == TOK_LBRACKET { cur = skip_balanced(toks, cur, TOK_LBRACKET, TOK_RBRACKET); }
-                if tok_kind(toks, cur) == TOK_LPAREN { cur = skip_balanced(toks, cur, TOK_LPAREN, TOK_RPAREN); }
-                cur = skip_fn_ret(toks, src, cur);
-                if tok_is_kw(toks, src, cur, "using") {
-                    fmx_ast_push(eff_fns, 1, fname, 0, 0);
-                    n_eff += 1;
-                    cur = skip_using_clause(toks, src, cur);
-                }
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE { p = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE); }
-                else { p = cur + 1; }
-                continue;
-            }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-            p += 1;
+            di += 1;
         }
 
         // Pass 2: Validate `ghost fn` declarations and in-body `ghost` / `observe` statements
         var errs: i64 = 0;
-        p = 0;
+        var p: i64 = 0;
         while tok_kind(toks, p) != TOK_EOF {
             if tok_kind(toks, p) == TOK_AT { p = skip_decorator(toks, p); continue; }
             if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
@@ -1069,171 +1048,107 @@ fn chk_collect_contracts_and_ghosts(
     inout n_contracts: i64,
     inout n_ghosts: i64
 ) using (FFI) {
-    // Count top-level `ghost` items
-    var gp: i64 = 0;
-    while tok_kind(toks, gp) != TOK_EOF {
-        if tok_kind(toks, gp) == TOK_AT {
-            gp = skip_decorator(toks, gp);
-            continue;
-        }
-        if tok_is_kw(toks, src, gp, "raw") && tok_kind(toks, gp + 1) == TOK_LPAREN {
-            gp = skip_balanced(toks, gp + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
-            continue;
-        }
-        if tok_is_kw(toks, src, gp, "comptime") && tok_kind(toks, gp + 1) == TOK_LBRACE {
-            gp = skip_balanced(toks, gp + 1, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        if tok_is_kw(toks, src, gp, "pub") || tok_is_kw(toks, src, gp, "export") {
-            gp += 1;
-            if tok_kind(toks, gp) == TOK_STR { gp += 1; }
-            continue;
-        }
-        if tok_is_kw(toks, src, gp, "ghost") {
-            n_ghosts += 1;
-            gp += 1;
-            while tok_kind(toks, gp) != TOK_LBRACE && tok_kind(toks, gp) != TOK_SEMI && tok_kind(toks, gp) != TOK_EOF {
-                gp += 1;
-            }
-            if tok_kind(toks, gp) == TOK_LBRACE { gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE); }
-            else if tok_kind(toks, gp) == TOK_SEMI { gp += 1; }
-            continue;
-        }
-        if tok_kind(toks, gp) == TOK_LBRACE {
-            gp = skip_balanced(toks, gp, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        gp += 1;
-    }
+    // Top-level `ghost` item count from FcoreV2Module
+    n_ghosts += v2.n_top_ghosts;
 
-    // Collect per-function contracts and body ghost/observe entries using v2.interval_fns
+    // Collect per-function contracts and body ghost/observe entries using v2.interval_fns + v2.where_clauses + v2.fn_hdr
     var fi: i64 = 0;
     while fi < v2.n_interval_fns {
         let name_pos: i64 = fmx_ast_tag(v2.interval_fns, fi);
-        if name_pos > 0 && tok_is_kw(toks, src, name_pos - 1, "fn") {
-            var p: i64 = name_pos + 1;
-            if tok_kind(toks, p) == TOK_LBRACKET {
-                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, p) == TOK_LPAREN {
-                let iv: i64 = fmx_ast_new();
-                var n_iv: i64 = 0;
-                p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                if tok_kind(toks, p) == TOK_ARROW {
-                    p = chk_skip_type(toks, src, p + 1);
-                    if tok_kind(toks, p) == TOK_BANG {
-                        p = chk_skip_type(toks, src, p + 1);
-                    }
-                }
-                if tok_is_kw(toks, src, p, "using") && tok_kind(toks, p + 1) == TOK_LPAREN {
-                    p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-                }
-                while tok_is_kw(toks, src, p, "where") {
-                    p += 1;
-                    while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                        var is_static: bool = false;
-                        if tok_is_kw(toks, src, p, "static") { is_static = true; p += 1; }
-                        if tok_is_kw(toks, src, p, "requires") || tok_is_kw(toks, src, p, "ensures") {
-                            let is_req: bool = tok_is_kw(toks, src, p, "requires");
-                            let kw_tok: i64 = p;
-                            p += 1;
-                            var cs: i64 = p;
-                            var ce: i64 = p;
-                            if tok_kind(toks, p) == TOK_LPAREN {
-                                let ap: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                                cs = p + 1;
-                                ce = ap - 1;
-                                p = ap;
-                            } else {
-                                while tok_kind(toks, ce) != TOK_COMMA && tok_kind(toks, ce) != TOK_LBRACE && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
-                                    else { ce += 1; }
-                                }
-                                p = ce;
+        let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
+        if hi >= 0 {
+            let iv: i64 = fmx_ast_new();
+            var n_iv: i64 = 0;
+            let fid: FnId = fc2_find_fn_sig_id(v2, toks, src, sym_id_new(name_pos));
+            if fn_id_is_valid(fid) {
+                let w_first: i64 = fc2_fn_where_first(v2, fid);
+                let w_count: i64 = fc2_fn_where_count(v2, fid);
+                var wi: i64 = 0;
+                while wi < w_count {
+                    let widx: i64 = w_first + wi;
+                    let wkind: i64 = fc2_where_kind(v2, widx);
+                    let is_static: bool = fc2_where_is_static(v2, widx);
+                    let has_outer: bool = fc2_where_has_outer_parens(v2, widx);
+                    let cs: i64 = fc2_where_cond_pos(v2, widx);
+                    let ce: i64 = fc2_where_cond_end(v2, widx);
+                    let kw_tok: i64 = if has_outer && cs >= 2 { cs - 2 } else if cs >= 1 { cs - 1 } else { name_pos };
+                    if wkind == CORE_CONTRACT_REQUIRES && ce > cs {
+                        if is_static {
+                            var wv: i64 = -1;
+                            var wval: i64 = 0;
+                            var wop: i64 = 0;
+                            var wrhs: i64 = 0;
+                            let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                            var wex: i64 = -1;
+                            if st != CHK_PROOF_PROVEN {
+                                wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
                             }
-                            if is_req && ce > cs {
-                                if is_static {
-                                    var wv: i64 = -1;
-                                    var wval: i64 = 0;
-                                    var wop: i64 = 0;
-                                    var wrhs: i64 = 0;
-                                    let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
-                                    var wex: i64 = -1;
-                                    if st != CHK_PROOF_PROVEN {
-                                        wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
-                                    }
-                                    let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
-                                    fmx_ast_push(contracts, CHK_CONTRACT_STATIC_REQUIRES, fi, cex, kw_tok);
-                                } else {
-                                    let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_PROVEN, -1);
-                                    fmx_ast_push(contracts, CHK_CONTRACT_REQUIRES, fi, cex, kw_tok);
-                                }
-                                n_iv = chk_assume_conj(iv, n_iv, toks, src, cs, ce);
-                                n_contracts += 1;
-                            } else if !is_req && ce > cs {
-                                let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_UNKNOWN, -1);
-                                fmx_ast_push(contracts, CHK_CONTRACT_ENSURES, fi, cex, kw_tok);
-                                n_contracts += 1;
-                            }
+                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                            fmx_ast_push(contracts, CHK_CONTRACT_STATIC_REQUIRES, fi, cex, kw_tok);
                         } else {
-                            while tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                                if tok_kind(toks, p) == TOK_LPAREN { p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN); }
-                                else { p += 1; }
-                            }
+                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_PROVEN, -1);
+                            fmx_ast_push(contracts, CHK_CONTRACT_REQUIRES, fi, cex, kw_tok);
                         }
-                        if tok_kind(toks, p) == TOK_COMMA { p += 1; } else { break; }
+                        n_iv = chk_assume_conj(iv, n_iv, toks, src, cs, ce);
+                        n_contracts += 1;
+                    } else if wkind == CORE_CONTRACT_ENSURES && ce > cs {
+                        let cex: i64 = fmx_ast_push(contract_extras, cs, ce, CHK_PROOF_UNKNOWN, -1);
+                        fmx_ast_push(contracts, CHK_CONTRACT_ENSURES, fi, cex, kw_tok);
+                        n_contracts += 1;
                     }
+                    wi += 1;
                 }
-                if tok_kind(toks, p) == TOK_LBRACE {
-                    let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                    var bp: i64 = p + 1;
-                    while bp < body_end - 1 && tok_kind(toks, bp) != TOK_EOF {
-                        if tok_is_kw(toks, src, bp, "ghost") {
-                            let gtok: i64 = bp;
+            }
+            let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
+            if p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
+                let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                var bp: i64 = p + 1;
+                while bp < body_end - 1 && tok_kind(toks, bp) != TOK_EOF {
+                    if tok_is_kw(toks, src, bp, "ghost") {
+                        let gtok: i64 = bp;
+                        bp += 1;
+                        if tok_is_kw(toks, src, bp, "assert") {
                             bp += 1;
-                            if tok_is_kw(toks, src, bp, "assert") {
-                                bp += 1;
-                                let cs: i64 = bp;
-                                var ce: i64 = bp;
-                                while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
-                                    else { ce += 1; }
-                                }
-                                var wv: i64 = -1;
-                                var wval: i64 = 0;
-                                var wop: i64 = 0;
-                                var wrhs: i64 = 0;
-                                let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
-                                var wex: i64 = -1;
-                                if st != CHK_PROOF_PROVEN {
-                                    wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
-                                }
-                                let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
-                                fmx_ast_push(contracts, CHK_CONTRACT_GHOST_ASSERT, fi, cex, gtok);
-                                n_contracts += 1;
-                                n_ghosts += 1;
-                                bp = ce;
-                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                                continue;
+                            let cs: i64 = bp;
+                            var ce: i64 = bp;
+                            while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
+                                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                                else { ce += 1; }
                             }
-                            if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
-                                let gname: i64 = bp + 1;
-                                var gp2: i64 = gname + 1;
-                                if tok_kind(toks, gp2) == TOK_COLON { gp2 = chk_skip_type(toks, src, gp2 + 1); }
-                                if tok_kind(toks, gp2) == TOK_EQ { gp2 += 1; }
-                                let rs: i64 = gp2;
-                                var re: i64 = rs;
-                                while re < body_end - 1 && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF { re += 1; }
-                                var kv: i64 = 0;
-                                if chk_parse_signed_int(toks, rs, re, inout kv) {
-                                    n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
-                                }
-                                n_ghosts += 1;
-                                bp = re;
-                                if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                                continue;
+                            var wv: i64 = -1;
+                            var wval: i64 = 0;
+                            var wop: i64 = 0;
+                            var wrhs: i64 = 0;
+                            let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                            var wex: i64 = -1;
+                            if st != CHK_PROOF_PROVEN {
+                                wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
                             }
+                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                            fmx_ast_push(contracts, CHK_CONTRACT_GHOST_ASSERT, fi, cex, gtok);
+                            n_contracts += 1;
+                            n_ghosts += 1;
+                            bp = ce;
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                            continue;
+                        }
+                        if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
+                            let gname: i64 = bp + 1;
+                            var gp2: i64 = gname + 1;
+                            if tok_kind(toks, gp2) == TOK_COLON { gp2 = chk_skip_type(toks, src, gp2 + 1); }
+                            if tok_kind(toks, gp2) == TOK_EQ { gp2 += 1; }
+                            let rs: i64 = gp2;
+                            var re: i64 = rs;
+                            while re < body_end - 1 && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF { re += 1; }
+                            var kv: i64 = 0;
+                            if chk_parse_signed_int(toks, rs, re, inout kv) {
+                                n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
+                            }
+                            n_ghosts += 1;
+                            bp = re;
+                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
+                            continue;
+                        }
                             if tok_kind(toks, bp) == TOK_LBRACE {
                                 bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
                                 continue;
@@ -1275,8 +1190,7 @@ fn chk_collect_contracts_and_ghosts(
                         bp += 1;
                     }
                 }
-                fmx_ast_free(iv);
-            }
+            fmx_ast_free(iv);
         }
         fi += 1;
     }
