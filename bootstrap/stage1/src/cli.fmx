@@ -1032,13 +1032,16 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
 
 fn emit_c_header(v2: FcoreV2Module, toks: i64, src: i64, h_out: i64, ctx: i64, include_internal: bool) using (FFI) {
     let amod: AbiModule = extract_abi_module(toks, src, ctx);
+    let pwt_buf: i64 = fmx_str_new();
     let statics_buf: i64 = fmx_str_new();
     let budget_buf: i64 = fmx_str_new();
+    fc2_emit_pwt_c_decls_mode(v2, toks, src, ctx, pwt_buf, true, false);
     fc2_emit_exported_statics(v2, toks, src, statics_buf);
     fc2_emit_static_budget_metadata(v2, toks, src, budget_buf);
-    abi_emit_c_header(amod, toks, src, h_out, ctx, include_internal, statics_buf, budget_buf);
+    abi_emit_c_header(amod, toks, src, h_out, ctx, include_internal, pwt_buf, statics_buf, budget_buf);
     fmx_str_free(budget_buf);
     fmx_str_free(statics_buf);
+    fmx_str_free(pwt_buf);
     free_abi_module(amod);
 }
 
@@ -3427,13 +3430,16 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         let v2_hdr: FcoreV2Module = fcore_v2_build(toks, src, ctx);
         if !explain_abi || has_out {
+            let pwt_buf: i64 = fmx_str_new();
             let statics_buf: i64 = fmx_str_new();
             let budget_buf: i64 = fmx_str_new();
+            fc2_emit_pwt_c_decls_mode(v2_hdr, toks, src, ctx, pwt_buf, true, false);
             fc2_emit_exported_statics(v2_hdr, toks, src, statics_buf);
             fc2_emit_static_budget_metadata(v2_hdr, toks, src, budget_buf);
-            abi_emit_c_header(amod, toks, src, h_out, ctx, false, statics_buf, budget_buf);
+            abi_emit_c_header(amod, toks, src, h_out, ctx, false, pwt_buf, statics_buf, budget_buf);
             fmx_str_free(budget_buf);
             fmx_str_free(statics_buf);
+            fmx_str_free(pwt_buf);
         }
         if explain_abi {
             fc2_emit_explain_report(v2_hdr, amod, toks, src, ctx, explain_out);
@@ -3631,7 +3637,12 @@ fn run_bindgen_rust_cmd(argc: i64) -> i32 using (FFI) {
         let ctx: i64 = prescan_module_with_path(toks, src, true, PROFILE_HOSTED, C_STD_C23, in_path);
         ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
-        abi_emit_rust_bindings(amod, toks, src, ctx, rs_out);
+        let v2_rs: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        let pwt_rs_buf: i64 = fmx_str_new();
+        fc2_emit_pwt_rust(v2_rs, toks, src, ctx, pwt_rs_buf);
+        abi_emit_rust_bindings(amod, toks, src, ctx, rs_out, pwt_rs_buf);
+        fmx_str_free(pwt_rs_buf);
+        fc2_module_free(v2_rs);
         free_abi_module(amod);
         free_ctx(ctx);
     }
@@ -3725,7 +3736,12 @@ fn run_emit_fmxi_cmd(argc: i64) -> i32 using (FFI) {
         let ctx: i64 = prescan_module_with_path(toks, src, true, PROFILE_HOSTED, C_STD_C23, in_path);
         ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
-        abi_emit_fmxi(amod, toks, src, ctx, fmxi_out);
+        let v2_fi: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        let pwt_fi_buf: i64 = fmx_str_new();
+        fc2_emit_pwt_fmxi(v2_fi, toks, src, ctx, pwt_fi_buf);
+        abi_emit_fmxi(amod, toks, src, ctx, fmxi_out, pwt_fi_buf);
+        fmx_str_free(pwt_fi_buf);
+        fc2_module_free(v2_fi);
         free_abi_module(amod);
         free_ctx(ctx);
     }

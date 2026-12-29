@@ -2077,10 +2077,551 @@ fn emit_mono_drop_sig(stream: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2
     fmx_str_push_cstr(out, " self)");
 }
 
+fn fc2_emit_pwt_c_decls_mode(v2: FcoreV2Module, toks: i64, src: i64, ctx: i64, out: i64, emit_extern_syms: bool, dyn_only: bool) using (FFI) {
+    let want: bool = if dyn_only { abi_pwt_has_dyn_ifaces(toks, src, ctx) } else { abi_pwt_has_exported_ifaces(toks, src, ctx) };
+    if !want {
+        return;
+    }
+    abi_emit_pwt_typedef(out);
+    let arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    var ii: i64 = 0;
+    while ii < n {
+        let iname: i64 = fmx_ast_a(arr, ii);
+        let lb: i64 = fmx_ast_b(arr, ii);
+        let match_if: bool = if dyn_only { toks_uses_dyn_iface(toks, src, iname) } else { abi_pwt_is_exported_iface(toks, src, iname) };
+        if match_if {
+            let iface_di: i64 = fc2_iface_decl_find_by_name(v2, toks, src, iname);
+            let slots: i64 = abi_pwt_count_slots(toks, src, lb);
+            fmx_str_push_cstr(out, "#ifndef FMX_PWT_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "_DEFINED\n#define FMX_PWT_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "_DEFINED\n#define FMX_PWT_HASH_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " ");
+            abi_pwt_emit_iface_hash_hex(toks, src, ctx, iname, lb, out, 1);
+            fmx_str_push_cstr(out, "\n#define FMX_PWT_SLOTS_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " ");
+            fmx_str_push_i64(out, slots);
+            fmx_str_push_cstr(out, "U\ntypedef struct FmxPwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " {\n    FmxPwtHeader header;\n    void (*drop_fn)(void *);\n");
+
+            var mi: i64 = 0;
+            while mi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, mi) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, mi);
+                    let lp: i64 = fc2_iface_method_lparen(v2, mi);
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    let ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
+                    let hi: i64 = fc2_find_fn_hdr(v2, mname);
+                    let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    let has_ret: bool = fc2_fn_hdr_has_ret(v2, hi);
+                    let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
+                    fmx_str_push_cstr(out, "    ");
+                    if has_ret {
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
+                    } else {
+                        fmx_str_push_cstr(out, "void");
+                    }
+                    fmx_str_push_cstr(out, " (*");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, ")(");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "void *");
+                    } else {
+                        fmx_str_push_cstr(out, "const void *");
+                    }
+                    abi_pwt_emit_c_params(toks, src, lp, rp, out, false);
+                    let nu_slot_p: i64 = skip_fn_ret(toks, src, rp);
+                    emit_nu_c_params(toks, src, out, nu_slot_p, -1, false, false, true);
+                    fmx_str_push_cstr(out, ");\n");
+                }
+                mi += 1;
+            }
+            fmx_str_push_cstr(out, "} FmxPwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, ";\ntypedef FmxPwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " fmx_pwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "_t;\n");
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE int fmx_pwt_validate_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt) {\n    static const uint64_t __expected[4] = FMX_PWT_HASH_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, ";\n    return fmx_pwt_header_is_valid(pwt, __expected);\n}\nFMX_MAYBE_UNUSED static FMX_INLINE const FmxPwtHeader *fmx_pwt_bind_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt) {\n    return fmx_pwt_validate_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(pwt) ? pwt : NULL;\n}\n");
+
+            var sidx: i64 = 0;
+            mi = 0;
+            while mi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, mi) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, mi);
+                    let lp: i64 = fc2_iface_method_lparen(v2, mi);
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    let ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
+                    let has_body: bool = (mflags & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0;
+                    let hi: i64 = fc2_find_fn_hdr(v2, mname);
+                    let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    let has_ret: bool = fc2_fn_hdr_has_ret(v2, hi);
+                    let nu_mem_p: i64 = skip_fn_ret(toks, src, rp);
+                    let after_sig: i64 = fc2_fn_hdr_body_pos(v2, hi);
+                    let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
+
+                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
+                    if has_ret {
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
+                    } else {
+                        fmx_str_push_cstr(out, "void");
+                    }
+                    fmx_str_push_cstr(out, " fmx_pwt_default_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "void *self");
+                    } else {
+                        fmx_str_push_cstr(out, "const void *self");
+                    }
+                    abi_pwt_emit_c_params(toks, src, lp, rp, out, true);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, true, true, true);
+                    fmx_str_push_cstr(out, ") {\n    (void)self;\n");
+                    abi_pwt_emit_c_args(toks, src, lp, rp, out, true);
+                    emit_nu_c_args_fwd(toks, src, out, nu_mem_p, true);
+                    if !has_body {
+                        fmx_str_push_cstr(out, "    FMX_PWT_MISSING_SLOT_TRAP();\n#if !(defined(FMX_PWT_USE_RUNTIME_TRAP) && defined(FMX_TRAP_DECLARED)) && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)\n    for (;;) {}\n#endif\n");
+                    } else if has_ret {
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "    return NULL;\n");
+                        } else {
+                            let def_buf: i64 = fmx_str_new();
+                            if abi_pwt_emit_default_expr(toks, src, after_sig, def_buf) && !ih_str_contains_cstr(def_buf, "{") {
+                                fmx_str_push_cstr(out, "    return ");
+                                fmx_str_push_handle(out, def_buf);
+                                fmx_str_push_cstr(out, ";\n");
+                            } else {
+                                let rprim: i64 = abi_classify_prim(toks, src, rp + 1);
+                                if rprim >= 0 && rprim != ABI_PRIM_STR && rprim != ABI_PRIM_CSTR && rprim != ABI_PRIM_CLOSURE && rprim != ABI_PRIM_VOID {
+                                    fmx_str_push_cstr(out, "    return (");
+                                    emit_c_type(toks, src, out, rp + 1);
+                                    fmx_str_push_cstr(out, ")0;\n");
+                                } else {
+                                    fmx_str_push_cstr(out, "    { ");
+                                    emit_c_type(toks, src, out, rp + 1);
+                                    fmx_str_push_cstr(out, " __fmx_zero; size_t __zi; unsigned char *__zp = (unsigned char *)&__fmx_zero; for (__zi = 0; __zi < sizeof(__fmx_zero); ++__zi) { __zp[__zi] = 0U; } return __fmx_zero; }\n");
+                                }
+                            }
+                            fmx_str_free(def_buf);
+                        }
+                    }
+                    fmx_str_push_cstr(out, "}\nFMX_MAYBE_UNUSED static FMX_INLINE ");
+                    if has_ret {
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
+                    } else {
+                        fmx_str_push_cstr(out, "void");
+                    }
+                    fmx_str_push_cstr(out, " fmx_pwt_call_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt, ");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "void *self");
+                    } else {
+                        fmx_str_push_cstr(out, "const void *self");
+                    }
+                    abi_pwt_emit_c_params(toks, src, lp, rp, out, true);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, true, true, true);
+                    fmx_str_push_cstr(out, ") {\n    if (pwt != NULL && ");
+                    fmx_str_push_i64(out, sidx);
+                    fmx_str_push_cstr(out, "U < pwt->slot_count) {\n        typedef ");
+                    if has_ret {
+                        if ret_is_inout {
+                            emit_c_type(toks, src, out, rp + 2);
+                            fmx_str_push_cstr(out, " *");
+                        } else {
+                            emit_c_type(toks, src, out, rp + 1);
+                        }
+                    } else {
+                        fmx_str_push_cstr(out, "void");
+                    }
+                    fmx_str_push_cstr(out, " (*__fmx_slot_fn_t)(");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "void *");
+                    } else {
+                        fmx_str_push_cstr(out, "const void *");
+                    }
+                    abi_pwt_emit_c_params(toks, src, lp, rp, out, false);
+                    emit_nu_c_params(toks, src, out, nu_mem_p, -1, false, false, true);
+                    fmx_str_push_cstr(out, ");\n        __fmx_slot_fn_t __fn = NULL;\n        const unsigned char *__s = ((const unsigned char *)pwt) + FERMIX_PWT_HEADER_BYTES + ((size_t)");
+                    fmx_str_push_i64(out, sidx);
+                    fmx_str_push_cstr(out, "U + 1U) * sizeof(void (*)(void));\n        unsigned char *__d = (unsigned char *)&__fn;\n        size_t __k;\n        for (__k = 0; __k < sizeof(__fn); ++__k) { __d[__k] = __s[__k]; }\n        if (__fn != NULL) {\n            ");
+                    if has_ret {
+                        fmx_str_push_cstr(out, "return __fn(self");
+                        abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                        emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
+                        fmx_str_push_cstr(out, ");\n");
+                    } else {
+                        fmx_str_push_cstr(out, "__fn(self");
+                        abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                        emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
+                        fmx_str_push_cstr(out, ");\n            return;\n");
+                    }
+                    fmx_str_push_cstr(out, "        }\n    }\n    ");
+                    if has_ret {
+                        fmx_str_push_cstr(out, "return ");
+                    }
+                    fmx_str_push_cstr(out, "fmx_pwt_default_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(self");
+                    abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                    emit_nu_c_args_fwd(toks, src, out, nu_mem_p, false);
+                    fmx_str_push_cstr(out, ");\n}\n");
+                    sidx += 1;
+                }
+                mi += 1;
+            }
+            if dyn_only {
+                fmx_str_push_cstr(out, "#ifndef FMX_DYN_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, "_DEFINED\n#define FMX_DYN_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, "_DEFINED\ntypedef struct FmxDyn_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, " {\n    void *data;\n    const FmxPwt_");
+                abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                fmx_str_push_cstr(out, " *vtable;\n} FmxDyn_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, ";\ntypedef FmxPwt_");
+                abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                fmx_str_push_cstr(out, " FmxPwt_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, ";\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxDyn_");
+                emit_tok_text(toks, src, out, iname);
+                fmx_str_push_cstr(out, ") == 2 * sizeof(void *), \"dyn Interface must be 2 words\");\n#endif\n#endif\n");
+            }
+            fmx_str_push_cstr(out, "#endif\n\n");
+        }
+        ii += 1;
+    }
+
+    if emit_extern_syms {
+        var ib: i64 = 0;
+        while ib < v2.n_impl_bindings {
+            if (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) == 0 {
+                let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
+                let type_pos: i64 = fc2_impl_type_tok(v2, ib);
+                if trait_pos >= 0 && type_pos >= 0 {
+                    var j: i64 = 0;
+                    while j < n {
+                        let iname: i64 = fmx_ast_a(arr, j);
+                        if abi_pwt_is_exported_iface(toks, src, iname) && tok_eq_tok(toks, src, trait_pos, iname) {
+                            fmx_str_push_cstr(out, "FMX_EXPORT extern const FmxPwt_");
+                            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                            fmx_str_push_cstr(out, " fmx_pwt_");
+                            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                            fmx_str_push_cstr(out, "_for_");
+                            emit_tok_text(toks, src, out, type_pos);
+                            fmx_str_push_cstr(out, ";\nFMX_EXPORT const FmxPwt_");
+                            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                            fmx_str_push_cstr(out, " *fmx_get_pwt_");
+                            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                            fmx_str_push_cstr(out, "_for_");
+                            emit_tok_text(toks, src, out, type_pos);
+                            fmx_str_push_cstr(out, "(void);\n");
+                        }
+                        j += 1;
+                    }
+                }
+            }
+            ib += 1;
+        }
+    }
+}
+
+fn fc2_emit_pwt_rust(v2: FcoreV2Module, toks: i64, src: i64, ctx: i64, out: i64) using (FFI) {
+    if !abi_pwt_has_exported_ifaces(toks, src, ctx) {
+        return;
+    }
+    fmx_str_push_cstr(out, "pub const FERMIX_PWT_MAGIC: u32 = 0x464D5831;\npub const FERMIX_PWT_ABI_MAJOR: u16 = 1;\npub const FERMIX_PWT_HEADER_BYTES: usize = 64;\n\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Debug, Copy, Clone, PartialEq, Eq)]\npub struct FmxPwtHeader {\n    pub header: FmxAbiHeader,\n    pub slot_count: u32,\n    pub _pad: u32,\n    pub interface_hash: [u64; 4],\n    pub reserved: u64,\n}\nconst _: [u8; 64] = [0; core::mem::size_of::<FmxPwtHeader>()];\n\n/// # Safety\n/// `pwt` must be null or point to a readable `FmxPwtHeader`.\n#[allow(non_snake_case, dead_code)]\n#[inline]\npub unsafe fn fmx_pwt_header_is_valid(pwt: *const FmxPwtHeader, expected_hash: [u64; 4]) -> bool {\n    if pwt.is_null() {\n        return false;\n    }\n    let hdr = unsafe { core::ptr::read_unaligned(pwt) };\n    if hdr._pad != 0 {\n        return false;\n    }\n    if hdr.header.abi_magic != FERMIX_PWT_MAGIC || hdr.header.abi_major != FERMIX_PWT_ABI_MAJOR {\n        return false;\n    }\n    if (hdr.header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK) != 0 {\n        return false;\n    }\n    if hdr.interface_hash != expected_hash {\n        return false;\n    }\n    let slot_sz = core::mem::size_of::<usize>();\n    let min_bytes = match (hdr.slot_count as usize)\n        .checked_add(1)\n        .and_then(|n| n.checked_mul(slot_sz))\n        .and_then(|b| FERMIX_PWT_HEADER_BYTES.checked_add(b))\n    {\n        Some(v) => v,\n        None => return false,\n    };\n    (hdr.header.struct_bytes as usize) >= min_bytes\n}\n\n");
+
+    let arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    var ii: i64 = 0;
+    while ii < n {
+        let iname: i64 = fmx_ast_a(arr, ii);
+        let lb: i64 = fmx_ast_b(arr, ii);
+        if abi_pwt_is_exported_iface(toks, src, iname) {
+            let iface_di: i64 = fc2_iface_decl_find_by_name(v2, toks, src, iname);
+            let slots: i64 = abi_pwt_count_slots(toks, src, lb);
+            fmx_str_push_cstr(out, "#[allow(non_upper_case_globals, dead_code)]\npub const FMX_PWT_HASH_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, ": [u64; 4] = ");
+            abi_pwt_emit_iface_hash_hex(toks, src, ctx, iname, lb, out, 2);
+            fmx_str_push_cstr(out, ";\n#[allow(non_upper_case_globals, dead_code)]\npub const FMX_PWT_SLOTS_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, ": u32 = ");
+            fmx_str_push_i64(out, slots);
+            fmx_str_push_cstr(out, ";\n\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\n#[repr(C)]\n#[derive(Copy, Clone)]\npub struct FmxPwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " {\n    pub header: FmxPwtHeader,\n    pub drop_fn: Option<unsafe extern \"C\" fn(*mut c_void)>,\n");
+
+            var mi: i64 = 0;
+            while mi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, mi) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, mi);
+                    let lp: i64 = fc2_iface_method_lparen(v2, mi);
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    let ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
+                    let hi: i64 = fc2_find_fn_hdr(v2, mname);
+                    let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    let has_ret: bool = fc2_fn_hdr_has_ret(v2, hi);
+                    let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
+                    fmx_str_push_cstr(out, "    pub ");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, ": Option<unsafe extern \"C\" fn(");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "*mut c_void");
+                    } else {
+                        fmx_str_push_cstr(out, "*const c_void");
+                    }
+                    abi_pwt_emit_rust_params(toks, src, lp, rp, out, false);
+                    fmx_str_push_cstr(out, ")");
+                    if has_ret {
+                        fmx_str_push_cstr(out, " -> ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "*mut ");
+                            abi_pwt_emit_rust_ty(toks, src, rp + 2, out);
+                        } else {
+                            abi_pwt_emit_rust_ty(toks, src, rp + 1, out);
+                        }
+                    }
+                    fmx_str_push_cstr(out, ">,\n");
+                }
+                mi += 1;
+            }
+            fmx_str_push_cstr(out, "}\n\n/// # Safety\n/// `pwt` must be null or point to a readable `FmxPwtHeader`.\n#[allow(non_snake_case, dead_code)]\n#[inline]\npub unsafe fn fmx_pwt_validate_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(pwt: *const FmxPwtHeader) -> bool {\n    unsafe { fmx_pwt_header_is_valid(pwt, FMX_PWT_HASH_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, ") }\n}\n\n/// # Safety\n/// `pwt` must be null or point to a readable `FmxPwtHeader`.\n#[allow(non_snake_case, dead_code)]\n#[inline]\npub unsafe fn fmx_pwt_bind_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(pwt: *const FmxPwtHeader) -> Option<*const FmxPwtHeader> {\n    if unsafe { fmx_pwt_validate_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, "(pwt) } { Some(pwt) } else { None }\n}\n\n");
+
+            var sidx: i64 = 0;
+            mi = 0;
+            while mi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, mi) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, mi);
+                    let lp: i64 = fc2_iface_method_lparen(v2, mi);
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    let ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
+                    let has_body: bool = (mflags & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0;
+                    let hi: i64 = fc2_find_fn_hdr(v2, mname);
+                    let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    let has_ret: bool = fc2_fn_hdr_has_ret(v2, hi);
+                    let after_sig: i64 = fc2_fn_hdr_body_pos(v2, hi);
+                    let recv_mut: bool = abi_pwt_recv_is_mut(toks, src, lp);
+
+                    fmx_str_push_cstr(out, "#[allow(non_snake_case, unused_variables, dead_code)]\n#[inline]\npub fn fmx_pwt_default_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(_self: ");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "*mut c_void");
+                    } else {
+                        fmx_str_push_cstr(out, "*const c_void");
+                    }
+                    abi_pwt_emit_rust_params(toks, src, lp, rp, out, true);
+                    fmx_str_push_cstr(out, ")");
+                    if has_ret {
+                        fmx_str_push_cstr(out, " -> ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "*mut ");
+                            abi_pwt_emit_rust_ty(toks, src, rp + 2, out);
+                        } else {
+                            abi_pwt_emit_rust_ty(toks, src, rp + 1, out);
+                        }
+                    }
+                    fmx_str_push_cstr(out, " {\n");
+                    if has_ret {
+                        fmx_str_push_cstr(out, "    ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "core::ptr::null_mut()");
+                        } else if !has_body {
+                            fmx_str_push_cstr(out, "unsafe { core::mem::zeroed() }");
+                        } else {
+                            let def_buf: i64 = fmx_str_new();
+                            if abi_pwt_emit_default_expr(toks, src, after_sig, def_buf) && !ih_str_contains_cstr(def_buf, "{") {
+                                fmx_str_push_handle(out, def_buf);
+                            } else {
+                                fmx_str_push_cstr(out, "unsafe { core::mem::zeroed() }");
+                            }
+                            fmx_str_free(def_buf);
+                        }
+                        fmx_str_push_cstr(out, "\n");
+                    }
+                    fmx_str_push_cstr(out, "}\n\n/// # Safety\n/// `pwt` must be null or a valid `FmxPwtHeader` previously verified by `fmx_pwt_validate_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "` or `fmx_pwt_bind_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "`.\n#[allow(non_snake_case, unused_variables, dead_code)]\n#[inline]\npub unsafe fn fmx_pwt_call_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(pwt: *const FmxPwtHeader, self_ptr: ");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "*mut c_void");
+                    } else {
+                        fmx_str_push_cstr(out, "*const c_void");
+                    }
+                    abi_pwt_emit_rust_params(toks, src, lp, rp, out, true);
+                    fmx_str_push_cstr(out, ")");
+                    if has_ret {
+                        fmx_str_push_cstr(out, " -> ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "*mut ");
+                            abi_pwt_emit_rust_ty(toks, src, rp + 2, out);
+                        } else {
+                            abi_pwt_emit_rust_ty(toks, src, rp + 1, out);
+                        }
+                    }
+                    fmx_str_push_cstr(out, " {\n    if !pwt.is_null() {\n        let slot_count = unsafe { core::ptr::read_unaligned(core::ptr::addr_of!((*pwt).slot_count)) };\n        if (");
+                    fmx_str_push_i64(out, sidx);
+                    fmx_str_push_cstr(out, " as u32) < slot_count {\n            let slot_ptr = unsafe { (pwt as *const u8).add(FERMIX_PWT_HEADER_BYTES + (");
+                    fmx_str_push_i64(out, sidx);
+                    fmx_str_push_cstr(out, " + 1) * core::mem::size_of::<usize>()) as *const Option<unsafe extern \"C\" fn(");
+                    if recv_mut {
+                        fmx_str_push_cstr(out, "*mut c_void");
+                    } else {
+                        fmx_str_push_cstr(out, "*const c_void");
+                    }
+                    abi_pwt_emit_rust_params(toks, src, lp, rp, out, false);
+                    fmx_str_push_cstr(out, ")");
+                    if has_ret {
+                        fmx_str_push_cstr(out, " -> ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "*mut ");
+                            abi_pwt_emit_rust_ty(toks, src, rp + 2, out);
+                        } else {
+                            abi_pwt_emit_rust_ty(toks, src, rp + 1, out);
+                        }
+                    }
+                    fmx_str_push_cstr(out, "> };\n            if let Some(f) = unsafe { core::ptr::read_unaligned(slot_ptr) } {\n                return unsafe { f(self_ptr");
+                    abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                    fmx_str_push_cstr(out, ") };\n            }\n        }\n    }\n    fmx_pwt_default_");
+                    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+                    fmx_str_push_cstr(out, "_");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(self_ptr");
+                    abi_pwt_emit_c_args(toks, src, lp, rp, out, false);
+                    fmx_str_push_cstr(out, ")\n}\n\n");
+                    sidx += 1;
+                }
+                mi += 1;
+            }
+        }
+        ii += 1;
+    }
+}
+
+fn fc2_emit_pwt_fmxi(v2: FcoreV2Module, toks: i64, src: i64, ctx: i64, out: i64) using (FFI) {
+    if !abi_pwt_has_exported_ifaces(toks, src, ctx) {
+        return;
+    }
+    let minor: i64 = abi_pwt_minor_ver(toks, src);
+    let arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
+    let n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
+    fmx_str_push_cstr(out, "\n// Protocol Witness Table (PWT) Contract Summary\n");
+    var ii: i64 = 0;
+    while ii < n {
+        let iname: i64 = fmx_ast_a(arr, ii);
+        let lb: i64 = fmx_ast_b(arr, ii);
+        if abi_pwt_is_exported_iface(toks, src, iname) {
+            let iface_di: i64 = fc2_iface_decl_find_by_name(v2, toks, src, iname);
+            let slots: i64 = abi_pwt_count_slots(toks, src, lb);
+            fmx_str_push_cstr(out, "pwt fmx_pwt_");
+            abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+            fmx_str_push_cstr(out, " abi_minor=");
+            fmx_str_push_i64(out, minor);
+            fmx_str_push_cstr(out, " slots=");
+            fmx_str_push_i64(out, slots);
+            fmx_str_push_cstr(out, " hash=0x");
+            abi_pwt_emit_iface_hash_hex(toks, src, ctx, iname, lb, out, 0);
+            fmx_str_push_cstr(out, " {\n");
+            var mi: i64 = 0;
+            var sidx: i64 = 0;
+            while mi < v2.n_iface_methods {
+                if fc2_iface_method_owner(v2, mi) == iface_di {
+                    let mname: i64 = fc2_iface_method_name(v2, mi);
+                    let lp: i64 = fc2_iface_method_lparen(v2, mi);
+                    let mflags: i64 = fc2_iface_method_flags(v2, mi);
+                    let ret_is_inout: bool = (mflags & FC2_IFACE_MFLAG_INOUT_RET) != 0;
+                    let has_body: bool = (mflags & FC2_IFACE_MFLAG_HAS_DEFAULT) != 0;
+                    let hi: i64 = fc2_find_fn_hdr(v2, mname);
+                    let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    let has_ret: bool = fc2_fn_hdr_has_ret(v2, hi);
+                    fmx_str_push_cstr(out, "    slot[");
+                    fmx_str_push_i64(out, sidx);
+                    fmx_str_push_cstr(out, "]: ");
+                    abi_pwt_emit_member_name(toks, src, mname, ret_is_inout, out);
+                    fmx_str_push_cstr(out, "(");
+                    abi_pwt_emit_fmxi_params(toks, src, lp, rp, out);
+                    fmx_str_push_cstr(out, ")");
+                    if has_ret {
+                        fmx_str_push_cstr(out, " -> ");
+                        if ret_is_inout {
+                            fmx_str_push_cstr(out, "inout ");
+                            emit_tok_text(toks, src, out, rp + 2);
+                        } else {
+                            emit_tok_text(toks, src, out, rp + 1);
+                        }
+                    }
+                    if has_body {
+                        fmx_str_push_cstr(out, " [default]");
+                    }
+                    fmx_str_push_cstr(out, ";\n");
+                    sidx += 1;
+                }
+                mi += 1;
+            }
+            fmx_str_push_cstr(out, "}\n");
+        }
+        ii += 1;
+    }
+}
+
 fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
     fc2_populate_fn_fastpath(v2, stream, src, ctx);
     abi_emit_generic_decls(stream, src, out, 0);
-    abi_emit_pwt_c_decls_mode(stream, src, ctx, out, false, true);
+    fc2_emit_pwt_c_decls_mode(v2, stream, src, ctx, out, false, true);
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
@@ -2341,7 +2882,7 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
     if !abi_pwt_has_exported_ifaces(stream, src, ctx) {
         return;
     }
-    abi_emit_pwt_c_decls(stream, src, ctx, out, false);
+    fc2_emit_pwt_c_decls_mode(v2, stream, src, ctx, out, false, false);
     let minor: i64 = abi_pwt_minor_ver(stream, src);
     let arr: i64 = fmx_ast_tag(ctx, CTX_INTERFACES);
     let n: i64 = fmx_ast_a(ctx, CTX_INTERFACES);
