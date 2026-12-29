@@ -1628,11 +1628,11 @@ fn c23_ct_find_arg_end(stream: i64, start_p: i64, end_p: i64) -> i64 using (FFI)
     return c23_scan_balanced_until(stream, start_p, end_p, TOK_COMMA);
 }
 
-fn c23_ct_eval_atom(
+fn c23_ct_eval_fc2_expr(
+    em: FcoreV2Module,
     v2: FcoreV2Module,
     stream: i64, src: i64,
-    pos: i64,
-    end_p: i64,
+    eid: ExprId,
     env: i64,
     env_head: i64,
     scratch: i64,
@@ -1640,72 +1640,104 @@ fn c23_ct_eval_atom(
     fuel: i64
 ) -> i64 using (FFI) {
     let tick: i64 = fmx_ast_push(fuel, 0, 0, 0, 0);
-    if pos >= end_p || tick >= c23_CT_MAX_FUEL {
-        return fmx_ast_push(scratch, 0, 0, pos, 0);
+    if !expr_id_is_valid(eid) || tick >= c23_CT_MAX_FUEL {
+        return fmx_ast_push(scratch, 0, 0, 0, 0);
     }
-    var p: i64 = pos;
-    var sign: i64 = 1;
-    var is_not: bool = false;
-    var pk: i64 = tok_kind(stream, p);
-    if pk == TOK_MINUS {
-        sign = -1;
-        p += 1;
-    } else if pk == TOK_BANG {
-        is_not = true;
-        p += 1;
-    } else if pk == TOK_PLUS {
-        p += 1;
+    let op: i64 = fc2_expr_op(em, eid);
+    let aux: i64 = fc2_expr_aux(em, eid);
+    if op == FC2_EXPR_CONST_INT {
+        return fmx_ast_push(scratch, 1, aux, 0, 0);
     }
-    if p >= end_p {
-        return fmx_ast_push(scratch, 0, 0, pos, 0);
+    if op == FC2_EXPR_CONST_BOOL {
+        return fmx_ast_push(scratch, 1, if aux != 0 { 1 } else { 0 }, 0, 1);
     }
-    pk = tok_kind(stream, p);
-    if pk == TOK_LPAREN {
-        let after_p: i64 = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-        if after_p <= end_p {
-            let inner: i64 = c23_ct_eval_or(v2, stream, src, p + 1, after_p - 1, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, inner) != 0 && fmx_ast_b(scratch, inner) == after_p - 1 {
-                let iv: i64 = fmx_ast_a(scratch, inner);
-                let ib: i64 = fmx_ast_c(scratch, inner);
-                if is_not {
-                    return fmx_ast_push(scratch, 1, if iv == 0 { 1 } else { 0 }, after_p, 1);
-                }
-                return fmx_ast_push(scratch, 1, sign * iv, after_p, ib);
-            }
+    if op == FC2_EXPR_IDENT {
+        let entry: i64 = core_env_lookup(env, env_head, stream, src, aux);
+        if entry >= 0 {
+            return fmx_ast_push(scratch, 1, fmx_ast_a(env, entry), 0, fmx_ast_b(env, entry));
         }
-        return fmx_ast_push(scratch, 0, 0, pos, 0);
+        return fmx_ast_push(scratch, 0, 0, 0, 0);
     }
-    if pk == TOK_INT {
-        return fmx_ast_push(scratch, 1, sign * fmx_ast_c(stream, p), p + 1, 0);
+    if op == FC2_EXPR_UNOP {
+        let inner: i64 = c23_ct_eval_fc2_expr(em, v2, stream, src, fc2_expr_lhs(em, eid), env, env_head, scratch, depth, fuel);
+        if fmx_ast_tag(scratch, inner) == 0 {
+            return fmx_ast_push(scratch, 0, 0, 0, 0);
+        }
+        let iv: i64 = fmx_ast_a(scratch, inner);
+        let ib: i64 = fmx_ast_c(scratch, inner);
+        if aux == TOK_MINUS {
+            return fmx_ast_push(scratch, 1, 0 - iv, 0, ib);
+        }
+        if aux == TOK_BANG {
+            return fmx_ast_push(scratch, 1, if iv == 0 { 1 } else { 0 }, 0, 1);
+        }
+        if aux == TOK_PLUS {
+            return fmx_ast_push(scratch, 1, iv, 0, ib);
+        }
+        return fmx_ast_push(scratch, 0, 0, 0, 0);
     }
-    if tok_is_kw(stream, src, p, "true") {
-        return fmx_ast_push(scratch, 1, if is_not { 0 } else { 1 }, p + 1, 1);
+    if op == FC2_EXPR_BINOP {
+        let lr: i64 = c23_ct_eval_fc2_expr(em, v2, stream, src, fc2_expr_lhs(em, eid), env, env_head, scratch, depth, fuel);
+        if fmx_ast_tag(scratch, lr) == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+        let rr: i64 = c23_ct_eval_fc2_expr(em, v2, stream, src, fc2_expr_rhs(em, eid), env, env_head, scratch, depth, fuel);
+        if fmx_ast_tag(scratch, rr) == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+        let lv: i64 = fmx_ast_a(scratch, lr);
+        let rv: i64 = fmx_ast_a(scratch, rr);
+        let lb: i64 = fmx_ast_c(scratch, lr);
+        if aux == TOK_STAR { return fmx_ast_push(scratch, 1, lv * rv, 0, lb); }
+        if aux == TOK_SLASH {
+            if rv == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, lv / rv, 0, lb);
+        }
+        if aux == TOK_PERCENT {
+            if rv == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, lv % rv, 0, lb);
+        }
+        if aux == TOK_PLUS { return fmx_ast_push(scratch, 1, lv + rv, 0, lb); }
+        if aux == TOK_MINUS { return fmx_ast_push(scratch, 1, lv - rv, 0, lb); }
+        if aux == TOK_SHL {
+            if rv < 0 || rv >= 63 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, lv << rv, 0, lb);
+        }
+        if aux == TOK_SHR {
+            if rv < 0 || rv >= 63 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, lv >> rv, 0, lb);
+        }
+        if aux == TOK_AMP { return fmx_ast_push(scratch, 1, lv & rv, 0, lb); }
+        if aux == TOK_CARET { return fmx_ast_push(scratch, 1, lv ^ rv, 0, lb); }
+        if aux == TOK_PIPE { return fmx_ast_push(scratch, 1, lv | rv, 0, lb); }
+        if aux == TOK_EQEQ { return fmx_ast_push(scratch, 1, if lv == rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_NE { return fmx_ast_push(scratch, 1, if lv != rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_LT { return fmx_ast_push(scratch, 1, if lv < rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_LE { return fmx_ast_push(scratch, 1, if lv <= rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_GT { return fmx_ast_push(scratch, 1, if lv > rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_GE { return fmx_ast_push(scratch, 1, if lv >= rv { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_ANDAND { return fmx_ast_push(scratch, 1, if lv != 0 && rv != 0 { 1 } else { 0 }, 0, 1); }
+        if aux == TOK_OROR { return fmx_ast_push(scratch, 1, if lv != 0 || rv != 0 { 1 } else { 0 }, 0, 1); }
+        return fmx_ast_push(scratch, 0, 0, 0, 0);
     }
-    if tok_is_kw(stream, src, p, "false") {
-        return fmx_ast_push(scratch, 1, if is_not { 1 } else { 0 }, p + 1, 1);
-    }
-    if pk == TOK_IDENT && tok_kind(stream, p + 1) == TOK_LPAREN {
+    if op == FC2_EXPR_CALL {
         if depth >= c23_CT_MAX_DEPTH {
-            return fmx_ast_push(scratch, 0, 0, pos, 0);
+            return fmx_ast_push(scratch, 0, 0, 0, 0);
         }
-        let fn_name_def: i64 = c23_ct_find_comptime_fn_def(v2, stream, src, p);
+        let fn_name_def: i64 = c23_ct_find_comptime_fn_def(v2, stream, src, aux);
         if fn_name_def < 0 {
-            return fmx_ast_push(scratch, 0, 0, pos, 0);
+            return fmx_ast_push(scratch, 0, 0, 0, 0);
         }
-        let call_lp: i64 = p + 1;
-        let call_rp: i64 = core_skip_balanced(stream, call_lp, TOK_LPAREN, TOK_RPAREN);
         let def_lp: i64 = fn_name_def + 1;
         let def_rp: i64 = core_skip_balanced(stream, def_lp, TOK_LPAREN, TOK_RPAREN);
         var body_lb: i64 = skip_fn_ret(stream, src, def_rp);
         body_lb = skip_using_clause(stream, src, body_lb);
         body_lb = skip_where_clause(stream, src, body_lb);
         if tok_kind(stream, body_lb) != TOK_LBRACE {
-            return fmx_ast_push(scratch, 0, 0, pos, 0);
+            return fmx_ast_push(scratch, 0, 0, 0, 0);
         }
         let body_rb: i64 = core_skip_balanced(stream, body_lb, TOK_LBRACE, TOK_RBRACE);
+        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+        let argc: i64 = fc2_expr_rhs(em, eid).idx;
         var call_env_head: i64 = env_head;
         var dp: i64 = def_lp + 1;
-        var ap: i64 = call_lp + 1;
+        var ai: i64 = 0;
         while dp < def_rp - 1 && tok_kind(stream, dp) != TOK_EOF {
             if tok_is_kw(stream, src, dp, "let") || tok_is_kw(stream, src, dp, "var") || tok_is_kw(stream, src, dp, "in") {
                 dp += 1;
@@ -1716,186 +1748,199 @@ fn c23_ct_eval_atom(
             if tok_kind(stream, dp) == TOK_COMMA {
                 dp += 1;
             }
-            if ap >= call_rp - 1 {
-                return fmx_ast_push(scratch, 0, 0, pos, 0);
+            if ai >= argc || arg_start < 0 {
+                return fmx_ast_push(scratch, 0, 0, 0, 0);
             }
-            let ae: i64 = c23_ct_find_arg_end(stream, ap, call_rp - 1);
-            let ares: i64 = c23_ct_eval_or(v2, stream, src, ap, ae, env, env_head, scratch, depth + 1, fuel);
-            if fmx_ast_tag(scratch, ares) == 0 || fmx_ast_b(scratch, ares) != ae {
-                return fmx_ast_push(scratch, 0, 0, pos, 0);
+            let ares: i64 = c23_ct_eval_fc2_expr(em, v2, stream, src, expr_id_new(fc2_expr_arg_expr_id(em, arg_start + ai)), env, env_head, scratch, depth + 1, fuel);
+            if fmx_ast_tag(scratch, ares) == 0 {
+                return fmx_ast_push(scratch, 0, 0, 0, 0);
             }
             call_env_head = fmx_ast_push(env, pname, fmx_ast_a(scratch, ares), fmx_ast_c(scratch, ares), call_env_head);
-            ap = ae;
-            if tok_kind(stream, ap) == TOK_COMMA {
-                ap += 1;
-            }
+            ai += 1;
         }
         let ret_id: i64 = c23_ct_exec_stmt_list(v2, stream, src, body_lb + 1, body_rb - 1, env, call_env_head, scratch, depth + 1, fuel);
         if fmx_ast_tag(scratch, ret_id) == 2 {
-            let rv: i64 = fmx_ast_a(scratch, ret_id);
-            let rb: i64 = fmx_ast_c(scratch, ret_id);
-            if is_not {
-                return fmx_ast_push(scratch, 1, if rv == 0 { 1 } else { 0 }, call_rp, 1);
-            }
-            return fmx_ast_push(scratch, 1, sign * rv, call_rp, rb);
+            return fmx_ast_push(scratch, 1, fmx_ast_a(scratch, ret_id), 0, fmx_ast_c(scratch, ret_id));
         }
+        return fmx_ast_push(scratch, 0, 0, 0, 0);
+    }
+    return fmx_ast_push(scratch, 0, 0, 0, 0);
+}
+
+fn c23_ct_eval_or(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
+    if pos >= end_p {
         return fmx_ast_push(scratch, 0, 0, pos, 0);
     }
-    if pk == TOK_IDENT {
-        let entry: i64 = core_env_lookup(env, env_head, stream, src, p);
-        if entry >= 0 {
-            let ev: i64 = fmx_ast_a(env, entry);
-            let eb: i64 = fmx_ast_b(env, entry);
-            if is_not {
-                return fmx_ast_push(scratch, 1, if ev == 0 { 1 } else { 0 }, p + 1, 1);
-            }
-            return fmx_ast_push(scratch, 1, sign * ev, p + 1, eb);
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, stream, src, pos, end_p, 0, inout root_id, 0, 0);
+    var ok: bool = false;
+    var val: i64 = 0;
+    var ib: i64 = 0;
+    if np == end_p && root_id >= 0 {
+        let er: i64 = c23_ct_eval_fc2_expr(em, v2, stream, src, expr_id_new(root_id), env, env_head, scratch, depth, fuel);
+        if fmx_ast_tag(scratch, er) != 0 {
+            ok = true;
+            val = fmx_ast_a(scratch, er);
+            ib = fmx_ast_c(scratch, er);
         }
+    }
+    fc2_module_free(em);
+    if ok {
+        return fmx_ast_push(scratch, 1, val, np, ib);
     }
     return fmx_ast_push(scratch, 0, 0, pos, 0);
 }
 
-fn c23_ct_eval_mul(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_atom(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    let ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p {
-        let op: i64 = tok_kind(stream, p);
-        if op == TOK_STAR || op == TOK_SLASH || op == TOK_PERCENT {
-            let rhs: i64 = c23_ct_eval_atom(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            let rv: i64 = fmx_ast_a(scratch, rhs);
-            if op == TOK_STAR { acc = acc * rv; }
-            else if op == TOK_SLASH { if rv == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); } acc = acc / rv; }
-            else { if rv == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); } acc = acc % rv; }
-            p = fmx_ast_b(scratch, rhs);
-        } else { break; }
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_add(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_mul(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    let ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p {
-        let op: i64 = tok_kind(stream, p);
-        if op == TOK_PLUS || op == TOK_MINUS {
-            let rhs: i64 = c23_ct_eval_mul(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            let rv: i64 = fmx_ast_a(scratch, rhs);
-            if op == TOK_PLUS { acc = acc + rv; } else { acc = acc - rv; }
-            p = fmx_ast_b(scratch, rhs);
-        } else { break; }
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_shift(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_add(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    let ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p {
-        let op: i64 = tok_kind(stream, p);
-        if op == TOK_SHL || op == TOK_SHR {
-            let rhs: i64 = c23_ct_eval_add(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            let rv: i64 = fmx_ast_a(scratch, rhs);
-            if rv < 0 || rv >= 63 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            if op == TOK_SHL { acc = acc << rv; } else { acc = acc >> rv; }
-            p = fmx_ast_b(scratch, rhs);
-        } else { break; }
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_bit(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_shift(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    let ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p {
-        let op: i64 = tok_kind(stream, p);
-        if op == TOK_AMP || op == TOK_CARET || op == TOK_PIPE {
-            let rhs: i64 = c23_ct_eval_shift(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            let rv: i64 = fmx_ast_a(scratch, rhs);
-            if op == TOK_AMP { acc = acc & rv; }
-            else if op == TOK_CARET { acc = acc ^ rv; }
-            else { acc = acc | rv; }
-            p = fmx_ast_b(scratch, rhs);
-        } else { break; }
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_cmp(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_bit(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    var ib: i64 = fmx_ast_c(scratch, first);
-    if p < end_p {
-        let op: i64 = tok_kind(stream, p);
-        if op == TOK_EQEQ || op == TOK_NE || op == TOK_LT || op == TOK_LE || op == TOK_GT || op == TOK_GE {
-            let rhs: i64 = c23_ct_eval_bit(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-            let rv: i64 = fmx_ast_a(scratch, rhs);
-            var bv: bool = false;
-            if op == TOK_EQEQ { bv = acc == rv; }
-            else if op == TOK_NE { bv = acc != rv; }
-            else if op == TOK_LT { bv = acc < rv; }
-            else if op == TOK_LE { bv = acc <= rv; }
-            else if op == TOK_GT { bv = acc > rv; }
-            else { bv = acc >= rv; }
-            acc = if bv { 1 } else { 0 };
-            ib = 1;
-            p = fmx_ast_b(scratch, rhs);
-        }
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_and(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_cmp(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    var ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p && tok_kind(stream, p) == TOK_ANDAND {
-        let rhs: i64 = c23_ct_eval_cmp(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-        if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-        acc = if acc != 0 && fmx_ast_a(scratch, rhs) != 0 { 1 } else { 0 };
-        ib = 1;
-        p = fmx_ast_b(scratch, rhs);
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
-fn c23_ct_eval_or(v2: FcoreV2Module, stream: i64, src: i64, pos: i64, end_p: i64, env: i64, env_head: i64, scratch: i64, depth: i64, fuel: i64) -> i64 using (FFI) {
-    let first: i64 = c23_ct_eval_and(v2, stream, src, pos, end_p, env, env_head, scratch, depth, fuel);
-    if fmx_ast_tag(scratch, first) == 0 { return first; }
-    var acc: i64 = fmx_ast_a(scratch, first);
-    var p: i64 = fmx_ast_b(scratch, first);
-    var ib: i64 = fmx_ast_c(scratch, first);
-    while p < end_p && tok_kind(stream, p) == TOK_OROR {
-        let rhs: i64 = c23_ct_eval_and(v2, stream, src, p + 1, end_p, env, env_head, scratch, depth, fuel);
-        if fmx_ast_tag(scratch, rhs) == 0 { return fmx_ast_push(scratch, 0, 0, pos, 0); }
-        acc = if acc != 0 || fmx_ast_a(scratch, rhs) != 0 { 1 } else { 0 };
-        ib = 1;
-        p = fmx_ast_b(scratch, rhs);
-    }
-    return fmx_ast_push(scratch, 1, acc, p, ib);
-}
-
 // Returns scratch id: tag=2 (returned, a=val, b=0, c=is_bool), tag=1 (normal completion, a=0, b=new_env_head, c=0), tag=0 (failed)
+fn c23_ct_exec_mod_block(
+    st: FcoreV2Module,
+    v2: FcoreV2Module,
+    blk_id: i64,
+    stream: i64, src: i64,
+    env: i64,
+    env_head: i64,
+    scratch: i64,
+    depth: i64,
+    fuel: i64
+) -> i64 using (FFI) {
+    var cur_env: i64 = env_head;
+    var steps: i64 = 0;
+    let count: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < count {
+        steps += 1;
+        if steps > c23_CT_MAX_FUEL {
+            return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+        }
+        let sid: i64 = fc2_mod_block_item(st, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(st, sid);
+        let p0: i64 = fc2_mod_stmt_p0(st, sid);
+        let p1: i64 = fc2_mod_stmt_p1(st, sid);
+        let p2: i64 = fc2_mod_stmt_p2(st, sid);
+        let a0: i64 = fc2_mod_stmt_a0(st, sid);
+        let a1: i64 = fc2_mod_stmt_a1(st, sid);
+        if sk == FC2_STMT_RETURN {
+            if p2 != 0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            let r: i64 = c23_ct_eval_or(v2, stream, src, p0, p1, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != p1 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            return fmx_ast_push(scratch, 2, fmx_ast_a(scratch, r), cur_env, fmx_ast_c(scratch, r));
+        }
+        if sk == FC2_STMT_LET {
+            if a1 == 0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            let r: i64 = c23_ct_eval_or(v2, stream, src, p2, a0, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != a0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            cur_env = fmx_ast_push(env, p0, fmx_ast_a(scratch, r), fmx_ast_c(scratch, r), cur_env);
+            bi += 1;
+            continue;
+        }
+        if sk == FC2_STMT_IF {
+            let cr: i64 = c23_ct_eval_or(v2, stream, src, p0, p1, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, cr) == 0 || fmx_ast_b(scratch, cr) != p1 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            if fmx_ast_a(scratch, cr) != 0 {
+                let tr: i64 = c23_ct_exec_mod_block(st, v2, p2, stream, src, env, cur_env, scratch, depth, fuel);
+                if fmx_ast_tag(scratch, tr) != 1 { return tr; }
+                cur_env = fmx_ast_b(scratch, tr);
+            }
+            if a1 >= 0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            if a0 >= 0 && fmx_ast_a(scratch, cr) == 0 {
+                let er: i64 = c23_ct_exec_mod_block(st, v2, a0, stream, src, env, cur_env, scratch, depth, fuel);
+                if fmx_ast_tag(scratch, er) != 1 { return er; }
+                cur_env = fmx_ast_b(scratch, er);
+            }
+            bi += 1;
+            continue;
+        }
+        if sk == FC2_STMT_WHILE {
+            var iters: i64 = 0;
+            while iters < c23_CT_MAX_FUEL {
+                iters += 1;
+                let cr: i64 = c23_ct_eval_or(v2, stream, src, p0, p1, env, cur_env, scratch, depth, fuel);
+                if fmx_ast_tag(scratch, cr) == 0 || fmx_ast_b(scratch, cr) != p1 {
+                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+                }
+                if fmx_ast_a(scratch, cr) == 0 { break; }
+                let wr: i64 = c23_ct_exec_mod_block(st, v2, p2, stream, src, env, cur_env, scratch, depth, fuel);
+                if fmx_ast_tag(scratch, wr) != 1 { return wr; }
+                cur_env = fmx_ast_b(scratch, wr);
+            }
+            if iters >= c23_CT_MAX_FUEL {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            bi += 1;
+            continue;
+        }
+        if sk == FC2_STMT_ASSIGN {
+            let r: i64 = c23_ct_eval_or(v2, stream, src, p1, p2, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != p2 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            cur_env = c23_ct_env_set(env, cur_env, stream, src, p0, fmx_ast_a(scratch, r), fmx_ast_c(scratch, r));
+            bi += 1;
+            continue;
+        }
+        if sk == FC2_STMT_ASSIGN_OP && (a1 == TOK_STAR_EQ || a1 == TOK_SLASH_EQ || a1 == TOK_PERCENT_EQ) && p1 == p0 + 2 {
+            let r: i64 = c23_ct_eval_or(v2, stream, src, p1, p2, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != p2 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            var nv: i64 = fmx_ast_a(scratch, r);
+            let entry: i64 = core_env_lookup(env, cur_env, stream, src, p0);
+            if entry < 0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            let cv: i64 = fmx_ast_a(env, entry);
+            if a1 == TOK_STAR_EQ {
+                nv = cv * nv;
+            } else if a1 == TOK_SLASH_EQ {
+                if nv == 0 {
+                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+                }
+                if cv == (-9223372036854775807 - 1) && nv == -1 { nv = cv; } else { nv = cv / nv; }
+            } else {
+                if nv == 0 {
+                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+                }
+                if cv == (-9223372036854775807 - 1) && nv == -1 { nv = 0; } else { nv = cv % nv; }
+            }
+            cur_env = c23_ct_env_set(env, cur_env, stream, src, p0, nv, 0);
+            bi += 1;
+            continue;
+        }
+        if sk == FC2_STMT_EXPR && tok_is_kw(stream, src, p0, "const") {
+            let vname: i64 = p0 + 1;
+            let q: i64 = c23_find_decl_eq(stream, vname + 1, p1);
+            if q < 0 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            let r: i64 = c23_ct_eval_or(v2, stream, src, q + 1, p1, env, cur_env, scratch, depth, fuel);
+            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != p1 {
+                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+            }
+            cur_env = fmx_ast_push(env, vname, fmx_ast_a(scratch, r), fmx_ast_c(scratch, r), cur_env);
+            bi += 1;
+            continue;
+        }
+        // Unknown statement in comptime fn body
+        return fmx_ast_push(scratch, 0, 0, cur_env, 0);
+    }
+    return fmx_ast_push(scratch, 1, 0, cur_env, 0);
+}
+
 fn c23_ct_exec_stmt_list(
     v2: FcoreV2Module,
     stream: i64, src: i64,
@@ -1907,145 +1952,11 @@ fn c23_ct_exec_stmt_list(
     depth: i64,
     fuel: i64
 ) -> i64 using (FFI) {
-    var p: i64 = lb_pos;
-    var cur_env: i64 = env_head;
-    var steps: i64 = 0;
-    while p < rb_pos {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF { break; }
-        steps += 1;
-        if steps > c23_CT_MAX_FUEL {
-            return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-        }
-        if tok_is_kw(stream, src, p, "return") {
-            let es: i64 = p + 1;
-            let ee: i64 = c23_scan_balanced_until(stream, es, rb_pos, TOK_SEMI);
-            let r: i64 = c23_ct_eval_or(v2, stream, src, es, ee, env, cur_env, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != ee {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            return fmx_ast_push(scratch, 2, fmx_ast_a(scratch, r), cur_env, fmx_ast_c(scratch, r));
-        }
-        if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") || tok_is_kw(stream, src, p, "const") {
-            let vname: i64 = p + 1;
-            let q: i64 = c23_find_decl_eq(stream, vname + 1, rb_pos);
-            if q < 0 {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            let es: i64 = q + 1;
-            let ee: i64 = c23_scan_balanced_until(stream, es, rb_pos, TOK_SEMI);
-            let r: i64 = c23_ct_eval_or(v2, stream, src, es, ee, env, cur_env, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != ee {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            cur_env = fmx_ast_push(env, vname, fmx_ast_a(scratch, r), fmx_ast_c(scratch, r), cur_env);
-            p = ee;
-            if tok_kind(stream, p) == TOK_SEMI { p += 1; }
-            continue;
-        }
-        if tok_is_kw(stream, src, p, "if") {
-            let cs: i64 = p + 1;
-            let ce: i64 = c23_scan_balanced_until(stream, cs, rb_pos, TOK_LBRACE);
-            if tok_kind(stream, ce) != TOK_LBRACE {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            let cr: i64 = c23_ct_eval_or(v2, stream, src, cs, ce, env, cur_env, scratch, depth, fuel);
-            if fmx_ast_tag(scratch, cr) == 0 || fmx_ast_b(scratch, cr) != ce {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            let t_lb: i64 = ce;
-            let t_rb: i64 = core_skip_balanced(stream, t_lb, TOK_LBRACE, TOK_RBRACE);
-            if fmx_ast_a(scratch, cr) != 0 {
-                let tr: i64 = c23_ct_exec_stmt_list(v2, stream, src, t_lb + 1, t_rb - 1, env, cur_env, scratch, depth, fuel);
-                if fmx_ast_tag(scratch, tr) != 1 { return tr; }
-                cur_env = fmx_ast_b(scratch, tr);
-            }
-            var after_if: i64 = t_rb;
-            if after_if < rb_pos && tok_is_kw(stream, src, after_if, "else") {
-                if tok_kind(stream, after_if + 1) == TOK_LBRACE {
-                    let e_lb: i64 = after_if + 1;
-                    let e_rb: i64 = core_skip_balanced(stream, e_lb, TOK_LBRACE, TOK_RBRACE);
-                    if fmx_ast_a(scratch, cr) == 0 {
-                        let er: i64 = c23_ct_exec_stmt_list(v2, stream, src, e_lb + 1, e_rb - 1, env, cur_env, scratch, depth, fuel);
-                        if fmx_ast_tag(scratch, er) != 1 { return er; }
-                        cur_env = fmx_ast_b(scratch, er);
-                    }
-                    after_if = e_rb;
-                } else {
-                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                }
-            }
-            p = after_if;
-            continue;
-        }
-        if tok_is_kw(stream, src, p, "while") {
-            let cs: i64 = p + 1;
-            let ce: i64 = c23_scan_balanced_until(stream, cs, rb_pos, TOK_LBRACE);
-            if tok_kind(stream, ce) != TOK_LBRACE {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            let w_rb: i64 = core_skip_balanced(stream, ce, TOK_LBRACE, TOK_RBRACE);
-            var iters: i64 = 0;
-            while iters < c23_CT_MAX_FUEL {
-                iters += 1;
-                let cr: i64 = c23_ct_eval_or(v2, stream, src, cs, ce, env, cur_env, scratch, depth, fuel);
-                if fmx_ast_tag(scratch, cr) == 0 || fmx_ast_b(scratch, cr) != ce {
-                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                }
-                if fmx_ast_a(scratch, cr) == 0 { break; }
-                let wr: i64 = c23_ct_exec_stmt_list(v2, stream, src, ce + 1, w_rb - 1, env, cur_env, scratch, depth, fuel);
-                if fmx_ast_tag(scratch, wr) != 1 { return wr; }
-                cur_env = fmx_ast_b(scratch, wr);
-            }
-            if iters >= c23_CT_MAX_FUEL {
-                return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-            }
-            p = w_rb;
-            continue;
-        }
-        if pk == TOK_IDENT {
-            let op_k: i64 = tok_kind(stream, p + 1);
-            if op_k == TOK_EQ || op_k == TOK_STAR_EQ || op_k == TOK_SLASH_EQ || op_k == TOK_PERCENT_EQ {
-                let vname: i64 = p;
-                let es: i64 = p + 2;
-                let ee: i64 = c23_scan_balanced_until(stream, es, rb_pos, TOK_SEMI);
-                let r: i64 = c23_ct_eval_or(v2, stream, src, es, ee, env, cur_env, scratch, depth, fuel);
-                if fmx_ast_tag(scratch, r) == 0 || fmx_ast_b(scratch, r) != ee {
-                    return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                }
-                var nv: i64 = fmx_ast_a(scratch, r);
-                var nb: i64 = fmx_ast_c(scratch, r);
-                if op_k != TOK_EQ {
-                    let entry: i64 = core_env_lookup(env, cur_env, stream, src, vname);
-                    if entry < 0 {
-                        return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                    }
-                    let cv: i64 = fmx_ast_a(env, entry);
-                    if op_k == TOK_STAR_EQ {
-                        nv = cv * nv;
-                    } else if op_k == TOK_SLASH_EQ {
-                        if nv == 0 {
-                            return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                        }
-                        if cv == (-9223372036854775807 - 1) && nv == -1 { nv = cv; } else { nv = cv / nv; }
-                    } else if op_k == TOK_PERCENT_EQ {
-                        if nv == 0 {
-                            return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-                        }
-                        if cv == (-9223372036854775807 - 1) && nv == -1 { nv = 0; } else { nv = cv % nv; }
-                    }
-                    nb = 0;
-                }
-                cur_env = c23_ct_env_set(env, cur_env, stream, src, vname, nv, nb);
-                p = ee;
-                if tok_kind(stream, p) == TOK_SEMI { p += 1; }
-                continue;
-            }
-        }
-        // Unknown statement in comptime fn body
-        return fmx_ast_push(scratch, 0, 0, cur_env, 0);
-    }
-    return fmx_ast_push(scratch, 1, 0, cur_env, 0);
+    var st: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout st, stream, src, lb_pos, rb_pos);
+    let res: i64 = c23_ct_exec_mod_block(st, v2, root_blk, stream, src, env, env_head, scratch, depth, fuel);
+    fc2_module_free(st);
+    return res;
 }
 
 fn c23_ct_fold_global_const_expr(v2: FcoreV2Module, stream: i64, src: i64, expr_s: i64, expr_e: i64, out_scratch: i64) -> i64 using (FFI) {
