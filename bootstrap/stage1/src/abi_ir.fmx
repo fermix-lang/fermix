@@ -1456,6 +1456,18 @@ fn abi_pwt_recv_is_inout(toks: i64, src: i64, lp: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, lp + 1, "inout");
 }
 
+fn abi_emit_pwt_validate_fn(toks: i64, src: i64, ctx: i64, iname: i64, out: i64) using (FFI) {
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE int fmx_pwt_validate_");
+    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+    fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt) {\n    static const uint64_t __expected[4] = FMX_PWT_HASH_");
+    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+    fmx_str_push_cstr(out, ";\n    return fmx_pwt_header_is_valid(pwt, __expected);\n}\nFMX_MAYBE_UNUSED static FMX_INLINE const FmxPwtHeader *fmx_pwt_bind_");
+    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+    fmx_str_push_cstr(out, "(const FmxPwtHeader *pwt) {\n    return fmx_pwt_validate_");
+    abi_pwt_emit_prefix(toks, src, ctx, iname, out);
+    fmx_str_push_cstr(out, "(pwt) ? pwt : NULL;\n}\n");
+}
+
 fn abi_pwt_emit_fmxi_params(toks: i64, src: i64, lp: i64, rp: i64, out: i64) using (FFI) {
     var pp: i64 = lp + 1;
     while pp < rp - 1 && tok_kind(toks, pp) != TOK_EOF {
