@@ -2241,10 +2241,10 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
 // ============================================================================
 // Check 12: F-Core Lowering & Unsupported Expression Validation (`E1007`, `E1004`)
 // ============================================================================
-fn check_core_lowering_and_exprs(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_core_lowering_and_exprs(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     while true {
         let errs_arr: i64 = fmx_ast_new();
-        let n_errs: i64 = core_validate_module_exprs(toks, src, errs_arr);
+        let n_errs: i64 = core_validate_module_exprs(v2, toks, src, errs_arr);
         var i: i64 = 0;
         while i < n_errs {
             let ekind: i64 = fmx_ast_tag(errs_arr, i);
