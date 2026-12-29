@@ -90,7 +90,7 @@ Standalone sibling tools (`fermix-fmt`, `fermix-lsp`, `fermix-native`) and the u
 | `runtime/` | Zero-dependency pure-C runtime (`fermix_std.c`, `fermix_std.h`) |
 | `backends/native/` | Experimental x86_64/ELF64 backend (`fermix-native`) |
 | `tools/` & `editors/` | `fermix-full`, `fermix-fmt`, `fermix-lsp`, `fermix-pkg`, and VS Code extension |
-| `ssot/manifest.json` | Single source of truth for versions, ABI 1.0.0 (`1.0.0`), pins, and schemas (`fmx-lean-v2`, `fmx-tv-v3`) |
+| `ssot/manifest.json` | Single source of truth for versions, ABI v1.0.0 (`1.0.0`), pins, and schemas (`fmx-lean-v2`, `fmx-tv-v3`) |
 | `docs/governance/doc-tavern/` | Git-archived Doc Tavern audit verdicts & nightly relay ledgers ([INDEX](docs/governance/doc-tavern/INDEX.md)) |
 
 ## Releases & Status

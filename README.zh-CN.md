@@ -90,7 +90,7 @@ fermix cache status|gc|clean | fermix capabilities | fermix version | fermix --v
 | `runtime/` | 零依赖纯 C 运行时（`fermix_std.c`、`fermix_std.h`） |
 | `backends/native/` | 实验性 x86_64/ELF64 后端（`fermix-native`） |
 | `tools/` 与 `editors/` | `fermix-full`、`fermix-fmt`、`fermix-lsp`、`fermix-pkg` 与 VS Code 扩展 |
-| `ssot/manifest.json` | 版本、ABI 1.0.0（`1.0.0`）、依赖钉扎与 Schema（`fmx-lean-v2`、`fmx-tv-v3`）单一事实源 |
+| `ssot/manifest.json` | 版本、ABI v1.0.0（`1.0.0`）、依赖钉扎与 Schema（`fmx-lean-v2`、`fmx-tv-v3`）单一事实源 |
 | `docs/governance/doc-tavern/` | Git 归档的文档酒馆审查裁决与夜间流水线账本（[索引](docs/governance/doc-tavern/INDEX.md)） |
 
 ## 发布与当前状态
