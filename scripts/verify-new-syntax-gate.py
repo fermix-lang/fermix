@@ -79,13 +79,13 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
-        "tok_is_kw": 140,
-        "skip_balanced": 38,
-        "tok_kind": 189,
+        "tok_is_kw": 137,
+        "skip_balanced": 37,
+        "tok_kind": 183,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {
-        "tok_is_kw": 121,
+        "tok_is_kw": 105,
         "skip_balanced": 27,
         "tok_kind": 111,
         "desugar_passes": 0,
@@ -127,9 +127,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
-        "tok_is_kw": 220,
-        "skip_balanced": 69,
-        "tok_kind": 311,
+        "tok_is_kw": 191,
+        "skip_balanced": 65,
+        "tok_kind": 305,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
@@ -187,9 +187,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
-        "tok_is_kw": 96,
+        "tok_is_kw": 52,
         "skip_balanced": 0,
-        "tok_kind": 126,
+        "tok_kind": 118,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_const.fmx": {
