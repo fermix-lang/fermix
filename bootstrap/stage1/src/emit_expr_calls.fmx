@@ -2583,44 +2583,38 @@ fn emit_at_matches_intrinsic(
                 while bi < ps_cnt {
                     let fidx: i64 = fc2_pat_field_name(pm, ps_sub + bi);
                     let bp: i64 = fc2_pat_field_sub_pat(pm, ps_sub + bi);
-                    fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED auto ");
-                    emit_tok_text(stream, src, bind_buf, bp);
-                    fmx_str_push_cstr(bind_buf, " = ");
-                    fmx_str_push_handle(bind_buf, tmp_name);
-                    fmx_str_push_cstr(bind_buf, ".payload.");
-                    emit_tok_text(stream, src, bind_buf, var_pos);
-                    fmx_str_push_cstr(bind_buf, ".f");
-                    fmx_str_push_i64(bind_buf, fidx);
-                    fmx_str_push_cstr(bind_buf, "; ");
-                    bi += 1;
-                }
-                var qp: i64 = var_pos + 2;
-                var qidx: i64 = 0;
-                while qp < p_end - 1 {
-                    let qk: i64 = tok_kind(stream, qp);
-                    if qk == TOK_INT {
+                    let bfl: i64 = fc2_pat_field_flags(pm, ps_sub + bi);
+                    if bfl == 0 {
+                        fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED auto ");
+                        emit_tok_text(stream, src, bind_buf, bp);
+                        fmx_str_push_cstr(bind_buf, " = ");
+                        fmx_str_push_handle(bind_buf, tmp_name);
+                        fmx_str_push_cstr(bind_buf, ".payload.");
+                        emit_tok_text(stream, src, bind_buf, var_pos);
+                        fmx_str_push_cstr(bind_buf, ".f");
+                        fmx_str_push_i64(bind_buf, fidx);
+                        fmx_str_push_cstr(bind_buf, "; ");
+                    } else if bfl == 2 || bfl == 3 || bfl == 4 {
                         fmx_str_push_cstr(cond_buf, " && (");
                         fmx_str_push_handle(cond_buf, tmp_name);
                         fmx_str_push_cstr(cond_buf, ".payload.");
                         emit_tok_text(stream, src, cond_buf, var_pos);
                         fmx_str_push_cstr(cond_buf, ".f");
-                        fmx_str_push_i64(cond_buf, qidx);
+                        fmx_str_push_i64(cond_buf, fidx);
                         fmx_str_push_cstr(cond_buf, " == ");
-                        fmx_str_push_i64(cond_buf, fmx_ast_c(stream, qp));
+                        if bfl == 3 { fmx_str_push_cstr(cond_buf, "-"); }
+                        emit_tok_text(stream, src, cond_buf, bp);
                         fmx_str_push_cstr(cond_buf, ")");
                     }
-                    qp += 1;
-                    qidx += 1;
-                    if qp < p_end - 1 {
-                        qp = ec_skip_comma(stream, qp);
-                    }
+                    bi += 1;
                 }
             } else if pk_ir == FC2_PAT_STRUCT && is_payload {
                 let base_buf: i64 = fmx_str_new();
                 fmx_str_push_handle(base_buf, tmp_name);
                 fmx_str_push_cstr(base_buf, ".payload.");
                 emit_tok_text(stream, src, base_buf, var_pos);
-                emit_matches_struct_pat(stream, src, cond_buf, bind_buf, base_buf, var_pos + 1, p_end);
+                let lb_off: i64 = if (p_fl & 2) != 0 { var_pos + 2 } else { var_pos + 1 };
+                emit_matches_struct_pat(stream, src, cond_buf, bind_buf, base_buf, lb_off, p_end);
                 fmx_str_free(base_buf);
             }
         } else {
