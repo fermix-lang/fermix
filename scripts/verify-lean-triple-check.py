@@ -40,7 +40,8 @@ RUNTIME_C = RUNTIME_DIR / "fermix_std.c"
 ALLOWED_STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 BV_DECIDE_AXIOM_RE = re.compile(r"^obligation_\d+\._native\.bv_decide\.ax_[0-9_]+$")
 PRINT_AXIOMS_RE = re.compile(
-    r"'FermixObligation\.(obligation_\d+)' depends on axioms:\s*\[([^\]]*)\]",
+    r"'FermixObligation\.(obligation_\d+)'\s+"
+    r"(?:depends on axioms:\s*\[([^\]]*)\]|does not depend on any axioms)",
     re.MULTILINE,
 )
 
@@ -162,7 +163,7 @@ def audit_lean_axioms(lean_src: str, lean_stdout: str, module_name: str, *, allo
     found_axioms: dict[str, list[str]] = {}
     for match in PRINT_AXIOMS_RE.finditer(lean_stdout):
         ob_name = match.group(1)
-        raw_list = match.group(2)
+        raw_list = match.group(2) if match.group(2) is not None else ""
         axioms = [tok.strip() for tok in raw_list.split(",") if tok.strip()]
         found_axioms[ob_name] = axioms
 
