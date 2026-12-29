@@ -236,25 +236,30 @@ fn expr_val_kind_span(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using 
     return kind;
 }
 
-fn expr_block_tail_kind(toks: i64, src: i64, lb: i64, rb_end: i64) -> i64 using (FFI) {
-    var tail_s: i64 = lb + 1;
-    let lim: i64 = rb_end - 1;
-    var q: i64 = lb + 1;
-    while q < lim {
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF { break; }
-        if qk == TOK_LPAREN || qk == TOK_LBRACKET || qk == TOK_LBRACE {
-            q = syn_skip_group_step(toks, q, qk);
-            continue;
-        }
-        if qk == TOK_SEMI {
-            if q + 1 < lim {
-                tail_s = q + 1;
-            }
-        }
-        q += 1;
+fn cs_mod_block_tail_kind(bm: FcoreV2Module, toks: i64, src: i64, blk_id: i64) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    let cnt: i64 = fc2_mod_block_count(bm, blk_id);
+    if cnt <= 0 { return 0; }
+    let sid: i64 = fc2_mod_block_item(bm, blk_id, cnt - 1);
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    if sk == FC2_STMT_EXPR || sk == FC2_STMT_RETURN {
+        return expr_val_kind_span(toks, src, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid));
     }
-    return expr_val_kind_span(toks, src, tail_s, lim);
+    if sk == FC2_STMT_IF {
+        return cs_mod_block_tail_kind(bm, toks, src, fc2_mod_stmt_p2(bm, sid));
+    }
+    if sk == FC2_STMT_BLOCK {
+        return cs_mod_block_tail_kind(bm, toks, src, fc2_mod_stmt_p0(bm, sid));
+    }
+    return 0;
+}
+
+fn expr_block_tail_kind(toks: i64, src: i64, lb: i64, rb_end: i64) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
+    let blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, rb_end - 1);
+    let kind: i64 = cs_mod_block_tail_kind(bm, toks, src, blk);
+    fc2_module_free(bm);
+    return kind;
 }
 
 fn check_if_expr_chain_k(toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos: i64, prev_kind: i64) -> i64 using (FFI) {
@@ -308,50 +313,29 @@ fn check_match_expr_arms(toks: i64, src: i64, diag_out: i64, match_pos: i64, fn_
         return 0;
     }
     let m_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-    let m_lim: i64 = m_end - 1;
-    var p: i64 = cur + 1;
+    var bm: FcoreV2Module = fc2_module_new();
+    var np: i64 = match_pos;
+    let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, match_pos, m_end, inout np);
+    if msid < 0 {
+        fc2_module_free(bm);
+        return 0;
+    }
+    let arm_start: i64 = fc2_mod_stmt_p2(bm, msid);
+    let arm_cnt: i64 = fc2_mod_stmt_a0(bm, msid);
     var first_kind: i64 = 0;
     var errs: i64 = 0;
-    while p < m_lim {
-        var pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        while p < m_lim && (pk == TOK_COMMA || pk == TOK_SEMI) {
-            p += 1;
-            pk = tok_kind(toks, p);
-        }
-        if p >= m_lim || pk == TOK_EOF { break; }
-        while p < m_lim && !syn_is_fat_arrow(toks, p, pk) {
-            if pk == TOK_LPAREN || pk == TOK_LBRACE {
-                p = syn_skip_group_step(toks, p, pk);
-            } else {
-                p += 1;
-            }
-            pk = tok_kind(toks, p);
-        }
-        if !(p < m_lim && syn_is_fat_arrow(toks, p, pk)) {
-            break;
-        }
-        p += 2;
+    var ai: i64 = 0;
+    while ai < arm_cnt {
+        let body_blk: i64 = fc2_match_arm_body(bm, arm_start + ai);
+        let is_blk: i64 = fc2_match_arm_flags(bm, arm_start + ai);
+        let pid: i64 = fc2_match_arm_pat(bm, arm_start + ai);
+        let arm_tok: i64 = if pid >= 0 { fc2_mod_pat_end(bm, pid) + 1 } else { match_pos };
         var ak: i64 = 0;
-        let arm_tok: i64 = p;
-        if p < m_lim && tok_kind(toks, p) == TOK_LBRACE {
-            let arm_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            if arm_end <= p + 2 {
-                emit_diag_with_hint(diag_out, src, toks, arm_tok, "E1006", fn_pos, "empty arm block in expression-position `match`", "provide a value expression inside `{ ... }`");
-                errs += 1;
-            } else {
-                ak = expr_block_tail_kind(toks, src, p, arm_end);
-            }
-            p = arm_end;
+        if is_blk != 0 && fc2_mod_block_count(bm, body_blk) == 0 {
+            emit_diag_with_hint(diag_out, src, toks, arm_tok, "E1006", fn_pos, "empty arm block in expression-position `match`", "provide a value expression inside `{ ... }`");
+            errs += 1;
         } else {
-            var ae: i64 = p;
-            while ae < m_lim {
-                let aek: i64 = tok_kind(toks, ae);
-                if aek == TOK_COMMA || aek == TOK_RBRACE || aek == TOK_EOF { break; }
-                ae = syn_skip_group_step(toks, ae, aek);
-            }
-            ak = expr_val_kind_span(toks, src, p, ae);
-            p = ae;
+            ak = cs_mod_block_tail_kind(bm, toks, src, body_blk);
         }
         if ak > 0 {
             if first_kind > 0 && ak != first_kind {
@@ -361,10 +345,9 @@ fn check_match_expr_arms(toks: i64, src: i64, diag_out: i64, match_pos: i64, fn_
                 first_kind = ak;
             }
         }
-        if p < m_lim && tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
-        }
+        ai += 1;
     }
+    fc2_module_free(bm);
     return errs;
 }
 
