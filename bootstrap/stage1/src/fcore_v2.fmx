@@ -4111,9 +4111,9 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             m.n_decls += 1;
             let fn_name: i64 = p + 1;
             let _fn_hdr_id: i64 = fc2_record_fn_hdr(inout m, toks, src, fn_name);
-            if (dflags & FC2_DFLAG_ASYNC) != 0 && (dflags & FC2_DFLAG_EXTERN) == 0 && _fn_hdr_id >= 0 {
+            if (dflags & FC2_DFLAG_EXTERN) == 0 && _fn_hdr_id >= 0 {
                 let a_bp: i64 = fc2_fn_hdr_body_pos(m, _fn_hdr_id);
-                if tok_kind(toks, a_bp) == TOK_LBRACE {
+                if a_bp >= 0 && tok_kind(toks, a_bp) == TOK_LBRACE {
                     let a_rb: i64 = skip_balanced(toks, a_bp, TOK_LBRACE, TOK_RBRACE);
                     let a_blk: i64 = fc2_lower_mod_block(inout m, toks, src, a_bp + 1, a_rb - 1);
                     fmx_ast_push(m.fn_body_blks, fn_name, a_blk, 0, 0);
@@ -4491,9 +4491,10 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         out_id = e.idx;
         p += 1;
     } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "await") {
+        let await_pos: i64 = p;
         var inner_id: i64 = -1;
         p = fc2_parse_expr_unary(inout m, toks, src, p + 1, lim, fn_idx, inout inner_id, depth + 1);
-        let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_AWAIT, t_i64, expr_id_new(inner_id), -1, 0, 0, fn_idx);
+        let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_AWAIT, t_i64, expr_id_new(inner_id), -1, await_pos, 1, fn_idx);
         out_id = e.idx;
     } else if k == TOK_IDENT && tok_is_kw(toks, src, p, "if") {
         var cond_id: i64 = -1;
@@ -4919,7 +4920,7 @@ fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, l
             var sub_id: i64 = -1;
             let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
             let tid: TypeId = m.default_i64_tid;
-            let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_AWAIT, tid, expr_id_new(sub_id), -1, 0, 0, fn_idx);
+            let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_AWAIT, tid, expr_id_new(sub_id), -1, pos, 1, fn_idx);
             out_id = e.idx;
             return np;
         }
@@ -5105,7 +5106,7 @@ fn fc2_find_await_in_expr(toks: i64, src: i64, start: i64, end: i64) -> i64 usin
     var found: i64 = -1;
     var i: i64 = 0;
     while i < m.n_exprs {
-        if fmx_ast_tag(m.exprs, i) == FC2_EXPR_AWAIT {
+        if fmx_ast_tag(m.exprs, i) == FC2_EXPR_AWAIT && fmx_ast_a(m.expr_aux, i) == 0 {
             let fpos: i64 = fmx_ast_tag(m.expr_aux, i);
             if fpos > start {
                 found = fpos - 1;
