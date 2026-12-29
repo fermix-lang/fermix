@@ -460,10 +460,8 @@ fn catch_mod_block_has_break(st: FcoreV2Module, blk_id: i64) -> bool using (FFI)
                     return true;
                 }
             }
-        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+        } else if sk == FC2_STMT_BLOCK {
             if catch_mod_block_has_break(st, p0) { return true; }
-        } else if sk == FC2_STMT_WHILE {
-            if catch_mod_block_has_break(st, p2) { return true; }
         } else if sk == FC2_STMT_MATCH_STMT {
             var ai: i64 = 0;
             while ai < a0 {
