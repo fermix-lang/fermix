@@ -1,0 +1,33 @@
+name: Scoped Task (任务单)
+description: Scoped task with clear goal, acceptance criteria, and boundaries.
+title: "[Task]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / 目标
+      description: One clear outcome this task must achieve.
+      placeholder: State the exact capability, refactor, or docs change needed.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria / 验收标准
+      description: Objective checks or tests that prove completion.
+      placeholder: |
+        - [ ] `python3 scripts/verify-governance.py` passes
+        - [ ] Focused unit test covers the new contract
+    validations:
+      required: true
+  - type: textarea
+    id: forbidden_boundaries
+    attributes:
+      label: Forbidden Boundaries / 禁止越界范围
+      description: Files, invariants, or behaviors that must NOT be changed.
+      placeholder: |
+        - Do not modify `bootstrap/seed/fermix1.c` unless labeled `seed-break-glass`
+        - Do not change ABI layout or break existing CLI flags
+    validations:
+      required: true

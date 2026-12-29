@@ -1,0 +1,39 @@
+name: Bug Report (缺陷报告)
+description: Report a compiler, runtime, ABI, or tooling bug with clear boundaries.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / 问题与目标
+      description: Minimal reproducer and expected vs. actual behavior (include diagnostic code if any).
+      placeholder: |
+        ```fermix
+        module repro;
+        fn main() -> i32 { return 0; }
+        ```
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria / 验收标准
+      description: How we confirm the bug is fixed.
+      placeholder: |
+        - [ ] Reproducer passes or emits the expected diagnostic
+        - [ ] Relevant test suite passes
+    validations:
+      required: true
+  - type: textarea
+    id: forbidden_boundaries
+    attributes:
+      label: Forbidden Boundaries / 禁止越界范围
+      description: Constraints for the fix (e.g., no silent workarounds, no unrelated refactors).
+      placeholder: |
+        - Do not bypass bounds/safety checks
+        - Do not touch `bootstrap/seed/fermix1.c` unless labeled `seed-break-glass`
+    validations:
+      required: true
