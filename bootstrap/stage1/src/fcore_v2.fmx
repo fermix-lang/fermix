@@ -2602,28 +2602,39 @@ fn fc2_lower_mod_block(inout m: FcoreV2Module, toks: i64, src: i64, start: i64, 
             sp = np;
             continue;
         }
-        if tok_is_kw(toks, src, sp, "while") {
-            let cs: i64 = sp + 1;
-            var lb: i64 = cs;
-            while lb < end && tok_kind(toks, lb) != TOK_LBRACE { lb += 1; }
-            if lb >= end { break; }
-            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-            let bblk: i64 = fc2_lower_mod_block(inout m, toks, src, lb + 1, rb - 1);
-            let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_WHILE, cs, lb, bblk, 0, 0, 0);
-            fmx_ast_push(tmp_items, sid, 0, 0, 0);
-            n_items += 1;
-            sp = rb;
-            continue;
-        }
-        if tok_is_kw(toks, src, sp, "loop") && sp + 1 < end && tok_kind(toks, sp + 1) == TOK_LBRACE {
-            let lb: i64 = sp + 1;
-            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-            let bblk: i64 = fc2_lower_mod_block(inout m, toks, src, lb + 1, rb - 1);
-            let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_LOOP_LABELED, bblk, 0, 0, 0, 0, 0);
-            fmx_ast_push(tmp_items, sid, 0, 0, 0);
-            n_items += 1;
-            sp = rb;
-            continue;
+        let is_while_kw: bool = tok_is_kw(toks, src, sp, "while");
+        if is_while_kw || (tok_is_kw(toks, src, sp, "loop") && sp + 1 < end) {
+            var lb: i64 = sp + 1;
+            var has_bound: i64 = 0;
+            while lb < end {
+                let lk: i64 = tok_kind(toks, lb);
+                if lk == TOK_LBRACE {
+                    break;
+                }
+                if !is_while_kw && lk == TOK_LPAREN && has_bound == 0 {
+                    has_bound = 1;
+                    lb = skip_balanced(toks, lb, TOK_LPAREN, TOK_RPAREN);
+                    continue;
+                }
+                if !is_while_kw {
+                    lb = end;
+                    break;
+                }
+                lb += 1;
+            }
+            if lb < end {
+                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                let bblk: i64 = fc2_lower_mod_block(inout m, toks, src, lb + 1, rb - 1);
+                let sid: i64 = if is_while_kw {
+                    fc2_push_mod_stmt(inout m, FC2_STMT_WHILE, sp + 1, lb, bblk, rb, 0, 0)
+                } else {
+                    fc2_push_mod_stmt(inout m, FC2_STMT_LOOP_LABELED, bblk, sp + 1, lb, has_bound, 0, 0)
+                };
+                fmx_ast_push(tmp_items, sid, 0, 0, 0);
+                n_items += 1;
+                sp = rb;
+                continue;
+            }
         }
         if tok_is_kw(toks, src, sp, "match") {
             var np: i64 = sp;
