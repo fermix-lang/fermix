@@ -845,52 +845,88 @@ fn apply_min_slice_len_clamp(locals: i64, stream: i64, src: i64, old_head: i64, 
     return new_head;
 }
 
+fn ecb_fc2_slice_len_tok(stream: i64, src: i64, m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) {
+        return -1;
+    }
+    var cur: ExprId = eid;
+    var op: i64 = fc2_expr_op(m, cur);
+    var end_off: i64 = 1;
+    if op == FC2_EXPR_CAST {
+        cur = fc2_expr_lhs(m, cur);
+        if !expr_id_is_valid(cur) {
+            return -1;
+        }
+        op = fc2_expr_op(m, cur);
+        end_off = 3;
+    }
+    if op != FC2_EXPR_LOAD_REF {
+        return -1;
+    }
+    let lid: i64 = fc2_expr_aux(m, cur);
+    let fpos: i64 = fc2_load_field_pos(m, lid);
+    let base: ExprId = fc2_load_base(m, load_id_new(lid));
+    if fpos < 2 || !expr_id_is_valid(base) || fc2_expr_op(m, base) != FC2_EXPR_IDENT {
+        return -1;
+    }
+    let btok: i64 = fc2_expr_aux(m, base);
+    if btok != fpos - 2 {
+        return -1;
+    }
+    return core_match_slice_len_tok(stream, src, btok, fpos + end_off);
+}
+
 fn match_min_slice_len_if_slice(stream: i64, src: i64, cond_start: i64, if_lb: i64, if_rb: i64) -> i64 using (FFI) {
     // Match `if s.len < n { n = s.len; }` / `if s.len <= n { n = s.len; }`
-    // or `if n > s.len { n = s.len; }` / `if n >= s.len { n = s.len; }`.
-    let body_s: i64 = if_lb + 1;
-    var body_e: i64 = if_rb - 1;
-    if body_e <= body_s {
+    // or `if n > s.len { n = s.len; }` / `if n >= s.len { n = s.len; }` via FcoreV2.
+    if if_rb <= if_lb + 2 || if_lb <= cond_start {
         return -1;
     }
-    if tok_kind(stream, body_e - 1) == TOK_SEMI {
-        body_e -= 1;
-    }
-    if body_e - body_s < 5 || tok_kind(stream, body_s) != TOK_IDENT || tok_kind(stream, body_s + 1) != TOK_EQ {
-        return -1;
-    }
-    let body_var: i64 = body_s;
-    let body_sl: i64 = core_match_slice_len_tok(stream, src, body_s + 2, body_e);
-    if body_sl < 0 {
-        return -1;
-    }
-    var cs: i64 = cond_start;
-    var ce: i64 = if_lb;
-    while cs < ce && tok_kind(stream, cs) == TOK_LPAREN && core_skip_balanced(stream, cs, TOK_LPAREN, TOK_RPAREN) == ce {
-        cs += 1;
-        ce -= 1;
-    }
-    // Form A: `s.len < n` or `s.len <= n`
-    if ce - cs >= 5 && ecb_is_ident_eq_tok(stream, src, ce - 1, body_var) {
-        let op_a: i64 = tok_kind(stream, ce - 2);
-        if op_a == TOK_LT || op_a == TOK_LE {
-            let cond_sl_a: i64 = core_match_slice_len_tok(stream, src, cs, ce - 2);
-            if cond_sl_a >= 0 && tok_eq_tok(stream, src, cond_sl_a, body_sl) {
-                return body_sl;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var res: i64 = -1;
+    let blk: i64 = fc2_lower_mod_block(inout m, stream, src, if_lb + 1, if_rb - 1);
+    if fc2_mod_block_count(m, blk) == 1 {
+        let sid: i64 = fc2_mod_block_item(m, blk, 0);
+        if fc2_mod_stmt_kind(m, sid) == FC2_STMT_ASSIGN {
+            let body_var: i64 = fc2_mod_stmt_p0(m, sid);
+            let rhs_s: i64 = fc2_mod_stmt_p1(m, sid);
+            let rhs_e: i64 = fc2_mod_stmt_p2(m, sid);
+            var rhs_id: i64 = -1;
+            let rnp: i64 = fc2_parse_expr_bin(inout m, stream, src, rhs_s, rhs_e, 0, inout rhs_id, 0, 0);
+            let body_sl: i64 = if rnp == rhs_e && rhs_id >= 0 { ecb_fc2_slice_len_tok(stream, src, m, expr_id_new(rhs_id)) } else { -1 };
+            if body_sl >= 0 {
+                var cond_id: i64 = -1;
+                let cnp: i64 = fc2_parse_expr_bin(inout m, stream, src, cond_start, if_lb, 0, inout cond_id, 0, 0);
+                if cnp == if_lb && cond_id >= 0 {
+                    let ceid: ExprId = expr_id_new(cond_id);
+                    if fc2_expr_op(m, ceid) == FC2_EXPR_BINOP {
+                        let cop: i64 = fc2_expr_aux(m, ceid);
+                        let cl: ExprId = fc2_expr_lhs(m, ceid);
+                        let cr: ExprId = fc2_expr_rhs(m, ceid);
+                        if (cop == TOK_LT || cop == TOK_LE)
+                            && expr_id_is_valid(cr) && fc2_expr_op(m, cr) == FC2_EXPR_IDENT
+                            && ecb_is_ident_eq_tok(stream, src, fc2_expr_aux(m, cr), body_var) {
+                            let cond_sl_a: i64 = ecb_fc2_slice_len_tok(stream, src, m, cl);
+                            if cond_sl_a >= 0 && tok_eq_tok(stream, src, cond_sl_a, body_sl) {
+                                res = body_sl;
+                            }
+                        } else if (cop == TOK_GT || cop == TOK_GE)
+                            && expr_id_is_valid(cl) && fc2_expr_op(m, cl) == FC2_EXPR_IDENT
+                            && ecb_is_ident_eq_tok(stream, src, fc2_expr_aux(m, cl), body_var) {
+                            let cond_sl_b: i64 = ecb_fc2_slice_len_tok(stream, src, m, cr);
+                            if cond_sl_b >= 0 && tok_eq_tok(stream, src, cond_sl_b, body_sl) {
+                                res = body_sl;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    // Form B: `n > s.len` or `n >= s.len`
-    if ce - cs >= 5 && ecb_is_ident_eq_tok(stream, src, cs, body_var) {
-        let op_b: i64 = tok_kind(stream, cs + 1);
-        if op_b == TOK_GT || op_b == TOK_GE {
-            let cond_sl_b: i64 = core_match_slice_len_tok(stream, src, cs + 2, ce);
-            if cond_sl_b >= 0 && tok_eq_tok(stream, src, cond_sl_b, body_sl) {
-                return body_sl;
-            }
-        }
-    }
-    return -1;
+    fc2_module_free(m);
+    return res;
 }
 
 fn advance_cursor_window_bounds(locals: i64, stream: i64, src: i64, old_head: i64, var_tok: i64, delta: i64) -> i64 using (FFI) {
