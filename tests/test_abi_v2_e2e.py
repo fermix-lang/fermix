@@ -299,7 +299,7 @@ pub fn check_pos(x: i64) -> i64 {
         src_sha = hashlib.sha256(fmx.read_bytes()).hexdigest()
         prov_re = re.compile(
             rf"^/\* fermix-provenance: source_sha256={src_sha} "
-            r"abi=1\.0\.0-beta\.\d+ profile=library compiler=fermix-1\.0\.0-beta\.\d+ \*/$"
+            r"abi=1\.0\.0 profile=library compiler=fermix-\d{4}\.\d{2}\.\d{2}-abi1 \*/$"
         )
 
         # Single-TU emit under --profile=library: zero stdio / abort, trap hook only

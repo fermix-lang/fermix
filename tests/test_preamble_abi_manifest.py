@@ -36,11 +36,10 @@ FNV1A_32_OFFSET = 0x811C9DC5
 FNV1A_32_PRIME = 0x01000193
 U32_MASK = 0xFFFFFFFF
 
-# Expected checksums matching `fermix-formal` (`fermix-formal#104`):
-# - 8-entry full manifest: `SourceCrossCheck.fermix62fd733PreambleManifest`
-# - 3-entry freestanding snapshot: `tools/seam1_and_preamble.py:build_fermix_62fd733_reference_manifest()`
-EXPECTED_FULL_CHECKSUM = "5f0884ac"
-EXPECTED_REF3_CHECKSUM = "c5a9db7f"
+# Expected checksums matching `fermix-formal` (`fermix-formal#104`) with `abi_version = "1.0.0"`
+# (the 8 macro token streams remain unchanged; only `compilerAbi` moved from `1.0.0-beta.x` to `1.0.0`):
+EXPECTED_FULL_CHECKSUM = "da2cf019"
+EXPECTED_REF3_CHECKSUM = "39d50768"
 
 FORBIDDEN_DEFINE_NAMES: frozenset[str] = frozenset(
     {
