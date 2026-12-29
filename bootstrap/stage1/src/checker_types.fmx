@@ -3325,7 +3325,7 @@ fn cty_infer_arith_operand_ir(
         return cur_tp;
     }
     if op == FC2_EXPR_LOAD_REF {
-        let lid: i64 = fc2_expr_rhs(m, eid).idx;
+        let lid: i64 = aux;
         let base_tp: i64 = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, fc2_load_base(m, load_id_new(lid)), depth + 1);
         if base_tp < 0 { return -1; }
         let fpos: i64 = fc2_load_field_pos(m, lid);
