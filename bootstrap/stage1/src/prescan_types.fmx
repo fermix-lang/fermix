@@ -37,6 +37,7 @@ const CTX_BASE_PATH: i64 = 16;
 const CTX_TUPLE_TYPES: i64 = 17;
 const CTX_ENTRY_MODULE: i64 = 18;
 const CTX_CONST_DEFS: i64 = 19;
+const CTX_FN_FASTPATH: i64 = 20;
 
 const PROFILE_HOSTED: i64 = 0;
 const PROFILE_FREESTANDING: i64 = 1;
@@ -1798,6 +1799,10 @@ fn free_ctx(ctx: i64) using (FFI) {
     fmx_str_free(fmx_ast_tag(ctx, CTX_ENTRY_MODULE));
     ctx_free_idx(ctx, CTX_CONST_DEFS);
     fmx_ast_free(fmx_ast_tag(ctx, CTX_CONST_DEFS));
+    fmx_ast_free(fmx_ast_tag(ctx, CTX_FN_FASTPATH));
+    fmx_ast_free(fmx_ast_a(ctx, CTX_FN_FASTPATH));
+    fmx_str_free(fmx_ast_b(ctx, CTX_FN_FASTPATH));
+    fmx_str_free(fmx_ast_c(ctx, CTX_FN_FASTPATH));
     fmx_ast_free(ctx);
 }
 
@@ -1976,6 +1981,10 @@ fn ctx_free(ctx: i64) using (FFI) {
     fmx_str_free(fmx_ast_tag(ctx, CTX_BASE_PATH));
     ctx_free_idx(ctx, CTX_CONST_DEFS);
     fmx_ast_free(fmx_ast_tag(ctx, CTX_CONST_DEFS));
+    fmx_ast_free(fmx_ast_tag(ctx, CTX_FN_FASTPATH));
+    fmx_ast_free(fmx_ast_a(ctx, CTX_FN_FASTPATH));
+    fmx_str_free(fmx_ast_b(ctx, CTX_FN_FASTPATH));
+    fmx_str_free(fmx_ast_c(ctx, CTX_FN_FASTPATH));
     fmx_ast_free(ctx);
 }
 
