@@ -526,59 +526,93 @@ fn contract_resolve_subst_span(
     return false;
 }
 
+fn contract_fc2_eval_const_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_CONST_INT {
+        out_val = fc2_expr_aux(m, eid);
+        return true;
+    }
+    if op == FC2_EXPR_UNOP && fc2_expr_aux(m, eid) == TOK_MINUS {
+        var sv: i64 = 0;
+        if contract_fc2_eval_const_int(m, fc2_expr_lhs(m, eid), inout sv) {
+            out_val = 0 - sv;
+            return true;
+        }
+        return false;
+    }
+    if op == FC2_EXPR_BINOP {
+        let bop: i64 = fc2_expr_aux(m, eid);
+        var lv: i64 = 0;
+        var rv: i64 = 0;
+        if contract_fc2_eval_const_int(m, fc2_expr_lhs(m, eid), inout lv)
+            && contract_fc2_eval_const_int(m, fc2_expr_rhs(m, eid), inout rv) {
+            if bop == TOK_PLUS { out_val = lv + rv; return true; }
+            if bop == TOK_MINUS { out_val = lv - rv; return true; }
+            if bop == TOK_STAR { out_val = lv * rv; return true; }
+        }
+    }
+    return false;
+}
+
+fn contract_fc2_var_plus_const(m: FcoreV2Module, eid: ExprId, inout out_var: i64, inout out_k: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_IDENT {
+        out_var = fc2_expr_aux(m, eid);
+        out_k = 0;
+        return true;
+    }
+    if op == FC2_EXPR_BINOP && fc2_expr_aux(m, eid) == TOK_PLUS {
+        let lhs: ExprId = fc2_expr_lhs(m, eid);
+        let rhs: ExprId = fc2_expr_rhs(m, eid);
+        var lv: i64 = -1;
+        var lk: i64 = 0;
+        var rk: i64 = 0;
+        if contract_fc2_eval_const_int(m, rhs, inout rk) && rk >= 0 {
+            if contract_fc2_var_plus_const(m, lhs, inout lv, inout lk) && lk >= 0 && lk <= 1073741824 && rk <= 1073741824 {
+                out_var = lv;
+                out_k = lk + rk;
+                return true;
+            }
+        }
+        if contract_fc2_eval_const_int(m, lhs, inout lk) && lk >= 0 {
+            var rv: i64 = -1;
+            var rk2: i64 = 0;
+            if contract_fc2_var_plus_const(m, rhs, inout rv, inout rk2) && rk2 >= 0 && lk <= 1073741824 && rk2 <= 1073741824 {
+                out_var = rv;
+                out_k = lk + rk2;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn contract_parse_var_plus_const(
     stream: i64, src: i64,
     raw_s: i64, raw_e: i64,
     inout out_var: i64,
     inout out_k: i64
 ) -> bool using (FFI) {
-    var s: i64 = raw_s;
-    var e: i64 = raw_e;
-    while s < e && tok_kind(stream, s) == TOK_LPAREN && skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
-    }
-    if s < e && tok_is_kw(stream, src, s, "in") {
-        s += 1;
-    }
-    if s >= e {
+    if raw_s >= raw_e {
         return false;
     }
-    if e - s == 1 && tok_kind(stream, s) == TOK_IDENT {
-        out_var = s;
-        out_k = 0;
-        return true;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, raw_s, raw_e, 0, inout root_id, 0, 0);
+    var ok: bool = false;
+    if np == raw_e && root_id >= 0 {
+        ok = contract_fc2_var_plus_const(m, expr_id_new(root_id), inout out_var, inout out_k);
     }
-    var p: i64 = s;
-    var dp: i64 = 0;
-    while p < e {
-        let tk: i64 = tok_kind(stream, p);
-        if tk == TOK_LPAREN { dp += 1; }
-        else if tk == TOK_RPAREN { dp -= 1; }
-        else if dp == 0 && tk == TOK_PLUS && p > s && p + 1 < e {
-            var lv: i64 = -1;
-            var lk: i64 = 0;
-            var rk: i64 = 0;
-            if contract_eval_const_int(stream, src, p + 1, e, inout rk) && rk >= 0 {
-                if contract_parse_var_plus_const(stream, src, s, p, inout lv, inout lk) && lk >= 0 && lk <= 1073741824 && rk <= 1073741824 {
-                    out_var = lv;
-                    out_k = lk + rk;
-                    return true;
-                }
-            }
-            if contract_eval_const_int(stream, src, s, p, inout lk) && lk >= 0 {
-                var rv: i64 = -1;
-                var rk2: i64 = 0;
-                if contract_parse_var_plus_const(stream, src, p + 1, e, inout rv, inout rk2) && rk2 >= 0 && lk <= 1073741824 && rk2 <= 1073741824 {
-                    out_var = rv;
-                    out_k = lk + rk2;
-                    return true;
-                }
-            }
-        }
-        p += 1;
-    }
-    return false;
+    fc2_module_free(m);
+    return ok;
 }
 
 fn contract_prove_window_subst(
@@ -1024,14 +1058,8 @@ fn is_slice_range_proven_safe(
     raw_off_e: i64,
     width_n: i64
 ) -> bool using (FFI) {
-    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || tok_kind(stream, sl_s) != TOK_IDENT {
+    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || raw_off_s >= raw_off_e || tok_kind(stream, sl_s) != TOK_IDENT {
         return false;
-    }
-    var off_s: i64 = raw_off_s;
-    var off_e: i64 = raw_off_e;
-    while off_s < off_e && tok_kind(stream, off_s) == TOK_LPAREN && skip_balanced(stream, off_s, TOK_LPAREN, TOK_RPAREN) == off_e {
-        off_s += 1;
-        off_e -= 1;
     }
     let sl_a: i64 = fmx_ast_a(stream, sl_s);
     let sl_b: i64 = fmx_ast_b(stream, sl_s);
@@ -1041,58 +1069,37 @@ fn is_slice_range_proven_safe(
     if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
         arr_len = -10 - ltag;
     }
-    let n: i64 = off_e - off_s;
-    if n == 1 {
-        let t0: i64 = tok_kind(stream, off_s);
-        if t0 == TOK_INT {
-            let c: i64 = fmx_ast_c(stream, off_s);
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, raw_off_s, raw_off_e, 0, inout root_id, 0, 0);
+    var safe: bool = false;
+    if np == raw_off_e && root_id >= 0 {
+        let root: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(m, root);
+        if op == FC2_EXPR_CONST_INT {
+            let c: i64 = fc2_expr_aux(m, root);
             if c >= 0 {
                 if arr_len > 0 && c + width_n <= arr_len {
-                    return true;
-                }
-                let min_len: i64 = bounds_lookup_min_len(locals, src, locals_head, sl_a, sl_b);
-                if c + width_n <= min_len {
-                    return true;
+                    safe = true;
+                } else if c + width_n <= bounds_lookup_min_len(locals, src, locals_head, sl_a, sl_b) {
+                    safe = true;
                 }
             }
-            return false;
-        }
-        if t0 == TOK_IDENT {
-            let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s, sl_a, sl_b);
-            if width_n <= win_n {
-                return true;
+        } else {
+            var vtok: i64 = -1;
+            var c: i64 = 0;
+            if contract_fc2_var_plus_const(m, root, inout vtok, inout c) && vtok >= 0 && c >= 0 {
+                let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, vtok, sl_a, sl_b);
+                if c + width_n <= win_n {
+                    safe = true;
+                } else if c == 0 && width_n == 1 && bounds_is_idx_lt_slice(locals, stream, src, locals_head, vtok, sl_a, sl_b) {
+                    safe = true;
+                }
             }
-            if width_n == 1 && bounds_is_idx_lt_slice(locals, stream, src, locals_head, off_s, sl_a, sl_b) {
-                return true;
-            }
-            return false;
         }
-        return false;
     }
-    if n == 3 {
-        let t1: i64 = tok_kind(stream, off_s + 1);
-        if t1 != TOK_PLUS {
-            return false;
-        }
-        let t0: i64 = tok_kind(stream, off_s);
-        let t2: i64 = tok_kind(stream, off_s + 2);
-        if t0 == TOK_IDENT && t2 == TOK_INT {
-            let c: i64 = fmx_ast_c(stream, off_s + 2);
-            let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s, sl_a, sl_b);
-            if c >= 0 && c + width_n <= win_n {
-                return true;
-            }
-            return false;
-        }
-        if t0 == TOK_INT && t2 == TOK_IDENT {
-            let c: i64 = fmx_ast_c(stream, off_s);
-            let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, off_s + 2, sl_a, sl_b);
-            if c >= 0 && c + width_n <= win_n {
-                return true;
-            }
-            return false;
-        }
-        return false;
-    }
-    return false;
+    fc2_module_free(m);
+    return safe;
 }
