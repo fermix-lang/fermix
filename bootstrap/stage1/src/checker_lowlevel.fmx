@@ -144,24 +144,22 @@ fn cl_skip_stmt_in_body(toks: i64, p: i64, limit: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn cl_scan_raw_block_caps(toks: i64, src: i64, q: i64, inout has_mem: bool, inout has_asm: bool) -> i64 using (FFI) {
-    if !tok_is_kw(toks, src, q, "raw") || tok_kind(toks, q + 1) != TOK_LPAREN {
-        return -1;
+fn cl_raw_info(toks: i64, src: i64, q: i64, limit: i64, inout rp_end: i64, inout rb_end: i64, inout flags: i64) -> bool using (FFI) {
+    if !tok_is_kw(toks, src, q, "raw") {
+        return false;
     }
-    let rp_end: i64 = skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
-    has_mem = false;
-    has_asm = false;
-    var cp: i64 = q + 2;
-    while cp < rp_end - 1 {
-        if tok_is_kw(toks, src, cp, "Mem") {
-            has_mem = true;
-        }
-        if tok_is_kw(toks, src, cp, "Asm") {
-            has_asm = true;
-        }
-        cp += 1;
+    var rm: FcoreV2Module = fc2_module_new();
+    var _rnp: i64 = q;
+    let sid: i64 = fc2_lower_mod_raw(inout rm, toks, src, q, limit, inout _rnp);
+    if sid < 0 {
+        fc2_module_free(rm);
+        return false;
     }
-    return rp_end;
+    rp_end = fc2_mod_stmt_p0(rm, sid);
+    rb_end = fc2_mod_stmt_p1(rm, sid);
+    flags = fc2_mod_stmt_a0(rm, sid);
+    fc2_module_free(rm);
+    return true;
 }
 
 fn cl_is_type_app(toks: i64, src: i64, pos: i64, name: str) -> bool using (FFI) {
@@ -238,19 +236,17 @@ fn check_top_level_asm_block(toks: i64, src: i64, diag_out: i64, lb: i64) -> i64
                 if tok_kind(toks, q) == TOK_SEMI { q += 1; }
                 continue;
             }
-            var has_mem: bool = false;
-            var has_asm: bool = false;
-            let rp_end: i64 = cl_scan_raw_block_caps(toks, src, q, inout has_mem, inout has_asm);
-            if rp_end >= 0 {
-                if !has_asm {
+            var rp_end: i64 = -1;
+            var rb_end: i64 = -1;
+            var rflags: i64 = 0;
+            if cl_raw_info(toks, src, q, q + 2048, inout rp_end, inout rb_end, inout rflags) {
+                if (rflags & 2) == 0 {
                     emit_diag(diag_out, src, toks, q, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
                     errs += 1;
                 }
-                if tok_kind(toks, rp_end) == TOK_LBRACE {
-                    errs += check_top_level_asm_block(toks, src, diag_out, rp_end);
-                    q = skip_balanced(toks, rp_end, TOK_LBRACE, TOK_RBRACE);
-                    continue;
-                }
+                errs += check_top_level_asm_block(toks, src, diag_out, rp_end);
+                q = rb_end;
+                continue;
             }
             q += 1;
         }
@@ -300,17 +296,16 @@ fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, na
                 bp += 1;
                 continue;
             }
-            var has_mem: bool = false;
-            var has_asm: bool = false;
-            let rp_end: i64 = cl_scan_raw_block_caps(toks, src, bp, inout has_mem, inout has_asm);
-            if rp_end >= 0 {
-                if !has_asm {
+            var rp_end: i64 = -1;
+            var irb: i64 = -1;
+            var rflags: i64 = 0;
+            if cl_raw_info(toks, src, bp, rb, inout rp_end, inout irb, inout rflags) {
+                if (rflags & 2) == 0 {
                     emit_diag(diag_out, src, toks, bp, "E2007", fn_pos, "`@naked` function `raw(...)` block must specify `Asm`");
                     errs += 1;
                     body_errs += 1;
                 }
                 if tok_kind(toks, rp_end) == TOK_LBRACE {
-                    let irb: i64 = skip_balanced(toks, rp_end, TOK_LBRACE, TOK_RBRACE);
                     var ip: i64 = rp_end + 1;
                     while ip < irb - 1 {
                         let ipk: i64 = tok_kind(toks, ip);
@@ -508,12 +503,14 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                     var scan_p: i64 = rp;
                     while scan_p > 0 && scan_p > da - 16 {
                         if tok_is_kw(toks, src, scan_p, "raw") {
-                            var has_mem: bool = false;
-                            var has_asm: bool = false;
-                            let raw_rp_end: i64 = cl_scan_raw_block_caps(toks, src, scan_p, inout has_mem, inout has_asm);
-                            if raw_rp_end == da && !has_asm {
-                                emit_diag(diag_out, src, toks, scan_p, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
-                                errs += 1;
+                            var raw_rp_end: i64 = -1;
+                            var raw_rb_end: i64 = -1;
+                            var rflags: i64 = 0;
+                            if cl_raw_info(toks, src, scan_p, da + 2048, inout raw_rp_end, inout raw_rb_end, inout rflags) {
+                                if raw_rp_end == da && (rflags & 2) == 0 {
+                                    emit_diag(diag_out, src, toks, scan_p, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
+                                    errs += 1;
+                                }
                             }
                             break;
                         }
@@ -903,20 +900,17 @@ fn check_p32_p33_block(
         if k == TOK_EOF {
             break;
         }
-        var has_mem: bool = false;
-        var has_asm: bool = false;
-        let raw_rp_end: i64 = cl_scan_raw_block_caps(toks, src, q, inout has_mem, inout has_asm);
-        if raw_rp_end >= 0 {
-            if tok_kind(toks, raw_rp_end) == TOK_LBRACE {
-                let sub_end: i64 = skip_balanced(toks, raw_rp_end, TOK_LBRACE, TOK_RBRACE);
-                var next_depth: i64 = raw_mem_depth;
-                var next_asm: i64 = raw_asm_depth;
-                if has_mem { next_depth += 1; }
-                if has_asm { next_asm += 1; }
-                errs += check_p32_p33_block(v2, toks, src, diag_out, raw_rp_end, sub_end, fn_pos, next_depth, next_asm, mmio_env, mhead, ptr_env, phead);
-                q = sub_end;
-                continue;
-            }
+        var raw_rp_end: i64 = -1;
+        var sub_end: i64 = -1;
+        var rflags: i64 = 0;
+        if cl_raw_info(toks, src, q, block_end, inout raw_rp_end, inout sub_end, inout rflags) {
+            var next_depth: i64 = raw_mem_depth;
+            var next_asm: i64 = raw_asm_depth;
+            if (rflags & 1) != 0 { next_depth += 1; }
+            if (rflags & 2) != 0 { next_asm += 1; }
+            errs += check_p32_p33_block(v2, toks, src, diag_out, raw_rp_end, sub_end, fn_pos, next_depth, next_asm, mmio_env, mhead, ptr_env, phead);
+            q = sub_end;
+            continue;
         }
         if k == TOK_LBRACE {
             let sub_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -1415,18 +1409,14 @@ fn check_static_var_block(
             q += 1;
             continue;
         }
-        var has_mem: bool = false;
-        var has_asm: bool = false;
-        let raw_rp_end: i64 = cl_scan_raw_block_caps(toks, src, q, inout has_mem, inout has_asm);
-        if raw_rp_end >= 0 {
-            var add_mem: i64 = 0;
-            if has_mem { add_mem = 1; }
-            if tok_kind(toks, raw_rp_end) == TOK_LBRACE {
-                let sub_end: i64 = skip_balanced(toks, raw_rp_end, TOK_LBRACE, TOK_RBRACE);
-                errs += check_static_var_block(toks, src, diag_out, raw_rp_end, sub_end, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
-                q = sub_end;
-                continue;
-            }
+        var raw_rp_end: i64 = -1;
+        var sub_end: i64 = -1;
+        var rflags: i64 = 0;
+        if cl_raw_info(toks, src, q, block_end, inout raw_rp_end, inout sub_end, inout rflags) {
+            let add_mem: i64 = if (rflags & 1) != 0 { 1 } else { 0 };
+            errs += check_static_var_block(toks, src, diag_out, raw_rp_end, sub_end, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
+            q = sub_end;
+            continue;
         }
         if k == TOK_LBRACE {
             let sub_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
