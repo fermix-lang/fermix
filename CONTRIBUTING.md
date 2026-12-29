@@ -1,18 +1,17 @@
 简体中文 | [English](CONTRIBUTING.en.md)
 
-# Fermix 贡献快速上手（人类与 Agent 双通道）
+# Fermix 贡献快速上手
 
-欢迎参与 Fermix。本页为 **1 页人类快速上手**；AI Agent 与自动化工厂流水线请直接阅读 [AGENTS.md](AGENTS.md)。
+欢迎参与 Fermix。本页为 **1 页贡献快速上手**；AI Agent 与自动化工厂流水线还须完整阅读 [AGENTS.md](AGENTS.md)。
 
-## 双通道协作模型
+## 统一严格 PR 门禁
 
-| 维度 | 人类通道（默认） | Agent 通道 |
-| --- | --- | --- |
-| **触发条件** | 普通贡献者 PR（含 `dependabot[bot]`） | 含 `lane:agent-*` / `agent:*` 标签、分支以 `night/` 或 `agent/` 开头，或非 dependabot 的 `[bot]` 作者 |
-| **PR 标题 / 正文** | 非空标题 + 非空正文即可（格式化提示仅作建议不阻断） | 强制英文 Conventional Commits、`<details><summary>简体中文</summary>...</details>`（置于 `## Summary` 之前）、`## Verification` 勾选清单 |
-| **安全红线** | 同样受 `bootstrap/seed/fermix1.c`（需 `seed-break-glass` 标签）与密封红线门禁保护 | 同左 + 严格遵守 [AGENTS.md](AGENTS.md) |
+所有 PR（无论人类或 AI Agent）统一执行同一套严格治理门禁（`scripts/verify-governance.py`），不设宽松绕过通道：
 
-- **GitHub Discussions 仅限人类交流**；文档酒馆（Doc Tavern）裁决与夜间流水线账本统一归档于 [`docs/governance/doc-tavern/`](docs/governance/doc-tavern/INDEX.md)。
+- **PR 标题**：英文 Conventional Commits（例如 `feat(check): add deterministic Drop analysis`）。
+- **PR 正文**：顶部 `<details><summary>简体中文</summary>...</details>`（置于 `## Summary` 之前），随后英文 `## Summary` 与 `## Verification` 勾选清单（`dependabot[bot]` 等组织既有豁免保持不变）。
+- **安全红线**：`bootstrap/seed/fermix1.c`（需 `seed-break-glass` 标签）与密封红线门禁对所有 PR 生效。
+- **GitHub Discussions 仅限人类交流与反馈**；文档酒馆（Doc Tavern）裁决与夜间流水线账本统一归档于 [`docs/governance/doc-tavern/`](docs/governance/doc-tavern/INDEX.md)。
 - **Issue 模板**：使用 `Factory Task` 或 `Bug Report`（聚焦 **Goal / Acceptance Criteria / Forbidden Boundaries** 三要素）。
 
 ## 本地最小验证

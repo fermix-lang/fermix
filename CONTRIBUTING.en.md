@@ -1,17 +1,16 @@
 [简体中文](CONTRIBUTING.md) | English
 
-# Contributing to Fermix — Human Quick-Start
+# Contributing to Fermix — Quick-Start
 
-Welcome! This is the **1-page quick-start for human contributors**. AI agents and automated factory pipelines should read [AGENTS.md](AGENTS.md) directly.
+Welcome! This is the **1-page quick-start for contributors**. AI agents and automated factory pipelines should also read [AGENTS.md](AGENTS.md) in full.
 
-## Dual-Lane PR Workflow
+## Single Strict PR Gate
 
-| Dimension | Human Lane (default) | Agent Lane |
-| --- | --- | --- |
-| **Trigger** | Regular contributor PRs (including `dependabot[bot]`) | Labels `lane:agent-*` or `agent:*`, branch `night/*` or `agent/*`, or non-dependabot `[bot]` author |
-| **Title / Body** | Non-empty title & body only (formatting tips are advisory notices, not failures) | Strict Conventional Commits title, `<details><summary>简体中文</summary>...</details>` before `## Summary`, and `## Verification` checklist |
-| **Safety Guards** | Enforces `bootstrap/seed/fermix1.c` (`seed-break-glass` required) and sealed redlines | Same + full rules in [AGENTS.md](AGENTS.md) |
+All PRs (human and AI agent alike) pass through the exact same strict governance gate (`scripts/verify-governance.py`) with no lenient bypass lane:
 
+- **PR title**: English Conventional Commits (e.g. `feat(check): add deterministic Drop analysis`).
+- **PR body**: `<details><summary>简体中文</summary>...</details>` before `## Summary`, followed by `## Verification` checkboxes (existing org exemptions such as `dependabot[bot]` remain unchanged).
+- **Safety guards**: `bootstrap/seed/fermix1.c` (`seed-break-glass` required) and sealed redlines apply to every PR.
 - **GitHub Discussions is for humans only.** Doc Tavern audit verdicts and nightly relay ledgers live strictly in Git under [`docs/governance/doc-tavern/`](docs/governance/doc-tavern/INDEX.md).
 - **Issue Templates**: Use `Factory Task` or `Bug Report` (3 core fields: **Goal**, **Acceptance Criteria**, **Forbidden Boundaries**).
 
