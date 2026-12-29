@@ -55,9 +55,9 @@ GATED_GLOB_PATTERNS: tuple[str, ...] = (
 # Any file matching GATED_GLOB_PATTERNS not listed here defaults to all-zero quotas.
 HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/abi_ir.fmx": {
-        "tok_is_kw": 131,
-        "skip_balanced": 44,
-        "tok_kind": 254,
+        "tok_is_kw": 113,
+        "skip_balanced": 35,
+        "tok_kind": 213,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker.fmx": {
