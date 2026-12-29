@@ -67,33 +67,33 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_caps.fmx": {
-        "tok_is_kw": 2,
-        "skip_balanced": 1,
-        "tok_kind": 95,
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 88,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_effects.fmx": {
         "tok_is_kw": 32,
-        "skip_balanced": 43,
-        "tok_kind": 164,
+        "skip_balanced": 22,
+        "tok_kind": 161,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
         "tok_is_kw": 177,
-        "skip_balanced": 47,
+        "skip_balanced": 44,
         "tok_kind": 205,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {
-        "tok_is_kw": 146,
-        "skip_balanced": 43,
-        "tok_kind": 166,
+        "tok_is_kw": 143,
+        "skip_balanced": 35,
+        "tok_kind": 157,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 1,
-        "tok_kind": 382,
+        "tok_kind": 377,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_v2.fmx": {
@@ -127,9 +127,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
-        "tok_is_kw": 248,
-        "skip_balanced": 111,
-        "tok_kind": 410,
+        "tok_is_kw": 247,
+        "skip_balanced": 97,
+        "tok_kind": 409,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
@@ -187,9 +187,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
-        "tok_is_kw": 97,
+        "tok_is_kw": 96,
         "skip_balanced": 0,
-        "tok_kind": 131,
+        "tok_kind": 126,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_const.fmx": {
@@ -281,18 +281,18 @@ LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
 
 LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/checker_caps.fmx": {
-        "core_skip_balanced": 35,
-        "cap_is_kw": 12,
-        "cap_slice_eq": 54,
+        "core_skip_balanced": 24,
+        "cap_is_kw": 6,
+        "cap_slice_eq": 52,
     },
     "bootstrap/stage1/src/checker_effects.fmx": {
-        "ce_tok_slice_is": 75,
+        "ce_tok_slice_is": 47,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
-        "cty_tok_is": 12,
-        "cty_skip_group": 3,
+        "cty_tok_is": 0,
+        "cty_skip_group": 0,
         "cty_slice_eq": 1,
-        "prescan_is_kw_str": 3,
+        "prescan_is_kw_str": 2,
         "prescan_is_lbrace_tok": 1,
         "prescan_skip_lbrace_tok": 1,
         "prescan_dot_enum_closure_rp_end": 1,
@@ -300,7 +300,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "prescan_trim_semi_end": 1,
     },
     "bootstrap/stage1/src/checker_v2.fmx": {
-        "prescan_is_kw_str": 54,
+        "prescan_is_kw_str": 47,
         "prescan_is_lbrace_tok": 11,
         "prescan_skip_lbrace_tok": 1,
         "prescan_dot_enum_closure_rp_end": 1,
@@ -310,33 +310,33 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "ecb_is_kw": 34,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "core_skip_balanced": 39,
+        "core_skip_balanced": 23,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
         "core_skip_balanced": 18,
         "ee_slice_eq": 87,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
-        "core_skip_balanced": 42,
-        "ec_tok_eq_cstr": 21,
+        "core_skip_balanced": 41,
+        "ec_tok_eq_cstr": 19,
     },
     "bootstrap/stage1/src/emit_expr_infer.fmx": {
         "core_skip_balanced": 27,
         "ei_slice_eq": 50,
     },
     "bootstrap/stage1/src/emit_expr_types.fmx": {
-        "core_skip_balanced": 19,
-        "prl_slice_eq_cstr": 140,
-        "et_tok_slice_eq": 45,
+        "core_skip_balanced": 18,
+        "prl_slice_eq_cstr": 138,
+        "et_tok_slice_eq": 43,
     },
     "bootstrap/stage1/src/emit_lean.fmx": {
-        "core_skip_balanced": 29,
-        "lean_slice_eq": 71,
+        "core_skip_balanced": 26,
+        "lean_slice_eq": 67,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
         "tv_find_top_tok": 2,
         "tv_find_top_tok_or_neg1": 3,
-        "tv_tok_slice_is": 107,
+        "tv_tok_slice_is": 97,
         "prescan_is_lbrace_tok": 4,
         "prescan_skip_lbrace_tok": 5,
         "prescan_dot_enum_closure_rp_end": 8,
@@ -344,17 +344,17 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/flatten_audit.fmx": {
         "prescan_is_kw_str": 126,
         "prescan_is_lbrace_tok": 7,
-        "prescan_skip_lbrace_tok": 11,
+        "prescan_skip_lbrace_tok": 10,
         "prescan_dot_enum_closure_rp_end": 13,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
-        "core_skip_balanced": 25,
+        "core_skip_balanced": 23,
     },
     "bootstrap/stage1/src/ir_const.fmx": {
         "core_skip_balanced": 23,
     },
     "bootstrap/stage1/src/ir_facts.fmx": {
-        "core_skip_balanced": 30,
+        "core_skip_balanced": 24,
     },
     "bootstrap/stage1/src/ir_intervals.fmx": {
         "core_skip_balanced": 32,
@@ -1141,6 +1141,16 @@ def check_anti_laundering_ratchet(
             if head_val > base_val:
                 errors.append(
                     f"RATCHET VIOLATION: {rel_path} raised RAW_TOK_TAG_LIMITS "
+                    f"from {base_val} to {head_val} (+{head_val - base_val})."
+                )
+
+    base_slice_eq = _extract_dict_literal(base_source, "RAW_SLICE_EQ_LIMITS")
+    if base_slice_eq is not None:
+        for rel_path, head_val in sorted(RAW_SLICE_EQ_LIMITS.items()):
+            base_val = int(base_slice_eq.get(rel_path, 0))
+            if head_val > base_val:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised RAW_SLICE_EQ_LIMITS "
                     f"from {base_val} to {head_val} (+{head_val - base_val})."
                 )
 

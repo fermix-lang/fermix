@@ -713,5 +713,19 @@ class TestNewSyntaxGate(unittest.TestCase):
         self.assertEqual(data["limits"], gate.HIGH_WATER_MARKS)
 
 
+    def test_anti_laundering_ratchet_blocks_raising_raw_slice_eq_limits(self) -> None:
+        base_source = SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertEqual(gate.check_anti_laundering_ratchet(base_source), [])
+        raised = dict(gate.RAW_SLICE_EQ_LIMITS)
+        sample_file = "bootstrap/stage1/src/emit_expr_calls.fmx"
+        raised[sample_file] = raised[sample_file] + 1
+        with mock.patch.object(gate, "RAW_SLICE_EQ_LIMITS", raised):
+            errs = gate.check_anti_laundering_ratchet(base_source)
+        self.assertTrue(
+            any("RAW_SLICE_EQ_LIMITS" in e and sample_file in e for e in errs),
+            errs,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
