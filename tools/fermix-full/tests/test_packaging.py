@@ -72,7 +72,7 @@ class FermixFullPackagingTests(unittest.TestCase):
 
         core_ver = run([str(self.artifacts["fermix"]), "version"])
         self.assertEqual(core_ver.returncode, 0, core_ver.stderr)
-        self.assertRegex(core_ver.stdout, r"fermix 1\.0\.0-beta\.[12]")
+        self.assertRegex(core_ver.stdout, r"fermix \d{4}\.\d{2}\.\d{2}-abi\d+")
 
     def test_standalone_siblings_run_independently(self) -> None:
         fmt_ver = run([str(self.artifacts["fermix-fmt"]), "--version"])
