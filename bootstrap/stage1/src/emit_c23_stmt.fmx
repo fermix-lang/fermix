@@ -938,75 +938,66 @@ fn match_needs_chain(stream: i64, src: i64, lbrace_pos: i64) -> bool using (FFI)
         return false;
     }
     let m_end: i64 = skip_balanced(stream, lbrace_pos, TOK_LBRACE, TOK_RBRACE);
-    var p: i64 = lbrace_pos + 1;
-    while p < m_end - 1 {
-        let ok: i64 = tok_kind(stream, p);
-        if ok == TOK_EOF {
-            break;
-        }
-        // Scan arm pattern up to `=>`
-        while p < m_end - 1 {
-            let k: i64 = tok_kind(stream, p);
-            if k == TOK_EOF {
-                break;
-            }
-            if k == TOK_EQ && tok_kind(stream, p + 1) == TOK_GT {
-                p += 2;
-                break;
-            }
-            if tok_is_kw(stream, src, p, "if") {
-                return true;
-            }
-            if k == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
-                return true;
-            }
-            if k == TOK_IDENT && tok_kind(stream, p + 1) == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACE {
-                return true;
-            }
-            if k == TOK_LPAREN {
-                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-            } else if k == TOK_LBRACKET {
-                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else if k == TOK_LBRACE {
-                // Check for `..` inside enum struct-variant payload pattern too
-                let br_end: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-                var bp: i64 = p + 1;
-                while bp < br_end - 1 {
-                    if tok_kind(stream, bp) == TOK_DOT && tok_kind(stream, bp + 1) == TOK_DOT {
-                        return true;
-                    }
-                    bp += 1;
-                }
-                p = br_end;
-            } else {
-                p += 1;
-            }
-        }
-        // Skip arm body
-        if p < m_end - 1 && tok_kind(stream, p) == TOK_LBRACE {
-            p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-        } else {
-            while p < m_end - 1 {
-                let bk: i64 = tok_kind(stream, p);
-                if bk == TOK_COMMA || bk == TOK_EOF {
-                    break;
-                }
-                if bk == TOK_LPAREN {
-                    p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-                } else if bk == TOK_LBRACKET {
-                    p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
-                } else if bk == TOK_LBRACE {
-                    p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
+    var mm: FcoreV2Module = fc2_module_new();
+    var _np: i64 = lbrace_pos;
+    let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, lbrace_pos - 1, m_end, inout _np);
+    var needs: bool = false;
+    if msid >= 0 {
+        let arm_start: i64 = fc2_mod_stmt_p2(mm, msid);
+        let arm_cnt: i64 = fc2_mod_stmt_a0(mm, msid);
+        var ai: i64 = 0;
+        while ai < arm_cnt && !needs {
+            let pid0: i64 = fc2_match_arm_pat(mm, arm_start + ai);
+            if pid0 >= 0 {
+                let pk0: i64 = fc2_pat_kind(mm, pid0);
+                let pat_s: i64 = fc2_pat_sym(mm, pid0);
+                if pk0 == FC2_PAT_RANGE || (pk0 == FC2_PAT_STRUCT && fc2_pat_val_b(mm, pid0) == 2) {
+                    needs = true;
                 } else {
-                    p += 1;
+                    var ap: i64 = pat_s;
+                    while ap < m_end - 1 && !needs {
+                        let ak: i64 = tok_kind(stream, ap);
+                        if ak == TOK_EOF || (ak == TOK_EQ && tok_kind(stream, ap + 1) == TOK_GT) {
+                            break;
+                        }
+                        if ak == TOK_PIPE {
+                            ap += 1;
+                            continue;
+                        }
+                        if tok_is_kw(stream, src, ap, "if") || (ak == TOK_DOT && tok_kind(stream, ap + 1) == TOK_DOT) {
+                            needs = true;
+                            break;
+                        }
+                        let pid: i64 = fc2_parse_pattern(inout mm, stream, src, ap, m_end - 1, false);
+                        if pid < 0 {
+                            ap += 1;
+                            continue;
+                        }
+                        let pk_ir: i64 = fc2_pat_kind(mm, pid);
+                        let p_end: i64 = fc2_mod_pat_end(mm, pid);
+                        if pk_ir == FC2_PAT_RANGE || (pk_ir == FC2_PAT_STRUCT && fc2_pat_val_b(mm, pid) == 2) {
+                            needs = true;
+                            break;
+                        }
+                        if pk_ir == FC2_PAT_STRUCT && fc2_pat_val_b(mm, pid) == 1 {
+                            var bp: i64 = fc2_pat_val_a(mm, pid) + 2;
+                            while bp < p_end - 1 {
+                                if tok_kind(stream, bp) == TOK_DOT && tok_kind(stream, bp + 1) == TOK_DOT {
+                                    needs = true;
+                                    break;
+                                }
+                                bp += 1;
+                            }
+                        }
+                        ap = if p_end > ap { p_end } else { ap + 1 };
+                    }
                 }
             }
-        }
-        if p < m_end - 1 && tok_kind(stream, p) == TOK_COMMA {
-            p += 1;
+            ai += 1;
         }
     }
-    return false;
+    fc2_module_free(mm);
+    return needs;
 }
 
 fn emit_struct_pat_checks(
@@ -5419,33 +5410,27 @@ fn emit_stmt(stream: i64, src: i64,
         return emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, false, -1);
     }
     if tok_is_kw(stream, src, p, "raw") {
-        var rp: i64 = p + 1;
+        var rm: FcoreV2Module = fc2_module_new();
+        var _rnp: i64 = p;
+        let rsid: i64 = fc2_lower_mod_raw(inout rm, stream, src, p, p + 4096, inout _rnp);
         emit_indent(out, depth);
-        if tok_kind(stream, rp) == TOK_LPAREN {
-            rp += 1;
-            fmx_str_push_cstr(out, "{ /* raw(");
-            var rfirst: bool = true;
-            while true {
-                let rpk: i64 = tok_kind(stream, rp);
-                if rpk == TOK_RPAREN || rpk == TOK_EOF {
-                    break;
-                }
-                if rpk == TOK_IDENT {
-                    if !rfirst {
-                        fmx_str_push_cstr(out, ", ");
-                    }
-                    rfirst = false;
-                    emit_tok_text(stream, src, out, rp);
-                }
-                rp += 1;
+        var rp: i64 = p + 1;
+        if rsid >= 0 {
+            let rflags: i64 = fc2_mod_stmt_a0(rm, rsid);
+            rp = fc2_mod_stmt_p0(rm, rsid);
+            if rflags == 3 {
+                fmx_str_push_cstr(out, "{ /* raw(Mem, Asm) */\n");
+            } else if rflags == 1 {
+                fmx_str_push_cstr(out, "{ /* raw(Mem) */\n");
+            } else if rflags == 2 {
+                fmx_str_push_cstr(out, "{ /* raw(Asm) */\n");
+            } else {
+                fmx_str_push_cstr(out, "{ /* raw() */\n");
             }
-            if tok_kind(stream, rp) == TOK_RPAREN {
-                rp += 1;
-            }
-            fmx_str_push_cstr(out, ") */\n");
         } else {
             fmx_str_push_cstr(out, "{ /* raw */\n");
         }
+        fc2_module_free(rm);
         rp = emit_block_body_tv(stream, src, out, rp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}\n");
