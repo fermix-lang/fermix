@@ -1390,7 +1390,7 @@ fn main() -> i32 using (FFI, Mem) {
         }
         if cstr_eq(arg, "--version") || cstr_eq(arg, "-V") {
             let vh: i64 = fmx_str_new();
-            fmx_str_push_cstr(vh, "fermix-fmt 0.2.0 (Fermix 1.0.0-beta.1)\n");
+            fmx_str_push_cstr(vh, "fermix-fmt 0.2.0 (Fermix 2026.12.29-abi1)\n");
             write_stdout(vh);
             fmx_str_free(vh);
             return 0;

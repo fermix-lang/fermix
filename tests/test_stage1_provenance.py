@@ -86,7 +86,7 @@ fn main() -> i32 {
             first_line = out_c.read_text(encoding="utf-8").splitlines()[0]
             expected = (
                 f"/* fermix-provenance: source_sha256={self.sample_sha256} "
-                f"abi=1.0.0-beta.2 profile={profile} compiler=fermix-1.0.0-beta.2 */"
+                f"abi=1.0.0 profile={profile} compiler=fermix-2026.12.29-abi1 */"
             )
             self.assertEqual(first_line, expected)
 
@@ -95,7 +95,7 @@ fn main() -> i32 {
         self._run_fmx("emit", "--lib", "--profile=library", "--with-provenance", str(self.sample_fmx), str(lib_prefix))
         expected_lib = (
             f"/* fermix-provenance: source_sha256={self.sample_sha256} "
-            "abi=1.0.0-beta.2 profile=library compiler=fermix-1.0.0-beta.2 */"
+            "abi=1.0.0 profile=library compiler=fermix-2026.12.29-abi1 */"
         )
         self.assertEqual(Path(f"{lib_prefix}.h").read_text(encoding="utf-8").splitlines()[0], expected_lib)
         self.assertEqual(Path(f"{lib_prefix}.c").read_text(encoding="utf-8").splitlines()[0], expected_lib)
@@ -111,7 +111,7 @@ fn main() -> i32 {
             first_line = out_h.read_text(encoding="utf-8").splitlines()[0]
             expected = (
                 f"/* fermix-provenance: source_sha256={self.sample_sha256} "
-                f"abi=1.0.0-beta.2 profile={profile} compiler=fermix-1.0.0-beta.2 */"
+                f"abi=1.0.0 profile={profile} compiler=fermix-2026.12.29-abi1 */"
             )
             self.assertEqual(first_line, expected)
 
@@ -121,7 +121,7 @@ fn main() -> i32 {
         first_line = out_rs.read_text(encoding="utf-8").splitlines()[0]
         expected_rs = (
             f"// fermix-provenance: source_sha256={self.sample_sha256} "
-            "abi=1.0.0-beta.2 profile=hosted compiler=fermix-1.0.0-beta.2"
+            "abi=1.0.0 profile=hosted compiler=fermix-2026.12.29-abi1"
         )
         self.assertEqual(first_line, expected_rs)
 

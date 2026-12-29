@@ -1,6 +1,6 @@
 # Fermix Threat Model & Security Boundaries
 
-> **Status**: Current for `fermix` `1.0.0-beta.2` / `ABI 1.0.0-beta.2` (`"FMX1"`), `fmx-lean-v1` (obligations), `fmx-lean-v2` (bridge), `fmx-tv-v3` (translation validation), pinned `fermix-formal` SHA `9896041e8defab49fafb0c27b931d2a02c9b7185` (`ssot/manifest.json`).
+> **Status**: Current for `fermix` `2026.12.29-abi1` / `ABI 1.0.0` (`"FMX1"`), `fmx-lean-v1` (obligations), `fmx-lean-v2` (bridge), `fmx-tv-v3` (translation validation), pinned `fermix-formal` SHA `9896041e8defab49fafb0c27b931d2a02c9b7185` (`ssot/manifest.json`).
 > **Audience**: External C/kernel engineers and security auditors.
 > **Related**: [TCB Audit & Seed Hygiene](TCB_AUDIT.md) · [Security Policy](../SECURITY.md) · [ABI Specification (`"FMX1"`)](abi.md) · [Language Specification](../SPEC.md) · [Stage-0 Freeze & Bootstrap](STAGE0_FREEZE.md)
 

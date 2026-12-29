@@ -1,6 +1,6 @@
 <h3>English | <a href="README.zh-CN.md">简体中文</a></h3>
 
-# Fermix (`1.0.0-beta.2`)
+# Fermix (`2026.12.29-abi1`)
 
 [![CI](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml/badge.svg)](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml)
 [![License: Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0](https://img.shields.io/badge/License-Apache--2.0%20WITH%20LLVM--exception%20OR%20MulanPSL--2.0-blue.svg)](LICENSE)
@@ -42,7 +42,7 @@ fn main() -> i32 using (IO) {
 - **Formatter, LSP & VS Code**: `fermix-fmt` preserves comments and trivia while canonicalizing layout; `fermix-lsp` serves JSON-RPC diagnostics, go-to-definition, hover, and `.inout.`/`.sink.` completion; `editors/vscode-fermix/` wires both into VS Code.
 - **Dual-track packaging**: the same sources build minimal core `fermix` (`<= 8 MiB`), standalone sibling tools (`fermix-fmt` / `fermix-lsp` / `fermix-native`), and the all-in-one `fermix-full` bundle (`<= 10 MiB`, unified `check` / `emit` / `fmt` / `lsp` / `native` dispatch).
 
-- **User Docs**: [Quickstart](docs/getting-started/quickstart.md) · [C & Rust Interop Guide](docs/guides/c-rust-interop.md) · [Language Spec (`SPEC.md`)](SPEC.md) · [Fermix ABI 1.0.0-beta.2 (`docs/abi.md`)](docs/abi.md) · [FPGA & Freestanding HLS](docs/FPGA_HLS.md) ([简体中文](docs/FPGA_HLS.zh-CN.md))
+- **User Docs**: [Quickstart](docs/getting-started/quickstart.md) · [C & Rust Interop Guide](docs/guides/c-rust-interop.md) · [Language Spec (`SPEC.md`)](SPEC.md) · [Fermix ABI 1.0.0 (`docs/abi.md`)](docs/abi.md) · [FPGA & Freestanding HLS](docs/FPGA_HLS.md) ([简体中文](docs/FPGA_HLS.zh-CN.md))
 - **Tooling**: [Dual-track packaging (`fermix-full`)](tools/fermix-full/README.md) · [Formatter (`fermix-fmt`)](tools/fermix-fmt/README.md) · [Language Server (`fermix-lsp`)](tools/fermix-lsp/README.md) · [VS Code extension](editors/vscode-fermix/README.md) · [Binary Size Budget](docs/BINARY_SIZE_BUDGET.md)
 - **Roadmap & Benchmarks**: [Discussion #33 — Roadmap](https://github.com/fermix-lang/fermix/discussions/33) · [Discussion #63 — Performance Hub](https://github.com/fermix-lang/fermix/discussions/63)
 - **Ecosystem**: [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) (Lean 4 proofs) · [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) (<!-- SSOT:fermix_wheels_count -->59<!-- /SSOT --> pure-Fermix systems libraries) · [`fermix-os`](https://github.com/fermix-lang/fermix-os) (bare-metal `x86_64` kernel) · [`.github`](https://github.com/fermix-lang/.github) (org control plane)
@@ -93,7 +93,7 @@ fermix run hello.fmx
 
 Fermix uses **local Mutable Value Semantics (MVS)**: values have a single owner, functions borrow mutably only via non-escaping `inout` parameters (checked against aliasing at compile time), and resources clean up deterministically via `Drop` and `defer`. You never write lifetime parameters (`'a`).
 
-| Dimension | Fermix (`1.0.0-beta.2`) | C23 | Rust | Zig |
+| Dimension | Fermix (`2026.12.29-abi1`) | C23 | Rust | Zig |
 | --- | --- | --- | --- | --- |
 | **Memory safety** | Default bounds checks + local MVS (`inout` non-aliasing, `sink` moves); no `'a` | Manual | Borrow checker + `'a` lifetimes | Manual + runtime safety checks in Debug/ReleaseSafe |
 | **Error handling** | Value-returned `T ! E` (`fail` / `?` / `catch`), no unwinding | Return codes / `errno` | `Result<T, E>` | Error unions (`!T`) |
@@ -185,13 +185,13 @@ See [tools/fermix-full/README.md](tools/fermix-full/README.md) for the bundle ar
 
 ## Current Proven Boundary vs. Open Roadmap
 
-### Proven in CI (`1.0.0-beta.2` Pre-Release Line)
-> *Note*: Per [docs/abi.md](docs/abi.md), the **Fermix ABI `1.0.0-beta.2` (`"FMX1"`)** specification and cryptographic registry are frozen and anchored by `fermix-formal` `v1.0.0-beta.2`, while the Stage-1 compiler `1.0.0-beta.2` release remains upcoming on `main`.
+### Proven in CI (`2026.12.29-abi1` CalVer Line)
+> *Note*: Per [docs/abi.md](docs/abi.md), the **Fermix ABI `1.0.0` (`"FMX1"`)** specification and cryptographic registry are frozen and anchored by `fermix-formal` `v1.0.0`, and the Stage-1 compiler tracks CalVer releases (`2026.12.29-abi1`).
 
 - **Self-hosted 3-stage compiler (`<= 8 MiB` budget)**: `bootstrap/stage1/` (`fermix1.fmx`, `stdlib_core.fmx`, `stdlib_generic.fmx`, `src/`, `tests/`) compiles itself to a byte-for-byte SHA-256 fixed point in `bootstrap/seed/fermix1.c` (stripped binary within the `8 MiB` budget; verify locally with `python3 scripts/verify-bootstrap.py`).
-- **ABI v1.0.0-beta.2 (`1.0.0-beta.2`) golden gate**: C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` VWT outputs are verified byte-for-byte across `LP64` and `ILP32` (`python3 scripts/verify-abi-v1.py`), including `E4001` rejection of non-`frozen` structs on `export "C"`.
+- **ABI v1.0.0 (`1.0.0`) golden gate**: C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` VWT outputs are verified byte-for-byte across `LP64` and `ILP32` (`python3 scripts/verify-abi-v1.py`), including `E4001` rejection of non-`frozen` structs on `export "C"`.
 - **Memory safety, BCE, and formal extraction**: Bounds checks on arrays and slices by default, bitmask / fixed-array / multi-slice `min(len)` / fixed-window offset BCE, `@flatten` assembly audit, and Lean 4.36 extraction (obligation schema `fmx-lean-v1`, bridge schema `fmx-lean-v2`) + translation validation (`fmx-tv-v3`).
-- **Fermix ABI 1.0.0-beta.2 (`docs/abi.md`, wire-compatible `"FMX1"` header)**: Consolidates monotonic-prefix PWT, `@export` resilient generics, `dyn Interface` (`#197`), `sink fn` escaping closures (`#203`), non-binding `async fn`/`.await` (`#206`), `--profile=library`/`--trap=hook` (`#208`), `--with-provenance`/`scripts/abi_diff.py` (`#205`), and the C/C++/Rust adversarial ABI gate (`scripts/verify-abi-adversarial.py`).
+- **Fermix ABI 1.0.0 (`docs/abi.md`, wire-compatible `"FMX1"` header)**: Consolidates monotonic-prefix PWT, `@export` resilient generics, `dyn Interface` (`#197`), `sink fn` escaping closures (`#203`), non-binding `async fn`/`.await` (`#206`), `--profile=library`/`--trap=hook` (`#208`), `--with-provenance`/`scripts/abi_diff.py` (`#205`), and the C/C++/Rust adversarial ABI gate (`scripts/verify-abi-adversarial.py`).
 - **Native x86_64/ELF64 backend (experimental subset)**: `fermix-native` emits 4096-byte page-aligned three-segment W^X ELF64 executables with RIP-relative addressing, covered by a three-layer C23/N1/N4 differential suite. The N4 pure-Fermix direct emitter `backends/native/elf64_direct.fmx` is currently a minimal experimental subset with a fixed `BUF_CAP = 4096` byte code buffer; broader native backend ABI coverage remains tracked under `#121`.
 - **Tooling**: standalone `fermix-fmt`, `fermix-lsp`, `fermix-native`, and the `<= 10 MiB` unified `fermix-full` bundle; the VS Code extension adds syntax highlighting, compiler diagnostics, LSP definition/hover/completion, and formatting.
 

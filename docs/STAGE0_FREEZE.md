@@ -17,13 +17,13 @@
 In accordance with [ADR-10](DECISIONS.en.md#adr-10), the Rust Stage-0 compiler workspace under `crates/` is formally and **mechanically frozen in CI** in maintenance-only mode.
 
 - **Frozen Scope (`Cargo.toml`, `Cargo.lock`, and `crates/` excluding `runtime/`)**: All 11 Rust crates in `crates/` now serve strictly as a read-only reference implementation and historical baseline. Only **security fixes**, **CI/toolchain compatibility fixes**, and **critical bug fixes** in the shared C23 runtime (`runtime/fermix_std.c`) are permitted.
-- **Default CI Retirement (`.github/workflows/ci.yml`)**: Frozen Stage-0 Rust commands (`cargo fmt`, `cargo clippy`, `cargo test --workspace`, `cargo build --release --bin fermix`) are retired from default CI. Default CI validates the repository exclusively through zero-Rust Stage-1 (`bootstrap/seed/fermix1.c` + `bootstrap/stage1/`), governance/harness tests, ABI v1.0.0-beta.2 snapshots, Lean 4.36 triple-check, quantitative quality gates, and FFI/motor-control showcases.
+- **Default CI Retirement (`.github/workflows/ci.yml`)**: Frozen Stage-0 Rust commands (`cargo fmt`, `cargo clippy`, `cargo test --workspace`, `cargo build --release --bin fermix`) are retired from default CI. Default CI validates the repository exclusively through zero-Rust Stage-1 (`bootstrap/seed/fermix1.c` + `bootstrap/stage1/`), governance/harness tests, ABI v1.0.0 snapshots, Lean 4.36 triple-check, quantitative quality gates, and FFI/motor-control showcases.
 - **CI Mechanical Freeze Gate (`.github/workflows/pr-governance.yml` + `scripts/check_stage0_freeze.py`)**:
   - Any PR that does **not** touch `Cargo.toml`, `Cargo.lock`, or `crates/` (outside `runtime/`) passes immediately on the fast path.
   - Any PR that modifies a frozen Rust Stage-0 path **without** the `stage0-break-glass` label fails red automatically with a bilingual diagnostic.
   - For emergency maintenance, applying the `stage0-break-glass` label allows the PR to proceed and **mandatorily executes** full Stage-0 → Stage-1 → Stage-1 bootstrap parity (`python3 scripts/verify-bootstrap.py --with-stage0`) directly inside the gate.
 - **Active Development (`bootstrap/stage1/`)**: All subsequent `#52`, `#32` remaining items, `#30`, `#31`, `#34`, and `#35` work — along with all new language features, semantic checks, lowering passes, optimizations, and compiler architecture work — proceeds strictly in pure Fermix under `bootstrap/stage1/`. Following directory consolidation, `bootstrap/stage1/` keeps a clean top-level layout containing `fermix1.fmx` (orchestrator), `stdlib_core.fmx` (pure-Fermix, zero-C-runtime standard library), `stdlib_generic.fmx` (native generic containers `Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), `src/` (modular compiler sources), and `tests/` (contract-scoped Stage-1 test fixtures and the unified `verify_examples.py` runner).
-- **ABI v1.0.0-beta.2 (`1.0.0-beta.2`) Golden Snapshot Gate (`scripts/verify-abi-v1.py`)**: All ABI v1.0.0-beta.2 C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs are locked byte-for-byte in CI against `tests/abi_v1_rc_golden/`.
+- **ABI v1.0.0 (`1.0.0`) Golden Snapshot Gate (`scripts/verify-abi-v1.py`)**: All ABI v1.0.0 C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs are locked byte-for-byte in CI against `tests/abi_v1_rc_golden/`.
 - **Non-Negotiable Invariants**:
   - Zero external Rust crate dependencies remain enforced across `crates/*` ([ADR-05](DECISIONS.en.md#adr-05)).
   - Opaque precompiled binary bootstrap blobs (such as `.wasm` or native binaries) remain strictly forbidden; the repository ships only the auditable plain-text ISO C23 seed `bootstrap/seed/fermix1.c` ([ADR-10](DECISIONS.en.md#adr-10)).
@@ -81,7 +81,7 @@ gcc -std=c23 -O2 -Wall -Wextra -Werror \
 
 ### Automated One-Command Verification
 
-Run the end-to-end zero-Rust bootstrap and ABI v1.0.0-beta.2 golden snapshot gates:
+Run the end-to-end zero-Rust bootstrap and ABI v1.0.0 golden snapshot gates:
 
 ```bash
 python3 scripts/verify-bootstrap.py
@@ -93,7 +93,7 @@ This single command:
 2. Runs `stage1_seed` on the thin orchestrator `bootstrap/stage1/fermix1.fmx` (which imports the cohesive compiler modules under `bootstrap/stage1/src/`) to emit `stage2.c`.
 3. Asserts **byte-for-byte SHA-256 parity** between `bootstrap/seed/fermix1.c` and `stage2.c`.
 4. Verifies the stripped `stage1_seed` binary size against `FERMIX1_SIZE_LIMIT_BYTES` (`<= 8 MiB` (`8,388,608` bytes), see [docs/BINARY_SIZE_BUDGET.md](BINARY_SIZE_BUDGET.md)) and runs the unified Stage-1 example/contract test runner (`bootstrap/stage1/tests/verify_examples.py`) plus `examples/prod_packet_kernel` C + Python hosts by default (`--from-seed` and `--full` remain accepted for backward compatibility; pass `--with-stage0` to audit legacy Rust Stage-0 parity).
-5. `python3 scripts/verify-abi-v1.py` regenerates the ABI v1.0.0-beta.2 (`1.0.0-beta.2`) freestanding C89/C99/C23 headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs using zero-Rust `fermix` and diffs them byte-for-byte against `tests/abi_v1_rc_golden/`.
+5. `python3 scripts/verify-abi-v1.py` regenerates the ABI v1.0.0 (`1.0.0`) freestanding C89/C99/C23 headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs using zero-Rust `fermix` and diffs them byte-for-byte against `tests/abi_v1_rc_golden/`.
 
 ### Quantitative Quality Gate (Wired into CI)
 
@@ -140,7 +140,7 @@ cmp -s /tmp/stage2.c /tmp/stage3.c
 # 5. Promote the converged fixed-point output as the new plain-text seed
 cp /tmp/stage3.c bootstrap/seed/fermix1.c
 
-# 6. Run the zero-Rust bootstrap, ABI v1.0.0-beta.2 snapshot, quantitative quality, and repository governance gates
+# 6. Run the zero-Rust bootstrap, ABI v1.0.0 snapshot, quantitative quality, and repository governance gates
 python3 scripts/verify-bootstrap.py
 python3 scripts/verify-abi-v1.py
 python3 scripts/verify-quality.py
@@ -162,7 +162,7 @@ Stage-1 is written in pure Fermix on top of a compact, flat integer-handle HIR a
 | **Zero-C-Runtime Core & Generic Stdlib** | `bootstrap/stage1/stdlib_core.fmx`, `stdlib_generic.fmx` | Pure-Fermix, zero-C-runtime standard library (`StrView`, `RingBuf`, `IntVec`, `IntMap`) plus native generic containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`). |
 | **Zero-Rust C23 Seed** | `bootstrap/seed/fermix1.c` | Deterministically generated, human-auditable ISO C23 source seed enabling zero-Rust bootstrap verification with any standard C23 compiler. |
 | **Zero-Rust Installer** | `install.sh` | POSIX shell installer building `fermix` directly from the ISO C23 seed (remote or `--from-local`) without requiring a Rust toolchain. |
-| **ABI v1.0.0-beta.2 Golden Snapshot Gate** | `scripts/verify-abi-v1.py` + `tests/abi_v1_rc_golden/` | CI-enforced zero-Rust byte-for-byte snapshot gate locking ABI v1.0.0-beta.2 (`1.0.0-beta.2`) freestanding C89/C99/C23 headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs. |
+| **ABI v1.0.0 Golden Snapshot Gate** | `scripts/verify-abi-v1.py` + `tests/abi_v1_rc_golden/` | CI-enforced zero-Rust byte-for-byte snapshot gate locking ABI v1.0.0 (`1.0.0`) freestanding C89/C99/C23 headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` resilient ABI outputs. |
 | **Stage-0 Mechanical Freeze Gate** | `.github/workflows/pr-governance.yml` + `scripts/check_stage0_freeze.py` | CI-enforced pull request gate blocking unapproved edits to `Cargo.toml`, `Cargo.lock`, and `crates/` (excluding `runtime/`) unless `stage0-break-glass` is applied with mandatory full bootstrap parity. |
 | **Resilient ABI Hot-Upgrade Showcase** | `examples/resilient_abi_upgrade/` | End-to-end cross-version `.so` hot-upgrade demonstration pairing Stage-1 `resilient` Value Witness Tables (`emit --lib`, `bindgen-rust`) with a zero-`unsafe` Rust caller binary swapped across library versions without recompiling the caller. |
 | **Zero-Data-Race Concurrency Showcase** | `examples/concurrency_safe.fmx` | End-to-end [ADR-12](DECISIONS.en.md#adr-12) concurrency example demonstrating explicit `using(Spawn)`, `sink` ownership transfer across threads, and audited shared-state primitives verified under ThreadSanitizer (TSan Check 4). |

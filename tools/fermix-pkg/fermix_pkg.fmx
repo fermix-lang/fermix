@@ -2151,7 +2151,7 @@ fn cmd_verify_sig(argc: i64) -> i32 using (FFI, Mem) {
 }
 
 fn print_help() using (FFI) {
-    print_cstr("fermix-pkg 1.0.0-beta.2 (pure-Fermix FMXPKG1 + Ed25519/SHA-256)\n");
+    print_cstr("fermix-pkg 2026.12.29-abi1 (pure-Fermix FMXPKG1 + Ed25519/SHA-256)\n");
     print_cstr("Usage: fermix-pkg <pack|inspect|verify|extract-obj|keygen|sign|verify-sig> [options]\n");
 }
 
@@ -2165,7 +2165,7 @@ fn main() -> i32 using (FFI, Mem) {
     var cmd: str = "";
     raw(FFI) { cmd = fermix_os_argv(1); }
     if cstr_eq(cmd, "--version") || cstr_eq(cmd, "-V") {
-        print_cstr("fermix-pkg 1.0.0-beta.2 (pure-Fermix)\n");
+        print_cstr("fermix-pkg 2026.12.29-abi1 (pure-Fermix)\n");
         return 0;
     }
     if cstr_eq(cmd, "--help") || cstr_eq(cmd, "-h") {

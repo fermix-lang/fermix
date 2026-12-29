@@ -181,7 +181,7 @@ class TestInstallShSecurity(unittest.TestCase):
         text = INSTALL_SH.read_text(encoding="utf-8")
         assert "curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL" in text
         assert "wget --https-only" in text
-        assert 'DEFAULT_REF="v1.0.0-beta.2"' in text
+        assert 'DEFAULT_REF="v2026.12.29-abi1"' in text
         assert 'cp "$BUILD_BIN" "$INSTALL_BIN"' not in text
         assert 'mktemp "${INSTALL_DIR}/.fermix.tmp.XXXXXX"' in text
         assert 'mv -f "$STAGED_BIN" "$INSTALL_BIN"' in text
@@ -240,7 +240,7 @@ class TestInstallShSecurity(unittest.TestCase):
         assert "--proto =https" in curl_log
         assert "--proto-redir =https" in curl_log
         assert "--tlsv1.2" in curl_log
-        assert "https://raw.githubusercontent.com/fermix-lang/fermix/v1.0.0-beta.2/" in curl_log
+        assert "https://raw.githubusercontent.com/fermix-lang/fermix/v2026.12.29-abi1/" in curl_log
         assert "SHA256SUMS" in curl_log
 
     def test_pinned_ref_is_used_for_downloads(self) -> None:

@@ -6,7 +6,7 @@
 > **Status: Design Specification & Zero-Dependency Reference Implementation (`Refs: #84, #209`, 2026-12-17).**
 >
 > **Boundary vs. Shipped Ground Truth:**
-> - **Shipped today (`#84`, `#209` companion tooling & ABI foundation):** Stage-1 supports `export-h`, `import-h`, `--with-provenance`, `capabilities`, and the `"FMX1"` (`0x464D5831`) Fermix ABI 1.0.0-beta.2 contract (`docs/abi.md`; wire-compatible with `1.0.0-beta.1`). Strict `using(...)` capability contracts are universal across all compilation modes; there is **no** global `--relaxed` flag. ADR-07 standardized the manifest filename as `fermix.toml`.
+> - **Shipped today (`#84`, `#209` companion tooling & ABI foundation):** Stage-1 supports `export-h`, `import-h`, `--with-provenance`, `capabilities`, and the `"FMX1"` (`0x464D5831`) Fermix ABI 1.0.0 contract (`docs/abi.md`; wire-compatible with `1.0.0-beta.1`). Strict `using(...)` capability contracts are universal across all compilation modes; there is **no** global `--relaxed` flag. ADR-07 standardized the manifest filename as `fermix.toml`.
 > - **Delivered in `tools/fermix-pkg/`:** Canonical `FMXPKG1` container format specification, crypto-agile inline signing envelope, `hash_id` & `alg_id` registry policy (`crypto_registry.py`), lightweight `fermix.toml` (`[security]` / `allow_caps`) & `fermix.lock` (`sig_alg` / `alg_id` / `key_id`) schema, and pure Python 3 stdlib reference CLI (`pack`, `inspect`, `verify`, `extract-obj`, `check-manifest`, `lock`). Native compiler-integrated `.fmxlib` linking and full cryptographic signature verification remain follow-up Stage-1/kernel work under `#84` and `#209`.
 
 ---

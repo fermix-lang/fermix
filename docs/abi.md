@@ -3,7 +3,7 @@
 > **Note / 说明** *(last synced at commit `e6b38ce` / 最后同步基线：`e6b38ce`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-> **Status: Pre-Freeze Overhaul Specification (`1.0.0-beta.3` pre-freeze line)** — This specification locks the updated **Fermix ABI 1.0 (`"FMX1"`)** binary contract prior to the final `1.0` freeze: a shared 16-byte **`FmxAbiHeader`** prefix at offset `0` of `fermix_vwt_t` (`144 B` LP64 / `120 B` ILP32, pointer-only), `FmxPwtHeader` (`64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`, `reserved = 0` MBZ, `drop_fn` at offset `64`), and minimal 2-slot **`FmxClosureVTable_<sig>`** (`32 B` LP64 / `24 B` ILP32, no `env_size`/`env_align`/`FmxClosureFn`); caller-owned/view-only `FmxGenericBufHandle` (`24 B`, no `alloc_vtable`); per-signature strongly-typed closure structs; module/hash-scoped `FMX_RES_*` result guards with padding zeroing; `BitSet[E, U]` entry `VALID_MASK` validation; paired `FMX_PACKED_BEGIN`/`FMX_PACKED_END`; and the 24-byte inline signing envelope (`<HBBI16s`).
+> **Status: Fermix ABI `1.0.0` Specification** — This specification locks the updated **Fermix ABI 1.0 (`"FMX1"`)** binary contract prior to the final `1.0` freeze: a shared 16-byte **`FmxAbiHeader`** prefix at offset `0` of `fermix_vwt_t` (`144 B` LP64 / `120 B` ILP32, pointer-only), `FmxPwtHeader` (`64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`, `reserved = 0` MBZ, `drop_fn` at offset `64`), and minimal 2-slot **`FmxClosureVTable_<sig>`** (`32 B` LP64 / `24 B` ILP32, no `env_size`/`env_align`/`FmxClosureFn`); caller-owned/view-only `FmxGenericBufHandle` (`24 B`, no `alloc_vtable`); per-signature strongly-typed closure structs; module/hash-scoped `FMX_RES_*` result guards with padding zeroing; `BitSet[E, U]` entry `VALID_MASK` validation; paired `FMX_PACKED_BEGIN`/`FMX_PACKED_END`; and the 24-byte inline signing envelope (`<HBBI16s`).
 >
 > **Normative vs. Informative (RFC 2119 / RFC 8174):** The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in all capitals. Sections specifying binary layouts, calling conventions, registries, and compatibility rules are **Normative**; rationale, examples, and roadmap notes are **Informative**.
 >
@@ -13,8 +13,8 @@
 
 | Surface | Value / Rule |
 | --- | --- |
-| Compiler release | `1.0.0-beta.3` (pre-freeze overhaul on `main`; `1.0.0-beta.<N>` before GA) |
-| ABI version string | `1.0.0-beta.3` (pre-freeze overhaul; shared 16-byte `"FMX1"` `FmxAbiHeader`) |
+| Compiler release | `2026.12.29-abi1` (CalVer `vYYYY.MM.DD-<compat>`) |
+| ABI version string | `1.0.0` (shared 16-byte `"FMX1"` `FmxAbiHeader`) |
 | Wire protocol magic | `"FMX1"` (`0x464D5831`), `abi_major = 1` via shared 16-byte `FmxAbiHeader` at offset `0` of `fermix_vwt_t`, `FmxPwtHeader`, and `FmxClosureVTable` |
 | `.fmxi` header | `// fermix-module-interface v1.0`, `abi_version = "FMX1";` |
 | `meta/manifest.json` `abi_version` | ABI line string `"1.0"` (major.minor; pre-GA beta suffix is not encoded). Pre-link consumers MUST compare it for exact equality against the accepted ABI line `A` and reject mismatches. |
@@ -37,7 +37,7 @@
 | `frozen enum` `.payload` union (`#789`) | `export-h`, `emit --lib` / `--profile=library`, and standalone C emission all spell the payload union `} payload;` (enum constructors and match/field access use `.payload.<Variant>`), matching `bindgen-rust`'s `_payload` union. `tests/test_abi_three_way_layout.py` locks three-way parity with `known_mismatch = False`. | None tracked. |
 | `interface subscript` cross-DLL verification | `scripts/verify-abi-adversarial.py` validates `__subscript` / `__subscript_mut` monotonic-prefix dispatch across a real shared-library boundary on Linux ELF `.so` (C23 host with ASan+UBSan), plus C++23 hosts and Rust `#![no_std]` bindings. | Native Win64 `.dll` runtime execution of `CI-1f` is host-gated (`os.name == "nt"`) and is not exercised in the Linux CI lane. |
 
-This document specifies the authoritative **Fermix ABI 1.0.0-beta.3** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
+This document specifies the authoritative **Fermix ABI 1.0.0** C/FFI, binary container, and capability contract implemented by the zero-Rust Stage-1 self-hosting compiler (`fermix`, `AbiModule` SSOT) and verified by `scripts/verify-abi-v1.py`, `scripts/verify-abi-adversarial.py`, and `tests/test_abi_v2_c23_lowering_contracts.py`.
 
 **Header & Table Contract:** Fermix ABI 1.0 unifies all witness table headers under the canonical **16-byte `FmxAbiHeader`** (`"FMX1"`, `0x464D5831`, `abi_major = 1U`, `struct_bytes`, `flags`) placed at offset `0` of Value Witness Tables (`fermix_vwt_t`: `144 B` LP64 / `120 B` ILP32), Protocol Witness Tables (`FmxPwtHeader`: `64 B`, exact 1 CPU cache line, full 256-bit `interface_hash[4]`), and escaping closure vtables (`FmxClosureVTable`), consolidating dynamic polymorphism (`dyn Interface`), escaping `sink fn` closures, non-binding `async fn`/`.await` state machines and `Simd[T, N]` boundaries, `--profile=library` / `--trap=hook` zero-`stdio` host contracts, provenance/drift tooling, `FMXPKG1` `.fmxlib` containers with 24-byte crypto-agile inline signing envelopes, and L1–L5 monotonic capability attenuation.
 
@@ -217,7 +217,7 @@ _Static_assert(offsetof(FmxAbiHeader, flags) == 12, "FmxAbiHeader flags offset")
   - Contains the header `// fermix-module-interface v1.0`, `abi_version = "FMX1";`, `endian = "little";`, public `enum`, `@frozen`, and opaque `@resilient` type declarations, `@export("C") pub fn` signatures preserving canonical read-only (`x: T`), `inout`, and `sink` parameter modes and `T ! E` fallible returns (with ZST/capability erasure), and a `vwt fmx_vwt_<module>_<Type>` contract summary for resilient types.
   - Strictly excludes private implementation bodies, private resilient fields, and generic monomorphizations, and is golden-snapshot verified by `scripts/verify-abi-v1.py`.
 
-## Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `"FMX1"`, `v1.0.0-beta.2` / `#138`)
+## Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `"FMX1"`, `v1.0.0` / `#138`)
 
 For dynamically dispatched resilient interfaces across shared-library boundaries, Fermix defines a static, immutable **Monotonic-Prefix Protocol Witness Table (PWT)** stored in `.rodata` with zero heap allocation, zero global metadata cache, and full `--profile=freestanding` / `--profile=kernel` compatibility. Intra-module, static, and `@flatten` calls remain 100% monomorphized with zero PWT indirection.
 
@@ -298,7 +298,7 @@ Exported `interface` declarations containing `subscript` members lower directly 
   - Canonical `.fmxi` signatures preserve the surface type `BitSet[E, U]`.
   - `explain-abi` reports a `[BitSets]` section listing exact `size`, `align`, backing C/Rust type, and per-bit `<Variant>` mapping.
 
-## Explicit `@export` Resilient Generics via VWT Dictionaries (`FmxGenericBufHandle`, `"FMX1"`, `v1.0.0-beta.2` / `#138`)
+## Explicit `@export` Resilient Generics via VWT Dictionaries (`FmxGenericBufHandle`, `"FMX1"`, `v1.0.0` / `#138`)
 
 For cross-library generic APIs whose type parameters may be instantiated with `resilient struct` types across shared-library (`.so` / `.dylib` / `.dll`) boundaries, Fermix defines an **explicit opt-in ABI-erased generic calling convention** driven by static `"FMX1"` Value Witness Table (`fermix_vwt_t`) dictionaries — with zero global metadata cache, zero runtime type registry, and full `--profile=freestanding` / `--profile=kernel` compatibility.
 
@@ -336,7 +336,7 @@ For cross-library generic APIs whose type parameters may be instantiated with `r
 
 ## Dynamic Polymorphism (`dyn Interface`), Escaping `sink fn` Closures, Async Non-Binding & SIMD Boundary (`#98`, `#197`, `#203`, `#206`)
 
-Fermix ABI 1.0.0-beta.3 consolidates the shipped Stage-1 lowering contracts for `#98` (see `docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md` for full grammar and F-Core v2 details):
+Fermix ABI 1.0.0 consolidates the shipped Stage-1 lowering contracts for `#98` (see `docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md` for full grammar and F-Core v2 details):
 
 - **`dyn Interface` 2-Word Fat Pointer (`#197`)**:
   - Every `dyn Interface` value lowers to an exact 2-word fat pointer (`16` bytes on `LP64`, `8` bytes on `ILP32`): `{ void *data; const FmxPwtHeader *vtable; }` anchored directly to the 64-byte `"FMX1"` `FmxPwtHeader` (followed by an optional `drop_fn` at offset `64` and monotonic-prefix method slots at `64 + (1 + i) * sizeof(void (*)(void))`).

@@ -1,7 +1,7 @@
 {
-  "compiler_version": "1.0.0-beta.2",
-  "abi_version": "1.0.0-beta.2",
-  "abi_spec_version": "1.0.0-beta.2",
+  "compiler_version": "2026.12.29-abi1",
+  "abi_version": "1.0.0",
+  "abi_spec_version": "1.0.0",
   "abi_protocol": "FMX1",
   "lean_schema": "fmx-lean-v2",
   "tv_schema": "fmx-tv-v3",

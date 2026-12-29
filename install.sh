@@ -4,13 +4,13 @@
 #
 # Usage:
 #   curl --proto '=https' --tlsv1.2 -fsSL \
-#     https://raw.githubusercontent.com/fermix-lang/fermix/v1.0.0-beta.2/install.sh | sh
+#     https://raw.githubusercontent.com/fermix-lang/fermix/v2026.12.29-abi1/install.sh | sh
 #   sh install.sh [--prefix <dir>] [--from-local] [--cc <compiler>] [--ref <ref>]
 #                 [--checksums <url-or-path>] [--allow-unverified] [--help]
 
 set -eu
 
-DEFAULT_REF="v1.0.0-beta.2"
+DEFAULT_REF="v2026.12.29-abi1"
 REF="${FERMIX_REF:-${FERMIX_VERSION:-$DEFAULT_REF}}"
 CUSTOM_RAW_BASE="${FERMIX_RAW_BASE_URL:-}"
 PREFIX="${HOME}/.local"
@@ -39,7 +39,7 @@ Options:
   --prefix <dir>              Install directory prefix (default: $HOME/.local)
   --from-local                Build from explicit local repository checkout
   --cc <compiler>             C23 compiler to use (e.g. gcc, clang, "zig cc")
-  --ref <ref>                 Pinned git tag, commit SHA, or branch (default: v1.0.0-beta.2)
+  --ref <ref>                 Pinned git tag, commit SHA, or branch (default: v2026.12.29-abi1)
   --version <ref>             Alias for --ref
   --checksums <url-or-path>   SHA256SUMS manifest URL (https://) or local file path
   --sha256-seed <hex>         Expected SHA-256 digest for bootstrap/seed/fermix1.c

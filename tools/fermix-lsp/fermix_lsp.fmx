@@ -2720,7 +2720,7 @@ fn main() -> i32 using (FFI) {
         }
         if cstr_eq(arg, "--version") || cstr_eq(arg, "-V") {
             let vh: i64 = fmx_str_new();
-            fmx_str_push_cstr(vh, "fermix-lsp 0.1.0 (Fermix 1.0.0-beta.1)\n");
+            fmx_str_push_cstr(vh, "fermix-lsp 0.1.0 (Fermix 2026.12.29-abi1)\n");
             raw(FFI) {
                 write(1, fmx_str_as_cstr(vh), fmx_str_len(vh) as u64);
             }
