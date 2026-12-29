@@ -1014,7 +1014,7 @@ fn emit_single_fn_body_2_lib(
     let locals: i64 = fmx_ast_new();
     let cleanups: i64 = fmx_ast_new();
     let fc: i64 = make_fn_ctx_core(subst_from, subst_to, subst_from2, subst_to2, res_ok, res_err, locals, cleanups, ret_tuple_pos, v2.matches, v2.n_matches);
-    fc_init_lib_ctx(stream, src, fc, lparen_pos, module_lib_mode, lib_export);
+    fc_init_lib_ctx(v2, fc, lparen_pos, module_lib_mode, lib_export);
 
     let is_naked: bool = linkage != LINK_EXTERN && name_pos > 0 && decl_has_attr(stream, src, name_pos - 1, "naked");
     let allow_const_ptr: bool = linkage == LINK_STATIC && suffix_pos < 0 && suffix_pos2 < 0 && ctx >= 0;
