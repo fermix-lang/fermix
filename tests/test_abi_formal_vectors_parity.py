@@ -79,6 +79,8 @@ class AbiFormalVectorsParityTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.vectors, cls.source = _load_formal_vectors()
         cls.abi_ir = (ROOT / "bootstrap" / "stage1" / "src" / "abi_ir.fmx").read_text(encoding="utf-8")
+        cls.cli = (ROOT / "bootstrap" / "stage1" / "src" / "cli.fmx").read_text(encoding="utf-8")
+        cls.emit_c23_types = (ROOT / "bootstrap" / "stage1" / "src" / "emit_c23_types.fmx").read_text(encoding="utf-8")
         cls.emit_expr_types = (ROOT / "bootstrap" / "stage1" / "src" / "emit_expr_types.fmx").read_text(encoding="utf-8")
         cls.runtime_c = (ROOT / "runtime" / "fermix_std.c").read_text(encoding="utf-8")
 
@@ -119,13 +121,13 @@ class AbiFormalVectorsParityTests(unittest.TestCase):
         self.assertEqual(int(pwt["drop_fn_offset"]), pwt_bytes)
         self.assertIn(f"#define FERMIX_PWT_HEADER_BYTES {pwt_bytes}U", self.abi_ir)
         self.assertIn(f"sizeof(FmxPwtHeader) == {pwt_bytes}", self.abi_ir)
-        self.assertIn(f"pub const FERMIX_PWT_HEADER_BYTES: usize = {pwt_bytes};", self.abi_ir)
-        self.assertIn(f"const _: [u8; {pwt_bytes}] = [0; core::mem::size_of::<FmxPwtHeader>()];", self.abi_ir)
+        self.assertIn(f"pub const FERMIX_PWT_HEADER_BYTES: usize = {pwt_bytes};", self.cli)
+        self.assertIn(f"const _: [u8; {pwt_bytes}] = [0; core::mem::size_of::<FmxPwtHeader>()];", self.cli)
         # Ensure _pad == 0 and INCOMPAT_MASK fail-closed checks remain locked
         self.assertIn("pwt->_pad != 0U", self.abi_ir)
         self.assertIn("pwt->header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK", self.abi_ir)
         # Confirm drop_fn immediately follows FmxPwtHeader
-        self.assertIn("FmxPwtHeader header;\\n    void (*drop_fn)(void *);", self.abi_ir)
+        self.assertIn("FmxPwtHeader header;\\n    void (*drop_fn)(void *);", self.emit_c23_types)
 
     def test_closure_vtable_option_b_layout_matches_vectors(self) -> None:
         cvt = self.vectors["closure_vtable_option_b"]
