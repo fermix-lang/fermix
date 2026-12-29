@@ -601,12 +601,12 @@ fn core_eval_const_term(
                 if op == TOK_STAR {
                     acc = acc * rv;
                 } else if op == TOK_SLASH {
-                    if rv == 0 {
+                    if rv == 0 || (acc == CORE_BV64_MIN && rv == -1) {
                         return fmx_ast_push(scratch, 0, 0, pos, 0);
                     }
                     acc = acc / rv;
                 } else {
-                    if rv == 0 {
+                    if rv == 0 || (acc == CORE_BV64_MIN && rv == -1) {
                         return fmx_ast_push(scratch, 0, 0, pos, 0);
                     }
                     acc = acc % rv;
