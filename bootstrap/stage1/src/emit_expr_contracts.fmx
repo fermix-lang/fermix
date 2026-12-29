@@ -85,19 +85,20 @@ fn contract_var_bounds(
     if ltag >= 0 {
         let tpos: i64 = local_tag_type(ltag);
         if tpos >= 0 && tpos < INFER_TY_BASE {
-            if tok_is_kw(stream, src, tpos, "u8") {
+            let pr: i64 = et_classify_prim(stream, src, tpos);
+            if pr == ET_PRIM_U8 {
                 has_lo = true; lo_val = 0; has_hi = true; hi_val = 255;
-            } else if tok_is_kw(stream, src, tpos, "u16") {
+            } else if pr == ET_PRIM_U16 {
                 has_lo = true; lo_val = 0; has_hi = true; hi_val = 65535;
-            } else if tok_is_kw(stream, src, tpos, "u32") {
+            } else if pr == ET_PRIM_U32 {
                 has_lo = true; lo_val = 0; has_hi = true; hi_val = 4294967295;
-            } else if tok_is_kw(stream, src, tpos, "u64") || tok_is_kw(stream, src, tpos, "usize") {
+            } else if pr == ET_PRIM_U64 || pr == ET_PRIM_USIZE {
                 has_lo = true; lo_val = 0;
-            } else if tok_is_kw(stream, src, tpos, "i8") {
+            } else if pr == ET_PRIM_I8 {
                 has_lo = true; lo_val = -128; has_hi = true; hi_val = 127;
-            } else if tok_is_kw(stream, src, tpos, "i16") {
+            } else if pr == ET_PRIM_I16 {
                 has_lo = true; lo_val = -32768; has_hi = true; hi_val = 32767;
-            } else if tok_is_kw(stream, src, tpos, "i32") {
+            } else if pr == ET_PRIM_I32 {
                 has_lo = true; lo_val = -2147483648; has_hi = true; hi_val = 2147483647;
             }
         } else if tpos == INFER_TY_U8 {
