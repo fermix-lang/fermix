@@ -861,6 +861,27 @@ fn check_slice_bulk_intrinsic(
     return 0;
 }
 
+fn ct_for_info(toks: i64, src: i64, pos: i64, limit: i64, inout idx_tok: i64, inout item_tok: i64, inout body_lb: i64, inout body_rb: i64) -> bool using (FFI) {
+    var fm: FcoreV2Module = fc2_module_new();
+    var rb: i64 = pos;
+    let fsid: i64 = fc2_lower_mod_for(inout fm, toks, src, pos, limit, inout rb);
+    if fsid < 0 {
+        fc2_module_free(fm);
+        return false;
+    }
+    let fmode: i64 = fc2_mod_stmt_a2(fm, fsid);
+    idx_tok = fc2_mod_stmt_p0(fm, fsid);
+    item_tok = if fmode == 1 { fc2_mod_stmt_p1(fm, fsid) } else { -1 };
+    var lb: i64 = fc2_mod_stmt_a1(fm, fsid);
+    fc2_module_free(fm);
+    if fmode == 2 || fmode == 3 {
+        while lb < rb && tok_kind(toks, lb) != TOK_LBRACE { lb += 1; }
+    }
+    body_lb = lb;
+    body_rb = rb;
+    return true;
+}
+
 fn check_mvs_block(
     v2: FcoreV2Module,
     toks: i64,
@@ -960,42 +981,23 @@ fn check_mvs_block(
         }
 
         if cty_is_kw(toks, src, p, "for") {
+            var idx_tok: i64 = -1;
+            var item_tok: i64 = -1;
+            var body_lb: i64 = -1;
+            var body_rb: i64 = -1;
+            if ct_for_info(toks, src, p, block_end, inout idx_tok, inout item_tok, inout body_lb, inout body_rb) {
+                var loop_head: i64 = cur_head;
+                if idx_tok >= 0 && tok_kind(toks, idx_tok) == TOK_IDENT && !cty_is_kw(toks, src, idx_tok, "_") {
+                    loop_head = fmx_ast_push(env, 0, fmx_ast_a(toks, idx_tok), fmx_ast_b(toks, idx_tok), loop_head);
+                }
+                if item_tok >= 0 && tok_kind(toks, item_tok) == TOK_IDENT && !cty_is_kw(toks, src, item_tok, "_") {
+                    loop_head = fmx_ast_push(env, 0, fmx_ast_a(toks, item_tok), fmx_ast_b(toks, item_tok), loop_head);
+                }
+                errs += check_mvs_block(v2, toks, src, diag_out, body_lb, body_rb, fn_pos, ctx, env, loop_head, mode_arr, n_mode);
+                p = body_rb;
+                continue;
+            }
             p += 1;
-            var loop_head: i64 = cur_head;
-            if p < block_end {
-                let pk_for: i64 = tok_kind(toks, p);
-                if pk_for == TOK_LPAREN {
-                    let rp: i64 = ct_group_end_paren(toks, p);
-                    var bp: i64 = p + 1;
-                    while bp < rp - 1 {
-                        let bpk: i64 = tok_kind(toks, bp);
-                        if bpk == TOK_EOF {
-                            break;
-                        }
-                        if bpk == TOK_IDENT && !cty_is_kw(toks, src, bp, "_") {
-                            loop_head = fmx_ast_push(env, 0, fmx_ast_a(toks, bp), fmx_ast_b(toks, bp), loop_head);
-                        }
-                        bp += 1;
-                    }
-                    p = rp;
-                } else if pk_for == TOK_IDENT {
-                    loop_head = fmx_ast_push(env, 0, fmx_ast_a(toks, p), fmx_ast_b(toks, p), loop_head);
-                    p += 1;
-                }
-            }
-            while p < block_end {
-                let pk: i64 = tok_kind(toks, p);
-                if pk == TOK_LBRACE {
-                    let sub_end: i64 = ct_group_end_brace(toks, p);
-                    errs += check_mvs_block(v2, toks, src, diag_out, p, sub_end, fn_pos, ctx, env, loop_head, mode_arr, n_mode);
-                    p = sub_end;
-                    break;
-                }
-                if pk == TOK_EOF {
-                    break;
-                }
-                p += 1;
-            }
             continue;
         }
 
@@ -1291,27 +1293,23 @@ fn check_subscript_borrow_block(
             continue;
         }
         if cty_kw_at(toks, src, p, pk, "for") {
-            var loop_head: i64 = cur_head;
+            var idx_tok: i64 = -1;
+            var item_tok: i64 = -1;
+            var body_lb: i64 = -1;
+            var body_rb: i64 = -1;
+            if ct_for_info(toks, src, p, block_end, inout idx_tok, inout item_tok, inout body_lb, inout body_rb) {
+                var loop_head: i64 = cur_head;
+                if idx_tok >= 0 && tok_kind(toks, idx_tok) == TOK_IDENT && !cty_is_kw(toks, src, idx_tok, "_") {
+                    let na: i64 = fmx_ast_a(toks, idx_tok);
+                    let nb: i64 = fmx_ast_b(toks, idx_tok);
+                    let _mi: i64 = fmx_ast_push(mut_env, 0, na, nb, loop_head);
+                    loop_head = fmx_ast_push(ty_env, -1, na, nb, loop_head);
+                }
+                errs += check_subscript_borrow_block(toks, src, diag_out, body_lb, body_rb, fn_pos, ctx, ty_env, mut_env, loop_head);
+                p = body_rb;
+                continue;
+            }
             p += 1;
-            if p < block_end && tok_kind(toks, p) == TOK_IDENT && !cty_is_kw(toks, src, p, "_") {
-                let na: i64 = fmx_ast_a(toks, p);
-                let nb: i64 = fmx_ast_b(toks, p);
-                let _mi: i64 = fmx_ast_push(mut_env, 0, na, nb, loop_head);
-                loop_head = fmx_ast_push(ty_env, -1, na, nb, loop_head);
-            }
-            while p < block_end {
-                let fk: i64 = tok_kind(toks, p);
-                if fk == TOK_LBRACE {
-                    let sub_end: i64 = ct_group_end_brace(toks, p);
-                    errs += check_subscript_borrow_block(toks, src, diag_out, p, sub_end, fn_pos, ctx, ty_env, mut_env, loop_head);
-                    p = sub_end;
-                    break;
-                }
-                if fk == TOK_EOF {
-                    break;
-                }
-                p += 1;
-            }
             continue;
         }
         if pk == TOK_LBRACE {
