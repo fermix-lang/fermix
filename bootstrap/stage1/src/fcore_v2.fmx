@@ -4413,6 +4413,19 @@ fn fc2_push_expr(inout m: FcoreV2Module, op: i64, tid: TypeId, lhs: ExprId, rhs:
     return expr_id_new(eid);
 }
 
+fn fc2_push_expr_pos(inout m: FcoreV2Module, op: i64, tid: TypeId, lhs: ExprId, rhs: i64, aux: i64, flags: i64, fn_idx: i64, op_pos: i64) -> ExprId using (FFI) {
+    let eid: i64 = m.n_exprs;
+    fmx_ast_push(m.exprs, op, tid.idx, lhs.idx, rhs);
+    fmx_ast_push(m.expr_aux, aux, flags, fn_idx, op_pos);
+    m.n_exprs += 1;
+    return expr_id_new(eid);
+}
+
+fn fc2_expr_op_pos(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || eid.idx >= m.n_exprs { return -1; }
+    return fmx_ast_c(m.expr_aux, eid.idx);
+}
+
 fn fc2_expr_op(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
     return fmx_ast_tag(m.exprs, eid.idx);
 }
@@ -5059,15 +5072,16 @@ fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim
         let dir0: i64 = if prec == 4 { fc2_rel_dir(toks, op_pos, lim) } else { 0 };
         if dir0 != 0 && fc2_rel_dir(toks, p, lim) == dir0 {
             let bool_tid: TypeId = m.default_bool_tid;
-            let first_cmp: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(out_id), rhs_id, k, 0, fn_idx);
+            let first_cmp: ExprId = fc2_push_expr_pos(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(out_id), rhs_id, k, 0, fn_idx, op_pos);
             var acc_id: i64 = first_cmp.idx;
             var prev_rhs_id: i64 = rhs_id;
             while fc2_rel_dir(toks, p, lim) == dir0 {
+                let npos: i64 = p;
                 let nk: i64 = tok_kind(toks, p);
                 var nrhs_id: i64 = -1;
                 p = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout nrhs_id, prec + 1, depth + 1);
-                let next_cmp: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(prev_rhs_id), nrhs_id, nk, 0, fn_idx);
-                let conj: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(acc_id), next_cmp.idx, TOK_ANDAND, 0, fn_idx);
+                let next_cmp: ExprId = fc2_push_expr_pos(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(prev_rhs_id), nrhs_id, nk, 0, fn_idx, npos);
+                let conj: ExprId = fc2_push_expr_pos(inout m, FC2_EXPR_BINOP, bool_tid, expr_id_new(acc_id), next_cmp.idx, TOK_ANDAND, 0, fn_idx, -1);
                 acc_id = conj.idx;
                 prev_rhs_id = nrhs_id;
             }
@@ -5090,7 +5104,7 @@ fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim
                 tid = rtid;
             }
         }
-        let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_BINOP, tid, expr_id_new(out_id), rhs_id, k, 0, fn_idx);
+        let e: ExprId = fc2_push_expr_pos(inout m, FC2_EXPR_BINOP, tid, expr_id_new(out_id), rhs_id, k, 0, fn_idx, op_pos);
         out_id = e.idx;
     }
     return p;
