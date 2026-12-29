@@ -194,9 +194,9 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
     var errs: i64 = 0;
     errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
-    errs += check_missing_syntax_tokens(toks, src, diag_out);
+    errs += check_missing_syntax_tokens(v2, toks, src, diag_out);
     errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
-    errs += check_vendor_attributes(toks, src, diag_out, false);
+    errs += check_vendor_attributes(v2, toks, src, diag_out, false);
     errs += check_syntax_ergonomics(v2, toks, src, diag_out);
     errs += check_chained_cmp_syntax(toks, src, diag_out);
     errs += check_struct_update_and_defaults(v2, toks, src, diag_out, ctx);
