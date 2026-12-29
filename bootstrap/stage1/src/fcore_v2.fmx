@@ -5517,6 +5517,7 @@ fn fc2_expr_has_side_effect(m: FcoreV2Module, eid: ExprId, depth: i64) -> bool u
         || op == FC2_EXPR_SLICE
         || op == FC2_EXPR_AWAIT
         || op == FC2_EXPR_VSETVL
+        || op == FC2_EXPR_AT_INTRINSIC
         || op == FC2_EXPR_TRY
         || op == FC2_EXPR_CATCH {
         return true;
@@ -5545,6 +5546,7 @@ fn fc2_anf_op_name(op: i64) -> str {
     if op == FC2_EXPR_CATCH { return "catch"; }
     if op == FC2_EXPR_AWAIT { return "await"; }
     if op == FC2_EXPR_VSETVL { return "vsetvl"; }
+    if op == FC2_EXPR_AT_INTRINSIC { return "at_intrinsic"; }
     if op == FC2_ANF_OP_STORE { return "store"; }
     return "expr";
 }
@@ -7322,7 +7324,7 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
         let rhs: i64 = fmx_ast_c(m.exprs, i);
         let aux: i64 = fmx_ast_tag(m.expr_aux, i);
         if etid < 0 || etid >= m.n_types { return false; }
-        if op < FC2_EXPR_CONST_INT || op > FC2_EXPR_VSETVL { return false; }
+        if op < FC2_EXPR_CONST_INT || op > FC2_EXPR_TUPLE { return false; }
         if op == FC2_EXPR_UNOP && (lhs < 0 || lhs >= i) { return false; }
         if op == FC2_EXPR_BINOP && (lhs < 0 || lhs >= i || rhs < 0 || rhs >= i) { return false; }
         if op == FC2_EXPR_LOAD_REF && (aux < 0 || aux >= m.n_loads) { return false; }
@@ -7360,6 +7362,7 @@ fn fcore_v2_verify(m: FcoreV2Module) -> bool using (FFI) {
         }
         if op == FC2_EXPR_AWAIT && (lhs < 0 || lhs >= i) { return false; }
         if op == FC2_EXPR_VSETVL && (lhs < 0 || lhs >= i) { return false; }
+        if op == FC2_EXPR_AT_INTRINSIC && (rhs < 0 || aux < 0) { return false; }
         i += 1;
     }
     i = 0;
@@ -7895,6 +7898,10 @@ fn fcore_v2_dump(m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64, out: i64,
             fmx_str_push_cstr(out, "Vsetvl(expr[");
             fmx_str_push_i64(out, lhs);
             fmx_str_push_cstr(out, "])");
+        } else if op == FC2_EXPR_AT_INTRINSIC {
+            fmx_str_push_cstr(out, "AtIntrinsic(args=");
+            fmx_str_push_i64(out, rhs);
+            fmx_str_push_cstr(out, ")");
         } else {
             fmx_str_push_cstr(out, "Unit");
         }
