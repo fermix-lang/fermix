@@ -1130,8 +1130,8 @@ fn check_mvs_immutability_and_aliasing(v2: FcoreV2Module, toks: i64, src: i64, d
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
         let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && lparen_pos >= 0 && p >= 0 && fc2_fn_hdr_expr_kind(v2, hi) == 0 && tok_kind(toks, name_pos) == TOK_IDENT {
-            let body_end: i64 = skip_fn_body(toks, p);
+        if name_pos >= 0 && lparen_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && fc2_fn_hdr_expr_kind(v2, hi) == 0 && tok_kind(toks, name_pos) == TOK_IDENT {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             if body_end > p + 1 {
                 let env: i64 = fmx_ast_new();
                 let param_head: i64 = bind_fn_params(toks, src, lparen_pos, env);
@@ -1393,8 +1393,8 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                 let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
                 let lparen_pos: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
                 let bp: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
-                if lparen_pos >= 0 && bp >= 0 && tok_kind(toks, lparen_pos) == TOK_LPAREN && tok_kind(toks, bp) == TOK_LBRACE {
-                    let body_end: i64 = ct_group_end_brace(toks, bp);
+                if lparen_pos >= 0 && hi >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, lparen_pos) == TOK_LPAREN {
+                    let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                     let ty_env: i64 = fmx_ast_new();
                     let mut_env: i64 = fmx_ast_new();
                     let param_head: i64 = sub_bind_fn_params(toks, src, lparen_pos, -1, ty_env, mut_env);
@@ -1416,8 +1416,8 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                         let hi: i64 = fc2_find_fn_hdr(v2, mname);
                         let lparen_pos: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
                         let bp: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
-                        if lparen_pos >= 0 && bp >= 0 && tok_kind(toks, lparen_pos) == TOK_LPAREN && tok_kind(toks, bp) == TOK_LBRACE {
-                            let body_end: i64 = ct_group_end_brace(toks, bp);
+                        if lparen_pos >= 0 && hi >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, lparen_pos) == TOK_LPAREN {
+                            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                             let ty_env: i64 = fmx_ast_new();
                             let mut_env: i64 = fmx_ast_new();
                             let param_head: i64 = sub_bind_fn_params(toks, src, lparen_pos, cur_impl_tp, ty_env, mut_env);
@@ -1896,8 +1896,8 @@ fn check_orelse_option_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let body_lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_pos >= 0 && body_lb >= 0 && tok_kind(toks, body_lb) == TOK_LBRACE {
-            let body_rb: i64 = ct_group_end_brace(toks, body_lb);
+        if fn_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
+            let body_rb: i64 = fc2_fn_hdr_body_end(v2, hi);
             var thead: i64 = -1;
             if lp >= 0 {
                 let prp: i64 = ct_group_end_paren(toks, lp);
@@ -2411,12 +2411,12 @@ fn check_narrow_int_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
             let after_p: i64 = fc2_fn_hdr_after_params(v2, hi);
             let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if name_pos >= 0 && lparen_pos >= 0 && after_p >= 0 && cur >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
+            if name_pos >= 0 && lparen_pos >= 0 && after_p >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, name_pos) == TOK_IDENT {
                 var ret_nty: i64 = NTY_UNKNOWN;
                 if tok_kind(toks, after_p) == TOK_ARROW {
                     ret_nty = classify_int_type(toks, src, after_p + 1);
                 }
-                let body_end: i64 = ct_group_end_brace(toks, cur);
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
                 errs += check_narrow_block(toks, src, diag_out, ctx, cur, body_end, name_pos, ret_nty, base_tenv, phead);
             }
@@ -3265,8 +3265,8 @@ fn check_match_exhaustiveness(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let lparen_pos: i64 = fc2_fn_hdr_lparen(v2, hi);
             let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if name_pos >= 0 && lparen_pos >= 0 && cur >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = ct_group_end_brace(toks, cur);
+            if name_pos >= 0 && lparen_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, name_pos) == TOK_IDENT {
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
                 errs += check_match_block(toks, src, diag_out, ctx, cur, body_end, name_pos, base_tenv, phead);
             }
@@ -3572,8 +3572,8 @@ fn check_arith_intrinsics(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && lp >= 0 && cur >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, lp) == TOK_LPAREN && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = ct_group_end_brace(toks, cur);
+        if name_pos >= 0 && lp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, lp) == TOK_LPAREN {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             let head: i64 = bind_fn_params(toks, src, lp, env);
             let thead: i64 = bind_narrow_fn_params(toks, src, lp, tenv, -1);
             errs += check_arith_block(toks, src, diag_out, ctx, cur, body_end, name_pos, env, head, tenv, thead);
@@ -4596,8 +4596,8 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
     while hi < v2.n_fn_hdrs {
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if !fc2_fn_hdr_is_subscript(v2, hi) && q >= 0 && tok_kind(toks, q) == TOK_LBRACE {
-            let brb: i64 = ct_group_end_brace(toks, q);
+        if !fc2_fn_hdr_is_subscript(v2, hi) && fc2_fn_hdr_has_block_body(v2, hi) {
+            let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
             var bp: i64 = q + 1;
             while bp < brb - 1 {
                 if tok_kind(toks, bp) == TOK_IDENT
