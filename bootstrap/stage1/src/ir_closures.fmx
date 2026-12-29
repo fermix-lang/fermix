@@ -6,6 +6,7 @@ import loader;
 import ir_defs;
 import ir_const;
 import prescan;
+import fcore_v2;
 
 // ============================================================================
 // Stage-1 Shared IR Closure Lifting & Check-Phase Validator (v1-free, #447)
@@ -700,36 +701,19 @@ fn core_collect_module_closures(
     return cl_cnt;
 }
 
-// ---- 2. Single-Line & Dot Struct Literal Normalization ----
-fn core_is_non_type_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    while true {
-        if tok_kind(toks, pos) != TOK_IDENT {
-            return true;
+// ---- 2. Declared Struct Check via FcoreV2Module ----
+fn core_v2_is_declared_struct(v2: FcoreV2Module, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
+            let sname: i64 = fmx_ast_b(v2.decls, di);
+            if sname >= 0 && tok_eq_tok(toks, src, sname, pos) {
+                return true;
+            }
         }
-        if tok_is_kw(toks, src, pos, "if") || tok_is_kw(toks, src, pos, "else") || tok_is_kw(toks, src, pos, "while") || tok_is_kw(toks, src, pos, "for") || tok_is_kw(toks, src, pos, "match") || tok_is_kw(toks, src, pos, "loop") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "struct") || tok_is_kw(toks, src, pos, "enum") || tok_is_kw(toks, src, pos, "interface") || tok_is_kw(toks, src, pos, "impl") || tok_is_kw(toks, src, pos, "fn") || tok_is_kw(toks, src, pos, "raw") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "defer") || tok_is_kw(toks, src, pos, "errdefer") || tok_is_kw(toks, src, pos, "unsafe") || tok_is_kw(toks, src, pos, "return") || tok_is_kw(toks, src, pos, "catch") || tok_is_kw(toks, src, pos, "where") || tok_is_kw(toks, src, pos, "using") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "let") || tok_is_kw(toks, src, pos, "var") || tok_is_kw(toks, src, pos, "sink") || tok_is_kw(toks, src, pos, "inout") || tok_is_kw(toks, src, pos, "true") || tok_is_kw(toks, src, pos, "false") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "pub") || tok_is_kw(toks, src, pos, "export") || tok_is_kw(toks, src, pos, "extern") || tok_is_kw(toks, src, pos, "module") || tok_is_kw(toks, src, pos, "import") || tok_is_kw(toks, src, pos, "const") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "static") || tok_is_kw(toks, src, pos, "type") || tok_is_kw(toks, src, pos, "comptime") || tok_is_kw(toks, src, pos, "resilient") || tok_is_kw(toks, src, pos, "frozen") || tok_is_kw(toks, src, pos, "subscript") {
-            return true;
-        }
-        if tok_is_kw(toks, src, pos, "yield") || tok_is_kw(toks, src, pos, "fail") || tok_is_kw(toks, src, pos, "break") || tok_is_kw(toks, src, pos, "continue") || tok_is_kw(toks, src, pos, "in") || tok_is_kw(toks, src, pos, "as") {
-            return true;
-        }
-        return false;
+        di += 1;
     }
-    return true;
+    return false;
 }
 
 // ---- 5. F-Core Check-Phase Expression & Lowering Validator ----
@@ -797,7 +781,7 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
 
 // Validates function parameters & bodies for unlowerable / unsupported surface expressions.
 // Pushes `(err_kind, err_tok_pos, fn_name_pos, 0)` into `errs_out` and returns error count.
-fn core_validate_module_exprs(toks: i64, src: i64, errs_out: i64) -> i64 using (FFI) {
+fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: i64) -> i64 using (FFI) {
     var err_cnt: i64 = 0;
     // First run closure capture validation via F-Core closure collector
     let cl_out: i64 = fmx_ast_new();
@@ -943,7 +927,7 @@ fn core_validate_module_exprs(toks: i64, src: i64, errs_out: i64) -> i64 using (
                     }
                 }
                 // 4. Validate bare struct literals in expression-start position `= Type { ... }` / `return Type { ... }`
-                if k == TOK_IDENT && !core_is_non_type_kw(toks, src, bp) && tok_kind(toks, bp + 1) == TOK_LBRACE && bp > q + 1 {
+                if k == TOK_IDENT && core_v2_is_declared_struct(v2, toks, src, bp) && tok_kind(toks, bp + 1) == TOK_LBRACE && bp > q + 1 {
                     let prev_k: i64 = tok_kind(toks, bp - 1);
                     let prev_ret: bool = tok_is_kw(toks, src, bp - 1, "return");
                     let is_range_eq: bool = prev_k == TOK_EQ && bp >= q + 3 && tok_kind(toks, bp - 2) == TOK_DOT && tok_kind(toks, bp - 3) == TOK_DOT;
