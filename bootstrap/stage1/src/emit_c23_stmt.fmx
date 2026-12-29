@@ -4665,36 +4665,20 @@ fn emit_let_else_stmt(stream: i64, src: i64,
     return consume_opt_semi_tv(stream, end_p);
 }
 
-fn ternary_is_disallowed_kw(stream: i64, src: i64, p: i64) -> bool using (FFI) {
-    return tok_is_kw(stream, src, p, "if")
-        || tok_is_kw(stream, src, p, "else")
-        || tok_is_kw(stream, src, p, "match")
-        || tok_is_kw(stream, src, p, "while")
-        || tok_is_kw(stream, src, p, "for")
-        || tok_is_kw(stream, src, p, "loop")
-        || tok_is_kw(stream, src, p, "return")
-        || tok_is_kw(stream, src, p, "fail")
-        || tok_is_kw(stream, src, p, "yield")
-        || tok_is_kw(stream, src, p, "break")
-        || tok_is_kw(stream, src, p, "continue")
-        || tok_is_kw(stream, src, p, "catch")
-        || tok_is_kw(stream, src, p, "orelse")
-        || tok_is_kw(stream, src, p, "raw")
-        || tok_is_kw(stream, src, p, "let")
-        || tok_is_kw(stream, src, p, "var")
-        || tok_is_kw(stream, src, p, "defer")
-        || tok_is_kw(stream, src, p, "errdefer")
-        || tok_is_kw(stream, src, p, "comptime")
-        || tok_is_kw(stream, src, p, "ghost")
-        || tok_is_kw(stream, src, p, "observe")
-        || tok_is_kw(stream, src, p, "with")
-        || tok_is_kw(stream, src, p, "drop")
-        || tok_is_kw(stream, src, p, "move")
-        || tok_is_kw(stream, src, p, "copy")
-        || tok_is_kw(stream, src, p, "unsafe")
-        || tok_is_kw(stream, src, p, "async")
-        || tok_is_kw(stream, src, p, "await")
-        || tok_is_kw(stream, src, p, "spawn");
+fn ternary_op_is_pure(op: i64) -> bool {
+    return op == FC2_EXPR_CONST_INT
+        || op == FC2_EXPR_CONST_BOOL
+        || op == FC2_EXPR_CONST_FLOAT
+        || op == FC2_EXPR_CONST_CHAR
+        || op == FC2_EXPR_CONST_STR
+        || op == FC2_EXPR_IDENT
+        || op == FC2_EXPR_UNOP
+        || op == FC2_EXPR_BINOP
+        || op == FC2_EXPR_FIELD
+        || op == FC2_EXPR_INDEX
+        || op == FC2_EXPR_SLICE
+        || op == FC2_EXPR_CAST
+        || op == FC2_EXPR_LOAD_REF;
 }
 
 fn ternary_span_is_pure(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
@@ -4704,20 +4688,21 @@ fn ternary_span_is_pure(stream: i64, src: i64, s: i64, e: i64) -> bool using (FF
     if anf_arg_has_side_effect(stream, src, s, e) {
         return false;
     }
-    var i: i64 = s;
-    while i < e {
-        let k: i64 = tok_kind(stream, i);
-        if fc2_body_is_assign_op(k) >= 0
-            || k == TOK_LBRACE || k == TOK_RBRACE
-            || k == TOK_SEMI || k == TOK_QUESTION || k == TOK_EOF {
-            return false;
-        }
-        if ternary_is_disallowed_kw(stream, src, i) {
-            return false;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin_strict(inout m, stream, src, s, e, 0, inout root_id, 0, 0);
+    var ok: bool = root_id >= 0 && np == e;
+    var i: i64 = 0;
+    while ok && i < m.n_exprs {
+        if !ternary_op_is_pure(fc2_expr_op(m, expr_id_new(i))) {
+            ok = false;
         }
         i += 1;
     }
-    return true;
+    fc2_module_free(m);
+    return ok;
 }
 
 fn ternary_tok_spans_eq(stream: i64, src: i64, a_s: i64, a_e: i64, b_s: i64, b_e: i64) -> bool using (FFI) {
@@ -4744,69 +4729,31 @@ fn ternary_parse_single_assign(
     inout lhs_s: i64, inout lhs_e: i64,
     inout rhs_s: i64, inout rhs_e: i64
 ) -> bool using (FFI) {
-    var q: i64 = lb + 1;
-    if q >= rb {
+    if lb + 1 >= rb {
         return false;
     }
-    if tok_kind(stream, q) == TOK_AT || ternary_is_disallowed_kw(stream, src, q) {
-        return false;
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, lb + 1, rb);
+    var ok: bool = false;
+    if fc2_mod_block_count(bm, root_blk) == 1 {
+        let sid: i64 = fc2_mod_block_item(bm, root_blk, 0);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        if sk == FC2_STMT_ASSIGN {
+            lhs_s = fc2_mod_stmt_p0(bm, sid);
+            lhs_e = lhs_s + 1;
+            rhs_s = fc2_mod_stmt_p1(bm, sid);
+            rhs_e = fc2_mod_stmt_p2(bm, sid);
+            ok = rhs_e > rhs_s;
+        } else if sk == FC2_STMT_ASSIGN_OP && fc2_mod_stmt_a1(bm, sid) == TOK_EQ {
+            lhs_s = fc2_mod_stmt_p0(bm, sid);
+            rhs_s = fc2_mod_stmt_p1(bm, sid);
+            rhs_e = fc2_mod_stmt_p2(bm, sid);
+            lhs_e = rhs_s - 1;
+            ok = lhs_e > lhs_s && rhs_e > rhs_s;
+        }
     }
-    var eq_pos: i64 = -1;
-    while q < rb {
-        let k: i64 = tok_kind(stream, q);
-        if k == TOK_LPAREN {
-            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
-            continue;
-        }
-        if k == TOK_LBRACKET {
-            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
-            continue;
-        }
-        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_SEMI || k == TOK_EOF {
-            return false;
-        }
-        if k == TOK_EQ {
-            if q + 1 < rb && tok_kind(stream, q + 1) == TOK_GT {
-                return false;
-            }
-            eq_pos = q;
-            break;
-        }
-        q += 1;
-    }
-    if eq_pos <= lb + 1 {
-        return false;
-    }
-    lhs_s = lb + 1;
-    lhs_e = eq_pos;
-    rhs_s = eq_pos + 1;
-    q = rhs_s;
-    while q < rb {
-        let k: i64 = tok_kind(stream, q);
-        if k == TOK_LPAREN {
-            q = skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
-            continue;
-        }
-        if k == TOK_LBRACKET {
-            q = skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
-            continue;
-        }
-        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_EOF {
-            return false;
-        }
-        if k == TOK_SEMI {
-            break;
-        }
-        q += 1;
-    }
-    rhs_e = q;
-    if rhs_e <= rhs_s {
-        return false;
-    }
-    if q < rb && tok_kind(stream, q) == TOK_SEMI {
-        q += 1;
-    }
-    return q == rb;
+    fc2_module_free(bm);
+    return ok;
 }
 
 fn emit_ternary_store_lhs_buf(
