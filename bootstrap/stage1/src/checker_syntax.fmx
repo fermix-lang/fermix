@@ -927,18 +927,7 @@ fn check_vendor_attributes(toks: i64, src: i64, diag_out: i64, deny_unknown_attr
                 p += 3;
                 continue;
             }
-            if k3 != TOK_IDENT
-                || tok_is_kw(toks, src, p + 3, "fn")
-                || tok_is_kw(toks, src, p + 3, "struct")
-                || tok_is_kw(toks, src, p + 3, "enum")
-                || tok_is_kw(toks, src, p + 3, "pub")
-                || tok_is_kw(toks, src, p + 3, "impl")
-                || tok_is_kw(toks, src, p + 3, "interface")
-                || tok_is_kw(toks, src, p + 3, "export")
-                || tok_is_kw(toks, src, p + 3, "extern")
-                || tok_is_kw(toks, src, p + 3, "const")
-                || tok_is_kw(toks, src, p + 3, "type")
-                || tok_is_kw(toks, src, p + 3, "static") {
+            if k3 != TOK_IDENT || e0101_is_top_decl_start(toks, src, p + 3) {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "malformed namespaced attribute; expected `@<vendor>.<attr>`", "use `@vendor.attr` or `@vendor.attr(...)`");
                 errs += 1;
                 p += 3;
@@ -2402,29 +2391,20 @@ fn chk_pb_skip_if_chain(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn chk_pb_parse_pat_eq(toks: i64, src: i64, pat_start: i64) -> i64 using (FFI) {
-    var p: i64 = pat_start;
-    let k: i64 = tok_kind(toks, p);
-    if tok_is_kw(toks, src, p, "_") || k == TOK_INT {
-        return if tok_kind(toks, p + 1) == TOK_EQ { p + 1 } else { -1 };
+    var pm: FcoreV2Module = fc2_module_new();
+    let pid: i64 = fc2_parse_pattern(inout pm, toks, src, pat_start, pat_start + 4096, true);
+    let pk_ir: i64 = fc2_pat_kind(pm, pid);
+    let end_p: i64 = fc2_mod_pat_end(pm, pid);
+    let val_b: i64 = fc2_pat_val_b(pm, pid);
+    fc2_module_free(pm);
+    if pid < 0 {
+        return -1;
     }
-    if k == TOK_MINUS && tok_kind(toks, p + 1) == TOK_INT {
-        return if tok_kind(toks, p + 2) == TOK_EQ { p + 2 } else { -1 };
+    if pk_ir == FC2_PAT_RANGE || (pk_ir == FC2_PAT_LIT && val_b != 1) {
+        return -1;
     }
-    if k == TOK_IDENT {
-        let k1: i64 = tok_kind(toks, p + 1);
-        if k1 == TOK_EQ {
-            return p + 1;
-        }
-        let k2: i64 = tok_kind(toks, p + 2);
-        if (k1 == TOK_DOT && k2 == TOK_IDENT)
-            || (k1 == TOK_COLON && k2 == TOK_COLON && tok_kind(toks, p + 3) == TOK_IDENT) {
-            p = if k1 == TOK_DOT { p + 3 } else { p + 4 };
-            let pk: i64 = tok_kind(toks, p);
-            if pk == TOK_LPAREN || pk == TOK_LBRACE {
-                p = syn_skip_group_step(toks, p, pk);
-            }
-            if tok_kind(toks, p) == TOK_EQ { return p; }
-        }
+    if tok_kind(toks, end_p) == TOK_EQ {
+        return end_p;
     }
     return -1;
 }
@@ -2452,117 +2432,74 @@ fn chk_pb_find_let_else_expr_end(toks: i64, src: i64, start: i64) -> i64 using (
     return p;
 }
 
-fn chk_pb_skip_stmt(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    while p < limit {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_EOF { break; }
-        if tk == TOK_SEMI { return p + 1; }
-        if tk == TOK_LBRACE { return skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE); }
-        p = syn_skip_paren_or_bracket(toks, p, tk);
+fn chk_pb_mod_stmt_diverges(st: FcoreV2Module, sid: i64, toks: i64, src: i64) -> bool using (FFI) {
+    if sid < 0 { return false; }
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE {
+        return true;
     }
-    return p;
-}
-
-fn chk_pb_if_diverges(toks: i64, src: i64, pos: i64, limit: i64) -> bool using (FFI) {
-    if !tok_is_kw(toks, src, pos, "if") {
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    if sk == FC2_STMT_IF {
+        if !chk_pb_mod_block_diverges(st, p2, toks, src) {
+            return false;
+        }
+        if a1 >= 0 {
+            return chk_pb_mod_stmt_diverges(st, a1, toks, src);
+        }
+        if a0 >= 0 {
+            return chk_pb_mod_block_diverges(st, a0, toks, src);
+        }
         return false;
     }
-    let p: i64 = syn_skip_to_lbrace(toks, pos + 1, limit, false);
-    if tok_kind(toks, p) != TOK_LBRACE {
-        return false;
+    if sk == FC2_STMT_BLOCK {
+        return chk_pb_mod_block_diverges(st, p0, toks, src);
     }
-    let then_rb: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-    if !chk_pb_block_diverges(toks, src, p + 1, then_rb - 1) {
-        return false;
+    if sk == FC2_STMT_MATCH_STMT {
+        if a0 <= 0 {
+            return false;
+        }
+        var ai: i64 = 0;
+        while ai < a0 {
+            if !chk_pb_mod_block_diverges(st, fc2_match_arm_body(st, p2 + ai), toks, src) {
+                return false;
+            }
+            ai += 1;
+        }
+        return true;
     }
-    if !tok_is_kw(toks, src, then_rb, "else") {
-        return false;
-    }
-    let after_else: i64 = then_rb + 1;
-    if tok_is_kw(toks, src, after_else, "if") {
-        return chk_pb_if_diverges(toks, src, after_else, limit);
-    }
-    if tok_kind(toks, after_else) == TOK_LBRACE {
-        let else_rb: i64 = skip_balanced(toks, after_else, TOK_LBRACE, TOK_RBRACE);
-        return chk_pb_block_diverges(toks, src, after_else + 1, else_rb - 1);
+    if sk == FC2_STMT_EXPR && p0 >= 0 {
+        if syn_is_diverging_kw(toks, src, p0) {
+            return true;
+        }
+        if p0 + 1 < fc2_mod_stmt_p1(st, sid) && syn_is_at_panic(toks, src, p0, tok_kind(toks, p0)) {
+            return true;
+        }
     }
     return false;
 }
 
-fn chk_pb_stmt_diverges(toks: i64, src: i64, pos: i64, limit: i64) -> bool using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    if syn_is_diverging_kw(toks, src, pos) {
-        return true;
-    }
-    if pos + 1 < limit && syn_is_at_panic(toks, src, pos, k) {
-        return true;
-    }
-    if tok_is_kw(toks, src, pos, "if") {
-        return chk_pb_if_diverges(toks, src, pos, limit);
-    }
-    if k == TOK_LBRACE {
-        let rb: i64 = skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
-        return chk_pb_block_diverges(toks, src, pos + 1, rb - 1);
-    }
-    if tok_is_kw(toks, src, pos, "match") {
-        let mp: i64 = syn_skip_to_lbrace(toks, pos + 1, limit, false);
-        if tok_kind(toks, mp) != TOK_LBRACE {
-            return false;
+fn chk_pb_mod_block_diverges(st: FcoreV2Module, blk_id: i64, toks: i64, src: i64) -> bool using (FFI) {
+    if blk_id < 0 { return false; }
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        if chk_pb_mod_stmt_diverges(st, fc2_mod_block_item(st, blk_id, bi), toks, src) {
+            return true;
         }
-        let mrb: i64 = skip_balanced(toks, mp, TOK_LBRACE, TOK_RBRACE);
-        let m_lim: i64 = mrb - 1;
-        var ap: i64 = mp + 1;
-        var arm_count: i64 = 0;
-        while ap < m_lim {
-            let apk: i64 = tok_kind(toks, ap);
-            if apk == TOK_EOF { break; }
-            if syn_is_fat_arrow(toks, ap, apk) {
-                let bp: i64 = ap + 2;
-                arm_count += 1;
-                if tok_kind(toks, bp) == TOK_LBRACE {
-                    let brb: i64 = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
-                    if !chk_pb_block_diverges(toks, src, bp + 1, brb - 1) {
-                        return false;
-                    }
-                    ap = brb;
-                } else {
-                    if !chk_pb_stmt_diverges(toks, src, bp, m_lim) {
-                        return false;
-                    }
-                    ap = chk_pb_skip_stmt(toks, bp, m_lim);
-                }
-                if tok_kind(toks, ap) == TOK_COMMA {
-                    ap += 1;
-                }
-                continue;
-            }
-            ap += 1;
-        }
-        return arm_count > 0;
+        bi += 1;
     }
     return false;
 }
 
 fn chk_pb_block_diverges(toks: i64, src: i64, start: i64, end: i64) -> bool using (FFI) {
-    var p: i64 = start;
-    while p < end {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_SEMI {
-            p += 1;
-            continue;
-        }
-        if chk_pb_stmt_diverges(toks, src, p, end) {
-            return true;
-        }
-        if tok_is_kw(toks, src, p, "if") {
-            p = chk_pb_skip_if_chain(toks, src, p);
-        } else {
-            p = chk_pb_skip_stmt(toks, p, end);
-        }
-    }
-    return false;
+    var st: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, start, end);
+    let res: bool = chk_pb_mod_block_diverges(st, root_blk, toks, src);
+    fc2_module_free(st);
+    return res;
 }
 
 fn check_let_else_divergence(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
