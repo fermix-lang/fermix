@@ -3244,6 +3244,8 @@ fn emit_slice_rhs_assign(
 }
 
 fn emit_slice_block_assign(
+    bm: FcoreV2Module,
+    root_blk: i64,
     stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -3261,12 +3263,17 @@ fn emit_slice_block_assign(
     if tok_kind(stream, p) == TOK_LBRACE {
         p += 1;
     }
+    let n_items: i64 = fc2_mod_block_count(bm, root_blk);
+    var bi: i64 = 0;
     while true {
         let pk: i64 = tok_kind(stream, p);
         if pk == TOK_RBRACE || pk == TOK_EOF {
             break;
         }
-        if tok_is_kw(stream, src, p, "if") {
+        let sid: i64 = if bi < n_items { fc2_mod_block_item(bm, root_blk, bi) } else { -1 };
+        let sk: i64 = if sid >= 0 { fc2_mod_stmt_kind(bm, sid) } else { FC2_STMT_EXPR };
+        bi += 1;
+        if sk == FC2_STMT_IF {
             let ip: i64 = skip_if_chain_end(stream, src, p);
             if tok_kind(stream, ip) == TOK_RBRACE {
                 p = emit_slice_if_expr_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth, depth);
@@ -3275,26 +3282,25 @@ fn emit_slice_block_assign(
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
             continue;
         }
-        if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") {
-            let bname_pos: i64 = p + 1;
-            let bname_k: i64 = tok_kind(stream, bname_pos);
-            let bname_k1: i64 = tok_kind(stream, bname_pos + 1);
+        if sk == FC2_STMT_LET {
+            let bname_pos: i64 = fc2_mod_stmt_p0(bm, sid);
+            let ttype_pos: i64 = fc2_mod_stmt_p1(bm, sid);
+            let has_init: bool = fc2_mod_stmt_a1(bm, sid) != 0;
             var btype_pos: i64 = -1;
             var b_is_slice: bool = false;
             var b_slice_etp: i64 = 0;
-            if bname_k == TOK_IDENT && bname_k1 == TOK_COLON {
-                if is_slice_type(stream, src, bname_pos + 2) {
+            if ttype_pos >= 0 {
+                if is_slice_type(stream, src, ttype_pos) {
                     b_is_slice = true;
-                    b_slice_etp = resolve_type_pos(stream, src, fc, slice_elem_type_pos(stream, src, bname_pos + 2));
+                    b_slice_etp = resolve_type_pos(stream, src, fc, slice_elem_type_pos(stream, src, ttype_pos));
                 } else {
-                    btype_pos = resolve_type_pos(stream, src, fc, bname_pos + 2);
+                    btype_pos = resolve_type_pos(stream, src, fc, ttype_pos);
                 }
-            } else if bname_k == TOK_IDENT && bname_k1 == TOK_EQ {
-                let re: i64 = find_infer_expr_end(stream, src, bname_pos + 2);
-                btype_pos = infer_expr_type_range(stream, src, bname_pos + 2, re, ctx, fc, locals_head);
+            } else if has_init {
+                btype_pos = infer_expr_type_range(stream, src, fc2_mod_stmt_p2(bm, sid), fc2_mod_stmt_a0(bm, sid), ctx, fc, locals_head);
             }
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
-            if fc >= 0 && bname_k == TOK_IDENT {
+            if fc >= 0 {
                 if b_is_slice {
                     locals_head = fmx_ast_push(fc_locals(fc), encode_local_tag(b_slice_etp, PARAM_SLICE), fmx_ast_a(stream, bname_pos), fmx_ast_b(stream, bname_pos), locals_head);
                 } else if btype_pos >= 0 {
@@ -3332,10 +3338,16 @@ fn emit_slice_if_expr_assign(
     scope_depth: i64,
     depth: i64
 ) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
+    var _inp: i64 = pos;
+    var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, pos, pos + 4096, inout _inp);
     var p: i64 = pos;
     var first_branch: bool = true;
-    while tok_is_kw(stream, src, p, "if") {
-        let cond_pos: i64 = p + 1;
+    while cur_sid >= 0 {
+        let cond_pos: i64 = fc2_mod_stmt_p0(bm, cur_sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, cur_sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, cur_sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, cur_sid);
         let cond_buf: i64 = fmx_str_new();
         p = emit_expr_ctx(stream, src, cond_buf, cond_pos, ctx, fc, locals_head, cur_top);
         let cond_end: i64 = p;
@@ -3350,23 +3362,28 @@ fn emit_slice_if_expr_assign(
         fmx_str_free(cond_buf);
         fmx_str_push_cstr(out, ") {\n");
         let then_locals: i64 = collect_slice_bounds(stream, src, cond_pos, cond_end, fc, locals_head, false);
-        p = emit_slice_block_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, then_locals, cur_top, scope_depth + 1, depth + 1);
+        p = emit_slice_block_assign(bm, then_blk, stream, src, out, p, name_pos, is_let_binding, ctx, fc, then_locals, cur_top, scope_depth + 1, depth + 1);
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "}");
-        if tok_is_kw(stream, src, p, "else") {
+        if else_if_sid >= 0 {
             p += 1;
-            if tok_is_kw(stream, src, p, "if") {
-                continue;
-            }
+            cur_sid = else_if_sid;
+            continue;
+        }
+        if else_blk >= 0 {
+            p += 1;
             fmx_str_push_cstr(out, " else {\n");
-            p = emit_slice_block_assign(stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
+            p = emit_slice_block_assign(bm, else_blk, stream, src, out, p, name_pos, is_let_binding, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
             emit_indent(out, depth);
             fmx_str_push_cstr(out, "}\n");
+            fc2_module_free(bm);
             return p;
         }
         fmx_str_push_cstr(out, "\n");
+        fc2_module_free(bm);
         return p;
     }
+    fc2_module_free(bm);
     return p;
 }
 
