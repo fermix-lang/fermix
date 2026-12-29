@@ -1949,7 +1949,7 @@ fn fc2_collect_gen_params(inout m: FcoreV2Module, toks: i64, src: i64, decl_idx:
         if gpk == TOK_IDENT {
             var pname: i64 = gp;
             var pkind: i64 = 0;
-            if tok_is_kw(toks, src, gp, "comptime") {
+            if tok_is_kw(toks, src, gp, "comptime") || tok_is_kw(toks, src, gp, "const") {
                 pkind = 1;
                 pname = gp + 1;
                 gp = pname;

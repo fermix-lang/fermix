@@ -2142,25 +2142,19 @@ fn simd_lookup_const_int(consts: i64, n_consts: i64, toks: i64, src: i64, name_p
     return false;
 }
 
-fn simd_is_generic_const_param(toks: i64, src: i64, gen_lb: i64, gen_rb: i64, name_pos: i64) -> bool using (FFI) {
-    if gen_lb < 0 || gen_rb <= gen_lb {
+fn simd_is_generic_const_param_v2(v2: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, name_pos: i64) -> bool using (FFI) {
+    if decl_idx < 0 {
         return false;
     }
-    var q: i64 = gen_lb + 1;
-    while q < gen_rb - 1 && tok_kind(toks, q) != TOK_EOF {
-        if tok_is_kw(toks, src, q, "const") && tok_kind(toks, q + 1) == TOK_IDENT {
-            if tok_eq_tok(toks, src, q + 1, name_pos) {
-                return true;
-            }
-            q += 2;
-            continue;
-        }
-        if tok_kind(toks, q) == TOK_IDENT && tok_kind(toks, q + 1) == TOK_COLON {
-            if tok_eq_tok(toks, src, q, name_pos) {
+    var gid: i64 = 0;
+    while gid < v2.n_gen_params {
+        if fc2_gen_param_decl(v2, gid) == decl_idx && fc2_gen_param_kind(v2, gid) == 1 {
+            let gn: i64 = fc2_gen_param_name(v2, gid);
+            if gn >= 0 && tok_eq_tok(toks, src, gn, name_pos) {
                 return true;
             }
         }
-        q += 1;
+        gid += 1;
     }
     return false;
 }
@@ -2187,25 +2181,30 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     var errs: i64 = 0;
 
     // Pass 2: Validate every `Simd[T, N]` surface occurrence (element type, 1 <= N <= 64, zero type-level arithmetic).
-    var cur_gen_lb: i64 = -1;
-    var cur_gen_rb: i64 = -1;
+    var cur_decl_idx: i64 = -1;
     var gen_scope_end: i64 = -1;
+    var di_s: i64 = 0;
     var p: i64 = 0;
     while tok_kind(toks, p) != TOK_EOF {
         if gen_scope_end >= 0 && p >= gen_scope_end {
-            cur_gen_lb = -1;
-            cur_gen_rb = -1;
+            cur_decl_idx = -1;
             gen_scope_end = -1;
         }
-        if (tok_is_kw(toks, src, p, "fn") || tok_is_kw(toks, src, p, "struct")) && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_LBRACKET {
-            cur_gen_lb = p + 2;
-            cur_gen_rb = skip_balanced(toks, p + 2, TOK_LBRACKET, TOK_RBRACKET);
-            let sb: i64 = cl_skip_to_brace_or_semi(toks, cur_gen_rb);
-            if tok_kind(toks, sb) == TOK_LBRACE {
-                gen_scope_end = skip_balanced(toks, sb, TOK_LBRACE, TOK_RBRACE);
-            } else {
-                gen_scope_end = sb + 1;
+        while di_s < v2.n_decls && fmx_ast_a(v2.decls, di_s) < p {
+            di_s += 1;
+        }
+        if di_s < v2.n_decls && fmx_ast_a(v2.decls, di_s) == p {
+            let dk_s: i64 = fmx_ast_tag(v2.decls, di_s);
+            if (dk_s == FC2_DECL_FN || dk_s == FC2_DECL_STRUCT) && fc2_decl_gen_param_count(v2, di_s) > 0 {
+                cur_decl_idx = di_s;
+                let sb: i64 = cl_skip_to_brace_or_semi(toks, fmx_ast_b(v2.decls, di_s) + 1);
+                if tok_kind(toks, sb) == TOK_LBRACE {
+                    gen_scope_end = skip_balanced(toks, sb, TOK_LBRACE, TOK_RBRACE);
+                } else {
+                    gen_scope_end = sb + 1;
+                }
             }
+            di_s += 1;
         }
         if cl_is_type_app(toks, src, p, "Simd") {
             let rb: i64 = skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET);
@@ -2262,7 +2261,7 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                             );
                             errs += 1;
                         }
-                    } else if !simd_is_generic_const_param(toks, src, cur_gen_lb, cur_gen_rb, n_pos) {
+                    } else if !simd_is_generic_const_param_v2(v2, toks, src, cur_decl_idx, n_pos) {
                         emit_diag_with_hint(
                             diag_out, src, toks, n_pos, "E1006", -1,
                             "`Simd[T, N]` lane count `N` must be an integer literal, top-level integer `const`, or generic const parameter",
