@@ -33,14 +33,14 @@ def verify_version(stage1: Path, root: Path, env: dict[str, str]) -> None:
     for flag in ("version", "--version", "-V"):
         proc = run_cmd([str(stage1), flag], cwd=root, env=env, expect_success=True)
         out = proc.stdout.strip()
-        if "fermix 1.0.0-beta.2" not in out or "ABI 1.0.0-beta.2" not in out:
+        if "fermix 2026.12.29-abi1" not in out or "ABI 1.0.0" not in out:
             raise RuntimeError(f"Unexpected output for `{flag}`: {out!r}")
     jproc = run_cmd([str(stage1), "version", "--format=json"], cwd=root, env=env, expect_success=True)
     jdata = json.loads(jproc.stdout)
     if (
         jdata.get("compiler") != "fermix"
-        or jdata.get("version") != "1.0.0-beta.2"
-        or jdata.get("abi") != "1.0.0-beta.2"
+        or jdata.get("version") != "2026.12.29-abi1"
+        or jdata.get("abi") != "1.0.0"
     ):
         raise RuntimeError(f"Unexpected JSON from `version --format=json`: {jdata!r}")
     print("[PASS] stage1 version / --version / -V / version --format=json")

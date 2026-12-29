@@ -1,9 +1,9 @@
-# Fermix Language Specification (`1.0.0-beta.2`)
+# Fermix Language Specification (`2026.12.29-abi1`)
 
 > **Note / 说明** *(last synced at commit `666e763` / 最后同步基线：`666e763`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-**Status:** Active Specification (`1.0.0-beta.2` — Supersedes v0.1/v0.2 Drafts; see [docs/DECISIONS.md](docs/DECISIONS.md))  
+**Status:** Active Specification (`2026.12.29-abi1` — Supersedes v0.1/v0.2 Drafts; see [docs/DECISIONS.md](docs/DECISIONS.md))  
 **Scope:** Lexical structure, context-free grammar (CFG), Mutable Value Semantics, deterministic `Drop` + `@must_use`, non-escaping `subscript`/`yield` projections, definition-site generic checking, explicit capabilities, register error returns, dual-track `where` contracts, compile-time metaprogramming, ABI layout boundaries, memory & zero-data-race concurrency safety (ADR-12), three-state explicit arithmetic, embedded bitfield/MMIO/bounded-loop primitives, compilation profiles (`--profile`, `--c-std`), and canonical diagnostic codes.
 
 ---
@@ -69,7 +69,7 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 **Primitive type keywords / predeclared identifiers:**
 `bool`, `char`, `str`, `unit`, `Never`, `Type`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`
 
-> **Canonical Unit Type (`unit` vs. `()` vs. `void`):** `unit` is the sole canonical unit type in Fermix signatures, closures, and fallible returns (`-> unit`, `-> unit ! ErrorType`). Empty-tuple `()` is accepted only as a compatibility spelling in existing ABI v1.0.0-beta.2 interfaces and legacy `-> () ! E` functions (`return ();`). Bare `void` is **not** a Fermix type and is rejected outside FFI boundaries (`E1005`); C `void` is reserved strictly for `extern "C"` declarations, `extern "C" fn(...)` function-pointer types, opaque raw pointers (`*void` / `*var void`), and emitted C code.
+> **Canonical Unit Type (`unit` vs. `()` vs. `void`):** `unit` is the sole canonical unit type in Fermix signatures, closures, and fallible returns (`-> unit`, `-> unit ! ErrorType`). Empty-tuple `()` is accepted only as a compatibility spelling in existing ABI v1.0.0 interfaces and legacy `-> () ! E` functions (`return ();`). Bare `void` is **not** a Fermix type and is rejected outside FFI boundaries (`E1005`); C `void` is reserved strictly for `extern "C"` declarations, `extern "C" fn(...)` function-pointer types, opaque raw pointers (`*void` / `*var void`), and emitted C code.
 
 ### 2.3 Literals & Identifiers
 - **Identifier:** `[A-Za-z_][A-Za-z0-9_]*` (excluding reserved keywords).
@@ -187,7 +187,7 @@ Fermix supports strictly left-associative postfix method-call syntax on receiver
 - Generic type-parameter receivers bound by an interface (`where T: Interface`) and `dyn Interface` receivers dispatch through interface vtables and are unaffected by the concat retirement.
 
 ### 3.6 Register Error Returns (`! ErrorType`)
-Functions that can fail declare `! ErrorType` immediately after the return type (canonically `-> unit ! ErrorType`, or after the parameter list when returning `unit`; `-> () ! ErrorType` is accepted as an empty-tuple compatibility spelling for ABI v1.0.0-beta.2):
+Functions that can fail declare `! ErrorType` immediately after the return type (canonically `-> unit ! ErrorType`, or after the parameter list when returning `unit`; `-> () ! ErrorType` is accepted as an empty-tuple compatibility spelling for ABI v1.0.0):
 - **ABI:** Lowered to a tagged multi-register return value, never heap-allocated and never unwound.
 - **Returning errors:** `fail err_expr;` exits on the error path; `return val;` exits on the success path.
 - **Propagation & handling:** Postfix `?` propagates errors; `expr catch err => { ... }` or `expr catch fallback` handles errors inline (ADR-11). Unhandled fallible values produce `E2002`.
@@ -320,10 +320,10 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
   - `--profile=verify` (and `emit-lean`) projects `AbiModule` data models, `where` contracts, arithmetic/bitfield invariants, and bounded-loop termination theorems into standalone zero-dependency Lean 4 files emitting `lean_obligation_schema` (`fmx-lean-v1`) obligations bridged under `fermix-formal` `lean_bridge_schema` (`fmx-lean-v2`).
   - `--c-std=c23 | c11 | c99 | c89` selects orthogonal C emission compatibility (`FMX_RESTRICT`, `FMX_INLINE`, `FMX_MAYBE_UNUSED`, `FMX_ALIGNOF`, `FMX_NORETURN`, C11 `<stdatomic.h>` / `_Static_assert` / `{0}` zero-init, C89 declaration hoisting, and `<stdbool.h>` C89 guard).
 
-### 3.12 ABI v1.0.0-beta.2 (`1.0.0-beta.2`) Contract Specification
-> **Status: Beta (`ABI v1.0.0-beta.2` / `1.0.0-beta.2`)** — All C/Rust ABI contracts below (including opaque `"FMX1"` resilient VWT headers, fallible `! E` result lowering, and versioned symbol mangling) are stabilized for external review and cross-toolchain (`LP64` & `ILP32`) verification prior to the final ABI v1.0 GA freeze.
+### 3.12 ABI v1.0.0 (`1.0.0`) Contract Specification
+> **Status: Beta (`ABI v1.0.0` / `1.0.0`)** — All C/Rust ABI contracts below (including opaque `"FMX1"` resilient VWT headers, fallible `! E` result lowering, and versioned symbol mangling) are stabilized for external review and cross-toolchain (`LP64` & `ILP32`) verification prior to the final ABI v1.0 GA freeze.
 
-All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`) derive from the single `AbiModule` SSOT in Stage-1 (with archived Stage-0 reference) and adhere to the following `ABI v1.0.0-beta.2` rules:
+All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`) derive from the single `AbiModule` SSOT in Stage-1 (with archived Stage-0 reference) and adhere to the following `ABI v1.0.0` rules:
 
 1. **`export "C"` Scalar Type Mappings (`ILP32` & `LP64`):**
 
@@ -404,14 +404,14 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
       where `<hash>` is a 16-hex-character (64-bit) truncated SHA-256 digest over `(abi_version, symbol_kind, canonical_module_path, symbol_name, canonical_signature)` with `SymbolKind` tags (`fn`, `vwt`, `get`, `set`, `init`, `copy`, `assign`, `destroy`, `init_take`, `assign_take`, `data`).
     - By default (`pin_minor_version = false`), only `abi_major` is hashed so compatible minor upgrades (`v1.0` -> `v1.1`) preserve symbol identity; setting `pin_minor_version = true` includes `abi_minor` for side-by-side coexistence.
 
-11. **Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `v1.0.0-beta.2` / `#138`):**
+11. **Monotonic-Prefix Protocol Witness Table (`FmxPwtHeader` / `fermix_pwt_t`, `v1.0.0` / `#138`):**
     - Resilient dynamically dispatched interfaces emit immutable `.rodata` witness tables prefixed by `FmxPwtHeader` (`typedef FmxPwtHeader fermix_pwt_t;`, guarded by `FERMIX_PWT_T_DEFINED`, `40` bytes with zero implicit padding on both `LP64` and `ILP32`): `uint32_t abi_magic` (offset `0`, `0x464D5831` / `"FMX1"`), `uint16_t abi_major` (offset `4`, `1U`), `uint16_t abi_minor` (offset `6`), `uint32_t table_bytes` (offset `8`, `40 + (1 + slot_count) * sizeof(void (*)(void))`), `uint32_t slot_count` (offset `12`), `uint64_t interface_hash` (offset `16`, first 64 bits of `SHA-256(<module>::<Interface>)`), and `uint64_t reserved[2]` (offset `24..40`, MUST be zero-initialized by producers and unread by consumers unless gated by a future feature contract). Every concrete `FmxPwt_<module>_<Interface>` table places a fixed nullable `void (*drop_fn)(void *)` slot at offset `40` (unifying pure PWT and owning `dyn Interface` vtable layouts), followed by monotonic-prefix method slots starting at offset `48` on `LP64`.
     - **Monotonic-Prefix Evolution Constitution:** Minor interface revisions may ONLY append new method witness slots at the tail (`index >= old_slot_count`) with static default-implementation fallback thunks; reordering, deleting, or altering the ABI signature of any existing slot is a hard ABI break. Receiver mutability is part of the slot signature: `inout self` / `sink self` slots accept a non-`const void *` receiver.
     - **Caller-Side `table_bytes` / `slot_count` Fallback Dispatch (Zero Runtime):** Before dispatching slot `i`, callers verify `abi_magic`, `abi_major`, `interface_hash`, `i < pwt->slot_count`, and `40 + (1 + i + 1) * sizeof(void (*)(void)) <= pwt->table_bytes`; if in-bounds and non-NULL, provider slot `i` at offset `40 + (1 + i) * sizeof(void (*)(void))` is invoked directly, otherwise the caller's statically linked default-implementation fallback thunk is invoked — with zero heap allocation, zero global metadata cache, and full `--profile=freestanding` / `--profile=kernel` compatibility.
     - **Non-trivial `Drop` Value Witnesses:** Emitted `fermix_vwt_t` tables propagate the module ABI minor version (`abi_minor`) and set `init_with_copy`/`assign_with_copy` to `NULL` for `has_drop == true` types; `FmxGenericBufHandle` helpers validate `magic`, `INCOMPAT_MASK`, `uint64_t` stride/offset overflow, `SIZE_MAX` truncation, alignment, and never silently bitwise-copy non-trivial `Drop` elements.
     - **Interface Projections (`.fmxi`, `export-h`, `bindgen-rust`):** `.fmxi` records `pwt fmx_pwt_<module>_<Interface> abi_minor=<N> slots=<K> hash=0x<16-hex>` with ordered `slot[i]` signatures; `export-h` emits C23/C99/C89-compatible `FmxPwtHeader`, concrete `.rodata` witness declarations (`fmx_pwt_<module>_<Interface>_for_<Type>`), and `static FMX_INLINE` fallback dispatchers; `bindgen-rust` emits matching `#[repr(C)]` FFI structs and safe inline dispatch wrappers (see [docs/abi.md](docs/abi.md)).
 
-12. **Explicit `@export` Resilient Generics via VWT Dictionaries (`FmxGenericBufHandle`, `v1.0.0-beta.2` / `#138`):**
+12. **Explicit `@export` Resilient Generics via VWT Dictionaries (`FmxGenericBufHandle`, `v1.0.0` / `#138`):**
     - **3-Word Fixed Handle Layout (`FmxGenericBufHandle`):** Cross-boundary resilient generic buffers pass a fixed 3-word C-compatible handle `typedef struct FmxGenericBufHandle { void *ptr; uint64_t len; uint64_t cap; } FmxGenericBufHandle;` (`24` bytes on `LP64`, offsets `0`/`8`/`16`, zero implicit padding), strictly layout-invariant across `ResilientT` minor upgrades (e.g., `v1.0` `size=12, align=4 -> stride=12` to `v1.1` `size=20, align=8 -> stride=24`).
     - **Implicit VWT Dictionary Passing:** Explicit `@export` resilient generic functions receive an implicit `const fermix_vwt_t *T_vwt` dictionary parameter per resilient type parameter `T`, driving element stride (`stride = ((size + align - 1) / align) * align`), aligned element offset (`i * stride`), move/copy, and drop directly via `T_vwt` with zero global metadata cache and 100% `--profile=freestanding` / `--profile=kernel` compatibility.
     - **Dual-Path Monomorphization & `@flatten` Prohibition (`E6001`):** Intra-module, static-link, and `@flatten` calls remain 100% monomorphized (zero indirection, zero VWT lookup); combining `@flatten` with cross-boundary ABI-erased resilient generics is rejected at compile time with `E6001` (see [docs/abi.md](docs/abi.md)).

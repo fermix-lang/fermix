@@ -1,6 +1,6 @@
 # Fermix Package & Security Specification (`FMXPKG1` `.fmxlib`, Inline Signing Envelope & L1–L5 Capability Attenuation)
 
-> **Status: Normative Companion to [docs/abi.md](abi.md) (`1.0.0-beta.2` / `"FMX1"`).** This document carries the precompiled package container, crypto-agile inline signing envelope, and monotonic capability attenuation contracts split out of [docs/abi.md](abi.md) (`Refs: #84, #198, #209, #211, #262, #264`). The core ABI document remains the normative home of Core B1–B26, `fermix_vwt_t`, `FmxPwtHeader`, `FmxGenericBufHandle`, and `.fmxi`.
+> **Status: Normative Companion to [docs/abi.md](abi.md) (`1.0.0` / `"FMX1"`).** This document carries the precompiled package container, crypto-agile inline signing envelope, and monotonic capability attenuation contracts split out of [docs/abi.md](abi.md) (`Refs: #84, #198, #209, #211, #262, #264`). The core ABI document remains the normative home of Core B1–B26, `fermix_vwt_t`, `FmxPwtHeader`, `FmxGenericBufHandle`, and `.fmxi`.
 >
 > **Normative vs. Informative (RFC 2119 / RFC 8174):** The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119 and RFC 8174 when, and only when, they appear in all capitals.
 >

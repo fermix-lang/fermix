@@ -1,6 +1,6 @@
 <h3><a href="README.md">English</a> | 简体中文</h3>
 
-# Fermix 编程语言（`1.0.0-beta.2`）
+# Fermix 编程语言（`2026.12.29-abi1`）
 
 [![CI](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml/badge.svg)](https://github.com/fermix-lang/fermix/actions/workflows/ci.yml)
 [![License: Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0](https://img.shields.io/badge/License-Apache--2.0%20WITH%20LLVM--exception%20OR%20MulanPSL--2.0-blue.svg)](LICENSE-MULAN)
@@ -42,7 +42,7 @@ fn main() -> i32 using (IO) {
 - **格式化器、LSP 与 VS Code 扩展**：`fermix-fmt` 保留注释与空行等 trivia 并规范化排版；`fermix-lsp` 提供 JSON-RPC 实时诊断、跳转定义、悬停与 `.inout.`/`.sink.` 补全；`editors/vscode-fermix/` 将两者接入 VS Code。
 - **双轨统一封装**：同一代码库分别产出精简核心 `fermix`（`<= 8 MiB`）、独立兄弟工具（`fermix-fmt` / `fermix-lsp` / `fermix-native`）以及全功能合体包 `fermix-full`（`<= 10 MiB`，统一分发 `check` / `emit` / `fmt` / `lsp` / `native`）。
 
-- **用户文档**：[新手快速上手](docs/getting-started/quickstart.md) · [C / Rust 互操作指南](docs/guides/c-rust-interop.md) · [语言规范（`SPEC.md`）](SPEC.md) · [Fermix ABI 1.0.0-beta.2 规范（`docs/abi.md`）](docs/abi.md) · [FPGA 与裸机 HLS 指南](docs/FPGA_HLS.zh-CN.md)（[English](docs/FPGA_HLS.md)）
+- **用户文档**：[新手快速上手](docs/getting-started/quickstart.md) · [C / Rust 互操作指南](docs/guides/c-rust-interop.md) · [语言规范（`SPEC.md`）](SPEC.md) · [Fermix ABI 1.0.0 规范（`docs/abi.md`）](docs/abi.md) · [FPGA 与裸机 HLS 指南](docs/FPGA_HLS.zh-CN.md)（[English](docs/FPGA_HLS.md)）
 - **工具链**：[双轨封装（`fermix-full`）](tools/fermix-full/README.md) · [格式化器（`fermix-fmt`）](tools/fermix-fmt/README.md) · [语言服务器（`fermix-lsp`）](tools/fermix-lsp/README.md) · [VS Code 扩展](editors/vscode-fermix/README.md) · [二进制体积预算](docs/BINARY_SIZE_BUDGET.md)
 - **路线图与性能基准**：[Discussion #33 — 路线图](https://github.com/fermix-lang/fermix/discussions/33) · [Discussion #63 — 性能基准中心](https://github.com/fermix-lang/fermix/discussions/63)
 - **生态仓库**：[`fermix-formal`](https://github.com/fermix-lang/fermix-formal)（Lean 4 形式化验证） · [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)（<!-- SSOT:fermix_wheels_count -->59<!-- /SSOT --> 个纯 Fermix 系统库） · [`fermix-os`](https://github.com/fermix-lang/fermix-os)（裸机 `x86_64` 内核） · [`.github`](https://github.com/fermix-lang/.github)（组织治理控制面）
@@ -93,7 +93,7 @@ fermix run hello.fmx
 
 Fermix 采用**局部可变值语义（MVS）**：值保持单一所有权，函数仅通过不可逃逸的 `inout` 参数进行独占可变借用（编译期静态检查非别名），资源通过 `Drop` 与 `defer` 确定性释放，全程不引入 `'a` 生命周期标注。
 
-| 维度 | Fermix（`1.0.0-beta.2`） | C23 | Rust | Zig |
+| 维度 | Fermix（`2026.12.29-abi1`） | C23 | Rust | Zig |
 | --- | --- | --- | --- | --- |
 | **内存安全** | 默认越界检查 + 局部 MVS（`inout` 非别名、`sink` 移动），无 `'a` | 手动管理 | 借用检查器 + `'a` 生命周期 | 手动管理 + Debug/ReleaseSafe 运行时检查 |
 | **错误处理** | 值返回 `T ! E`（`fail` / `?` / `catch`），无栈展开 | 返回码 / `errno` | `Result<T, E>` | 错误联合体（`!T`） |
@@ -185,13 +185,13 @@ fermix-full native /tmp/out.fcore2 -o /tmp/out.elf
 
 ## 当前已证明边界 vs 规划路线图
 
-### 已在 CI 中验证落地（`1.0.0-beta.2` 预发布线）
-> *说明*：按 [docs/abi.md](docs/abi.md)，**Fermix ABI `1.0.0-beta.2`（`"FMX1"`）** 规范与密码算法注册表已冻结并锚定至 `fermix-formal` `v1.0.0-beta.2`，而 Stage-1 编译器 `1.0.0-beta.2` 正式版本仍在 `main` 推进中（upcoming on `main`）。
+### 已在 CI 中验证落地（`2026.12.29-abi1` CalVer 线）
+> *说明*：按 [docs/abi.md](docs/abi.md)，**Fermix ABI `1.0.0`（`"FMX1"`）** 规范与密码算法注册表已冻结并锚定至 `fermix-formal` `v1.0.0`，Stage-1 编译器按 CalVer 持续发布（`2026.12.29-abi1`）。
 
 - **紧凑的自举三阶段编译器（`<= 8 MiB` 预算）**：`bootstrap/stage1/`（`fermix1.fmx`、`stdlib_core.fmx`、`stdlib_generic.fmx`、`src/`、`tests/`）自我编译并在 `bootstrap/seed/fermix1.c` 达成 SHA-256 逐字节固定点（strip 后体积在 `8 MiB` 预算内；本地可用 `python3 scripts/verify-bootstrap.py` 复现）。
-- **ABI v1.0.0-beta.2（`1.0.0-beta.2`）黄金快照门禁**：C89/C99/C23 裸机头文件、Rust 绑定、`.fmxi` 接口文件与 `"FMX1"` VWT 产物在 `LP64` 与 `ILP32` 下逐字节锁定（`python3 scripts/verify-abi-v1.py`），并在 `export "C"` 边界以 `E4001` 拦截非 `frozen` 结构体。
+- **ABI v1.0.0（`1.0.0`）黄金快照门禁**：C89/C99/C23 裸机头文件、Rust 绑定、`.fmxi` 接口文件与 `"FMX1"` VWT 产物在 `LP64` 与 `ILP32` 下逐字节锁定（`python3 scripts/verify-abi-v1.py`），并在 `export "C"` 边界以 `E4001` 拦截非 `frozen` 结构体。
 - **内存安全、越界检查消除（BCE）与形式化验证**：数组与切片默认越界检查，支持位掩码、定长数组、多切片 `min(len)` 与固定窗口偏移 BCE、`@flatten` 汇编审计，以及 Lean 4.36 形式化导出（`fmx-lean-v2`）与翻译验证（`fmx-tv-v3`）。
-- **Fermix ABI 1.0.0-beta.2（`docs/abi.md`，线级兼容 `"FMX1"` 文件头）**：整合单调前缀 PWT、`@export` 弹性泛型、`dyn Interface`（`#197`）、`sink fn` 逃逸闭包（`#203`）、非绑定 `async fn`/`.await`（`#206`）、`--profile=library`/`--trap=hook`（`#208`）、`--with-provenance`/`scripts/abi_diff.py`（`#205`），以及 C/C++/Rust 对抗 ABI 门禁（`scripts/verify-abi-adversarial.py`）。
+- **Fermix ABI 1.0.0（`docs/abi.md`，线级兼容 `"FMX1"` 文件头）**：整合单调前缀 PWT、`@export` 弹性泛型、`dyn Interface`（`#197`）、`sink fn` 逃逸闭包（`#203`）、非绑定 `async fn`/`.await`（`#206`）、`--profile=library`/`--trap=hook`（`#208`）、`--with-provenance`/`scripts/abi_diff.py`（`#205`），以及 C/C++/Rust 对抗 ABI 门禁（`scripts/verify-abi-adversarial.py`）。
 - **原生 x86_64/ELF64 后端（实验性子集）**：`fermix-native` 直出 4096 字节页对齐三段 W^X ELF64 可执行文件与 RIP 相对寻址，并纳入 C23/N1/N4 三层差分测试。N4 纯 Fermix 直出实现 `backends/native/elf64_direct.fmx` 目前仍是固定 `BUF_CAP = 4096` 字节代码缓冲的最小实验子集，更完整的原生后端 ABI 覆盖面仍归 `#121` 跟踪。
 - **工具链生态**：独立 `fermix-fmt`、`fermix-lsp`、`fermix-native` 以及 `<= 10 MiB` 的统一合体包 `fermix-full`；VS Code 扩展提供语法高亮、编译器诊断、LSP 跳转/悬停/补全与格式化。
 

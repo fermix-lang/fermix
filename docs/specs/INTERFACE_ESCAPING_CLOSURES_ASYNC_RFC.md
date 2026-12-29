@@ -3,7 +3,7 @@
 > **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-> **Status: Shipped in Stage-1 (`#197`, `#203`, `#206`) & Consolidated into `docs/abi.md` (Fermix ABI 1.0.0-beta.2) (`Refs: #98`, Milestone `#98b`, 2026-12-17).**
+> **Status: Shipped in Stage-1 (`#197`, `#203`, `#206`) & Consolidated into `docs/abi.md` (Fermix ABI 1.0.0) (`Refs: #98`, Milestone `#98b`, 2026-12-17).**
 >
 > **Shipped Ground Truth:**
 > - **Wave 1 (`#98a`, `#138`, `#171`–`#173`, `#185`):** F-Core v2 four-table schema, portable `Simd[T, N]` (`E6002`), pure math operator overloading, `interface`/`impl` with 40-byte `"FMX1"` `FmxPwtHeader` monotonic-prefix witness tables, non-escaping stack closures (`FmxClosure`, `E1004`), `errdefer`, `using(Spawn)` (`E5002`), and auto-`Send` (`E5001`).

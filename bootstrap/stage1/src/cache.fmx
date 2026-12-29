@@ -460,9 +460,9 @@ fn push_provenance_header(out: i64, in_path: str, profile_name: str, is_rust: bo
     }
     fmx_str_push_handle(out, hex);
     fmx_str_free(hex);
-    fmx_str_push_cstr(out, " abi=1.0.0-beta.2 profile=");
+    fmx_str_push_cstr(out, " abi=1.0.0 profile=");
     fmx_str_push_cstr(out, profile_name);
-    fmx_str_push_cstr(out, " compiler=fermix-1.0.0-beta.2");
+    fmx_str_push_cstr(out, " compiler=fermix-2026.12.29-abi1");
     if is_rust {
         fmx_str_push_cstr(out, "\n");
     } else {
