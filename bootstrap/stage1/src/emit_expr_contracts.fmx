@@ -372,114 +372,29 @@ fn contract_prove_pred(
     return res;
 }
 
-fn fn_decl_is_static_local(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
-    if name_pos <= 0 || !tok_is_kw(stream, src, name_pos - 1, "fn") {
-        return false;
+fn ctx_find_fn_fastpath_idx(ctx: i64, name_pos: i64) -> i64 using (FFI) {
+    if ctx < 0 || name_pos < 0 {
+        return -1;
     }
-    var q: i64 = name_pos - 2;
-    while q >= 0 {
-        let tk: i64 = tok_kind(stream, q);
-        if tk == TOK_STR {
-            q -= 1;
-            continue;
+    let entries: i64 = fmx_ast_tag(ctx, CTX_FN_FASTPATH);
+    let n: i64 = fmx_str_len(fmx_ast_b(ctx, CTX_FN_FASTPATH));
+    var i: i64 = 0;
+    while i < n {
+        if fmx_ast_tag(entries, i) == name_pos {
+            return i;
         }
-        if tok_is_kw(stream, src, q, "export") || tok_is_kw(stream, src, q, "extern") || tok_is_kw(stream, src, q, "async") {
-            return false;
-        }
-        if tok_is_kw(stream, src, q, "pub") || tok_is_kw(stream, src, q, "comptime") {
-            q -= 1;
-            continue;
-        }
-        break;
+        i += 1;
     }
-    if decl_has_attr(stream, src, name_pos - 1, "weak")
-        || decl_has_attr(stream, src, name_pos - 1, "naked")
-        || decl_has_attr(stream, src, name_pos - 1, "interrupt")
-        || decl_has_attr(stream, src, name_pos - 1, "link_name")
-        || decl_has_attr(stream, src, name_pos - 1, "noinline") {
-        return false;
-    }
-    if tok_is_kw(stream, src, name_pos, "main") {
-        return false;
-    }
-    return true;
+    return -1;
 }
 
-fn fn_is_inline_candidate(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
-    if !fn_decl_is_static_local(stream, src, name_pos) {
+fn fn_is_inline_candidate(ctx: i64, name_pos: i64) -> bool using (FFI) {
+    let idx: i64 = ctx_find_fn_fastpath_idx(ctx, name_pos);
+    if idx < 0 {
         return false;
     }
-    var lparen_pos: i64 = name_pos + 1;
-    if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
-        lparen_pos = skip_balanced(stream, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
-    }
-    if tok_kind(stream, lparen_pos) != TOK_LPAREN {
-        return false;
-    }
-    var p: i64 = skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
-    p = skip_fn_ret(stream, src, p);
-    p = skip_using_clause(stream, src, p);
-    p = skip_where_clause(stream, src, p);
-    if tok_kind(stream, p) != TOK_LBRACE {
-        return false;
-    }
-    let body_end: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-    if body_end - p > 180 {
-        return false;
-    }
-    // Avoid inlining directly recursive functions
-    var q: i64 = p + 1;
-    while q < body_end - 1 {
-        if tok_kind(stream, q) == TOK_IDENT && tok_eq_tok(stream, src, q, name_pos) && tok_kind(stream, q + 1) == TOK_LPAREN {
-            return false;
-        }
-        q += 1;
-    }
-    return true;
-}
-
-fn fn_has_simple_forwardable_params(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
-    let lparen_pos: i64 = name_pos + 1;
-    if tok_kind(stream, lparen_pos) != TOK_LPAREN {
-        return false;
-    }
-    var p: i64 = lparen_pos + 1;
-    while true {
-        let tk: i64 = tok_kind(stream, p);
-        if tk == TOK_RPAREN {
-            return true;
-        }
-        if tk == TOK_EOF {
-            return false;
-        }
-        if tok_is_kw(stream, src, p, "inout") || tok_is_kw(stream, src, p, "own") || tok_is_kw(stream, src, p, "move") || tok_is_kw(stream, src, p, "self") || tok_is_kw(stream, src, p, "var") {
-            return false;
-        }
-        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
-            p += 1;
-        }
-        if tok_kind(stream, p) != TOK_IDENT || tok_kind(stream, p + 1) != TOK_COLON {
-            return false;
-        }
-        let tp: i64 = p + 2;
-        if is_slice_type(stream, src, tp) {
-            p = skip_slice_type(stream, src, tp);
-        } else {
-            let pr: i64 = et_classify_prim(stream, src, tp);
-            if pr >= ET_PRIM_I8 && pr <= ET_PRIM_BOOL {
-                p = tp + 1;
-            } else {
-                return false;
-            }
-        }
-        let after_tk: i64 = tok_kind(stream, p);
-        if after_tk == TOK_COMMA {
-            p += 1;
-        } else if after_tk != TOK_RPAREN {
-            return false;
-        }
-    }
-    return false;
+    let entries: i64 = fmx_ast_tag(ctx, CTX_FN_FASTPATH);
+    return (fmx_ast_a(entries, idx) & 1) != 0;
 }
 
 fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i64) -> i64 using (FFI) {
@@ -880,80 +795,31 @@ fn can_call_unchecked_fastpath(
         return false;
     }
     let def_name_pos: i64 = ctx_find_fn_def_name_pos(ctx, stream, src, ident_pos);
-    if def_name_pos < 0 {
+    let idx: i64 = ctx_find_fn_fastpath_idx(ctx, def_name_pos);
+    if idx < 0 {
         return false;
     }
-    if tok_kind(stream, def_name_pos + 1) != TOK_LPAREN {
+    let entries: i64 = fmx_ast_tag(ctx, CTX_FN_FASTPATH);
+    let flags: i64 = fmx_ast_a(entries, idx);
+    if (flags & 2) == 0 {
         return false;
     }
-    if !fn_decl_is_static_local(stream, src, def_name_pos) {
+    let req_spans: i64 = fmx_ast_a(ctx, CTX_FN_FASTPATH);
+    let req_start: i64 = fmx_ast_b(entries, idx);
+    let req_count: i64 = fmx_ast_c(entries, idx);
+    if req_count <= 0 {
         return false;
     }
-    if !fn_has_simple_forwardable_params(stream, src, def_name_pos) {
-        return false;
-    }
-    if !fn_is_inline_candidate(stream, src, def_name_pos) {
-        return false;
-    }
-    var p: i64 = skip_balanced(stream, def_name_pos + 1, TOK_LPAREN, TOK_RPAREN);
-    p = skip_fn_ret(stream, src, p);
-    p = skip_using_clause(stream, src, p);
-    var saw_requires: bool = false;
-    while tok_is_kw(stream, src, p, "where") {
-        p += 1;
-        while true {
-            var tk: i64 = tok_kind(stream, p);
-            if tk == TOK_LBRACE || tk == TOK_SEMI || tk == TOK_EOF {
-                break;
-            }
-            if tok_is_kw(stream, src, p, "static") {
-                p += 1;
-                tk = tok_kind(stream, p);
-            }
-            var is_req: bool = false;
-            var cs: i64 = p;
-            var ce: i64 = p;
-            var matched_clause: bool = false;
-            is_req = tok_is_kw(stream, src, p, "requires");
-            if is_req || tok_is_kw(stream, src, p, "ensures") {
-                matched_clause = true;
-                p += 1;
-                cs = p;
-                ce = p;
-                tk = tok_kind(stream, p);
-                if tk == TOK_LPAREN {
-                    let after_par: i64 = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-                    cs = p + 1;
-                    ce = after_par - 1;
-                    p = after_par;
-                    tk = tok_kind(stream, p);
-                } else {
-                    matched_clause = false;
-                }
-            }
-            if !matched_clause {
-                while tk != TOK_COMMA && tk != TOK_LBRACE && tk != TOK_SEMI && tk != TOK_EOF {
-                    if tk == TOK_LPAREN {
-                        p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-                    } else {
-                        p += 1;
-                    }
-                    tk = tok_kind(stream, p);
-                }
-                ce = p;
-            }
-            if is_req {
-                saw_requires = true;
-                if !contract_prove_pred_subst(stream, src, fc, locals_head, def_name_pos, call_lparen, cs, ce) {
-                    return false;
-                }
-            }
-            if tk == TOK_COMMA {
-                p += 1;
-            }
+    var ri: i64 = 0;
+    while ri < req_count {
+        let cs: i64 = fmx_ast_tag(req_spans, req_start + ri);
+        let ce: i64 = fmx_ast_a(req_spans, req_start + ri);
+        if !contract_prove_pred_subst(stream, src, fc, locals_head, def_name_pos, call_lparen, cs, ce) {
+            return false;
         }
+        ri += 1;
     }
-    return saw_requires;
+    return true;
 }
 
 fn emit_idx_check_helper(out: i64, ctx: i64) using (FFI) {

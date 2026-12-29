@@ -1834,6 +1834,169 @@ fn fc2_fn_eligible_for_unchecked_fastpath(m: FcoreV2Module, toks: i64, src: i64,
     return fc2_fn_has_simple_forwardable_params(m, toks, src, fid);
 }
 
+fn fc2_expr_span_calls_fn(toks: i64, src: i64, es: i64, ee: i64, name_pos: i64) -> bool using (FFI) {
+    if es < 0 || ee <= es {
+        return false;
+    }
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, toks, src, es, ee, 0, inout root_id, 0, 0);
+    var found: bool = np != ee;
+    if !found {
+        var i: i64 = 0;
+        while i < em.n_exprs {
+            let eid: ExprId = expr_id_new(i);
+            if fc2_expr_op(em, eid) == FC2_EXPR_CALL {
+                let ctok: i64 = fc2_expr_aux(em, eid);
+                if ctok >= es && tok_eq_tok(toks, src, ctok, name_pos) {
+                    found = true;
+                    break;
+                }
+            }
+            i += 1;
+        }
+    }
+    fc2_module_free(em);
+    return found;
+}
+
+fn fc2_mod_block_calls_fn(m: FcoreV2Module, blk_id: i64, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    if blk_id < 0 {
+        return false;
+    }
+    let cnt: i64 = fc2_mod_block_count(m, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(m, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(m, sid);
+        if sk == FC2_STMT_LET {
+            if fc2_mod_stmt_a1(m, sid) != 0 && fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p2(m, sid), fc2_mod_stmt_a0(m, sid), name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p1(m, sid), fc2_mod_stmt_p2(m, sid), name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_EXPR || sk == FC2_STMT_RETURN || sk == FC2_STMT_DEFER {
+            if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            if fc2_mod_block_calls_fn(m, fc2_mod_stmt_p0(m, sid), toks, src, name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_IF {
+            if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), name_pos) {
+                return true;
+            }
+            if fc2_mod_block_calls_fn(m, fc2_mod_stmt_p2(m, sid), toks, src, name_pos) {
+                return true;
+            }
+            let else_if_sid: i64 = fc2_mod_stmt_a1(m, sid);
+            let else_blk: i64 = fc2_mod_stmt_a0(m, sid);
+            if else_if_sid >= 0 {
+                if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p0(m, else_if_sid), fc2_mod_stmt_p1(m, else_if_sid), name_pos)
+                    || fc2_mod_block_calls_fn(m, fc2_mod_stmt_p2(m, else_if_sid), toks, src, name_pos) {
+                    return true;
+                }
+            } else if else_blk >= 0 && fc2_mod_block_calls_fn(m, else_blk, toks, src, name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_WHILE {
+            if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), name_pos)
+                || fc2_mod_block_calls_fn(m, fc2_mod_stmt_p2(m, sid), toks, src, name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_FOR_RANGE {
+            if fc2_mod_block_calls_fn(m, fc2_mod_stmt_p2(m, sid), toks, src, name_pos) {
+                return true;
+            }
+        } else if sk == FC2_STMT_MATCH_STMT {
+            if fc2_expr_span_calls_fn(toks, src, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), name_pos) {
+                return true;
+            }
+            let arm_start: i64 = fc2_mod_stmt_p2(m, sid);
+            let arm_count: i64 = fc2_mod_stmt_a0(m, sid);
+            var ai: i64 = 0;
+            while ai < arm_count {
+                if fc2_mod_block_calls_fn(m, fc2_match_arm_body(m, arm_start + ai), toks, src, name_pos) {
+                    return true;
+                }
+                ai += 1;
+            }
+        }
+        bi += 1;
+    }
+    return false;
+}
+
+fn fc2_fn_is_inline_candidate(m: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    if !fc2_fn_decl_is_static_local(m, toks, src, name_pos) {
+        return false;
+    }
+    let hi: i64 = fc2_find_fn_hdr(m, name_pos);
+    if hi < 0 || !fc2_fn_hdr_has_block_body(m, hi) {
+        return false;
+    }
+    let body_pos: i64 = fc2_fn_hdr_body_pos(m, hi);
+    let body_end: i64 = fc2_fn_hdr_body_end(m, hi);
+    if body_end - body_pos > 180 {
+        return false;
+    }
+    let root_blk: i64 = fc2_find_fn_body_blk(m, name_pos);
+    if root_blk < 0 {
+        return false;
+    }
+    return !fc2_mod_block_calls_fn(m, root_blk, toks, src, name_pos);
+}
+
+fn fc2_populate_fn_fastpath(m: FcoreV2Module, toks: i64, src: i64, ctx: i64) using (FFI) {
+    if ctx < 0 {
+        return;
+    }
+    let entries: i64 = fmx_ast_tag(ctx, CTX_FN_FASTPATH);
+    let req_spans: i64 = fmx_ast_a(ctx, CTX_FN_FASTPATH);
+    let n_entries_s: i64 = fmx_ast_b(ctx, CTX_FN_FASTPATH);
+    let n_reqs_s: i64 = fmx_ast_c(ctx, CTX_FN_FASTPATH);
+    if fmx_str_len(n_entries_s) > 0 {
+        return;
+    }
+    var hi: i64 = 0;
+    while hi < m.n_fn_hdrs {
+        let name_pos: i64 = fc2_fn_hdr_name(m, hi);
+        if name_pos >= 0 && fc2_fn_decl_is_static_local(m, toks, src, name_pos) {
+            let is_inl: bool = fc2_fn_is_inline_candidate(m, toks, src, name_pos);
+            let is_fp: bool = is_inl && fc2_fn_eligible_for_unchecked_fastpath(m, toks, src, ctx, name_pos);
+            if is_inl || is_fp {
+                var flags: i64 = 0;
+                if is_inl { flags = flags | 1; }
+                let req_start: i64 = fmx_str_len(n_reqs_s);
+                var req_count: i64 = 0;
+                if is_fp {
+                    flags = flags | 2;
+                    let fid: FnId = fc2_find_fn_sig_id(m, toks, src, sym_id_new(name_pos));
+                    let wf: i64 = fc2_fn_where_first(m, fid);
+                    let wc: i64 = fc2_fn_where_count(m, fid);
+                    var wi: i64 = 0;
+                    while wi < wc {
+                        if fc2_where_kind(m, wf + wi) == CORE_CONTRACT_REQUIRES {
+                            fmx_ast_push(req_spans, fc2_where_cond_pos(m, wf + wi), fc2_where_cond_end(m, wf + wi), 0, 0);
+                            fmx_str_push_byte(n_reqs_s, 1);
+                            req_count += 1;
+                        }
+                        wi += 1;
+                    }
+                }
+                fmx_ast_push(entries, name_pos, flags, req_start, req_count);
+                fmx_str_push_byte(n_entries_s, 1);
+            }
+        }
+        hi += 1;
+    }
+}
+
 fn fc2_impl_has_method(m: FcoreV2Module, toks: i64, src: i64, impl_lb: i64, rb: i64, mname: i64) -> bool using (FFI) {
     let _rb_unused: i64 = rb;
     let ib: i64 = fc2_find_impl_binding_by_lb(m, impl_lb);
