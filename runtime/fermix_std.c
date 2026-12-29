@@ -2359,7 +2359,7 @@ typedef struct FmxOwnedThreadTask {
 #if defined(_WIN32)
 static DWORD WINAPI fmx_thread_owned_trampoline(LPVOID raw) {
     FmxOwnedThreadTask *task = (FmxOwnedThreadTask *)raw;
-    if (task->closure.env != FERMIX_NULLPTR && task->closure.vtable != FERMIX_NULLPTR) {
+    if (task->closure.vtable != FERMIX_NULLPTR) {
         const FmxClosureVTable_i64_unit *vt = (const FmxClosureVTable_i64_unit *)task->closure.vtable;
         if (vt->header.abi_magic != FERMIX_ABI_MAGIC ||
             vt->header.abi_major != FERMIX_ABI_MAJOR ||
@@ -2370,7 +2370,7 @@ static DWORD WINAPI fmx_thread_owned_trampoline(LPVOID raw) {
         if (vt->call != FERMIX_NULLPTR) {
             vt->call(task->closure.env, task->arg);
         }
-        if (vt->drop != FERMIX_NULLPTR) {
+        if (task->closure.env != FERMIX_NULLPTR && vt->drop != FERMIX_NULLPTR) {
             vt->drop(task->closure.env);
         }
     }
@@ -2380,7 +2380,7 @@ static DWORD WINAPI fmx_thread_owned_trampoline(LPVOID raw) {
 #else
 static void *fmx_thread_owned_trampoline(void *raw) {
     FmxOwnedThreadTask *task = (FmxOwnedThreadTask *)raw;
-    if (task->closure.env != FERMIX_NULLPTR && task->closure.vtable != FERMIX_NULLPTR) {
+    if (task->closure.vtable != FERMIX_NULLPTR) {
         const FmxClosureVTable_i64_unit *vt = (const FmxClosureVTable_i64_unit *)task->closure.vtable;
         if (vt->header.abi_magic != FERMIX_ABI_MAGIC ||
             vt->header.abi_major != FERMIX_ABI_MAJOR ||
@@ -2391,7 +2391,7 @@ static void *fmx_thread_owned_trampoline(void *raw) {
         if (vt->call != FERMIX_NULLPTR) {
             vt->call(task->closure.env, task->arg);
         }
-        if (vt->drop != FERMIX_NULLPTR) {
+        if (task->closure.env != FERMIX_NULLPTR && vt->drop != FERMIX_NULLPTR) {
             vt->drop(task->closure.env);
         }
     }
