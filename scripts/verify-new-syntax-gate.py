@@ -79,21 +79,21 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_lowlevel.fmx": {
-        "tok_is_kw": 152,
-        "skip_balanced": 43,
-        "tok_kind": 194,
+        "tok_is_kw": 140,
+        "skip_balanced": 38,
+        "tok_kind": 189,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_syntax.fmx": {
         "tok_is_kw": 121,
-        "skip_balanced": 28,
-        "tok_kind": 122,
+        "skip_balanced": 27,
+        "tok_kind": 115,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 1,
-        "tok_kind": 347,
+        "tok_kind": 335,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_v2.fmx": {
@@ -117,7 +117,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_c23_bounds.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 89,
+        "tok_kind": 87,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_ir.fmx": {
@@ -127,9 +127,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
-        "tok_is_kw": 221,
-        "skip_balanced": 79,
-        "tok_kind": 329,
+        "tok_is_kw": 220,
+        "skip_balanced": 69,
+        "tok_kind": 313,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
@@ -147,11 +147,11 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
         "tok_is_kw": 8,
         "skip_balanced": 0,
-        "tok_kind": 122,
+        "tok_kind": 113,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_contracts.fmx": {
-        "tok_is_kw": 47,
+        "tok_is_kw": 34,
         "skip_balanced": 24,
         "tok_kind": 54,
         "desugar_passes": 0,
@@ -177,7 +177,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_tv.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 88,
+        "tok_kind": 77,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/flatten_audit.fmx": {
