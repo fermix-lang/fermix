@@ -40,8 +40,8 @@ class VerifyExamplesTests(unittest.TestCase):
 
     def test_repository_docs_contain_extractable_fermix_blocks(self) -> None:
         expected = {
-            "README.md": 3,
-            "README.zh-CN.md": 3,
+            "README.md": 1,
+            "README.zh-CN.md": 1,
             "docs/getting-started/quickstart.md": 2,
         }
         self.assertEqual(tuple(expected), examples.DEFAULT_DOCUMENTS)
