@@ -55,9 +55,9 @@ GATED_GLOB_PATTERNS: tuple[str, ...] = (
 # Any file matching GATED_GLOB_PATTERNS not listed here defaults to all-zero quotas.
 HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/abi_ir.fmx": {
-        "tok_is_kw": 141,
-        "skip_balanced": 48,
-        "tok_kind": 270,
+        "tok_is_kw": 131,
+        "skip_balanced": 44,
+        "tok_kind": 254,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker.fmx": {
@@ -128,8 +128,8 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     },
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
         "tok_is_kw": 189,
-        "skip_balanced": 61,
-        "tok_kind": 297,
+        "skip_balanced": 53,
+        "tok_kind": 291,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
@@ -151,9 +151,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_contracts.fmx": {
-        "tok_is_kw": 23,
-        "skip_balanced": 13,
-        "tok_kind": 47,
+        "tok_is_kw": 5,
+        "skip_balanced": 7,
+        "tok_kind": 30,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_infer.fmx": {
@@ -171,7 +171,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_lean.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 101,
+        "tok_kind": 94,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
