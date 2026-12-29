@@ -1904,6 +1904,68 @@ fn call_type_kind_label(cty: i64, out: i64) using (FFI) {
     }
 }
 
+fn cty_infer_call_expr_ir(
+    m: FcoreV2Module,
+    toks: i64, src: i64, ctx: i64,
+    tenv: i64, thead: i64,
+    eid: ExprId,
+    raw_start: i64, raw_end: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
+        return CTY_UNKNOWN;
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    if op == FC2_EXPR_CONST_STR { return CTY_STR; }
+    if op == FC2_EXPR_CONST_INT { return CTY_INT; }
+    if op == FC2_EXPR_CONST_FLOAT { return CTY_FLOAT; }
+    if op == FC2_EXPR_CONST_BOOL { return CTY_BOOL; }
+    if op == FC2_EXPR_CAST {
+        return classify_call_type_kind(toks, src, aux);
+    }
+    if op == FC2_EXPR_UNOP {
+        if aux == TOK_BANG { return CTY_BOOL; }
+        if aux == TOK_MINUS || aux == TOK_TILDE {
+            return cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), raw_start, raw_end, depth + 1);
+        }
+        return CTY_UNKNOWN;
+    }
+    if op == FC2_EXPR_BINOP {
+        if is_cmp_or_logic_binop(aux) { return CTY_BOOL; }
+        if is_arith_or_bit_binop(aux) {
+            let lty: i64 = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), raw_start, raw_end, depth + 1);
+            let rty: i64 = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_rhs(m, eid), raw_start, raw_end, depth + 1);
+            if lty == CTY_FLOAT || rty == CTY_FLOAT { return CTY_FLOAT; }
+            if lty == CTY_INT && (rty == CTY_INT || rty == CTY_UNKNOWN) { return CTY_INT; }
+            if rty == CTY_INT && lty == CTY_UNKNOWN { return CTY_INT; }
+        }
+        return CTY_UNKNOWN;
+    }
+    if op == FC2_EXPR_CALL {
+        let ret_tp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
+        if ret_tp >= 0 {
+            return classify_call_type_kind(toks, src, ret_tp);
+        }
+        return CTY_UNKNOWN;
+    }
+    if op == FC2_EXPR_IDENT || op == FC2_EXPR_LOAD_REF {
+        if depth == 0 && parse_place_end(toks, raw_start, raw_end) == raw_end {
+            let tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, raw_start, raw_end);
+            if tp >= 0 {
+                return classify_call_type_kind(toks, src, tp);
+            }
+        } else if op == FC2_EXPR_IDENT && aux >= 0 {
+            let tp: i64 = env_lookup(tenv, src, thead, fmx_ast_a(toks, aux), fmx_ast_b(toks, aux));
+            if tp >= 0 {
+                return classify_call_type_kind(toks, src, tp);
+            }
+        }
+        return CTY_UNKNOWN;
+    }
+    return CTY_UNKNOWN;
+}
+
 fn infer_call_expr_ty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_start: i64, raw_end: i64) -> i64 using (FFI) {
     let start: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
     let end: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
@@ -1913,97 +1975,17 @@ fn infer_call_expr_ty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_
     if cty_is_kw(toks, src, start, "if") || cty_is_kw(toks, src, start, "match") || cty_is_kw(toks, src, start, "loop") || cty_is_kw(toks, src, start, "while") || cty_is_kw(toks, src, start, "for") {
         return CTY_UNKNOWN;
     }
-    var last_as: i64 = -1;
-    var first_cmp_logic: i64 = -1;
-    var first_arith: i64 = -1;
-    var q: i64 = start;
-    while q < end {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LPAREN {
-            q = ct_group_end_paren(toks, q);
-            continue;
-        }
-        if k == TOK_LBRACKET {
-            q = ct_group_end_bracket(toks, q);
-            continue;
-        }
-        if k == TOK_LBRACE {
-            return CTY_UNKNOWN;
-        }
-        if is_cmp_or_logic_binop(k) {
-            if first_cmp_logic < 0 {
-                first_cmp_logic = q;
-            }
-        } else if q > start && is_arith_or_bit_binop(k) {
-            if first_arith < 0 {
-                first_arith = q;
-            }
-        }
-        if cty_is_kw(toks, src, q, "as") {
-            last_as = q;
-        }
-        q += 1;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start, end, 0, inout root_id, 0, 0);
+    var res: i64 = CTY_UNKNOWN;
+    if np == end && root_id >= 0 {
+        res = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, expr_id_new(root_id), start, end, 0);
     }
-    if first_cmp_logic >= 0 {
-        return CTY_BOOL;
-    }
-    if first_arith >= 0 {
-        if last_as > first_arith && last_as + 1 < end {
-            return classify_call_type_kind(toks, src, last_as + 1);
-        }
-        let lty: i64 = infer_call_expr_ty(toks, src, ctx, tenv, thead, start, first_arith);
-        let rty: i64 = infer_call_expr_ty(toks, src, ctx, tenv, thead, first_arith + 1, end);
-        if lty == CTY_FLOAT || rty == CTY_FLOAT {
-            return CTY_FLOAT;
-        }
-        if lty == CTY_INT && (rty == CTY_INT || rty == CTY_UNKNOWN) {
-            return CTY_INT;
-        }
-        if rty == CTY_INT && lty == CTY_UNKNOWN {
-            return CTY_INT;
-        }
-        return CTY_UNKNOWN;
-    }
-    if last_as >= 0 && last_as + 1 < end {
-        return classify_call_type_kind(toks, src, last_as + 1);
-    }
-    let fk: i64 = tok_kind(toks, start);
-    if start + 1 == end {
-        if fk == TOK_STR || fk == TOK_ML_STR {
-            return CTY_STR;
-        }
-        if fk == TOK_INT {
-            return CTY_INT;
-        }
-        if fk == TOK_FLOAT {
-            return CTY_FLOAT;
-        }
-        if cty_is_kw(toks, src, start, "true") || cty_is_kw(toks, src, start, "false") {
-            return CTY_BOOL;
-        }
-    }
-    if fk == TOK_BANG {
-        return CTY_BOOL;
-    }
-    if fk == TOK_MINUS || fk == TOK_TILDE {
-        return infer_call_expr_ty(toks, src, ctx, tenv, thead, start + 1, end);
-    }
-    if fk == TOK_IDENT {
-        if start + 1 < end && tok_kind(toks, start + 1) == TOK_LPAREN && ct_group_end_paren(toks, start + 1) == end {
-            let ret_tp: i64 = ctx_find_fn_ret(ctx, toks, src, start);
-            if ret_tp >= 0 {
-                return classify_call_type_kind(toks, src, ret_tp);
-            }
-            return CTY_UNKNOWN;
-        }
-        if parse_place_end(toks, start, end) == end {
-            let tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, start, end);
-            if tp >= 0 {
-                return classify_call_type_kind(toks, src, tp);
-            }
-        }
-    }
-    return CTY_UNKNOWN;
+    fc2_module_free(m);
+    return res;
 }
 
 fn check_expr_expected_call_ty(
@@ -3291,8 +3273,74 @@ fn checker_is_fixed_arith_tp(toks: i64, src: i64, tp: i64) -> bool using (FFI) {
     return is_fixed_arith_int_type(toks, src, tp);
 }
 
+fn cty_infer_arith_operand_ir(
+    m: FcoreV2Module,
+    toks: i64, src: i64, ctx: i64,
+    tenv: i64, thead: i64,
+    eid: ExprId,
+    depth: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
+        return -1;
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    if op == FC2_EXPR_CAST {
+        return aux;
+    }
+    if op == FC2_EXPR_UNOP && (aux == TOK_MINUS || aux == TOK_TILDE) {
+        return cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), depth + 1);
+    }
+    if op == FC2_EXPR_IF_EXPR {
+        return cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, expr_id_new(fc2_expr_rhs(m, eid).idx), depth + 1);
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let lb: i64 = ct_load_le_bits(toks, src, aux);
+        if lb == 16 { return INFER_TY_U16; }
+        if lb == 32 { return INFER_TY_U32; }
+        if lb == 64 { return INFER_TY_U64; }
+        let ak2: i64 = arith_intrinsic_kind(toks, src, aux);
+        if ak2 > 0 && ak2 < 8 {
+            let arg_start: i64 = fc2_expr_arg_start(m, eid);
+            let argc: i64 = fc2_expr_rhs(m, eid).idx;
+            var ai: i64 = 0;
+            while ai < argc && arg_start >= 0 {
+                let it2: i64 = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, expr_id_new(fc2_expr_arg_expr_id(m, arg_start + ai)), depth + 1);
+                if checker_is_fixed_arith_tp(toks, src, it2) {
+                    return it2;
+                }
+                ai += 1;
+            }
+        }
+        return -1;
+    }
+    if op == FC2_EXPR_CALL {
+        return ctx_find_fn_ret(ctx, toks, src, aux);
+    }
+    if op == FC2_EXPR_IDENT {
+        var cur_tp: i64 = env_lookup(tenv, src, thead, fmx_ast_a(toks, aux), fmx_ast_b(toks, aux));
+        if cur_tp < 0 {
+            cur_tp = ctx_lookup_module_const_type_pos(ctx, toks, src, aux);
+        }
+        return cur_tp;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = fc2_expr_rhs(m, eid).idx;
+        let base_tp: i64 = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, fc2_load_base(m, load_id_new(lid)), depth + 1);
+        if base_tp < 0 { return -1; }
+        let fpos: i64 = fc2_load_field_pos(m, lid);
+        if fpos >= 0 {
+            if cty_is_kw(toks, src, fpos, "len") && base_tp < INFER_TY_BASE && tok_kind(toks, base_tp) == TOK_LBRACKET {
+                return INFER_TY_I64;
+            }
+            return ctx_find_struct_field_type_pos(ctx, toks, src, base_tp, fpos);
+        }
+        return extract_index_elem_type_pos(toks, src, base_tp);
+    }
+    return -1;
+}
+
 fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
-    while true {
     var p: i64 = start;
     if p < end && cty_is_kw(toks, src, p, "inout") {
         p += 1;
@@ -3307,103 +3355,23 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
     if p >= end {
         return -1;
     }
-    // Check top-level `as T` cast
-    var sp: i64 = p;
-    var last_as: i64 = -1;
-    while sp < end && tok_kind(toks, sp) != TOK_EOF {
-        if cty_is_kw(toks, src, sp, "as") && sp + 1 < end {
-            last_as = sp + 1;
-            sp += 1;
-        } else {
-            sp = ct_step_balanced_any(toks, sp);
-        }
-    }
-    if last_as >= 0 {
-        return last_as;
-    }
-    if tok_kind(toks, p) == TOK_LPAREN {
-        let rp: i64 = ct_group_end_paren(toks, p);
-        if rp <= end {
-            return checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, p + 1, rp - 1);
-        }
-    }
-    if cty_is_kw(toks, src, p, "if") {
-        let scan: i64 = ct_skip_to_lbrace(toks, p + 1, end);
-        if scan < end && tok_kind(toks, scan) == TOK_LBRACE {
-            let rb: i64 = ct_group_end_brace(toks, scan);
-            var be: i64 = rb - 1;
-            if be > scan + 1 && tok_kind(toks, be - 1) == TOK_SEMI {
-                be -= 1;
-            }
-            return checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, scan + 1, be);
-        }
-        return -1;
-    }
-    if tok_kind(toks, p) == TOK_AT && p + 1 < end {
-        let lb: i64 = ct_load_le_bits(toks, src, p + 1);
-        if lb == 16 { return INFER_TY_U16; }
-        if lb == 32 { return INFER_TY_U32; }
-        if lb == 64 { return INFER_TY_U64; }
+    if tok_kind(toks, p) == TOK_AT && p + 5 < end && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
         let ak2: i64 = arith_intrinsic_kind(toks, src, p + 1);
         if ak2 > 0 && ak2 < 8 {
-            if p + 5 < end && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
-                return p + 4;
-            }
-            if p + 2 < end && tok_kind(toks, p + 2) == TOK_LPAREN {
-                let rp2: i64 = ct_group_end_paren(toks, p + 2);
-                var ap2: i64 = p + 3;
-                while ap2 < rp2 - 1 && tok_kind(toks, ap2) != TOK_EOF {
-                    let ae2: i64 = find_arg_end(toks, ap2, rp2 - 1);
-                    if ae2 > ap2 {
-                        let it2: i64 = checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, ap2, ae2);
-                        if checker_is_fixed_arith_tp(toks, src, it2) {
-                            return it2;
-                        }
-                    }
-                    ap2 = ae2;
-                    if tok_kind(toks, ap2) == TOK_COMMA {
-                        ap2 += 1;
-                    }
-                }
-            }
+            return p + 4;
         }
     }
-    if tok_kind(toks, p) == TOK_IDENT {
-        var cur_tp: i64 = -1;
-        var q: i64 = p + 1;
-        if q < end && tok_kind(toks, q) == TOK_LPAREN {
-            cur_tp = ctx_find_fn_ret(ctx, toks, src, p);
-            q = ct_group_end_paren(toks, q);
-        } else {
-            cur_tp = env_lookup(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
-            if cur_tp < 0 {
-                cur_tp = ctx_lookup_module_const_type_pos(ctx, toks, src, p);
-            }
-        }
-        while cur_tp >= 0 && q < end {
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_DOT && q + 1 < end && tok_kind(toks, q + 1) == TOK_IDENT {
-                if cty_is_kw(toks, src, q + 1, "len") && cur_tp < INFER_TY_BASE && tok_kind(toks, cur_tp) == TOK_LBRACKET {
-                    cur_tp = INFER_TY_I64;
-                } else {
-                    cur_tp = ctx_find_struct_field_type_pos(ctx, toks, src, cur_tp, q + 1);
-                }
-                q += 2;
-            } else if qk == TOK_LBRACKET {
-                cur_tp = extract_index_elem_type_pos(toks, src, cur_tp);
-                q = ct_group_end_bracket(toks, q);
-            } else {
-                break;
-            }
-        }
-        if cur_tp >= 0 {
-            return cur_tp;
-        }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, p, end, 0, inout root_id, 0, 0);
+    var res: i64 = -1;
+    if np == end && root_id >= 0 {
+        res = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, expr_id_new(root_id), 0);
     }
-    return -1;
-    break;
-    }
-    return -1;
+    fc2_module_free(m);
+    return res;
 }
 
 fn check_arith_block(toks: i64, src: i64, diag_out: i64, ctx: i64, block_start: i64, block_end: i64, fn_pos: i64, env: i64, init_head: i64, tenv: i64, init_thead: i64) -> i64 using (FFI) {
