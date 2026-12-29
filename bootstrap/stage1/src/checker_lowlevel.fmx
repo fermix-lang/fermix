@@ -1388,46 +1388,27 @@ fn check_no_recursion_cycles(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
     return errs;
 }
 
-fn check_static_var_block(
-    toks: i64,
-    src: i64,
-    diag_out: i64,
-    block_start: i64,
-    block_end: i64,
-    fn_pos: i64,
-    raw_mem_depth: i64,
-    static_vars: i64,
-    sv_count: i64,
-    local_env: i64,
-    lhead: i64
+fn cl_sv_scan_span(
+    toks: i64, src: i64, diag_out: i64,
+    start_p: i64, end_p: i64, fn_pos: i64,
+    raw_mem_depth: i64, static_vars: i64, sv_count: i64,
+    local_env: i64, cur_head: i64
 ) -> i64 using (FFI) {
+    if raw_mem_depth > 0 || start_p < 0 || end_p <= start_p {
+        return 0;
+    }
     var errs: i64 = 0;
-    var cur_head: i64 = lhead;
-    var q: i64 = block_start + 1;
-    while q < block_end - 1 {
+    var q: i64 = start_p;
+    while q < end_p {
         let k: i64 = tok_kind(toks, q);
-        if k == TOK_EOF {
-            break;
-        }
-        if tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var") {
-            if q + 1 < block_end && tok_kind(toks, q + 1) == TOK_IDENT {
-                cur_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, q + 1), fmx_ast_b(toks, q + 1), cur_head);
-            }
-            q += 1;
-            continue;
-        }
+        if k == TOK_EOF { break; }
         var raw_rp_end: i64 = -1;
         var sub_end: i64 = -1;
         var rflags: i64 = 0;
-        if cl_raw_info(toks, src, q, block_end, inout raw_rp_end, inout sub_end, inout rflags) {
-            let add_mem: i64 = if (rflags & 1) != 0 { 1 } else { 0 };
-            errs += check_static_var_block(toks, src, diag_out, raw_rp_end, sub_end, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
-            q = sub_end;
-            continue;
-        }
-        if k == TOK_LBRACE {
-            let sub_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-            errs += check_static_var_block(toks, src, diag_out, q, sub_end, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        if cl_raw_info(toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
+            if (rflags & 1) == 0 {
+                errs += cl_sv_scan_span(toks, src, diag_out, raw_rp_end + 1, sub_end - 1, fn_pos, 0, static_vars, sv_count, local_env, cur_head);
+            }
             q = sub_end;
             continue;
         }
@@ -1438,21 +1419,14 @@ fn check_static_var_block(
                 continue;
             }
         }
-        if raw_mem_depth == 0 && k == TOK_IDENT && (q == 0 || tok_kind(toks, q - 1) != TOK_DOT) && tok_kind(toks, q + 1) != TOK_LPAREN {
+        if k == TOK_IDENT && (q == 0 || tok_kind(toks, q - 1) != TOK_DOT) && tok_kind(toks, q + 1) != TOK_LPAREN {
             if env_lookup(local_env, src, cur_head, fmx_ast_a(toks, q), fmx_ast_b(toks, q)) < 0 {
                 var si: i64 = 0;
                 while si < sv_count {
                     if tok_eq_tok(toks, src, fmx_ast_a(static_vars, si), q) {
                         emit_diag_ident_with_hint(
-                            diag_out,
-                            src,
-                            toks,
-                            q,
-                            "E2007",
-                            fn_pos,
-                            "access to mutable `static var` `",
-                            q,
-                            "` requires an enclosing `raw(Mem)` block",
+                            diag_out, src, toks, q, "E2007", fn_pos,
+                            "access to mutable `static var` `", q, "` requires an enclosing `raw(Mem)` block",
                             "wrap the access inside `raw(Mem) { ... }` and declare `using (Mem)` (or use `@atomic_*`)"
                         );
                         errs += 1;
@@ -1467,24 +1441,116 @@ fn check_static_var_block(
     return errs;
 }
 
+fn cl_sv_walk_mod_block(
+    bm: FcoreV2Module, blk_id: i64,
+    toks: i64, src: i64, diag_out: i64, fn_pos: i64,
+    raw_mem_depth: i64, static_vars: i64, sv_count: i64,
+    local_env: i64, lhead: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    var cur_head: i64 = lhead;
+    let n: i64 = fc2_mod_block_count(bm, blk_id);
+    var i: i64 = 0;
+    while i < n {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, i);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            let add_mem: i64 = if (fc2_mod_stmt_a0(bm, sid) & 1) != 0 { 1 } else { 0 };
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_BLOCK {
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_LET {
+            let tident: i64 = fc2_mod_stmt_p0(bm, sid);
+            if fc2_mod_stmt_a1(bm, sid) != 0 {
+                errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p2(bm, sid), fc2_mod_stmt_a0(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            }
+            if tident >= 0 {
+                cur_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, tident), fmx_ast_b(toks, tident), cur_head);
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p0(bm, sid) + 1, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p1(bm, sid), fc2_mod_stmt_p2(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR {
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_IF {
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_a0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            var ei_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+            while ei_sid >= 0 {
+                errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, ei_sid), fc2_mod_stmt_p1(bm, ei_sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_a0(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                ei_sid = fc2_mod_stmt_a1(bm, ei_sid);
+            }
+        } else if sk == FC2_STMT_WHILE {
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_LOOP_LABELED {
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            var loop_head: i64 = cur_head;
+            let idx_t: i64 = fc2_mod_stmt_p0(bm, sid);
+            if idx_t >= 0 {
+                loop_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, idx_t), fmx_ast_b(toks, idx_t), loop_head);
+            }
+            if fc2_mod_stmt_a2(bm, sid) == 1 && fc2_mod_stmt_p1(bm, sid) >= 0 {
+                let it_t: i64 = fc2_mod_stmt_p1(bm, sid);
+                loop_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, it_t), fmx_ast_b(toks, it_t), loop_head);
+            }
+            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, loop_head);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let arm_s: i64 = fc2_mod_stmt_p2(bm, sid);
+            let arm_c: i64 = fc2_mod_stmt_a0(bm, sid);
+            var ai: i64 = 0;
+            while ai < arm_c {
+                errs += cl_sv_walk_mod_block(bm, fc2_match_arm_body(bm, arm_s + ai), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                ai += 1;
+            }
+        }
+        i += 1;
+    }
+    return errs;
+}
+
+fn check_static_var_block(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    block_start: i64,
+    block_end: i64,
+    fn_pos: i64,
+    raw_mem_depth: i64,
+    static_vars: i64,
+    sv_count: i64,
+    local_env: i64,
+    lhead: i64
+) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, block_start + 1, block_end - 1);
+    let errs: i64 = cl_sv_walk_mod_block(bm, root_blk, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, lhead);
+    fc2_module_free(bm);
+    return errs;
+}
+
 fn check_p32_p33(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     errs += check_p32_decls(v2, toks, src, diag_out);
     errs += check_no_recursion_cycles(v2, toks, src, diag_out);
     let static_vars: i64 = fmx_ast_new();
     var sv_count: i64 = 0;
-    var di: i64 = 0;
-    while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let df: i64 = fmx_ast_c(v2.decls, di);
-        if dk == FC2_DECL_GLOBAL && (df & FC2_DFLAG_CONST) == 0 {
-            let gp: i64 = fmx_ast_b(v2.decls, di);
-            if tok_is_kw(toks, src, gp, "static") && tok_is_kw(toks, src, gp + 1, "var") && tok_kind(toks, gp + 2) == TOK_IDENT {
-                fmx_ast_push(static_vars, 1, gp + 2, 0, 0);
+    var gi: i64 = 0;
+    while gi < v2.n_globals {
+        if (fmx_ast_c(v2.globals, gi) & FC2_GFLAG_CONST) == 0 {
+            let gname: i64 = fmx_ast_tag(v2.globals, gi);
+            if gname >= 0 {
+                fmx_ast_push(static_vars, 1, gname, 0, 0);
                 sv_count += 1;
             }
         }
-        di += 1;
+        gi += 1;
     }
     let mmio_env: i64 = fmx_ast_new();
     let ptr_env: i64 = fmx_ast_new();

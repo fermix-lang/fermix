@@ -2523,6 +2523,9 @@ fn chk_pb_mod_stmt_diverges(st: FcoreV2Module, sid: i64, toks: i64, src: i64) ->
     if sk == FC2_STMT_BLOCK {
         return chk_pb_mod_block_diverges(st, p0, toks, src);
     }
+    if sk == FC2_STMT_UNSAFE_SCOPED {
+        return chk_pb_mod_block_diverges(st, p2, toks, src);
+    }
     if sk == FC2_STMT_MATCH_STMT {
         if a0 <= 0 {
             return false;
