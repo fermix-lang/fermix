@@ -659,6 +659,11 @@ def _validate_dependency_tree(
 
         if dep.kind == "fmxlib":
             artifact_path = base_dir / dep.source
+            if artifact_path.is_symlink():
+                raise ManifestError(
+                    f"{context}: fail-closed: symlink forbidden at .fmxlib path {artifact_path}",
+                    code="SYMLINK_FORBIDDEN",
+                )
             if not artifact_path.is_file():
                 raise ManifestError(f"{context}: .fmxlib not found at {artifact_path}")
             try:
@@ -671,7 +676,25 @@ def _validate_dependency_tree(
                 raise ManifestError(f"{context}: invalid .fmxlib {dep.source!r}: {exc}") from exc
             dep_caps = tuple(pkg_manifest.get("capabilities", ()))
         elif dep.kind == "path":
-            dep_dir = (base_dir / dep.source).resolve()
+            raw_dep_dir = base_dir / dep.source
+            if raw_dep_dir.is_symlink():
+                raise ManifestError(
+                    f"{context}: fail-closed: symlink forbidden at path dependency {raw_dep_dir}",
+                    code="SYMLINK_FORBIDDEN",
+                )
+            source_path = Path(dep.source)
+            if not source_path.is_absolute():
+                cur = base_dir
+                for part in source_path.parts:
+                    if part in ("", "."):
+                        continue
+                    cur = cur / part
+                    if cur.is_symlink():
+                        raise ManifestError(
+                            f"{context}: fail-closed: symlink forbidden at path dependency component {cur}",
+                            code="SYMLINK_FORBIDDEN",
+                        )
+            dep_dir = raw_dep_dir.resolve()
             try:
                 dep_manifest_path = find_manifest_file(dep_dir)
             except ManifestError as exc:
@@ -780,6 +803,11 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
     for dep in sorted(manifest.dependencies, key=lambda d: d.name):
         if dep.kind == "fmxlib":
             artifact_path = base_dir / dep.source
+            if artifact_path.is_symlink():
+                raise ManifestError(
+                    f"dependency {dep.name!r}: fail-closed: symlink forbidden at .fmxlib path {artifact_path}",
+                    code="SYMLINK_FORBIDDEN",
+                )
             if not artifact_path.is_file():
                 raise ManifestError(f"dependency {dep.name!r}: .fmxlib not found at {artifact_path}")
             data = artifact_path.read_bytes()

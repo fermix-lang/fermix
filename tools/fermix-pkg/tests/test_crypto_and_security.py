@@ -985,6 +985,80 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
                 manifest.generate_lockfile(manifest_path)
             self.assertEqual(ctx_wheel.exception.code, "SYMLINK_FORBIDDEN")
 
+            # Symlinked .fmxlib dependency fails closed with SYMLINK_FORBIDDEN
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'lib = { fmxlib = "sym.fmxlib", abi_version = "1.0" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(manifest.ManifestError) as ctx_fmxlib:
+                manifest.generate_lockfile(manifest_path)
+            self.assertEqual(ctx_fmxlib.exception.code, "SYMLINK_FORBIDDEN")
+
+            # Direct symlinked path dependency fails closed with SYMLINK_FORBIDDEN
+            real_target = root / "real_target"
+            real_target.mkdir()
+            (real_target / "fermix.toml").write_text(
+                '[package]\nname = "real_target"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            sym_path_dep = root / "sym_path_dep"
+            sym_path_dep.symlink_to(real_target)
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'p = { path = "sym_path_dep" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(manifest.ManifestError) as ctx_path_direct:
+                manifest.generate_lockfile(manifest_path)
+            self.assertEqual(ctx_path_direct.exception.code, "SYMLINK_FORBIDDEN")
+
+            # Transitive symlinked path dependency fails closed with SYMLINK_FORBIDDEN
+            mid_dir = root / "mid_pkg"
+            mid_dir.mkdir()
+            nested_target = root / "nested_target"
+            nested_target.mkdir()
+            (nested_target / "fermix.toml").write_text(
+                '[package]\nname = "nested_target"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            (mid_dir / "linked_leaf").symlink_to(nested_target)
+            (mid_dir / "fermix.toml").write_text(
+                '[package]\nname = "mid_pkg"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'leaf = { path = "linked_leaf" }\n',
+                encoding="utf-8",
+            )
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'mid = { path = "mid_pkg" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(manifest.ManifestError) as ctx_path_transitive:
+                manifest.generate_lockfile(manifest_path)
+            self.assertEqual(ctx_path_transitive.exception.code, "SYMLINK_FORBIDDEN")
+
+            # Symlinked intermediate directory component in relative path dependency fails closed
+            nested_sub = nested_target / "sub"
+            nested_sub.mkdir()
+            (nested_sub / "fermix.toml").write_text(
+                '[package]\nname = "nested_sub"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            manifest_path.write_text(
+                '[package]\nname = "app"\nversion = "0.1.0"\n'
+                '[dependencies]\n'
+                'leaf = { path = "mid_pkg/linked_leaf/sub" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(manifest.ManifestError) as ctx_path_component:
+                manifest.generate_lockfile(manifest_path)
+            self.assertEqual(ctx_path_component.exception.code, "SYMLINK_FORBIDDEN")
+
+
     def test_manifest_rejects_excluded_and_unknown_sig_and_hash_algs(self) -> None:
         for bad_sec in (
             'sig_alg = "ecdsa-p256"\n',
