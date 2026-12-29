@@ -989,36 +989,80 @@ def _split_env_items(raw: str) -> list[str]:
     return [item.strip() for item in re.split(r"[\n,]+", raw) if item.strip()]
 
 
+def is_agent_pr(
+    pr_labels: set[str],
+    pr_head_ref: str = "",
+    pr_author: str = "",
+) -> bool:
+    """Return True when a PR should follow the strict Agent lane governance rules."""
+    if any(lbl.startswith("lane:agent-") or lbl.startswith("agent:") for lbl in pr_labels):
+        return True
+    head = pr_head_ref.strip()
+    if head.startswith("night/") or head.startswith("agent/"):
+        return True
+    author = pr_author.strip().lower()
+    if author.endswith("[bot]") and author != "dependabot[bot]":
+        return True
+    return False
+
+
 def check_pr_metadata() -> list[str]:
     errors: list[str] = []
+    hints: list[str] = []
     pr_title = os.environ.get("PR_TITLE", "").strip()
     pr_body = os.environ.get("PR_BODY", "")
+    pr_head_ref = os.environ.get("PR_HEAD_REF", "").strip()
+    pr_author = os.environ.get("PR_AUTHOR", "").strip()
     changed_files = set(_split_env_items(os.environ.get("PR_CHANGED_FILES", "")))
     pr_labels = set(_split_env_items(os.environ.get("PR_LABELS", "")))
-    if pr_title and not CONVENTIONAL_TITLE_RE.match(pr_title):
-        errors.append(
-            f"PR title `{pr_title}` must follow English Conventional Commits (e.g. `feat(check): ...`)."
-        )
-    if pr_body:
-        zh_match = re.search(
-            r"(?ms)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>.*?</details>",
-            pr_body,
-        )
-        if not zh_match:
-            errors.append(
-                "PR body must include a `<details><summary>简体中文</summary>...</details>` block."
+    agent_lane = is_agent_pr(pr_labels, pr_head_ref=pr_head_ref, pr_author=pr_author)
+
+    if not agent_lane:
+        if not pr_title:
+            errors.append("PR title must be non-empty.")
+        elif not CONVENTIONAL_TITLE_RE.match(pr_title):
+            hints.append(
+                f"Optional hint: Conventional Commits PR title (e.g. `feat(check): ...`) is encouraged; got `{pr_title}`."
             )
-        if "## Summary" not in pr_body:
-            errors.append("PR body must include an English `## Summary` section.")
-        elif zh_match:
-            zh_pos = zh_match.start()
-            en_pos = pr_body.index("## Summary")
-            if zh_pos > en_pos:
+        if not pr_body.strip():
+            errors.append("PR body must be non-empty.")
+        else:
+            zh_match = re.search(
+                r"(?ms)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>.*?</details>",
+                pr_body,
+            )
+            if not zh_match:
+                hints.append("Optional hint: adding `<details><summary>简体中文</summary>...</details>` helps bilingual review.")
+            if "## Summary" not in pr_body:
+                hints.append("Optional hint: adding a `## Summary` section helps reviewers scan changes quickly.")
+            if "## Verification" not in pr_body:
+                hints.append("Optional hint: noting how you verified this change helps faster merge.")
+    else:
+        if pr_title and not CONVENTIONAL_TITLE_RE.match(pr_title):
+            errors.append(
+                f"PR title `{pr_title}` must follow English Conventional Commits (e.g. `feat(check): ...`)."
+            )
+        if pr_body:
+            zh_match = re.search(
+                r"(?ms)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>.*?</details>",
+                pr_body,
+            )
+            if not zh_match:
                 errors.append(
-                    "PR body must place the `<details><summary>简体中文</summary>...</details>` block before `## Summary`."
+                    "PR body must include a `<details><summary>简体中文</summary>...</details>` block."
                 )
-        if "## Verification" not in pr_body or "- [" not in pr_body:
-            errors.append("PR body must include a `## Verification` checklist with checkboxes.")
+            if "## Summary" not in pr_body:
+                errors.append("PR body must include an English `## Summary` section.")
+            elif zh_match:
+                zh_pos = zh_match.start()
+                en_pos = pr_body.index("## Summary")
+                if zh_pos > en_pos:
+                    errors.append(
+                        "PR body must place the `<details><summary>简体中文</summary>...</details>` block before `## Summary`."
+                    )
+            if "## Verification" not in pr_body or "- [" not in pr_body:
+                errors.append("PR body must include a `## Verification` checklist with checkboxes.")
+
     if SEED_FILE_PATH in changed_files and SEED_BREAK_GLASS_LABEL not in pr_labels:
         errors.append(
             f"PR modifies `{SEED_FILE_PATH}` without the `{SEED_BREAK_GLASS_LABEL}` label. "
@@ -1026,6 +1070,9 @@ def check_pr_metadata() -> list[str]:
             "(`.github/workflows/seed-refresh.yml` refreshes it automatically post-merge), "
             f"or apply the `{SEED_BREAK_GLASS_LABEL}` label for bootstrap lockstep PRs."
         )
+
+    for hint in hints:
+        print(f"PR governance notice (human lane): {hint}")
     return errors
 
 
@@ -1065,13 +1112,26 @@ def check_sealed_redlines_sync(root: Path = ROOT) -> list[str]:
 
 def main() -> int:
     if "--pr-only" in sys.argv[1:]:
+        pr_labels = set(_split_env_items(os.environ.get("PR_LABELS", "")))
+        lane_name = (
+            "agent"
+            if is_agent_pr(
+                pr_labels,
+                pr_head_ref=os.environ.get("PR_HEAD_REF", ""),
+                pr_author=os.environ.get("PR_AUTHOR", ""),
+            )
+            else "human"
+        )
         pr_errors = check_pr_metadata()
         if pr_errors:
-            print("PR governance check FAILED:", file=sys.stderr)
+            print(f"PR governance check FAILED ({lane_name} lane):", file=sys.stderr)
             for err in pr_errors:
                 print(f"  - {err}", file=sys.stderr)
             return 1
-        print("PR governance check PASSED: Conventional Commits title, bilingual summary, verification checklist.")
+        if lane_name == "agent":
+            print("PR governance check PASSED (agent lane): Conventional Commits title, bilingual summary, verification checklist.")
+        else:
+            print("PR governance check PASSED (human lane): non-empty title/body and protected-path guards verified.")
         return 0
 
     all_errors: list[str] = []

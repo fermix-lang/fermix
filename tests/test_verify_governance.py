@@ -670,7 +670,9 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 "PR_TITLE": "feat(governance): enforce collapsible zh summary",
                 "PR_BODY": valid_body,
                 "PR_CHANGED_FILES": "",
-                "PR_LABELS": "",
+                "PR_LABELS": "lane:agent-1",
+                "PR_HEAD_REF": "",
+                "PR_AUTHOR": "",
             },
             clear=False,
         ):
@@ -690,7 +692,9 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 "PR_TITLE": "feat(governance): enforce collapsible zh summary",
                 "PR_BODY": legacy_body,
                 "PR_CHANGED_FILES": "",
-                "PR_LABELS": "",
+                "PR_LABELS": "lane:agent-1",
+                "PR_HEAD_REF": "",
+                "PR_AUTHOR": "",
             },
             clear=False,
         ):
@@ -716,7 +720,9 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 "PR_TITLE": "feat(governance): enforce collapsible zh summary",
                 "PR_BODY": after_summary_body,
                 "PR_CHANGED_FILES": "",
-                "PR_LABELS": "",
+                "PR_LABELS": "lane:agent-1",
+                "PR_HEAD_REF": "",
+                "PR_AUTHOR": "",
             },
             clear=False,
         ):
@@ -725,6 +731,86 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 any("before `## Summary`" in e for e in errors),
                 errors,
             )
+
+    def test_check_pr_metadata_dual_lane_human_vs_agent(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        # Minimal human PR passes with advisory hints on stdout.
+        buf = io.StringIO()
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "PR_TITLE": "Fix typo in README",
+                "PR_BODY": "Just fixed a spelling typo.",
+                "PR_CHANGED_FILES": "README.md",
+                "PR_LABELS": "",
+                "PR_HEAD_REF": "fix-typo",
+                "PR_AUTHOR": "contributor",
+            },
+            clear=False,
+        ), redirect_stdout(buf):
+            self.assertEqual(gov.check_pr_metadata(), [])
+        self.assertIn("PR governance notice (human lane):", buf.getvalue())
+
+        # Empty title or body fails even in human lane.
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "PR_TITLE": "",
+                "PR_BODY": "   ",
+                "PR_CHANGED_FILES": "",
+                "PR_LABELS": "",
+                "PR_HEAD_REF": "human-branch",
+                "PR_AUTHOR": "alice",
+            },
+            clear=False,
+        ):
+            errors = gov.check_pr_metadata()
+            self.assertTrue(any("non-empty" in e and "title" in e.lower() for e in errors), errors)
+            self.assertTrue(any("non-empty" in e and "body" in e.lower() for e in errors), errors)
+
+        # Protected-path guard still applies in human lane.
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "PR_TITLE": "Update seed",
+                "PR_BODY": "Refreshed seed locally.",
+                "PR_CHANGED_FILES": "bootstrap/seed/fermix1.c",
+                "PR_LABELS": "",
+                "PR_HEAD_REF": "seed-update",
+                "PR_AUTHOR": "alice",
+            },
+            clear=False,
+        ):
+            errors = gov.check_pr_metadata()
+            self.assertTrue(any("seed-break-glass" in e for e in errors), errors)
+
+        # dependabot[bot] stays in human lane.
+        self.assertFalse(gov.is_agent_pr(set(), pr_head_ref="dependabot/pip/foo", pr_author="dependabot[bot]"))
+
+        # Agent lane triggers on label, branch prefix, or non-dependabot bot author.
+        for env_overrides in (
+            {"PR_LABELS": "agent:codex", "PR_HEAD_REF": "", "PR_AUTHOR": "human"},
+            {"PR_LABELS": "lane:agent-2", "PR_HEAD_REF": "", "PR_AUTHOR": "human"},
+            {"PR_LABELS": "", "PR_HEAD_REF": "night/2026-12-29", "PR_AUTHOR": "human"},
+            {"PR_LABELS": "", "PR_HEAD_REF": "agent/cleanup", "PR_AUTHOR": "human"},
+            {"PR_LABELS": "", "PR_HEAD_REF": "main-fix", "PR_AUTHOR": "fermix-factory[bot]"},
+        ):
+            with mock.patch.dict(
+                "os.environ",
+                {
+                    "PR_TITLE": "Fix typo",
+                    "PR_BODY": "Short body without template.",
+                    "PR_CHANGED_FILES": "",
+                    **env_overrides,
+                },
+                clear=False,
+            ):
+                errors = gov.check_pr_metadata()
+                self.assertTrue(any("Conventional Commits" in e for e in errors), (env_overrides, errors))
+                self.assertTrue(any("<details><summary>简体中文</summary>...</details>" in e for e in errors), (env_overrides, errors))
 
 
 if __name__ == "__main__":
