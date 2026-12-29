@@ -139,9 +139,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
-        "tok_is_kw": 20,
-        "skip_balanced": 2,
-        "tok_kind": 130,
+        "tok_is_kw": 19,
+        "skip_balanced": 0,
+        "tok_kind": 125,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
