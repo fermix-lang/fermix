@@ -1,5 +1,5 @@
-name: Factory Task (工厂任务单)
-description: Scoped task for human contributors or AI agents in the Fermix software factory.
+name: Scoped Task (任务单)
+description: Scoped task with clear goal, acceptance criteria, and boundaries.
 title: "[Task]: "
 labels: ["enhancement"]
 body:

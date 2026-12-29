@@ -12,7 +12,7 @@ All PRs (human and AI agent alike) pass through the exact same strict governance
 - **PR body**: `<details><summary>简体中文</summary>...</details>` before `## Summary`, followed by `## Verification` checkboxes (existing org exemptions such as `dependabot[bot]` remain unchanged).
 - **Safety guards**: `bootstrap/seed/fermix1.c` (`seed-break-glass` required) and sealed redlines apply to every PR.
 - **GitHub Discussions is for humans only.** Doc Tavern audit verdicts and nightly relay ledgers live strictly in Git under [`docs/governance/doc-tavern/`](docs/governance/doc-tavern/INDEX.md).
-- **Issue Templates**: Use `Factory Task` or `Bug Report` (3 core fields: **Goal**, **Acceptance Criteria**, **Forbidden Boundaries**).
+- **Issue Templates**: Use `Scoped Task` or `Bug Report` (3 core fields: **Goal**, **Acceptance Criteria**, **Forbidden Boundaries**).
 
 ## Local Verification
 

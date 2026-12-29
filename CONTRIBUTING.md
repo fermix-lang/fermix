@@ -2,7 +2,7 @@
 
 # Fermix 贡献快速上手
 
-欢迎参与 Fermix。本页为 **1 页贡献快速上手**；AI Agent 与自动化工厂流水线还须完整阅读 [AGENTS.md](AGENTS.md)。
+欢迎参与 Fermix。本页为 **1 页贡献快速上手**；AI Agent 与自动化流水线还须完整阅读 [AGENTS.md](AGENTS.md)。
 
 ## 统一严格 PR 门禁
 
@@ -12,7 +12,7 @@
 - **PR 正文**：顶部 `<details><summary>简体中文</summary>...</details>`（置于 `## Summary` 之前），随后英文 `## Summary` 与 `## Verification` 勾选清单（`dependabot[bot]` 等组织既有豁免保持不变）。
 - **安全红线**：`bootstrap/seed/fermix1.c`（需 `seed-break-glass` 标签）与密封红线门禁对所有 PR 生效。
 - **GitHub Discussions 仅限人类交流与反馈**；文档酒馆（Doc Tavern）裁决与夜间流水线账本统一归档于 [`docs/governance/doc-tavern/`](docs/governance/doc-tavern/INDEX.md)。
-- **Issue 模板**：使用 `Factory Task` 或 `Bug Report`（聚焦 **Goal / Acceptance Criteria / Forbidden Boundaries** 三要素）。
+- **Issue 模板**：使用 `Scoped Task` 或 `Bug Report`（聚焦 **Goal / Acceptance Criteria / Forbidden Boundaries** 三要素）。
 
 ## 本地最小验证
 
