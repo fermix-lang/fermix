@@ -1668,11 +1668,7 @@ fn check_extern_variadic_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
 }
 
 fn cc_chk_rel_dir(toks: i64, p: i64) -> i64 using (FFI) {
-    let k: i64 = tok_kind(toks, p);
-    if k == TOK_LT || k == TOK_LE { return 1; }
-    if k == TOK_GE { return -1; }
-    if k == TOK_GT && !(p > 0 && tok_kind(toks, p - 1) == TOK_EQ) { return -1; }
-    return 0;
+    return fc2_rel_dir(toks, p, p + 2);
 }
 
 fn cc_chk_is_assign_or_logic(k: i64) -> bool {
@@ -1692,14 +1688,7 @@ fn cc_chk_is_right_boundary(toks: i64, src: i64, q: i64) -> bool using (FFI) {
     }
     if cc_chk_is_assign_or_logic(k) { return true; }
     if k == TOK_IDENT {
-        if tok_is_kw(toks, src, q, "if") || tok_is_kw(toks, src, q, "else")
-            || tok_is_kw(toks, src, q, "while") || tok_is_kw(toks, src, q, "for")
-            || tok_is_kw(toks, src, q, "return") || tok_is_kw(toks, src, q, "match")
-            || tok_is_kw(toks, src, q, "in") || tok_is_kw(toks, src, q, "let")
-            || tok_is_kw(toks, src, q, "var") || tok_is_kw(toks, src, q, "using")
-            || tok_is_kw(toks, src, q, "with") || tok_is_kw(toks, src, q, "where") {
-            return true;
-        }
+        return tok_is_expr_prefix_kw(toks, src, q) || tok_is_kw(toks, src, q, "using") || tok_is_kw(toks, src, q, "with");
     }
     return false;
 }
@@ -1712,18 +1701,18 @@ fn cc_chk_is_left_boundary(toks: i64, src: i64, q: i64) -> bool using (FFI) {
     if k == TOK_GT && q > 0 && tok_kind(toks, q - 1) == TOK_EQ { return true; }
     if cc_chk_is_assign_or_logic(k) { return true; }
     if k == TOK_IDENT {
-        if tok_is_kw(toks, src, q, "if") || tok_is_kw(toks, src, q, "else")
-            || tok_is_kw(toks, src, q, "while") || tok_is_kw(toks, src, q, "for")
-            || tok_is_kw(toks, src, q, "return") || tok_is_kw(toks, src, q, "match")
-            || tok_is_kw(toks, src, q, "in") || tok_is_kw(toks, src, q, "let")
-            || tok_is_kw(toks, src, q, "var") || tok_is_kw(toks, src, q, "const")
-            || tok_is_kw(toks, src, q, "static") || tok_is_kw(toks, src, q, "fn")
-            || tok_is_kw(toks, src, q, "using") || tok_is_kw(toks, src, q, "with")
-            || tok_is_kw(toks, src, q, "defer") || tok_is_kw(toks, src, q, "errdefer")
-            || tok_is_kw(toks, src, q, "comptime") || tok_is_kw(toks, src, q, "break")
-            || tok_is_kw(toks, src, q, "continue") || tok_is_kw(toks, src, q, "assert") {
+        if tok_is_expr_prefix_kw(toks, src, q) {
             return true;
         }
+        return tok_is_kw(toks, src, q, "const")
+            || tok_is_kw(toks, src, q, "static")
+            || tok_is_kw(toks, src, q, "fn")
+            || tok_is_kw(toks, src, q, "using")
+            || tok_is_kw(toks, src, q, "with")
+            || tok_is_kw(toks, src, q, "comptime")
+            || tok_is_kw(toks, src, q, "break")
+            || tok_is_kw(toks, src, q, "continue")
+            || tok_is_kw(toks, src, q, "assert");
     }
     return false;
 }
