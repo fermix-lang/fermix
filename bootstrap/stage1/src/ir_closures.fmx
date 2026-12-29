@@ -89,88 +89,62 @@ fn core_is_slice_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 //   cl_params_out: (1, pname_pos, ptype_pos, 0)
 //   cl_caps_out:   (1, cname_pos, ctype_pos, 0)
 //   cl_errs_out:   (err_kind, err_pos, fn_name_pos, 0)   (pass -1 to skip error recording)
-fn core_find_fn_param_type(toks: i64, src: i64, callee_pos: i64, target_idx: i64) -> i64 using (FFI) {
-    while true {
+fn core_find_fn_param_type(v2: FcoreV2Module, toks: i64, src: i64, callee_pos: i64, target_idx: i64) -> i64 using (FFI) {
     if callee_pos < 0 || target_idx < 0 {
         return -1;
     }
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") {
-            p += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
-                p += 1;
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        if name_pos >= 0 && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi)
+            && tok_eq_tok(toks, src, name_pos, callee_pos) {
+            let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
+            let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
+            let si: i64 = core_fc2_sig_for_lparen(v2, lp);
+            if si >= 0 {
+                let fid: FnId = fn_id_new(si);
+                let pname: i64 = sym_id_idx(fc2_fn_param_name_sym(v2, fid, target_idx));
+                if pname >= 0 && tok_kind(toks, pname) == TOK_IDENT && tok_kind(toks, pname + 1) == TOK_COLON {
+                    return pname + 2;
+                }
+                return -1;
             }
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            }
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lp: i64 = name_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = core_skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp_end: i64 = core_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                if tok_eq_tok(toks, src, name_pos, callee_pos) {
-                    var pp: i64 = lp + 1;
-                    var pidx: i64 = 0;
-                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
-                        if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
-                            pp += 1;
-                        }
-                        if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
-                            if pidx == target_idx {
-                                return pp + 2;
-                            }
-                            pp = core_skip_type(toks, src, pp + 2);
+            var pp: i64 = lp + 1;
+            var pidx: i64 = 0;
+            while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+                if tok_is_kw(toks, src, pp, "inout") || tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+                    pp += 1;
+                }
+                if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+                    if pidx == target_idx {
+                        return pp + 2;
+                    }
+                    pp = core_skip_type(toks, src, pp + 2);
+                } else {
+                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_COMMA && tok_kind(toks, pp) != TOK_EOF {
+                        let pk: i64 = tok_kind(toks, pp);
+                        if pk == TOK_LPAREN {
+                            pp = core_skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN);
+                        } else if pk == TOK_LBRACKET {
+                            pp = core_skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET);
                         } else {
-                            while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_COMMA && tok_kind(toks, pp) != TOK_EOF {
-                                if tok_kind(toks, pp) == TOK_LPAREN {
-                                    pp = core_skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN);
-                                } else if tok_kind(toks, pp) == TOK_LBRACKET {
-                                    pp = core_skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET);
-                                } else {
-                                    pp += 1;
-                                }
-                            }
-                        }
-                        if tok_kind(toks, pp) == TOK_COMMA {
                             pp += 1;
                         }
-                        pidx += 1;
-                    }
-                    return -1;
-                }
-                var q: i64 = rp_end;
-                while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                    if tok_kind(toks, q) == TOK_LPAREN {
-                        q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                    } else if tok_kind(toks, q) == TOK_LBRACKET {
-                        q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                    } else {
-                        q += 1;
                     }
                 }
-                if tok_kind(toks, q) == TOK_LBRACE {
-                    p = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                    continue;
+                if tok_kind(toks, pp) == TOK_COMMA {
+                    pp += 1;
                 }
-                p = q + 1;
-                continue;
+                pidx += 1;
             }
+            return -1;
         }
-        p += 1;
-    }
-    return -1;
-    break;
+        hi += 1;
     }
     return -1;
 }
 
-fn core_infer_closure_expected_sig(toks: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
+fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
     while true {
     if cl_pos <= 0 {
         return -1;
@@ -278,7 +252,7 @@ fn core_infer_closure_expected_sig(toks: i64, src: i64, cl_pos: i64) -> i64 usin
     if callee_pos < 0 {
         return -1;
     }
-    let pty: i64 = core_find_fn_param_type(toks, src, callee_pos, arg_idx);
+    let pty: i64 = core_find_fn_param_type(v2, toks, src, callee_pos, arg_idx);
     if pty >= 0 && is_extern_c_fn_ptr_type(toks, src, pty) {
         return pty + 2;
     }
@@ -334,6 +308,7 @@ fn core_fn_type_ret(toks: i64, src: i64, fn_ty: i64) -> i64 using (FFI) {
 }
 
 fn core_collect_closures_in_range(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     range_s: i64,
@@ -420,7 +395,7 @@ fn core_collect_closures_in_range(
                     body_e = core_skip_closure_end(toks, src, bp);
                 }
                 if body_s >= 0 && body_e > body_s {
-                    let exp_sig: i64 = core_infer_closure_expected_sig(toks, src, bp);
+                    let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, bp);
                     if ret_pos < 0 && exp_sig >= 0 {
                         ret_pos = core_fn_type_ret(toks, src, exp_sig);
                     }
@@ -562,7 +537,7 @@ fn core_collect_closures_in_range(
                         inner_e = body_e - 1;
                     }
                     core_collect_closures_in_range(
-                        toks, src, inner_s, inner_e,
+                        v2, toks, src, inner_s, inner_e,
                         child_locals, ch_n, fn_name_pos,
                         cl_out, cl_meta, cl_ranges, cl_params_out, cl_caps_out, cl_errs_out, inout cl_cnt, inout p_total, inout c_total, inout err_cnt
                     );
@@ -614,7 +589,8 @@ fn core_fc2_sig_for_lparen(v2: FcoreV2Module, lp: i64) -> i64 using (FFI) {
     return -1;
 }
 
-fn core_collect_module_closures(
+fn core_collect_module_closures_v2(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     cl_out: i64,
@@ -628,8 +604,6 @@ fn core_collect_module_closures(
     var cl_cnt: i64 = 0;
     var p_total: i64 = 0;
     var c_total: i64 = 0;
-    let v2_ctx: i64 = prescan_module(toks, src, false);
-    let v2: FcoreV2Module = fcore_v2_build(toks, src, v2_ctx);
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
@@ -688,7 +662,7 @@ fn core_collect_module_closures(
                 }
             }
             core_collect_closures_in_range(
-                toks, src, bp + 1, brb - 1,
+                v2, toks, src, bp + 1, brb - 1,
                 outer_locals, outer_n, fn_name_pos,
                 cl_out, cl_meta, cl_ranges, cl_params_out, cl_caps_out, cl_errs_out,
                 inout cl_cnt, inout p_total, inout c_total, inout err_cnt
@@ -697,6 +671,25 @@ fn core_collect_module_closures(
         }
         hi += 1;
     }
+    return cl_cnt;
+}
+
+fn core_collect_module_closures(
+    toks: i64,
+    src: i64,
+    cl_out: i64,
+    cl_meta: i64,
+    cl_ranges: i64,
+    cl_params_out: i64,
+    cl_caps_out: i64,
+    cl_errs_out: i64,
+    inout err_cnt: i64
+) -> i64 using (FFI) {
+    let v2_ctx: i64 = prescan_module(toks, src, false);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, v2_ctx);
+    let cl_cnt: i64 = core_collect_module_closures_v2(
+        v2, toks, src, cl_out, cl_meta, cl_ranges, cl_params_out, cl_caps_out, cl_errs_out, inout err_cnt
+    );
     fc2_module_free(v2);
     return cl_cnt;
 }
@@ -789,7 +782,7 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
     let cl_ranges: i64 = fmx_ast_new();
     let cl_params: i64 = fmx_ast_new();
     let cl_caps: i64 = fmx_ast_new();
-    let cl_n: i64 = core_collect_module_closures(toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, errs_out, inout err_cnt);
+    let cl_n: i64 = core_collect_module_closures_v2(v2, toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, errs_out, inout err_cnt);
     if cl_n < 0 {
         err_cnt += 0;
     }
@@ -879,7 +872,7 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                         }
                         after_cl = core_skip_closure_using(toks, src, after_cl);
                         let has_body: bool = tok_kind(toks, after_cl) == TOK_LBRACE || (tok_kind(toks, after_cl) == TOK_EQ && tok_kind(toks, after_cl + 1) == TOK_GT);
-                        let exp_sig: i64 = core_infer_closure_expected_sig(toks, src, bp);
+                        let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, bp);
                         var params_ok: bool = true;
                         var cp: i64 = cl_lp + 1;
                         var cp_idx: i64 = 0;

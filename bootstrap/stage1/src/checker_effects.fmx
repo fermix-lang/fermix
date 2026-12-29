@@ -684,14 +684,14 @@ fn cap_enclosing_fn_using_pos(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i6
     return best_using;
 }
 
-fn check_extern_c_fn_ptr_captures(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_extern_c_fn_ptr_captures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();
     let cl_ranges: i64 = fmx_ast_new();
     let cl_params: i64 = fmx_ast_new();
     let cl_caps: i64 = fmx_ast_new();
     var ignore_errs: i64 = 0;
-    let cl_n: i64 = core_collect_module_closures(toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, -1, inout ignore_errs);
+    let cl_n: i64 = core_collect_module_closures_v2(v2, toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, -1, inout ignore_errs);
     var errs: i64 = 0;
     var i: i64 = 0;
     while i < cl_n {
@@ -700,7 +700,7 @@ fn check_extern_c_fn_ptr_captures(toks: i64, src: i64, diag_out: i64) -> i64 usi
         let cap_n: i64 = fmx_ast_c(cl_meta, meta_idx);
         if cap_n > 0 {
             var is_cfn_coercion: bool = false;
-            let exp_sig: i64 = core_infer_closure_expected_sig(toks, src, cl_pos);
+            let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, cl_pos);
             if exp_sig >= 2 && is_extern_c_fn_ptr_type(toks, src, exp_sig - 2) {
                 is_cfn_coercion = true;
             }

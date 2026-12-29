@@ -234,7 +234,7 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_impl_interface_conformance(v2, toks, src, diag_out, ctx);
     errs += check_generic_def_site_bounds(v2, toks, src, diag_out);
     errs += check_owned_closures(v2, toks, src, diag_out);
-    errs += check_extern_c_fn_ptr_captures(toks, src, diag_out);
+    errs += check_extern_c_fn_ptr_captures(v2, toks, src, diag_out);
     errs += check_async_futures(v2, toks, src, diag_out);
     errs += check_ghost_purity(v2, toks, src, diag_out);
     errs += check_embed_bytes(toks, src, base_path, diag_out);
