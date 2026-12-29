@@ -191,7 +191,7 @@ fn check_const_array_oob(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) 
 }
 
 fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
-    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
     var errs: i64 = 0;
     errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
     errs += check_missing_syntax_tokens(v2, toks, src, diag_out);
@@ -212,11 +212,11 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     errs += check_mvs_immutability_and_aliasing(v2, toks, src, diag_out, ctx);
     errs += check_hir_cfg_from_v2(v2, toks, src, diag_out, ctx);
     errs += check_flatten_audit_module(toks, src, diag_out, ctx);
-    errs += check_narrow_int_types(v2, toks, src, diag_out, ctx);
+    errs += check_narrow_int_types(inout v2, toks, src, diag_out, ctx);
     errs += check_orelse_option_types(v2, toks, src, diag_out, ctx);
-    errs += check_match_exhaustiveness(v2, toks, src, diag_out, ctx);
+    errs += check_match_exhaustiveness(inout v2, toks, src, diag_out, ctx);
     errs += check_const_array_oob(toks, src, diag_out);
-    errs += check_arith_intrinsics(v2, toks, src, diag_out, ctx);
+    errs += check_arith_intrinsics(inout v2, toks, src, diag_out, ctx);
     errs += check_p32_p33(v2, toks, src, diag_out);
     errs += check_packed_atomic_ops(toks, src, diag_out);
     errs += check_closures_and_aliases(v2, toks, src, diag_out);
