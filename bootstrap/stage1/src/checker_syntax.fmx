@@ -357,8 +357,8 @@ fn check_if_expr_validity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
     while hi < v2.n_fn_hdrs {
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_name >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = skip_fn_body(toks, cur);
+        if fn_name >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && fc2_fn_hdr_has_block_body(v2, hi) {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             var q: i64 = cur + 1;
             while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
                 if tok_is_kw(toks, src, q, "if") && is_if_expr_preceder(toks, src, q - 1) {
@@ -696,8 +696,8 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
     while hi < v2.n_fn_hdrs {
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_name >= 0 && cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+        if fn_name >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             var bm: FcoreV2Module = fc2_module_new();
             let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
             errs += cs_mu_walk_block(bm, toks, src, diag_out, ctx, fn_name, mu_fns, muf_n, mu_types, mut_n, root_blk);
@@ -1152,9 +1152,9 @@ fn check_method_call_modes(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let flb: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && lp >= 0 && flb >= 0 && tok_kind(toks, flb) == TOK_LBRACE {
+        if name_pos >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && lp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
             let p: i64 = name_pos - 1;
-            let frb: i64 = skip_balanced(toks, flb, TOK_LBRACE, TOK_RBRACE);
+            let frb: i64 = fc2_fn_hdr_body_end(v2, hi);
             let env: i64 = fmx_ast_new();
             var env_n: i64 = prescan_collect_params(toks, src, lp, env, 0, -1, -1, -1, -1);
             var q: i64 = flb + 1;
@@ -1724,8 +1724,8 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
             errs += 1;
         }
         let after: i64 = fc2_fn_hdr_body_pos(v2, op_hi);
-        if after >= 0 && after < rb && tok_kind(toks, after) == TOK_LBRACE {
-            let body_rb: i64 = skip_fn_body(toks, after);
+        if after >= 0 && after < rb && fc2_fn_hdr_has_block_body(v2, op_hi) {
+            let body_rb: i64 = fc2_fn_hdr_body_end(v2, op_hi);
             var bm: FcoreV2Module = fc2_module_new();
             let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, after + 1, body_rb - 1);
             errs += cs_op_walk_block(bm, toks, src, diag_out, itype, root_blk);
