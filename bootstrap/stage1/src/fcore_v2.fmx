@@ -429,8 +429,10 @@ pub struct FcoreV2Module {
     // Unified function/method header table (covers top-level, generic, impl, and iface default methods)
     // fn_hdr_a[id]: (name_pos, lparen_pos, after_params, flags)
     // fn_hdr_b[id]: (res_ok, res_err, ret_tuple_pos, body_pos)
+    // fn_hdr_c[id]: (body_end_or_neg1, has_block_body, 0, 0)
     pub fn_hdr_a: i64,
     pub fn_hdr_b: i64,
+    pub fn_hdr_c: i64,
     pub n_fn_hdrs: i64,
     // Token-span structured statement arena (populated for async fn bodies; uses FC2_STMT_* & P3 match_arms)
     // mod_stmts[id]:       (kind, p0, p1, p2)
@@ -805,6 +807,7 @@ fn fc2_module_new() -> FcoreV2Module using (FFI) {
         n_with_bindings: 0,
         fn_hdr_a: fmx_ast_new(),
         fn_hdr_b: fmx_ast_new(),
+        fn_hdr_c: fmx_ast_new(),
         n_fn_hdrs: 0,
         mod_stmts: fmx_ast_new(),
         mod_stmt_aux: fmx_ast_new(),
@@ -886,6 +889,7 @@ fn fc2_module_free(m: FcoreV2Module) using (FFI) {
     fmx_ast_free(m.with_bindings);
     fmx_ast_free(m.fn_hdr_a);
     fmx_ast_free(m.fn_hdr_b);
+    fmx_ast_free(m.fn_hdr_c);
     fmx_ast_free(m.mod_stmts);
     fmx_ast_free(m.mod_stmt_aux);
     fmx_ast_free(m.mod_blocks);
@@ -1870,6 +1874,16 @@ fn fc2_fn_hdr_body_pos(m: FcoreV2Module, hi: i64) -> i64 using (FFI) {
     return fmx_ast_c(m.fn_hdr_b, hi);
 }
 
+fn fc2_fn_hdr_body_end(m: FcoreV2Module, hi: i64) -> i64 using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return -1; }
+    return fmx_ast_tag(m.fn_hdr_c, hi);
+}
+
+fn fc2_fn_hdr_has_block_body(m: FcoreV2Module, hi: i64) -> bool using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return false; }
+    return fmx_ast_a(m.fn_hdr_c, hi) != 0;
+}
+
 fn fc2_find_fn_body_blk(m: FcoreV2Module, name_pos: i64) -> i64 using (FFI) {
     var i: i64 = 0;
     while i < m.n_fn_body_blks {
@@ -2048,9 +2062,12 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
         }
     }
     flags = flags | (expr_kind << FC2_FNHDR_EXPR_SHIFT);
+    let has_blk: i64 = if bp >= 0 && tok_kind(toks, bp) == TOK_LBRACE { 1 } else { 0 };
+    let hdr_body_end: i64 = if has_blk != 0 { skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE) } else { -1 };
     let id: i64 = m.n_fn_hdrs;
     fmx_ast_push(m.fn_hdr_a, name_pos, lparen_pos, after_params, flags);
     fmx_ast_push(m.fn_hdr_b, res_ok, res_err, ret_tuple_pos, bp);
+    fmx_ast_push(m.fn_hdr_c, hdr_body_end, has_blk, 0, 0);
     m.n_fn_hdrs += 1;
     return id;
 }
@@ -3768,8 +3785,8 @@ fn fc2_scan_ghost_fn(inout m: FcoreV2Module, toks: i64, src: i64, gfn_pos: i64, 
         let _uid: i64 = fc2_push_ghost_item(inout m, gfn_pos, FC2_GHOST_FN_USING, up, up, up + 1, -1, -1, -1);
     }
     let gbp: i64 = fc2_fn_hdr_body_pos(m, ghi);
-    if gbp >= 0 && tok_kind(toks, gbp) == TOK_LBRACE {
-        let grb: i64 = skip_balanced(toks, gbp, TOK_LBRACE, TOK_RBRACE);
+    if fc2_fn_hdr_has_block_body(m, ghi) {
+        let grb: i64 = fc2_fn_hdr_body_end(m, ghi);
         let _bid: i64 = fc2_push_ghost_item(inout m, gfn_pos, FC2_GHOST_FN_BODY, gbp, gbp + 1, grb - 1, -1, -1, -1);
     }
 }
@@ -4196,8 +4213,8 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             let _fn_hdr_id: i64 = fc2_record_fn_hdr(inout m, toks, src, fn_name);
             if (dflags & FC2_DFLAG_EXTERN) == 0 && _fn_hdr_id >= 0 {
                 let a_bp: i64 = fc2_fn_hdr_body_pos(m, _fn_hdr_id);
-                if a_bp >= 0 && tok_kind(toks, a_bp) == TOK_LBRACE {
-                    let a_rb: i64 = skip_balanced(toks, a_bp, TOK_LBRACE, TOK_RBRACE);
+                if fc2_fn_hdr_has_block_body(m, _fn_hdr_id) {
+                    let a_rb: i64 = fc2_fn_hdr_body_end(m, _fn_hdr_id);
                     let a_blk: i64 = fc2_lower_mod_block(inout m, toks, src, a_bp + 1, a_rb - 1);
                     fmx_ast_push(m.fn_body_blks, fn_name, a_blk, 0, 0);
                     m.n_fn_body_blks += 1;
