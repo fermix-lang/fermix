@@ -565,6 +565,16 @@ fn c23_ir_emit_expr_node(
                 ty = expected_ty;
             }
             if c23_ir_is_signed_int(ty) {
+                if c23_ir_is_untyped_int_lit(m, lhs) {
+                    let lv: i64 = fmx_ast_tag(m.expr_aux, lhs);
+                    if lv >= 0 && lv < 9223372036854775807 {
+                        if depth > 0 { fmx_str_push_cstr(out, "("); }
+                        fmx_str_push_cstr(out, "-");
+                        fmx_str_push_i64(out, lv);
+                        if depth > 0 { fmx_str_push_cstr(out, ")"); }
+                        return true;
+                    }
+                }
                 fmx_str_push_cstr(out, "fmx_wrap_neg_");
                 c23_ir_push_wrap_sfx(out, ty);
                 fmx_str_push_cstr(out, "(");
@@ -597,19 +607,19 @@ fn c23_ir_emit_expr_node(
             return false;
         }
         if aux == TOK_ANDAND {
-            fmx_str_push_cstr(out, "((");
+            fmx_str_push_cstr(out, "(");
             let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, ") ? ((bool)(!!(");
+            fmx_str_push_cstr(out, " && ");
             let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, "))) : false)");
+            fmx_str_push_cstr(out, ")");
             return ok_l && ok_r;
         }
         if aux == TOK_OROR {
-            fmx_str_push_cstr(out, "((");
+            fmx_str_push_cstr(out, "(");
             let ok_l: bool = c23_ir_emit_expr_node(m, stream, src, lhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, ") ? true : ((bool)(!!(");
+            fmx_str_push_cstr(out, " || ");
             let ok_r: bool = c23_ir_emit_expr_node(m, stream, src, rhs, C23_TY_BOOL, fc, locals_head, out, depth + 1);
-            fmx_str_push_cstr(out, "))))");
+            fmx_str_push_cstr(out, ")");
             return ok_l && ok_r;
         }
         if aux == TOK_SHL || aux == TOK_SHR {

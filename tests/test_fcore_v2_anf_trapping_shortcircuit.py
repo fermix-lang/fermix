@@ -104,8 +104,10 @@ fn s_call_excluded(x: i64) -> i64 {
         self.assertEqual(anf_by_fn[2][-1], "fmx_wrap_mod_i64(a, b)")
         self.assertEqual(anf_by_fn[3][-1], "fmx_wrap_shl_i64(a, b)")
         self.assertEqual(anf_by_fn[4][-1], "fmx_wrap_shr_i64(a, b)")
-        self.assertIn(") ? ((bool)(!!(", anf_by_fn[5][-1])
-        self.assertIn(") ? true : ((bool)(!!(", anf_by_fn[6][-1])
+        self.assertIn(" && ", anf_by_fn[5][-1])
+        self.assertNotIn(") ? ((bool)(!!(", anf_by_fn[5][-1])
+        self.assertIn(" || ", anf_by_fn[6][-1])
+        self.assertNotIn(") ? true : ((bool)(!!(", anf_by_fn[6][-1])
         self.assertNotIn(7, anf_by_fn, "Call-bearing expression must not enter anf_c23")
 
     def test_emit_lean_anf_trapping_and_shortcircuit_deterministic(self) -> None:
@@ -288,10 +290,12 @@ fn sc_l2r_trace_or(first_ok: bool, second_ok: bool, inout log0: i64, inout log1:
             "fmx_wrap_shl_i64(a, b)",
             "fmx_wrap_shr_i64(a, b)",
             "fmx_wrap_shl_i64((int64_t)1, (int64_t)63)",
-            ") ? ((bool)(!!(",
-            ") ? true : ((bool)(!!(",
+            " && ",
+            " || ",
         ):
             self.assertIn(marker, emitted_c, f"Missing expected FC2_EXPR ANF marker {marker!r}")
+        for noisy in (") ? ((bool)(!!(", ") ? true : ((bool)(!!("):
+            self.assertNotIn(noisy, emitted_c, f"Unexpected nested ternary bool noise {noisy!r}")
 
         for c_std, std_flags in (
             ("c99", ["-std=c99", "-Wall", "-Wextra", "-Werror"]),
