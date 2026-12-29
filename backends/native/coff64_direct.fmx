@@ -1064,7 +1064,7 @@ fn cb_emit_sec_sym(inout b: CoffBuf, name: str, sec_num: i64, sec_len: i64, n_re
     cb_emit_u8(inout b, 0);
 }
 
-fn cb_strtab_add(inout b: CoffBuf, in c: Compiler, name_id: i64) -> i64 {
+fn cb_strtab_add(inout b: CoffBuf, c: Compiler, name_id: i64) -> i64 {
     let off: i64 = c.id_off[name_id];
     let len: i64 = c.id_len[name_id];
     let pos: i64 = b.str_len;
@@ -1084,7 +1084,7 @@ fn cb_strtab_add(inout b: CoffBuf, in c: Compiler, name_id: i64) -> i64 {
 
 fn cb_emit_id_sym(
     inout b: CoffBuf,
-    in c: Compiler,
+    c: Compiler,
     name_id: i64,
     value: i64,
     sec_num: i64,
@@ -1104,7 +1104,7 @@ fn cb_emit_id_sym(
             i += 1;
         }
     } else {
-        let soff: i64 = cb_strtab_add(inout b, in c, name_id);
+        let soff: i64 = cb_strtab_add(inout b, c, name_id);
         cb_emit_u32(inout b, 0);
         cb_emit_u32(inout b, soff);
     }
@@ -1385,7 +1385,7 @@ fn tgt_emit_end(inout c: Compiler) using (FFI) {
     while fi < n_fns {
         cb_emit_id_sym(
             inout obj,
-            in c,
+            c,
             c.compiled_name[fi],
             c.compiled_off[fi],
             1,
@@ -1398,7 +1398,7 @@ fn tgt_emit_end(inout c: Compiler) using (FFI) {
     while ei < n_ext {
         cb_emit_id_sym(
             inout obj,
-            in c,
+            c,
             ext_names[ei],
             0,
             0,

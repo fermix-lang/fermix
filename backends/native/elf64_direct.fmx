@@ -454,7 +454,7 @@ fn emit_elf64_headers(inout b: CodeBuf) using (Mem) {
     emit_u64_le(inout b, 4096);       // p_align = 0x1000
 }
 
-fn read_u16_le(in b: CodeBuf, offset: i64) -> u16 using (Mem) {
+fn read_u16_le(b: CodeBuf, offset: i64) -> u16 using (Mem) {
     var b0: u16 = 0;
     var b1: u16 = 0;
     raw(Mem) {
@@ -464,19 +464,19 @@ fn read_u16_le(in b: CodeBuf, offset: i64) -> u16 using (Mem) {
     return b0 | (b1 << 8);
 }
 
-fn read_u32_le(in b: CodeBuf, offset: i64) -> u32 using (Mem) {
-    let lo: u32 = read_u16_le(in b, offset) as u32;
-    let hi: u32 = read_u16_le(in b, offset + 2) as u32;
+fn read_u32_le(b: CodeBuf, offset: i64) -> u32 using (Mem) {
+    let lo: u32 = read_u16_le(b, offset) as u32;
+    let hi: u32 = read_u16_le(b, offset + 2) as u32;
     return lo | (hi << 16);
 }
 
-fn read_u64_le(in b: CodeBuf, offset: i64) -> u64 using (Mem) {
-    let lo: u64 = read_u32_le(in b, offset) as u64;
-    let hi: u64 = read_u32_le(in b, offset + 4) as u64;
+fn read_u64_le(b: CodeBuf, offset: i64) -> u64 using (Mem) {
+    let lo: u64 = read_u32_le(b, offset) as u64;
+    let hi: u64 = read_u32_le(b, offset + 4) as u64;
     return lo | (hi << 32);
 }
 
-fn validate_elf64_buf(in b: CodeBuf) -> i32 using (Mem) {
+fn validate_elf64_buf(b: CodeBuf) -> i32 using (Mem) {
     if b.overflow != 0 || b.data == @null_ptr.[u8]() {
         return -1;
     }
@@ -506,14 +506,14 @@ fn validate_elf64_buf(in b: CodeBuf) -> i32 using (Mem) {
     if m4 != 2 || m5 != 1 || m6 != 1 {
         return -4;
     }
-    let e_type: u16 = read_u16_le(in b, 16);
-    let e_machine: u16 = read_u16_le(in b, 18);
-    let e_version: u32 = read_u32_le(in b, 20);
-    let e_entry: u64 = read_u64_le(in b, 24);
-    let e_phoff: u64 = read_u64_le(in b, 32);
-    let e_ehsize: u16 = read_u16_le(in b, 52);
-    let e_phentsize: u16 = read_u16_le(in b, 54);
-    let e_phnum: u16 = read_u16_le(in b, 56);
+    let e_type: u16 = read_u16_le(b, 16);
+    let e_machine: u16 = read_u16_le(b, 18);
+    let e_version: u32 = read_u32_le(b, 20);
+    let e_entry: u64 = read_u64_le(b, 24);
+    let e_phoff: u64 = read_u64_le(b, 32);
+    let e_ehsize: u16 = read_u16_le(b, 52);
+    let e_phentsize: u16 = read_u16_le(b, 54);
+    let e_phnum: u16 = read_u16_le(b, 56);
     if e_type != 2 || e_machine != 62 || e_version != 1 {
         return -5;
     }
@@ -529,13 +529,13 @@ fn validate_elf64_buf(in b: CodeBuf) -> i32 using (Mem) {
         return -8;
     }
     // Elf64_Phdr invariants (PT_LOAD at offset 64)
-    let p_type: u32 = read_u32_le(in b, 64);
-    let p_offset: u64 = read_u64_le(in b, 72);
-    let p_vaddr: u64 = read_u64_le(in b, 80);
-    let p_paddr: u64 = read_u64_le(in b, 88);
-    let p_filesz: u64 = read_u64_le(in b, PHDR_FILESZ_OFF);
-    let p_memsz: u64 = read_u64_le(in b, PHDR_MEMSZ_OFF);
-    let p_align: u64 = read_u64_le(in b, 112);
+    let p_type: u32 = read_u32_le(b, 64);
+    let p_offset: u64 = read_u64_le(b, 72);
+    let p_vaddr: u64 = read_u64_le(b, 80);
+    let p_paddr: u64 = read_u64_le(b, 88);
+    let p_filesz: u64 = read_u64_le(b, PHDR_FILESZ_OFF);
+    let p_memsz: u64 = read_u64_le(b, PHDR_MEMSZ_OFF);
+    let p_align: u64 = read_u64_le(b, 112);
     if p_type != 1 || p_offset != 0 || p_vaddr != VADDR_BASE || p_paddr != VADDR_BASE {
         return -9;
     }
@@ -558,8 +558,8 @@ fn finalize_elf64_sizes(inout b: CodeBuf) using (Mem) {
     patch_u64_le(inout b, PHDR_MEMSZ_OFF, total);  // p_memsz
 }
 
-fn write_elf64_file(path: str, in b: CodeBuf) -> i32 using (FFI, Mem) {
-    if validate_elf64_buf(in b) != 0 {
+fn write_elf64_file(path: str, b: CodeBuf) -> i32 using (FFI, Mem) {
+    if validate_elf64_buf(b) != 0 {
         return -1;
     }
     var rc: i32 = -1;
@@ -781,7 +781,7 @@ fn section_vaddr(sec: i32) -> u64 {
     return 0;
 }
 
-fn section_len(in ctx: MultiElfCtx, sec: i32) -> i64 {
+fn section_len(ctx: MultiElfCtx, sec: i32) -> i64 {
     if sec == SEC_TEXT {
         return ctx.text.len;
     }
@@ -801,7 +801,7 @@ fn elf_ctx_new_o0() -> MultiElfCtx {
     return ctx;
 }
 
-fn sym_find(in ctx: MultiElfCtx, sym_id: i32) -> i64 {
+fn sym_find(ctx: MultiElfCtx, sym_id: i32) -> i64 {
     var i: i64 = 0;
     while i < ctx.syms.count {
         if ctx.syms.id[i] == sym_id && ctx.syms.defined[i] != 0 {
@@ -821,13 +821,13 @@ fn sym_define(inout ctx: MultiElfCtx, sym_id: i32, sec: i32, offset: i64) -> i32
         ctx.err = -11;
         return -11;
     }
-    let slen: i64 = section_len(in ctx, sec);
+    let slen: i64 = section_len(ctx, sec);
     if offset < 0 || offset > slen {
         ctx.syms.err = -12;
         ctx.err = -12;
         return -12;
     }
-    if sym_find(in ctx, sym_id) >= 0 {
+    if sym_find(ctx, sym_id) >= 0 {
         ctx.syms.err = -10;
         ctx.err = -10;
         return -10;
@@ -874,7 +874,7 @@ fn reloc_add(
     } else {
         8
     };
-    let slen: i64 = section_len(in ctx, src_sec);
+    let slen: i64 = section_len(ctx, src_sec);
     if patch_off < 0 || patch_off + width > slen {
         ctx.relocs.err = -22;
         ctx.err = -22;
@@ -942,7 +942,7 @@ fn resolve_and_patch_relocs(inout ctx: MultiElfCtx) -> i32 {
         ctx.err = -33;
         return -33;
     }
-    let entry_idx: i64 = sym_find(in ctx, ctx.entry_sym_id);
+    let entry_idx: i64 = sym_find(ctx, ctx.entry_sym_id);
     if entry_idx < 0 || ctx.syms.sec[entry_idx] != SEC_TEXT {
         ctx.err = -35;
         return -35;
@@ -954,7 +954,7 @@ fn resolve_and_patch_relocs(inout ctx: MultiElfCtx) -> i32 {
         let patch_off: i64 = ctx.relocs.patch_off[i];
         let sym_id: i32 = ctx.relocs.sym_id[i];
         let addend: i64 = ctx.relocs.addend[i];
-        let s_idx: i64 = sym_find(in ctx, sym_id);
+        let s_idx: i64 = sym_find(ctx, sym_id);
         if s_idx < 0 {
             ctx.err = -30;
             return -30;
@@ -1197,7 +1197,7 @@ fn mimg_pad_to(inout m: MultiImgBuf, target_len: i64) {
     }
 }
 
-fn mimg_copy_sec(inout m: MultiImgBuf, in s: ElfSection) {
+fn mimg_copy_sec(inout m: MultiImgBuf, s: ElfSection) {
     if m.overflow != 0 || s.overflow != 0 || m.len + s.len > MULTI_IMG_CAP {
         m.overflow = 1;
         return;
@@ -1210,21 +1210,21 @@ fn mimg_copy_sec(inout m: MultiImgBuf, in s: ElfSection) {
     }
 }
 
-fn mimg_read_u16_le(in m: MultiImgBuf, off: i64) -> u16 {
+fn mimg_read_u16_le(m: MultiImgBuf, off: i64) -> u16 {
     let b0: u16 = m.data[off] as u16;
     let b1: u16 = m.data[off + 1] as u16;
     return b0 | (b1 << 8);
 }
 
-fn mimg_read_u32_le(in m: MultiImgBuf, off: i64) -> u32 {
-    let lo: u32 = mimg_read_u16_le(in m, off) as u32;
-    let hi: u32 = mimg_read_u16_le(in m, off + 2) as u32;
+fn mimg_read_u32_le(m: MultiImgBuf, off: i64) -> u32 {
+    let lo: u32 = mimg_read_u16_le(m, off) as u32;
+    let hi: u32 = mimg_read_u16_le(m, off + 2) as u32;
     return lo | (hi << 16);
 }
 
-fn mimg_read_u64_le(in m: MultiImgBuf, off: i64) -> u64 {
-    let lo: u64 = mimg_read_u32_le(in m, off) as u64;
-    let hi: u64 = mimg_read_u32_le(in m, off + 4) as u64;
+fn mimg_read_u64_le(m: MultiImgBuf, off: i64) -> u64 {
+    let lo: u64 = mimg_read_u32_le(m, off) as u64;
+    let hi: u64 = mimg_read_u32_le(m, off + 4) as u64;
     return lo | (hi << 32);
 }
 
@@ -1278,7 +1278,7 @@ fn finalize_multi_elf64(inout ctx: MultiElfCtx) -> MultiImgBuf {
         m.overflow = 1;
         return m;
     }
-    let entry_idx: i64 = sym_find(in ctx, ctx.entry_sym_id);
+    let entry_idx: i64 = sym_find(ctx, ctx.entry_sym_id);
     if entry_idx < 0 || ctx.syms.sec[entry_idx] != SEC_TEXT {
         ctx.err = -35;
         m.overflow = 1;
@@ -1355,11 +1355,11 @@ fn finalize_multi_elf64(inout ctx: MultiElfCtx) -> MultiImgBuf {
     mimg_u64_le(inout m, ELF_PAGE_ALIGN);
 
     // Emit sections
-    mimg_copy_sec(inout m, in ctx.text);
+    mimg_copy_sec(inout m, ctx.text);
     mimg_pad_to(inout m, OFF_RODATA_FILE);
-    mimg_copy_sec(inout m, in ctx.rodata);
+    mimg_copy_sec(inout m, ctx.rodata);
     mimg_pad_to(inout m, OFF_DATA_FILE);
-    mimg_copy_sec(inout m, in ctx.data);
+    mimg_copy_sec(inout m, ctx.data);
 
     // Emit .shstrtab
     emit_shstrtab_bytes(inout m);
@@ -1374,7 +1374,7 @@ fn finalize_multi_elf64(inout ctx: MultiElfCtx) -> MultiImgBuf {
     return m;
 }
 
-fn validate_multi_elf64_buf(in m: MultiImgBuf) -> i32 {
+fn validate_multi_elf64_buf(m: MultiImgBuf) -> i32 {
     if m.overflow != 0 {
         return -1;
     }
@@ -1387,18 +1387,18 @@ fn validate_multi_elf64_buf(in m: MultiImgBuf) -> i32 {
     if m.data[4] != 2 || m.data[5] != 1 || m.data[6] != 1 {
         return -4;
     }
-    let e_type: u16 = mimg_read_u16_le(in m, 16);
-    let e_machine: u16 = mimg_read_u16_le(in m, 18);
-    let e_version: u32 = mimg_read_u32_le(in m, 20);
-    let e_entry: u64 = mimg_read_u64_le(in m, 24);
-    let e_phoff: u64 = mimg_read_u64_le(in m, 32);
-    let e_shoff: u64 = mimg_read_u64_le(in m, 40);
-    let e_ehsize: u16 = mimg_read_u16_le(in m, 52);
-    let e_phentsize: u16 = mimg_read_u16_le(in m, 54);
-    let e_phnum: u16 = mimg_read_u16_le(in m, 56);
-    let e_shentsize: u16 = mimg_read_u16_le(in m, 58);
-    let e_shnum: u16 = mimg_read_u16_le(in m, 60);
-    let e_shstrndx: u16 = mimg_read_u16_le(in m, 62);
+    let e_type: u16 = mimg_read_u16_le(m, 16);
+    let e_machine: u16 = mimg_read_u16_le(m, 18);
+    let e_version: u32 = mimg_read_u32_le(m, 20);
+    let e_entry: u64 = mimg_read_u64_le(m, 24);
+    let e_phoff: u64 = mimg_read_u64_le(m, 32);
+    let e_shoff: u64 = mimg_read_u64_le(m, 40);
+    let e_ehsize: u16 = mimg_read_u16_le(m, 52);
+    let e_phentsize: u16 = mimg_read_u16_le(m, 54);
+    let e_phnum: u16 = mimg_read_u16_le(m, 56);
+    let e_shentsize: u16 = mimg_read_u16_le(m, 58);
+    let e_shnum: u16 = mimg_read_u16_le(m, 60);
+    let e_shstrndx: u16 = mimg_read_u16_le(m, 62);
     if e_type != 2 || e_machine != 62 || e_version != 1 {
         return -5;
     }
@@ -1412,13 +1412,13 @@ fn validate_multi_elf64_buf(in m: MultiImgBuf) -> i32 {
     var idx: i64 = 0;
     while idx < MULTI_PHNUM {
         let off: i64 = 64 + idx * 56;
-        let p_type: u32 = mimg_read_u32_le(in m, off);
-        let p_offset: u64 = mimg_read_u64_le(in m, off + 8);
-        let p_vaddr: u64 = mimg_read_u64_le(in m, off + 16);
-        let p_paddr: u64 = mimg_read_u64_le(in m, off + 24);
-        let p_filesz: u64 = mimg_read_u64_le(in m, off + 32);
-        let p_memsz: u64 = mimg_read_u64_le(in m, off + 40);
-        let p_align: u64 = mimg_read_u64_le(in m, off + 48);
+        let p_type: u32 = mimg_read_u32_le(m, off);
+        let p_offset: u64 = mimg_read_u64_le(m, off + 8);
+        let p_vaddr: u64 = mimg_read_u64_le(m, off + 16);
+        let p_paddr: u64 = mimg_read_u64_le(m, off + 24);
+        let p_filesz: u64 = mimg_read_u64_le(m, off + 32);
+        let p_memsz: u64 = mimg_read_u64_le(m, off + 40);
+        let p_align: u64 = mimg_read_u64_le(m, off + 48);
         if p_type != 1 || p_vaddr != p_paddr || p_filesz > p_memsz || p_offset + p_filesz > total {
             return -9;
         }
@@ -1441,8 +1441,8 @@ fn validate_multi_elf64_buf(in m: MultiImgBuf) -> i32 {
     return 0;
 }
 
-fn write_multi_elf64_file(path: str, in m: MultiImgBuf) -> i32 using (FFI) {
-    if validate_multi_elf64_buf(in m) != 0 {
+fn write_multi_elf64_file(path: str, m: MultiImgBuf) -> i32 using (FFI) {
+    if validate_multi_elf64_buf(m) != 0 {
         return -1;
     }
     var rc: i32 = -1;
@@ -1556,9 +1556,9 @@ fn main() -> i32 using (FFI, Mem, IO) {
         return 1;
     }
 
-    if validate_elf64_buf(in elf_sum) != 0 ||
-       validate_elf64_buf(in elf_arith) != 0 ||
-       validate_multi_elf64_buf(in elf_o0) != 0 {
+    if validate_elf64_buf(elf_sum) != 0 ||
+       validate_elf64_buf(elf_arith) != 0 ||
+       validate_multi_elf64_buf(elf_o0) != 0 {
         buf_free(inout elf_sum);
         buf_free(inout elf_arith);
         raw(FFI) {
@@ -1567,9 +1567,9 @@ fn main() -> i32 using (FFI, Mem, IO) {
         return 1;
     }
 
-    let rc1: i32 = write_elf64_file("/tmp/fermix-verify/out_sum45", in elf_sum);
-    let rc2: i32 = write_elf64_file("/tmp/fermix-verify/out_arith42", in elf_arith);
-    let rc3: i32 = write_multi_elf64_file("/tmp/fermix-verify/out_o0_multisec56", in elf_o0);
+    let rc1: i32 = write_elf64_file("/tmp/fermix-verify/out_sum45", elf_sum);
+    let rc2: i32 = write_elf64_file("/tmp/fermix-verify/out_arith42", elf_arith);
+    let rc3: i32 = write_multi_elf64_file("/tmp/fermix-verify/out_o0_multisec56", elf_o0);
 
     @print_kv("out_sum45_bytes", elf_sum.len);
     @print_kv("out_arith42_bytes", elf_arith.len);
