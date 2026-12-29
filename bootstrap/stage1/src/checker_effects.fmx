@@ -784,7 +784,8 @@ fn ce_async_collect_expr(
     toks: i64, src: i64,
     es: i64, ee: i64,
     awaits: i64, inout await_n: i64,
-    uses: i64, inout use_n: i64
+    uses: i64, inout use_n: i64,
+    is_async: bool, diag_out: i64, fname: i64, inout errs: i64
 ) using (FFI) {
     if es >= ee { return; }
     var m: FcoreV2Module = fc2_module_new();
@@ -797,9 +798,26 @@ fn ce_async_collect_expr(
         let eid: ExprId = expr_id_new(i);
         let op: i64 = fc2_expr_op(m, eid);
         let aux: i64 = fc2_expr_aux(m, eid);
-        if op == FC2_EXPR_AWAIT && aux > es {
-            fmx_ast_push(awaits, 0, aux - 1, 0, 0);
-            await_n += 1;
+        if op == FC2_EXPR_AWAIT {
+            let fl: i64 = fc2_expr_flags(m, eid);
+            if fl == 1 {
+                emit_diag_with_hint(
+                    diag_out, src, toks, aux, "E1005", fname,
+                    "prefix `await <expr>` is forbidden; use postfix `<expr>.await`",
+                    "replace `await expr` with `expr.await`"
+                );
+                errs += 1;
+            } else if !is_async && aux > es {
+                emit_diag_with_hint(
+                    diag_out, src, toks, aux, "E5006", fname,
+                    "`.await` is only allowed inside an `async fn`",
+                    "mark the enclosing function `async fn` or remove `.await`"
+                );
+                errs += 1;
+            } else if aux > es {
+                fmx_ast_push(awaits, 0, aux - 1, 0, 0);
+                await_n += 1;
+            }
         } else if op == FC2_EXPR_IDENT && aux >= es {
             fmx_ast_push(uses, 0, aux, 0, 0);
             use_n += 1;
@@ -813,16 +831,17 @@ fn ce_async_collect_if(
     v2: FcoreV2Module, toks: i64, src: i64, sid: i64,
     vars: i64, inout var_n: i64,
     awaits: i64, inout await_n: i64,
-    uses: i64, inout use_n: i64
+    uses: i64, inout use_n: i64,
+    is_async: bool, diag_out: i64, fname: i64, inout errs: i64
 ) using (FFI) {
-    ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n);
-    ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p2(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+    ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
+    ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p2(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
     let else_if_sid: i64 = fc2_mod_stmt_a1(v2, sid);
     let else_blk: i64 = fc2_mod_stmt_a0(v2, sid);
     if else_if_sid >= 0 {
-        ce_async_collect_if(v2, toks, src, else_if_sid, vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+        ce_async_collect_if(v2, toks, src, else_if_sid, vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
     } else if else_blk >= 0 {
-        ce_async_collect_block(v2, toks, src, else_blk, vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+        ce_async_collect_block(v2, toks, src, else_blk, vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
     }
 }
 
@@ -830,7 +849,8 @@ fn ce_async_collect_block(
     v2: FcoreV2Module, toks: i64, src: i64, bid: i64,
     vars: i64, inout var_n: i64,
     awaits: i64, inout await_n: i64,
-    uses: i64, inout use_n: i64
+    uses: i64, inout use_n: i64,
+    is_async: bool, diag_out: i64, fname: i64, inout errs: i64
 ) using (FFI) {
     let count: i64 = fc2_mod_block_count(v2, bid);
     var i: i64 = 0;
@@ -841,42 +861,46 @@ fn ce_async_collect_block(
             let lident: i64 = fc2_mod_stmt_p0(v2, sid);
             let ltpos: i64 = fc2_mod_stmt_p1(v2, sid);
             var lflags: i64 = 0;
-            if ltpos >= 0 {
+            if is_async && ltpos >= 0 {
                 if is_slice_type(toks, src, ltpos) { lflags = lflags | 1; }
                 if type_is_no_await(toks, src, ltpos) { lflags = lflags | 2; }
             }
-            fmx_ast_push(vars, lflags, lident, ltpos, lident);
-            var_n += 1;
+            if is_async {
+                fmx_ast_push(vars, lflags, lident, ltpos, lident);
+                var_n += 1;
+            }
             if fc2_mod_stmt_a1(v2, sid) != 0 {
-                ce_async_collect_expr(toks, src, fc2_mod_stmt_p2(v2, sid), fc2_mod_stmt_a0(v2, sid), awaits, inout await_n, uses, inout use_n);
+                ce_async_collect_expr(toks, src, fc2_mod_stmt_p2(v2, sid), fc2_mod_stmt_a0(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
             }
         } else if kind == FC2_STMT_ASSIGN {
             let tident: i64 = fc2_mod_stmt_p0(v2, sid);
-            fmx_ast_push(uses, 0, tident, 0, 0);
-            use_n += 1;
-            ce_async_collect_expr(toks, src, fc2_mod_stmt_p1(v2, sid), fc2_mod_stmt_p2(v2, sid), awaits, inout await_n, uses, inout use_n);
+            if is_async {
+                fmx_ast_push(uses, 0, tident, 0, 0);
+                use_n += 1;
+            }
+            ce_async_collect_expr(toks, src, fc2_mod_stmt_p1(v2, sid), fc2_mod_stmt_p2(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_EXPR || kind == FC2_STMT_RETURN {
-            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_BLOCK {
-            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p0(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p0(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_IF {
-            ce_async_collect_if(v2, toks, src, sid, vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_if(v2, toks, src, sid, vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_WHILE {
-            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n);
-            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p2(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
+            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p2(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_LOOP_LABELED {
-            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p0(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_block(v2, toks, src, fc2_mod_stmt_p0(v2, sid), vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         } else if kind == FC2_STMT_MATCH_STMT {
-            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
             let arm_start: i64 = fc2_mod_stmt_p2(v2, sid);
             let arm_count: i64 = fc2_mod_stmt_a0(v2, sid);
             var ai: i64 = 0;
             while ai < arm_count {
-                ce_async_collect_block(v2, toks, src, fc2_match_arm_body(v2, arm_start + ai), vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+                ce_async_collect_block(v2, toks, src, fc2_match_arm_body(v2, arm_start + ai), vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
                 ai += 1;
             }
         } else if kind == FC2_STMT_DEFER {
-            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n);
+            ce_async_collect_expr(toks, src, fc2_mod_stmt_p0(v2, sid), fc2_mod_stmt_p1(v2, sid), awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
         }
         i += 1;
     }
@@ -888,38 +912,41 @@ fn check_async_futures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) ->
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
         let df: i64 = fmx_ast_c(v2.decls, di);
-        if dk == FC2_DECL_FN && (df & FC2_DFLAG_ASYNC) != 0 && (df & FC2_DFLAG_EXTERN) == 0 {
+        if dk == FC2_DECL_FN && (df & FC2_DFLAG_EXTERN) == 0 {
             let fn_kw_pos: i64 = fmx_ast_b(v2.decls, di);
             let fname: i64 = fn_kw_pos + 1;
             let fid_idx: i64 = cap_fn_sig_idx(v2, fname);
             let root_blk: i64 = fc2_find_fn_body_blk(v2, fname);
+            let is_async: bool = (df & FC2_DFLAG_ASYNC) != 0;
             if fid_idx >= 0 && root_blk >= 0 {
                 let fid: FnId = fn_id_new(fid_idx);
                 // vars: tag = flags (bit0=borrow, bit1=no_await, bit2=is_param), a=ident_pos, b=type_pos, c=decl_pos
                 let vars: i64 = fmx_ast_new();
                 var var_n: i64 = 0;
 
-                // 1. Collect parameters directly from FcoreV2Module fn_params
-                let pcount: i64 = fc2_fn_param_count(v2, fid);
-                var pi: i64 = 0;
-                while pi < pcount {
-                    let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
-                    let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
-                    let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
-                    let tpos: i64 = pname.idx + 2;
-                    var vflags: i64 = 4;
-                    if pmode == FC2_PM_INOUT {
-                        vflags = vflags | 1;
+                // 1. Collect parameters directly from FcoreV2Module fn_params (async fn only)
+                if is_async {
+                    let pcount: i64 = fc2_fn_param_count(v2, fid);
+                    var pi: i64 = 0;
+                    while pi < pcount {
+                        let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                        let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+                        let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
+                        let tpos: i64 = pname.idx + 2;
+                        var vflags: i64 = 4;
+                        if pmode == FC2_PM_INOUT {
+                            vflags = vflags | 1;
+                        }
+                        if fc2_type_is_valid(v2, ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_SLICE {
+                            vflags = vflags | 1;
+                        }
+                        if type_is_no_await(toks, src, tpos) {
+                            vflags = vflags | 2;
+                        }
+                        fmx_ast_push(vars, vflags, pname.idx, tpos, fname);
+                        var_n += 1;
+                        pi += 1;
                     }
-                    if fc2_type_is_valid(v2, ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_SLICE {
-                        vflags = vflags | 1;
-                    }
-                    if type_is_no_await(toks, src, tpos) {
-                        vflags = vflags | 2;
-                    }
-                    fmx_ast_push(vars, vflags, pname.idx, tpos, fname);
-                    var_n += 1;
-                    pi += 1;
                 }
 
                 // 2. Collect local bindings, `.await` points, and identifier uses from FcoreV2 structured IR
@@ -927,77 +954,79 @@ fn check_async_futures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) ->
                 var await_n: i64 = 0;
                 let uses: i64 = fmx_ast_new();
                 var use_n: i64 = 0;
-                ce_async_collect_block(v2, toks, src, root_blk, vars, inout var_n, awaits, inout await_n, uses, inout use_n);
+                ce_async_collect_block(v2, toks, src, root_blk, vars, inout var_n, awaits, inout await_n, uses, inout use_n, is_async, diag_out, fname, inout errs);
 
                 // 3. Check live-across-await invariants (E5003, E5005) and compute frame bytes (E5004)
-                var frame_bytes: i64 = 8;
-                var vi: i64 = 0;
-                while vi < var_n {
-                    let vflags: i64 = fmx_ast_tag(vars, vi);
-                    let vident: i64 = fmx_ast_a(vars, vi);
-                    let vtpos: i64 = fmx_ast_b(vars, vi);
-                    let vdecl: i64 = fmx_ast_c(vars, vi);
-                    let is_param: bool = (vflags & 4) != 0;
-                    let is_borrow: bool = (vflags & 1) != 0;
-                    let is_no_await: bool = (vflags & 2) != 0;
+                if is_async {
+                    var frame_bytes: i64 = 8;
+                    var vi: i64 = 0;
+                    while vi < var_n {
+                        let vflags: i64 = fmx_ast_tag(vars, vi);
+                        let vident: i64 = fmx_ast_a(vars, vi);
+                        let vtpos: i64 = fmx_ast_b(vars, vi);
+                        let vdecl: i64 = fmx_ast_c(vars, vi);
+                        let is_param: bool = (vflags & 4) != 0;
+                        let is_borrow: bool = (vflags & 1) != 0;
+                        let is_no_await: bool = (vflags & 2) != 0;
 
-                    var live_across: bool = false;
-                    var live_await_pos: i64 = -1;
-                    var ai: i64 = 0;
-                    while ai < await_n {
-                        let apos: i64 = fmx_ast_a(awaits, ai);
-                        if is_param || vdecl < apos {
-                            var ui: i64 = 0;
-                            while ui < use_n {
-                                let upos: i64 = fmx_ast_a(uses, ui);
-                                if upos > apos + 1 && tok_eq_tok(toks, src, upos, vident) {
-                                    live_across = true;
-                                    live_await_pos = apos;
-                                    break;
+                        var live_across: bool = false;
+                        var live_await_pos: i64 = -1;
+                        var ai: i64 = 0;
+                        while ai < await_n {
+                            let apos: i64 = fmx_ast_a(awaits, ai);
+                            if is_param || vdecl < apos {
+                                var ui: i64 = 0;
+                                while ui < use_n {
+                                    let upos: i64 = fmx_ast_a(uses, ui);
+                                    if upos > apos + 1 && tok_eq_tok(toks, src, upos, vident) {
+                                        live_across = true;
+                                        live_await_pos = apos;
+                                        break;
+                                    }
+                                    ui += 1;
                                 }
-                                ui += 1;
+                            }
+                            if live_across {
+                                break;
+                            }
+                            ai += 1;
+                        }
+
+                        if live_across {
+                            if is_borrow {
+                                emit_diag_ident(diag_out, src, toks, live_await_pos, "E5003", fname, "borrow or slice view `", vident, "` held live across `.await` violates No-Self-Referential Future Rule");
+                                errs += 1;
+                            }
+                            if is_no_await {
+                                emit_diag_ident(diag_out, src, toks, live_await_pos, "E5005", fname, "`@no_await` guard `", vident, "` held live across `.await`");
+                                errs += 1;
                             }
                         }
-                        if live_across {
-                            break;
+
+                        if is_param || live_across {
+                            var sz: i64 = async_type_est_bytes(toks, src, vtpos);
+                            // Align each field conservatively to 8-byte boundary for C23 struct estimate
+                            if sz < 8 {
+                                sz = 8;
+                            }
+                            frame_bytes += sz;
                         }
-                        ai += 1;
+                        vi += 1;
                     }
 
-                    if live_across {
-                        if is_borrow {
-                            emit_diag_ident(diag_out, src, toks, live_await_pos, "E5003", fname, "borrow or slice view `", vident, "` held live across `.await` violates No-Self-Referential Future Rule");
-                            errs += 1;
-                        }
-                        if is_no_await {
-                            emit_diag_ident(diag_out, src, toks, live_await_pos, "E5005", fname, "`@no_await` guard `", vident, "` held live across `.await`");
-                            errs += 1;
-                        }
+                    // 4. Static @max_future_bytes(N) ceiling check (E5004)
+                    let max_b: i64 = fn_max_future_bytes(toks, src, fn_kw_pos);
+                    if max_b >= 0 && frame_bytes > max_b {
+                        let msg: i64 = fmx_str_new();
+                        fmx_str_push_cstr(msg, "synthesized future frame size (");
+                        fmx_str_push_i64(msg, frame_bytes);
+                        fmx_str_push_cstr(msg, " bytes) exceeds @max_future_bytes(");
+                        fmx_str_push_i64(msg, max_b);
+                        fmx_str_push_cstr(msg, ")");
+                        emit_diag(diag_out, src, toks, fname, "E5004", fname, fmx_str_as_cstr(msg));
+                        fmx_str_free(msg);
+                        errs += 1;
                     }
-
-                    if is_param || live_across {
-                        var sz: i64 = async_type_est_bytes(toks, src, vtpos);
-                        // Align each field conservatively to 8-byte boundary for C23 struct estimate
-                        if sz < 8 {
-                            sz = 8;
-                        }
-                        frame_bytes += sz;
-                    }
-                    vi += 1;
-                }
-
-                // 4. Static @max_future_bytes(N) ceiling check (E5004)
-                let max_b: i64 = fn_max_future_bytes(toks, src, fn_kw_pos);
-                if max_b >= 0 && frame_bytes > max_b {
-                    let msg: i64 = fmx_str_new();
-                    fmx_str_push_cstr(msg, "synthesized future frame size (");
-                    fmx_str_push_i64(msg, frame_bytes);
-                    fmx_str_push_cstr(msg, " bytes) exceeds @max_future_bytes(");
-                    fmx_str_push_i64(msg, max_b);
-                    fmx_str_push_cstr(msg, ")");
-                    emit_diag(diag_out, src, toks, fname, "E5004", fname, fmx_str_as_cstr(msg));
-                    fmx_str_free(msg);
-                    errs += 1;
                 }
 
                 fmx_ast_free(uses);
