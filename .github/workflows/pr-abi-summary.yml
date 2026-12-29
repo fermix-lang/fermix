@@ -3,6 +3,13 @@ name: PR ABI Diff Summary
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - 'bootstrap/**'
+      - 'runtime/**'
+      - 'docs/abi.md'
+      - 'SPEC.md'
+      - 'scripts/abi_diff.py'
+      - 'tests/**'
 
 permissions:
   contents: read

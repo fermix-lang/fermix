@@ -2,10 +2,8 @@ name: Security · CodeQL
 run-name: Security CodeQL · ${{ github.ref_name }}
 
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: '17 3 * * 1'
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
