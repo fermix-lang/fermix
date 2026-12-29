@@ -2896,7 +2896,7 @@ const FC_LIB_CTX_TAG: i64 = 780000001;
 const FC_LIB_STR_BIND_TAG: i64 = 780000002;
 
 fn fc_init_lib_ctx(
-    stream: i64, src: i64,
+    v2: FcoreV2Module,
     fc: i64,
     params_lparen: i64,
     module_lib_mode: bool,
@@ -2911,41 +2911,25 @@ fn fc_init_lib_ctx(
     if !lib_export {
         return;
     }
-    var p: i64 = params_lparen;
-    if tok_kind(stream, p) == TOK_LPAREN {
-        p += 1;
-    }
-    var cur_k: i64 = tok_kind(stream, p);
-    while cur_k != TOK_RPAREN && cur_k != TOK_EOF {
-        let _pm: i64 = c23_param_mod_kind(stream, src, inout p);
-        let name_pos: i64 = p;
-        p += 1;
-        if tok_kind(stream, p) == TOK_COLON {
-            p += 1;
-        }
-        if tok_is_kw(stream, src, p, "str") {
-            fmx_ast_push(fc, FC_LIB_STR_BIND_TAG, name_pos, 0, 0);
-        }
-        var sk: i64 = TOK_EOF;
-        while true {
-            sk = tok_kind(stream, p);
-            if sk == TOK_COMMA || sk == TOK_RPAREN || sk == TOK_EOF {
-                break;
+    var si: i64 = 0;
+    while si < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(si);
+        if fc2_fn_lparen_pos(v2, fid) == params_lparen {
+            let pcount: i64 = fc2_fn_param_count(v2, fid);
+            var pi: i64 = 0;
+            while pi < pcount {
+                let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+                if type_id_is_valid(ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_PRIM && fmx_ast_a(v2.types, ptid.idx) == ABI_PRIM_STR {
+                    let sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                    if sym_id_is_valid(sym) {
+                        fmx_ast_push(fc, FC_LIB_STR_BIND_TAG, sym_id_idx(sym), 0, 0);
+                    }
+                }
+                pi += 1;
             }
-            if sk == TOK_LPAREN {
-                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-            } else if sk == TOK_LBRACKET {
-                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else {
-                p += 1;
-            }
+            break;
         }
-        if sk == TOK_COMMA {
-            p += 1;
-            cur_k = tok_kind(stream, p);
-        } else {
-            cur_k = sk;
-        }
+        si += 1;
     }
 }
 
