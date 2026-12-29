@@ -96,24 +96,6 @@ fn cl_skip_to_brace_or_semi(toks: i64, p: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn cl_skip_to_eq_or_semi(toks: i64, p: i64, limit: i64, skip_delim: bool) -> i64 using (FFI) {
-    var q: i64 = p;
-    while limit < 0 || q < limit {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_EQ || k == TOK_SEMI || k == TOK_EOF {
-            return q;
-        }
-        if skip_delim && k == TOK_LPAREN {
-            q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-        } else if skip_delim && k == TOK_LBRACKET {
-            q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-        } else {
-            q += 1;
-        }
-    }
-    return q;
-}
-
 fn cl_skip_item_end(toks: i64, p: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
     var q: i64 = p;
     while q < limit {
@@ -881,26 +863,27 @@ fn rhs_starts_with_raw_ptr_intrinsic(toks: i64, src: i64, pos: i64) -> bool usin
         || tok_is_kw(toks, src, pos + 1, "null_ptr");
 }
 
-fn check_p32_p33_block(
+fn cl_p32_scan_span(
     v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
-    block_start: i64,
-    block_end: i64,
+    start_p: i64,
+    end_p: i64,
     fn_pos: i64,
     raw_mem_depth: i64,
     raw_asm_depth: i64,
     mmio_env: i64,
-    init_mhead: i64,
+    mhead: i64,
     ptr_env: i64,
-    init_phead: i64
+    phead: i64
 ) -> i64 using (FFI) {
+    if start_p < 0 || end_p <= start_p {
+        return 0;
+    }
     var errs: i64 = 0;
-    var mhead: i64 = init_mhead;
-    var phead: i64 = init_phead;
-    var q: i64 = block_start + 1;
-    while q < block_end - 1 {
+    var q: i64 = start_p;
+    while q < end_p {
         let k: i64 = tok_kind(toks, q);
         if k == TOK_EOF {
             break;
@@ -908,67 +891,14 @@ fn check_p32_p33_block(
         var raw_rp_end: i64 = -1;
         var sub_end: i64 = -1;
         var rflags: i64 = 0;
-        if cl_raw_info(toks, src, q, block_end, inout raw_rp_end, inout sub_end, inout rflags) {
+        if cl_raw_info(toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
             var next_depth: i64 = raw_mem_depth;
             var next_asm: i64 = raw_asm_depth;
             if (rflags & 1) != 0 { next_depth += 1; }
             if (rflags & 2) != 0 { next_asm += 1; }
-            errs += check_p32_p33_block(v2, toks, src, diag_out, raw_rp_end, sub_end, fn_pos, next_depth, next_asm, mmio_env, mhead, ptr_env, phead);
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, raw_rp_end + 1, sub_end - 1, fn_pos, next_depth, next_asm, mmio_env, mhead, ptr_env, phead);
             q = sub_end;
             continue;
-        }
-        if k == TOK_LBRACE {
-            let sub_end: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-            errs += check_p32_p33_block(v2, toks, src, diag_out, q, sub_end, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
-            q = sub_end;
-            continue;
-        }
-        // Bounded `loop(max = N)` validation (#43 P3.3)
-        if tok_is_kw(toks, src, q, "loop") && tok_kind(toks, q + 1) == TOK_LPAREN {
-            let rp_end: i64 = skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
-            var valid_bound: bool = false;
-            if tok_is_kw(toks, src, q + 2, "max") && tok_kind(toks, q + 3) == TOK_EQ && tok_kind(toks, q + 4) == TOK_INT && q + 5 == rp_end - 1 {
-                if fmx_ast_c(toks, q + 4) > 0 {
-                    valid_bound = true;
-                }
-            }
-            if !valid_bound {
-                emit_diag(diag_out, src, toks, q, "E3003", fn_pos, "`loop(max = N)` requires a positive constant integer `N > 0`");
-                errs += 1;
-            }
-            q = rp_end;
-            continue;
-        }
-        // Track local `let r = @mmio.[T](addr, RO|WO|RW);`
-        let k2: i64 = tok_kind(toks, q + 2);
-        if (tok_is_kw(toks, src, q, "let") || (tok_is_kw(toks, src, q, "var") && tok_kind(toks, q - 1) != TOK_STAR)) && tok_kind(toks, q + 1) == TOK_IDENT && (k2 == TOK_COLON || k2 == TOK_EQ) {
-            let vpos: i64 = q + 1;
-            var is_ptr_decl: bool = false;
-            if k2 == TOK_COLON {
-                is_ptr_decl = raw_ptr_type_starts_at(toks, src, q + 3);
-            } else {
-                let ep0: i64 = cl_skip_to_eq_or_semi(toks, q + 2, block_end, true);
-                if tok_kind(toks, ep0) == TOK_EQ {
-                    is_ptr_decl = rhs_starts_with_raw_ptr_intrinsic(toks, src, ep0 + 1);
-                }
-            }
-            if ptr_env >= 0 {
-                phead = ptr_env_push_tok(toks, ptr_env, phead, vpos, is_ptr_decl);
-            }
-            let eqp: i64 = cl_skip_to_eq_or_semi(toks, q + 2, block_end, false);
-            if tok_kind(toks, eqp) == TOK_EQ && tok_kind(toks, eqp + 1) == TOK_AT && tok_is_kw(toks, src, eqp + 2, "mmio") {
-                let lp: i64 = cl_skip_turbofish_opt(toks, eqp + 3);
-                if tok_kind(toks, lp) == TOK_LPAREN {
-                    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                    let a0_e: i64 = find_expr_arg_end(toks, lp + 1, rp_end - 1);
-                    if tok_kind(toks, a0_e) == TOK_COMMA {
-                        let acc: i64 = mmio_access_code(toks, src, a0_e + 1);
-                        if acc > 0 {
-                            mhead = fmx_ast_push(mmio_env, acc, fmx_ast_a(toks, vpos), fmx_ast_b(toks, vpos), mhead);
-                        }
-                    }
-                }
-            }
         }
         if raw_mem_depth == 0 && k == TOK_STAR {
             let nk: i64 = tok_kind(toks, q + 1);
@@ -988,6 +918,7 @@ fn check_p32_p33_block(
         }
         if k == TOK_AT {
             let q1: i64 = q + 1;
+            let k2: i64 = tok_kind(toks, q + 2);
             // `@bf_get` / `@bf_set` validation (#43 P3.2)
             let is_bf_set: bool = tok_is_kw(toks, src, q1, "bf_set");
             if is_bf_set || tok_is_kw(toks, src, q1, "bf_get") {
@@ -1196,6 +1127,147 @@ fn check_p32_p33_block(
         }
         q += 1;
     }
+    return errs;
+}
+
+fn cl_p32_walk_mod_block(
+    v2: FcoreV2Module,
+    bm: FcoreV2Module,
+    blk_id: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    raw_mem_depth: i64,
+    raw_asm_depth: i64,
+    mmio_env: i64,
+    init_mhead: i64,
+    ptr_env: i64,
+    init_phead: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    var mhead: i64 = init_mhead;
+    var phead: i64 = init_phead;
+    let n: i64 = fc2_mod_block_count(bm, blk_id);
+    var i: i64 = 0;
+    while i < n {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, i);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            let flags: i64 = fc2_mod_stmt_a0(bm, sid);
+            let add_mem: i64 = if (flags & 1) != 0 { 1 } else { 0 };
+            let add_asm: i64 = if (flags & 2) != 0 { 1 } else { 0 };
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth + add_mem, raw_asm_depth + add_asm, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_BLOCK {
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_LOOP_LABELED {
+            if fc2_mod_stmt_a0(bm, sid) != 0 {
+                let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+                let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+                var valid_bound: bool = false;
+                if tok_is_kw(toks, src, p1 + 1, "max") && tok_kind(toks, p1 + 2) == TOK_EQ && tok_kind(toks, p1 + 3) == TOK_INT && p1 + 4 == p2 - 1 {
+                    if fmx_ast_c(toks, p1 + 3) > 0 {
+                        valid_bound = true;
+                    }
+                }
+                if !valid_bound {
+                    emit_diag(diag_out, src, toks, p1 - 1, "E3003", fn_pos, "`loop(max = N)` requires a positive constant integer `N > 0`");
+                    errs += 1;
+                }
+            }
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_LET {
+            let vpos: i64 = fc2_mod_stmt_p0(bm, sid);
+            let ttype: i64 = fc2_mod_stmt_p1(bm, sid);
+            let has_init: bool = fc2_mod_stmt_a1(bm, sid) != 0;
+            let es: i64 = fc2_mod_stmt_p2(bm, sid);
+            let ee: i64 = fc2_mod_stmt_a0(bm, sid);
+            if has_init {
+                errs += cl_p32_scan_span(v2, toks, src, diag_out, es, ee, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            }
+            var is_ptr_decl: bool = false;
+            if ttype >= 0 {
+                is_ptr_decl = raw_ptr_type_starts_at(toks, src, ttype);
+            } else if has_init {
+                is_ptr_decl = rhs_starts_with_raw_ptr_intrinsic(toks, src, es);
+            }
+            if ptr_env >= 0 && vpos >= 0 {
+                phead = ptr_env_push_tok(toks, ptr_env, phead, vpos, is_ptr_decl);
+            }
+            if has_init && vpos >= 0 && tok_kind(toks, es) == TOK_AT && tok_is_kw(toks, src, es + 1, "mmio") {
+                let lp: i64 = cl_skip_turbofish_opt(toks, es + 2);
+                if tok_kind(toks, lp) == TOK_LPAREN {
+                    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+                    let a0_e: i64 = find_expr_arg_end(toks, lp + 1, rp_end - 1);
+                    if tok_kind(toks, a0_e) == TOK_COMMA {
+                        let acc: i64 = mmio_access_code(toks, src, a0_e + 1);
+                        if acc > 0 {
+                            mhead = fmx_ast_push(mmio_env, acc, fmx_ast_a(toks, vpos), fmx_ast_b(toks, vpos), mhead);
+                        }
+                    }
+                }
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p2(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_IF {
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_a0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            var ei_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+            while ei_sid >= 0 {
+                errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, ei_sid), fc2_mod_stmt_p1(bm, ei_sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+                errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p2(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+                errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_a0(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+                ei_sid = fc2_mod_stmt_a1(bm, ei_sid);
+            }
+        } else if sk == FC2_STMT_WHILE {
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            let fmode: i64 = fc2_mod_stmt_a2(bm, sid);
+            if fmode == 0 || fmode == 1 {
+                errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_a0(bm, sid), fc2_mod_stmt_a1(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            } else {
+                errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p1(bm, sid), fc2_mod_stmt_a0(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            }
+            errs += cl_p32_walk_mod_block(v2, bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            errs += cl_p32_scan_span(v2, toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+            let arm_s: i64 = fc2_mod_stmt_p2(bm, sid);
+            let arm_c: i64 = fc2_mod_stmt_a0(bm, sid);
+            var ai: i64 = 0;
+            while ai < arm_c {
+                errs += cl_p32_walk_mod_block(v2, bm, fc2_match_arm_body(bm, arm_s + ai), toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, mhead, ptr_env, phead);
+                ai += 1;
+            }
+        }
+        i += 1;
+    }
+    return errs;
+}
+
+fn check_p32_p33_block(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    block_start: i64,
+    block_end: i64,
+    fn_pos: i64,
+    raw_mem_depth: i64,
+    raw_asm_depth: i64,
+    mmio_env: i64,
+    init_mhead: i64,
+    ptr_env: i64,
+    init_phead: i64
+) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, block_start + 1, block_end - 1);
+    let errs: i64 = cl_p32_walk_mod_block(v2, bm, root_blk, toks, src, diag_out, fn_pos, raw_mem_depth, raw_asm_depth, mmio_env, init_mhead, ptr_env, init_phead);
+    fc2_module_free(bm);
     return errs;
 }
 
@@ -2528,6 +2600,99 @@ fn cl_check_vla_layout_query(
     return -1;
 }
 
+fn cl_vla_scan_span(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    s: i64,
+    e: i64,
+    vla_vars: i64,
+    n_vla_vars: i64,
+    inout errs: i64
+) using (FFI) {
+    var q: i64 = s;
+    while q < e && tok_kind(toks, q) != TOK_EOF {
+        if is_layout_query_kw(toks, src, q) {
+            let next_q: i64 = cl_check_vla_layout_query(toks, src, diag_out, fn_pos, q, vla_vars, n_vla_vars, inout errs);
+            if next_q >= 0 {
+                q = next_q;
+                continue;
+            }
+        }
+        q += 1;
+    }
+}
+
+fn cl_vla_walk_mod_block(
+    bm: FcoreV2Module,
+    blk_id: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    vla_vars: i64,
+    inout n_vla_vars: i64,
+    inout errs: i64
+) using (FFI) {
+    if blk_id < 0 { return; }
+    let n: i64 = fc2_mod_block_count(bm, blk_id);
+    var i: i64 = 0;
+    while i < n {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, i);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_LET {
+            let lname: i64 = fc2_mod_stmt_p0(bm, sid);
+            let lty: i64 = fc2_mod_stmt_p1(bm, sid);
+            let has_init: bool = fc2_mod_stmt_a1(bm, sid) != 0;
+            if lty >= 0 && lname >= 0 {
+                let le: i64 = if has_init { fc2_mod_stmt_p2(bm, sid) - 1 } else { skip_c_type_tokens(toks, src, lty) };
+                if vla_span_contains_type(toks, src, lty, le) >= 0 {
+                    fmx_ast_push(vla_vars, 1, lname, 0, 0);
+                    n_vla_vars += 1;
+                }
+            }
+            if has_init {
+                cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p2(bm, sid), fc2_mod_stmt_a0(bm, sid), vla_vars, n_vla_vars, inout errs);
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p1(bm, sid), fc2_mod_stmt_p2(bm, sid), vla_vars, n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+            cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), vla_vars, n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_IF {
+            cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), vla_vars, n_vla_vars, inout errs);
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_a0(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+            var ei_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+            while ei_sid >= 0 {
+                cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(bm, ei_sid), fc2_mod_stmt_p1(bm, ei_sid), vla_vars, n_vla_vars, inout errs);
+                cl_vla_walk_mod_block(bm, fc2_mod_stmt_p2(bm, ei_sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+                cl_vla_walk_mod_block(bm, fc2_mod_stmt_a0(bm, ei_sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+                ei_sid = fc2_mod_stmt_a1(bm, ei_sid);
+            }
+        } else if sk == FC2_STMT_WHILE {
+            cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), vla_vars, n_vla_vars, inout errs);
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            cl_vla_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            cl_vla_scan_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), vla_vars, n_vla_vars, inout errs);
+            let arm_s: i64 = fc2_mod_stmt_p2(bm, sid);
+            let arm_c: i64 = fc2_mod_stmt_a0(bm, sid);
+            var ai: i64 = 0;
+            while ai < arm_c {
+                cl_vla_walk_mod_block(bm, fc2_match_arm_body(bm, arm_s + ai), toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+                ai += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
 fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
 
@@ -2645,7 +2810,7 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                     }
                     if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
                 }
-                if is_c_abi_fn && cur > rp_end && tok_kind(toks, rp_end) == TOK_ARROW {
+                if is_c_abi_fn && cur > rp_end && fc2_fn_hdr_has_ret(v2, hi) {
                     let vret: i64 = vla_span_contains_type(toks, src, rp_end + 1, cur);
                     if vret >= 0 {
                         emit_diag_ident_with_hint(
@@ -2659,43 +2824,16 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             }
             if hi >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-                    var bq: i64 = cur + 1;
-                    while bq < body_end - 1 && tok_kind(toks, bq) != TOK_EOF {
-                        if (tok_is_kw(toks, src, bq, "let") || tok_is_kw(toks, src, bq, "var"))
-                            && tok_kind(toks, bq + 1) == TOK_IDENT && tok_kind(toks, bq + 2) == TOK_COLON {
-                            let lname: i64 = bq + 1;
-                            let lty: i64 = bq + 3;
-                            let le: i64 = cl_skip_to_eq_or_semi(toks, lty, body_end - 1, true);
-                            if vla_span_contains_type(toks, src, lty, le) >= 0 {
-                                fmx_ast_push(vla_vars, 1, lname, 0, 0);
-                                n_vla_vars += 1;
-                            }
-                        }
-                        if is_layout_query_kw(toks, src, bq) {
-                            let next_bq: i64 = cl_check_vla_layout_query(toks, src, diag_out, fn_pos, bq, vla_vars, n_vla_vars, inout errs);
-                            if next_bq >= 0 {
-                                bq = next_bq;
-                                continue;
-                            }
-                        }
-                        bq += 1;
-                    }
+                var bm: FcoreV2Module = fc2_module_new();
+                let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
+                cl_vla_walk_mod_block(bm, root_blk, toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
+                fc2_module_free(bm);
             }
             fmx_ast_free(vla_vars);
         } else if dk == FC2_DECL_GLOBAL {
             let gp_s: i64 = fmx_ast_b(v2.decls, di);
             let gp_e: i64 = if di + 1 < v2.n_decls { fmx_ast_a(v2.decls, di + 1) } else { gp_s + 16 };
-            var gq: i64 = gp_s;
-            while gq < gp_e && tok_kind(toks, gq) != TOK_EOF {
-                if is_layout_query_kw(toks, src, gq) {
-                    let next_gq: i64 = cl_check_vla_layout_query(toks, src, diag_out, -1, gq, 0, 0, inout errs);
-                    if next_gq >= 0 {
-                        gq = next_gq;
-                        continue;
-                    }
-                }
-                gq += 1;
-            }
+            cl_vla_scan_span(toks, src, diag_out, -1, gp_s, gp_e, 0, 0, inout errs);
         }
         di += 1;
     }
