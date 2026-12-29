@@ -490,6 +490,126 @@ fn ghost_list_contains(arr: i64, n: i64, toks: i64, src: i64, name_pos: i64) -> 
     return false;
 }
 
+fn chk_ghost_check_expr_span(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    span_s: i64,
+    span_e: i64,
+    eff_fns: i64,
+    n_eff: i64
+) -> i64 using (FFI) {
+    if span_s >= span_e {
+        return 0;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout m, toks, src, span_s, span_e, 0, inout root_id, 0, 0);
+    var errs: i64 = 0;
+    var i: i64 = 0;
+    while i < m.n_exprs {
+        let eid: ExprId = expr_id_new(i);
+        if fc2_expr_call_is_raw(m, toks, src, eid) {
+            let rtok: i64 = fc2_expr_aux(m, eid);
+            emit_diag(diag_out, src, toks, rtok, "E4002", fn_pos, "`raw(...)` block is forbidden inside `ghost`/`observe` proof code");
+            errs += 1;
+        } else if fc2_expr_op(m, eid) == FC2_EXPR_CALL {
+            let ctok: i64 = fc2_expr_aux(m, eid);
+            if ctok >= 0 && ghost_list_contains(eff_fns, n_eff, toks, src, ctok) {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, ctok, "E4002", fn_pos,
+                    "ghost/observe code cannot call non-pure or FFI function `", ctok, "`",
+                    "call only pure functions or `ghost fn` helpers inside proof statements"
+                );
+                errs += 1;
+            }
+        }
+        i += 1;
+    }
+    fc2_module_free(m);
+    return errs;
+}
+
+fn chk_ghost_walk_block(
+    m: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_pos: i64,
+    bid: i64,
+    eff_fns: i64,
+    n_eff: i64,
+    ghost_locals: i64,
+    inout n_gl: i64,
+    allow_local_vars: bool
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let count: i64 = fc2_mod_block_count(m, bid);
+    var i: i64 = 0;
+    while i < count {
+        let sid: i64 = fc2_mod_block_item(m, bid, i);
+        let kind: i64 = fc2_mod_stmt_kind(m, sid);
+        if kind == FC2_STMT_LET {
+            if allow_local_vars {
+                let lname: i64 = fc2_mod_stmt_p0(m, sid);
+                fmx_ast_push(ghost_locals, 1, lname, 0, 0);
+                n_gl += 1;
+            }
+            if fc2_mod_stmt_a1(m, sid) != 0 {
+                errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p2(m, sid), fc2_mod_stmt_a0(m, sid), eff_fns, n_eff);
+            }
+        } else if kind == FC2_STMT_ASSIGN {
+            let lhs_tok: i64 = fc2_mod_stmt_p0(m, sid);
+            if !ghost_list_contains(ghost_locals, n_gl, toks, src, lhs_tok) {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, lhs_tok, "E4002", fn_pos,
+                    "ghost/observe code cannot mutate runtime variable `", lhs_tok, "`",
+                    "ghost code is erased at zero runtime cost and must be side-effect-free"
+                );
+                errs += 1;
+            }
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p1(m, sid), fc2_mod_stmt_p2(m, sid), eff_fns, n_eff);
+        } else if kind == FC2_STMT_ASSIGN_OP {
+            let lhs_tok: i64 = fc2_mod_stmt_a0(m, sid);
+            if !ghost_list_contains(ghost_locals, n_gl, toks, src, lhs_tok) {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, lhs_tok, "E4002", fn_pos,
+                    "ghost/observe code cannot mutate runtime variable `", lhs_tok, "`",
+                    "ghost code is erased at zero runtime cost and must be side-effect-free"
+                );
+                errs += 1;
+            }
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p1(m, sid), fc2_mod_stmt_p2(m, sid), eff_fns, n_eff);
+        } else if kind == FC2_STMT_EXPR {
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), eff_fns, n_eff);
+        } else if kind == FC2_STMT_RETURN {
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), eff_fns, n_eff);
+        } else if kind == FC2_STMT_BLOCK {
+            errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+        } else if kind == FC2_STMT_IF {
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), eff_fns, n_eff);
+            errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, fc2_mod_stmt_p2(m, sid), eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+            let else_if_sid: i64 = fc2_mod_stmt_a1(m, sid);
+            let else_blk: i64 = fc2_mod_stmt_a0(m, sid);
+            if else_if_sid >= 0 {
+                errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, fc2_mod_stmt_p2(m, else_if_sid), eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+            } else if else_blk >= 0 {
+                errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, else_blk, eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+            }
+        } else if kind == FC2_STMT_WHILE {
+            errs += chk_ghost_check_expr_span(toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), eff_fns, n_eff);
+            errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, fc2_mod_stmt_p2(m, sid), eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+        } else if kind == FC2_STMT_LOOP_LABELED {
+            errs += chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, fc2_mod_stmt_p0(m, sid), eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+        }
+        i += 1;
+    }
+    return errs;
+}
+
 fn check_ghost_span_purity(
     toks: i64,
     src: i64,
@@ -501,178 +621,66 @@ fn check_ghost_span_purity(
     n_eff: i64,
     allow_local_vars: bool
 ) -> i64 using (FFI) {
-    while true {
-        var errs: i64 = 0;
-        let ghost_locals: i64 = fmx_ast_new();
-        var n_gl: i64 = 0;
-        var p: i64 = span_s;
-        while p < span_e && tok_kind(toks, p) != TOK_EOF {
-            let k: i64 = tok_kind(toks, p);
-            // Track ghost-local declarations (`let x = ...`, `var x = ...`) inside ghost fn / ghost block
-            if allow_local_vars && (tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var")) && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_IDENT {
-                fmx_ast_push(ghost_locals, 1, p + 1, 0, 0);
-                n_gl += 1;
-                p += 2;
-                if p < span_e && tok_kind(toks, p) == TOK_COLON {
-                    p = chk_skip_type(toks, src, p + 1);
-                }
-                if p < span_e && tok_kind(toks, p) == TOK_EQ {
-                    p += 1;
-                }
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "raw") && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_LPAREN {
-                emit_diag(diag_out, src, toks, p, "E4002", fn_pos, "`raw(...)` block is forbidden inside `ghost`/`observe` proof code");
-                errs += 1;
-                p += 1;
-                continue;
-            }
-            // Reject calling non-pure / FFI / extern functions inside ghost code
-            if k == TOK_IDENT && p + 1 < span_e && tok_kind(toks, p + 1) == TOK_LPAREN {
-                if ghost_list_contains(eff_fns, n_eff, toks, src, p) {
-                    emit_diag_ident_with_hint(
-                        diag_out, src, toks, p, "E4002", fn_pos,
-                        "ghost/observe code cannot call non-pure or FFI function `", p, "`",
-                        "call only pure functions or `ghost fn` helpers inside proof statements"
-                    );
-                    errs += 1;
-                }
-            }
-            // Reject mutating non-ghost runtime variables/fields/slices (`x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`)
-            if k == TOK_IDENT && !(p > span_s && (tok_is_kw(toks, src, p - 1, "let") || tok_is_kw(toks, src, p - 1, "var"))) {
-                var rhs_op: i64 = p + 1;
-                while rhs_op < span_e {
-                    let rk: i64 = tok_kind(toks, rhs_op);
-                    if rk == TOK_DOT && rhs_op + 1 < span_e && tok_kind(toks, rhs_op + 1) == TOK_IDENT {
-                        rhs_op += 2;
-                    } else if rk == TOK_LBRACKET {
-                        rhs_op = skip_balanced(toks, rhs_op, TOK_LBRACKET, TOK_RBRACKET);
-                    } else {
-                        break;
-                    }
-                }
-                if rhs_op < span_e && ghost_is_assign_op(tok_kind(toks, rhs_op)) {
-                    if !ghost_list_contains(ghost_locals, n_gl, toks, src, p) {
-                        emit_diag_ident_with_hint(
-                            diag_out, src, toks, p, "E4002", fn_pos,
-                            "ghost/observe code cannot mutate runtime variable `", p, "`",
-                            "ghost code is erased at zero runtime cost and must be side-effect-free"
-                        );
-                        errs += 1;
-                        p = rhs_op + 1;
-                        continue;
-                    }
-                }
-            }
-            p += 1;
-        }
-        fmx_ast_free(ghost_locals);
-        return errs;
+    if span_s >= span_e {
+        return 0;
     }
-    return 0;
+    var m: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout m, toks, src, span_s, span_e);
+    let ghost_locals: i64 = fmx_ast_new();
+    var n_gl: i64 = 0;
+    let errs: i64 = chk_ghost_walk_block(m, toks, src, diag_out, fn_pos, root_blk, eff_fns, n_eff, ghost_locals, inout n_gl, allow_local_vars);
+    fmx_ast_free(ghost_locals);
+    fc2_module_free(m);
+    return errs;
 }
 
 fn check_ghost_purity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
-    while true {
-        // Pass 1: Collect all effectful (`using(...)`) and `extern` function names from FcoreV2Module
-        let eff_fns: i64 = fmx_ast_new();
-        var n_eff: i64 = 0;
-        var di: i64 = 0;
-        while di < v2.n_decls {
-            if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
-                let df: i64 = fmx_ast_c(v2.decls, di);
-                let fn_name: i64 = fmx_ast_b(v2.decls, di) + 1;
-                if (df & FC2_DFLAG_EXTERN) != 0 {
+    // Pass 1: Collect all effectful (`using(...)`) and `extern` function names from FcoreV2Module
+    let eff_fns: i64 = fmx_ast_new();
+    var n_eff: i64 = 0;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
+            let df: i64 = fmx_ast_c(v2.decls, di);
+            let fn_name: i64 = fmx_ast_b(v2.decls, di) + 1;
+            if (df & FC2_DFLAG_EXTERN) != 0 {
+                fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
+                n_eff += 1;
+            } else {
+                let hi: i64 = fc2_find_fn_hdr(v2, fn_name);
+                if fc2_fn_hdr_has_using(v2, hi) {
                     fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
                     n_eff += 1;
-                } else {
-                    let hi: i64 = fc2_find_fn_hdr(v2, fn_name);
-                    if fc2_fn_hdr_has_using(v2, hi) {
-                        fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
-                        n_eff += 1;
-                    }
                 }
             }
-            di += 1;
         }
-
-        // Pass 2: Validate `ghost fn` declarations and in-body `ghost` / `observe` statements via v2.decls/fn_hdr
-        var errs: i64 = 0;
-        var di2: i64 = 0;
-        while di2 < v2.n_decls {
-            let dk2: i64 = fmx_ast_tag(v2.decls, di2);
-            if dk2 == FC2_DECL_GHOST_FN {
-                let gfn: i64 = fmx_ast_b(v2.decls, di2) + 1;
-                let ghi: i64 = fc2_find_fn_hdr(v2, gfn);
-                if ghi >= 0 {
-                    let glp: i64 = fc2_fn_hdr_lparen(v2, ghi);
-                    let grp: i64 = fc2_fn_hdr_after_params(v2, ghi);
-                    if glp >= 0 && grp >= 0 && tok_kind(toks, glp) == TOK_LPAREN {
-                        var pp: i64 = glp + 1;
-                        while pp < grp - 1 {
-                            if tok_is_kw(toks, src, pp, "inout") {
-                                emit_diag(diag_out, src, toks, pp, "E4002", gfn, "`ghost fn` cannot take `inout` mutable parameters");
-                                errs += 1;
-                            }
-                            pp += 1;
-                        }
-                    }
-                    if fc2_fn_hdr_has_using(v2, ghi) {
-                        let up: i64 = skip_fn_ret(toks, src, grp);
-                        emit_diag(diag_out, src, toks, up, "E4002", gfn, "`ghost fn` cannot declare `using(...)` runtime effects");
-                        errs += 1;
-                    }
-                    let gbp: i64 = fc2_fn_hdr_body_pos(v2, ghi);
-                    if gbp >= 0 && tok_kind(toks, gbp) == TOK_LBRACE {
-                        let grb: i64 = skip_balanced(toks, gbp, TOK_LBRACE, TOK_RBRACE);
-                        errs += check_ghost_span_purity(toks, src, diag_out, gfn, gbp + 1, grb - 1, eff_fns, n_eff, true);
-                    }
-                }
-            } else if dk2 == FC2_DECL_FN && (fmx_ast_c(v2.decls, di2) & (FC2_DFLAG_EXTERN | FC2_DFLAG_SUBSCRIPT)) == 0 {
-                let fname: i64 = fmx_ast_b(v2.decls, di2) + 1;
-                let hi: i64 = fc2_find_fn_hdr(v2, fname);
-                let cur: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
-                if cur >= 0 && tok_kind(toks, cur) == TOK_LBRACE {
-                    let rb: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    var bp: i64 = cur + 1;
-                    while bp < rb - 1 && tok_kind(toks, bp) != TOK_EOF {
-                        if tok_is_kw(toks, src, bp, "ghost") {
-                            if tok_kind(toks, bp + 1) == TOK_LBRACE {
-                                let gb_end: i64 = skip_balanced(toks, bp + 1, TOK_LBRACE, TOK_RBRACE);
-                                errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 2, gb_end - 1, eff_fns, n_eff, true);
-                                bp = gb_end;
-                                continue;
-                            }
-                            var gs_end: i64 = bp + 1;
-                            while gs_end < rb - 1 && tok_kind(toks, gs_end) != TOK_SEMI && tok_kind(toks, gs_end) != TOK_EOF {
-                                gs_end += 1;
-                            }
-                            let is_glet: bool = tok_is_kw(toks, src, bp + 1, "let") || tok_is_kw(toks, src, bp + 1, "var");
-                            errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 1, gs_end, eff_fns, n_eff, is_glet);
-                            bp = gs_end;
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
-                        }
-                        if tok_is_kw(toks, src, bp, "observe") {
-                            var os_end: i64 = bp + 1;
-                            while os_end < rb - 1 && tok_kind(toks, os_end) != TOK_SEMI && tok_kind(toks, os_end) != TOK_EOF {
-                                os_end += 1;
-                            }
-                            errs += check_ghost_span_purity(toks, src, diag_out, fname, bp + 1, os_end, eff_fns, n_eff, false);
-                            bp = os_end;
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
-                        }
-                        bp += 1;
-                    }
-                }
-            }
-            di2 += 1;
-        }
-        fmx_ast_free(eff_fns);
-        return errs;
+        di += 1;
     }
-    return 0;
+
+    // Pass 2: Validate structured ghost/observe IR entries from FcoreV2Module
+    var errs: i64 = 0;
+    var gi: i64 = 0;
+    while gi < v2.n_ghost_items {
+        let gfn: i64 = fc2_ghost_fn_pos(v2, gi);
+        let gkind: i64 = fc2_ghost_kind(v2, gi);
+        let kw_tok: i64 = fc2_ghost_kw_tok(v2, gi);
+        let span_s: i64 = fc2_ghost_span_s(v2, gi);
+        let span_e: i64 = fc2_ghost_span_e(v2, gi);
+        if gkind == FC2_GHOST_FN_INOUT {
+            emit_diag(diag_out, src, toks, kw_tok, "E4002", gfn, "`ghost fn` cannot take `inout` mutable parameters");
+            errs += 1;
+        } else if gkind == FC2_GHOST_FN_USING {
+            emit_diag(diag_out, src, toks, kw_tok, "E4002", gfn, "`ghost fn` cannot declare `using(...)` runtime effects");
+            errs += 1;
+        } else if gkind == FC2_GHOST_FN_BODY || gkind == FC2_GHOST_BLOCK || gkind == FC2_GHOST_LET {
+            errs += check_ghost_span_purity(toks, src, diag_out, gfn, span_s, span_e, eff_fns, n_eff, true);
+        } else if gkind == FC2_GHOST_ASSERT || gkind == FC2_GHOST_STMT || gkind == FC2_GHOST_OBSERVE {
+            errs += check_ghost_span_purity(toks, src, diag_out, gfn, span_s, span_e, eff_fns, n_eff, false);
+        }
+        gi += 1;
+    }
+    fmx_ast_free(eff_fns);
+    return errs;
 }
 
 // ============================================================================
@@ -692,43 +700,6 @@ const CHK_CONTRACT_ENSURES: i64 = 3;
 const CHK_CONTRACT_OBSERVE: i64 = 4;
 const CHK_CONTRACT_GHOST_ASSERT: i64 = 5;
 const CHK_CONTRACT_BOUNDS: i64 = 6;
-
-fn chk_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    while true {
-        var p: i64 = pos;
-        if tok_kind(toks, p) == TOK_STAR {
-            p += 1;
-            if tok_is_kw(toks, src, p, "var") {
-                p += 1;
-            }
-            return chk_skip_type(toks, src, p);
-        }
-        if tok_kind(toks, p) == TOK_LBRACKET {
-            return skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-        }
-        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
-            return chk_skip_type(toks, src, p + 1);
-        }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
-            p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(toks, p) == TOK_ARROW {
-                p = chk_skip_type(toks, src, p + 1);
-            }
-            return p;
-        }
-        if tok_kind(toks, p) == TOK_IDENT {
-            p += 1;
-            while tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
-                p += 2;
-            }
-            if tok_kind(toks, p) == TOK_LBRACKET {
-                p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-            }
-        }
-        return p;
-    }
-    return pos;
-}
 
 fn chk_dump_bce_kind(out: i64, gk: i64) using (FFI) {
     if gk == 1 { fmx_str_push_cstr(out, "min_len"); }
@@ -752,20 +723,36 @@ fn chk_dump_contract_kind(out: i64, ck: i64) using (FFI) {
     else { fmx_str_push_cstr(out, "contract"); }
 }
 
-fn chk_parse_signed_int(toks: i64, s: i64, e: i64, inout out_val: i64) -> bool using (FFI) {
+fn chk_extract_signed_int_ir(m: FcoreV2Module, eid: ExprId, inout out_val: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) { return false; }
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_CONST_INT {
+        out_val = fc2_expr_aux(m, eid);
+        return true;
+    }
+    if op == FC2_EXPR_UNOP && fc2_expr_aux(m, eid) == TOK_MINUS {
+        let inner: ExprId = fc2_expr_lhs(m, eid);
+        if expr_id_is_valid(inner) && fc2_expr_op(m, inner) == FC2_EXPR_CONST_INT {
+            out_val = 0 - fc2_expr_aux(m, inner);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn chk_parse_signed_int(toks: i64, src: i64, s: i64, e: i64, inout out_val: i64) -> bool using (FFI) {
     if s >= e { return false; }
-    var p: i64 = s;
-    var neg: bool = false;
-    if tok_kind(toks, p) == TOK_MINUS {
-        neg = true;
-        p += 1;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, s, e, 0, inout root_id, 0, 0);
+    var ok: bool = false;
+    if np == e && root_id >= 0 {
+        ok = chk_extract_signed_int_ir(m, expr_id_new(root_id), inout out_val);
     }
-    if p + 1 != e || tok_kind(toks, p) != TOK_INT {
-        return false;
-    }
-    let v: i64 = fmx_ast_c(toks, p);
-    if neg { out_val = 0 - v; } else { out_val = v; }
-    return true;
+    fc2_module_free(m);
+    return ok;
 }
 
 fn chk_iv_find(iv: i64, n_iv: i64, toks: i64, src: i64, var_tok: i64) -> i64 using (FFI) {
@@ -821,54 +808,51 @@ fn chk_iv_narrow(
     return n_iv + 1;
 }
 
+fn chk_assume_conj_ir(m: FcoreV2Module, eid: ExprId, iv: i64, n_iv: i64, toks: i64, src: i64) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || fc2_expr_op(m, eid) != FC2_EXPR_BINOP {
+        return n_iv;
+    }
+    let op: i64 = fc2_expr_aux(m, eid);
+    let lhs: ExprId = fc2_expr_lhs(m, eid);
+    let rhs_e: ExprId = fc2_expr_rhs(m, eid);
+    if op == TOK_ANDAND {
+        let n1: i64 = chk_assume_conj_ir(m, lhs, iv, n_iv, toks, src);
+        return chk_assume_conj_ir(m, rhs_e, iv, n1, toks, src);
+    }
+    if expr_id_is_valid(lhs) && fc2_expr_op(m, lhs) == FC2_EXPR_IDENT {
+        var rhs: i64 = 0;
+        if chk_extract_signed_int_ir(m, rhs_e, inout rhs) {
+            let vtok: i64 = fc2_expr_aux(m, lhs);
+            if op == TOK_GE { return chk_iv_narrow(iv, n_iv, toks, src, vtok, true, rhs, false, 0); }
+            if op == TOK_GT { return chk_iv_narrow(iv, n_iv, toks, src, vtok, true, rhs + 1, false, 0); }
+            if op == TOK_LE { return chk_iv_narrow(iv, n_iv, toks, src, vtok, false, 0, true, rhs); }
+            if op == TOK_LT { return chk_iv_narrow(iv, n_iv, toks, src, vtok, false, 0, true, rhs - 1); }
+            if op == TOK_EQEQ { return chk_iv_narrow(iv, n_iv, toks, src, vtok, true, rhs, true, rhs); }
+        }
+    }
+    return n_iv;
+}
+
 fn chk_assume_conj(iv: i64, n_iv: i64, toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
+    if raw_s >= raw_e { return n_iv; }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, raw_s, raw_e, 0, inout root_id, 0, 0);
     var cur_n: i64 = n_iv;
-    var s: i64 = raw_s;
-    var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
+    if np == raw_e && root_id >= 0 {
+        cur_n = chk_assume_conj_ir(m, expr_id_new(root_id), iv, cur_n, toks, src);
     }
-    var seg_s: i64 = s;
-    while seg_s < e {
-        var seg_e: i64 = seg_s;
-        while seg_e < e {
-            let ck: i64 = tok_kind(toks, seg_e);
-            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
-            else if ck == TOK_ANDAND { break; }
-            else { seg_e += 1; }
-        }
-        var as: i64 = seg_s;
-        var ae: i64 = seg_e;
-        while as < ae && tok_kind(toks, as) == TOK_LPAREN && skip_balanced(toks, as, TOK_LPAREN, TOK_RPAREN) == ae {
-            as += 1;
-            ae -= 1;
-        }
-        if ae - as >= 3 && tok_kind(toks, as) == TOK_IDENT {
-            let op: i64 = tok_kind(toks, as + 1);
-            var rhs: i64 = 0;
-            if chk_parse_signed_int(toks, as + 2, ae, inout rhs) {
-                if op == TOK_GE { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs, false, 0); }
-                else if op == TOK_GT { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs + 1, false, 0); }
-                else if op == TOK_LE { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, false, 0, true, rhs); }
-                else if op == TOK_LT { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, false, 0, true, rhs - 1); }
-                else if op == TOK_EQEQ { cur_n = chk_iv_narrow(iv, cur_n, toks, src, as, true, rhs, true, rhs); }
-            }
-        }
-        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
-            seg_s = seg_e + 1;
-        } else {
-            break;
-        }
-    }
+    fc2_module_free(m);
     return cur_n;
 }
 
-fn chk_eval_atom_with_iv(
+fn chk_eval_atom_ir(
+    m: FcoreV2Module,
+    eid: ExprId,
     toks: i64,
     src: i64,
-    raw_s: i64,
-    raw_e: i64,
     iv: i64,
     n_iv: i64,
     inout w_var: i64,
@@ -876,39 +860,23 @@ fn chk_eval_atom_with_iv(
     inout w_op: i64,
     inout w_rhs: i64
 ) -> i64 using (FFI) {
-    var s: i64 = raw_s;
-    var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
+    if !expr_id_is_valid(eid) { return CHK_PROOF_UNKNOWN; }
+    let ek: i64 = fc2_expr_op(m, eid);
+    if ek == FC2_EXPR_CONST_BOOL {
+        if fc2_expr_aux(m, eid) != 0 { return CHK_PROOF_PROVEN; }
+        w_var = -1; w_val = 0; w_op = TOK_EQEQ; w_rhs = 1;
+        return CHK_PROOF_VIOLATED;
     }
-    if s + 1 == e {
-        if tok_is_kw(toks, src, s, "true") { return CHK_PROOF_PROVEN; }
-        if tok_is_kw(toks, src, s, "false") {
-            w_var = -1; w_val = 0; w_op = TOK_EQEQ; w_rhs = 1;
-            return CHK_PROOF_VIOLATED;
-        }
+    if ek != FC2_EXPR_BINOP { return CHK_PROOF_UNKNOWN; }
+    let op_k: i64 = fc2_expr_aux(m, eid);
+    if !(op_k == TOK_LT || op_k == TOK_LE || op_k == TOK_GT || op_k == TOK_GE || op_k == TOK_EQEQ || op_k == TOK_NE) {
+        return CHK_PROOF_UNKNOWN;
     }
-    var op_pos: i64 = -1;
-    var op_k: i64 = 0;
-    var p: i64 = s;
-    while p < e {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN {
-            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            continue;
-        }
-        if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE {
-            op_pos = p;
-            op_k = k;
-            break;
-        }
-        p += 1;
-    }
-    if op_pos < 0 { return CHK_PROOF_UNKNOWN; }
+    let lhs_e: ExprId = fc2_expr_lhs(m, eid);
+    let rhs_e: ExprId = fc2_expr_rhs(m, eid);
     var lhs: i64 = 0;
     var rhs: i64 = 0;
-    if chk_parse_signed_int(toks, s, op_pos, inout lhs) && chk_parse_signed_int(toks, op_pos + 1, e, inout rhs) {
+    if chk_extract_signed_int_ir(m, lhs_e, inout lhs) && chk_extract_signed_int_ir(m, rhs_e, inout rhs) {
         var ok: bool = false;
         if op_k == TOK_LT { ok = lhs < rhs; }
         else if op_k == TOK_LE { ok = lhs <= rhs; }
@@ -920,9 +888,10 @@ fn chk_eval_atom_with_iv(
         w_var = -1; w_val = lhs; w_op = op_k; w_rhs = rhs;
         return CHK_PROOF_VIOLATED;
     }
-    if op_pos == s + 1 && tok_kind(toks, s) == TOK_IDENT && chk_parse_signed_int(toks, op_pos + 1, e, inout rhs) {
-        let idx: i64 = chk_iv_find(iv, n_iv, toks, src, s);
-        w_var = s;
+    if expr_id_is_valid(lhs_e) && fc2_expr_op(m, lhs_e) == FC2_EXPR_IDENT && chk_extract_signed_int_ir(m, rhs_e, inout rhs) {
+        let vtok: i64 = fc2_expr_aux(m, lhs_e);
+        let idx: i64 = chk_iv_find(iv, n_iv, toks, src, vtok);
+        w_var = vtok;
         w_op = op_k;
         w_rhs = rhs;
         if idx >= 0 {
@@ -972,6 +941,51 @@ fn chk_eval_atom_with_iv(
     return CHK_PROOF_UNKNOWN;
 }
 
+fn chk_eval_pred_ir(
+    m: FcoreV2Module,
+    eid: ExprId,
+    toks: i64,
+    src: i64,
+    iv: i64,
+    n_iv: i64,
+    inout w_var: i64,
+    inout w_val: i64,
+    inout w_op: i64,
+    inout w_rhs: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) { return CHK_PROOF_UNKNOWN; }
+    if fc2_expr_op(m, eid) == FC2_EXPR_BINOP && fc2_expr_aux(m, eid) == TOK_ANDAND {
+        var lv: i64 = -1;
+        var lval: i64 = 0;
+        var lop: i64 = 0;
+        var lrhs: i64 = 0;
+        let ls: i64 = chk_eval_pred_ir(m, fc2_expr_lhs(m, eid), toks, src, iv, n_iv, inout lv, inout lval, inout lop, inout lrhs);
+        if ls == CHK_PROOF_VIOLATED {
+            w_var = lv; w_val = lval; w_op = lop; w_rhs = lrhs;
+            return CHK_PROOF_VIOLATED;
+        }
+        var rv: i64 = -1;
+        var rval: i64 = 0;
+        var rop: i64 = 0;
+        var rrhs: i64 = 0;
+        let rs: i64 = chk_eval_pred_ir(m, fc2_expr_rhs(m, eid), toks, src, iv, n_iv, inout rv, inout rval, inout rop, inout rrhs);
+        if rs == CHK_PROOF_VIOLATED {
+            w_var = rv; w_val = rval; w_op = rop; w_rhs = rrhs;
+            return CHK_PROOF_VIOLATED;
+        }
+        if ls == CHK_PROOF_UNKNOWN {
+            w_var = lv; w_val = lval; w_op = lop; w_rhs = lrhs;
+            return CHK_PROOF_UNKNOWN;
+        }
+        if rs == CHK_PROOF_UNKNOWN {
+            w_var = rv; w_val = rval; w_op = rop; w_rhs = rrhs;
+            return CHK_PROOF_UNKNOWN;
+        }
+        return CHK_PROOF_PROVEN;
+    }
+    return chk_eval_atom_ir(m, eid, toks, src, iv, n_iv, inout w_var, inout w_val, inout w_op, inout w_rhs);
+}
+
 fn chk_eval_pred_with_iv(
     toks: i64,
     src: i64,
@@ -984,42 +998,18 @@ fn chk_eval_pred_with_iv(
     inout w_op: i64,
     inout w_rhs: i64
 ) -> i64 using (FFI) {
-    var s: i64 = raw_s;
-    var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
+    if raw_s >= raw_e { return CHK_PROOF_PROVEN; }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, raw_s, raw_e, 0, inout root_id, 0, 0);
+    var st: i64 = CHK_PROOF_UNKNOWN;
+    if np == raw_e && root_id >= 0 {
+        st = chk_eval_pred_ir(m, expr_id_new(root_id), toks, src, iv, n_iv, inout w_var, inout w_val, inout w_op, inout w_rhs);
     }
-    var overall: i64 = CHK_PROOF_PROVEN;
-    var seg_s: i64 = s;
-    while seg_s < e {
-        var seg_e: i64 = seg_s;
-        while seg_e < e {
-            let ck: i64 = tok_kind(toks, seg_e);
-            if ck == TOK_LPAREN { seg_e = skip_balanced(toks, seg_e, TOK_LPAREN, TOK_RPAREN); }
-            else if ck == TOK_ANDAND { break; }
-            else { seg_e += 1; }
-        }
-        var av: i64 = -1;
-        var aval: i64 = 0;
-        var aop: i64 = 0;
-        var arhs: i64 = 0;
-        let st: i64 = chk_eval_atom_with_iv(toks, src, seg_s, seg_e, iv, n_iv, inout av, inout aval, inout aop, inout arhs);
-        if st == CHK_PROOF_VIOLATED {
-            w_var = av; w_val = aval; w_op = aop; w_rhs = arhs;
-            return CHK_PROOF_VIOLATED;
-        }
-        if st == CHK_PROOF_UNKNOWN && overall == CHK_PROOF_PROVEN {
-            overall = CHK_PROOF_UNKNOWN;
-            w_var = av; w_val = aval; w_op = aop; w_rhs = arhs;
-        }
-        if seg_e < e && tok_kind(toks, seg_e) == TOK_ANDAND {
-            seg_s = seg_e + 1;
-        } else {
-            break;
-        }
-    }
-    return overall;
+    fc2_module_free(m);
+    return st;
 }
 
 fn chk_collect_contracts_and_ghosts(
@@ -1082,97 +1072,57 @@ fn chk_collect_contracts_and_ghosts(
                     wi += 1;
                 }
             }
-            let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
-                let body_end: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                var bp: i64 = p + 1;
-                while bp < body_end - 1 && tok_kind(toks, bp) != TOK_EOF {
-                    if tok_is_kw(toks, src, bp, "ghost") {
-                        let gtok: i64 = bp;
-                        bp += 1;
-                        if tok_is_kw(toks, src, bp, "assert") {
-                            bp += 1;
-                            let cs: i64 = bp;
-                            var ce: i64 = bp;
-                            while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
-                                else { ce += 1; }
-                            }
-                            var wv: i64 = -1;
-                            var wval: i64 = 0;
-                            var wop: i64 = 0;
-                            var wrhs: i64 = 0;
-                            let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
-                            var wex: i64 = -1;
-                            if st != CHK_PROOF_PROVEN {
-                                wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
-                            }
-                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
-                            fmx_ast_push(contracts, CHK_CONTRACT_GHOST_ASSERT, fi, cex, gtok);
-                            n_contracts += 1;
-                            n_ghosts += 1;
-                            bp = ce;
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
+            var gi: i64 = 0;
+            while gi < v2.n_ghost_items {
+                let gfn: i64 = fc2_ghost_fn_pos(v2, gi);
+                if gfn == name_pos || tok_eq_tok(toks, src, gfn, name_pos) {
+                    let gkind: i64 = fc2_ghost_kind(v2, gi);
+                    let gtok: i64 = fc2_ghost_kw_tok(v2, gi);
+                    if gkind == FC2_GHOST_ASSERT {
+                        let cs: i64 = fc2_ghost_span_s(v2, gi);
+                        let ce: i64 = fc2_ghost_span_e(v2, gi);
+                        var wv: i64 = -1;
+                        var wval: i64 = 0;
+                        var wop: i64 = 0;
+                        var wrhs: i64 = 0;
+                        let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                        var wex: i64 = -1;
+                        if st != CHK_PROOF_PROVEN {
+                            wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
                         }
-                        if tok_is_kw(toks, src, bp, "let") && tok_kind(toks, bp + 1) == TOK_IDENT {
-                            let gname: i64 = bp + 1;
-                            var gp2: i64 = gname + 1;
-                            if tok_kind(toks, gp2) == TOK_COLON { gp2 = chk_skip_type(toks, src, gp2 + 1); }
-                            if tok_kind(toks, gp2) == TOK_EQ { gp2 += 1; }
-                            let rs: i64 = gp2;
-                            var re: i64 = rs;
-                            while re < body_end - 1 && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF { re += 1; }
-                            var kv: i64 = 0;
-                            if chk_parse_signed_int(toks, rs, re, inout kv) {
-                                n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
-                            }
-                            n_ghosts += 1;
-                            bp = re;
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
+                        let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                        fmx_ast_push(contracts, CHK_CONTRACT_GHOST_ASSERT, fi, cex, gtok);
+                        n_contracts += 1;
+                        n_ghosts += 1;
+                    } else if gkind == FC2_GHOST_LET {
+                        let gname: i64 = fc2_ghost_name_tok(v2, gi);
+                        let rs: i64 = fc2_ghost_rhs_s(v2, gi);
+                        let re: i64 = fc2_ghost_rhs_e(v2, gi);
+                        var kv: i64 = 0;
+                        if gname >= 0 && rs >= 0 && chk_parse_signed_int(toks, src, rs, re, inout kv) {
+                            n_iv = chk_iv_narrow(iv, n_iv, toks, src, gname, true, kv, true, kv);
                         }
-                            if tok_kind(toks, bp) == TOK_LBRACE {
-                                bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
-                                continue;
-                            }
-                            while bp < body_end - 1 && tok_kind(toks, bp) != TOK_SEMI && tok_kind(toks, bp) != TOK_EOF { bp += 1; }
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
+                        n_ghosts += 1;
+                    } else if gkind == FC2_GHOST_OBSERVE {
+                        let cs: i64 = fc2_ghost_span_s(v2, gi);
+                        let ce: i64 = fc2_ghost_span_e(v2, gi);
+                        var wv: i64 = -1;
+                        var wval: i64 = 0;
+                        var wop: i64 = 0;
+                        var wrhs: i64 = 0;
+                        let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
+                        var wex: i64 = -1;
+                        if st != CHK_PROOF_PROVEN {
+                            wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
                         }
-                        if tok_is_kw(toks, src, bp, "observe") {
-                            let otok: i64 = bp;
-                            bp += 1;
-                            let cs: i64 = bp;
-                            var ce: i64 = bp;
-                            while ce < body_end - 1 && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
-                                else { ce += 1; }
-                            }
-                            var wv: i64 = -1;
-                            var wval: i64 = 0;
-                            var wop: i64 = 0;
-                            var wrhs: i64 = 0;
-                            let st: i64 = chk_eval_pred_with_iv(toks, src, cs, ce, iv, n_iv, inout wv, inout wval, inout wop, inout wrhs);
-                            var wex: i64 = -1;
-                            if st != CHK_PROOF_PROVEN {
-                                wex = fmx_ast_push(contract_extras, wv, wval, wop, wrhs);
-                            }
-                            let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
-                            fmx_ast_push(contracts, CHK_CONTRACT_OBSERVE, fi, cex, otok);
-                            n_contracts += 1;
-                            n_ghosts += 1;
-                            bp = ce;
-                            if tok_kind(toks, bp) == TOK_SEMI { bp += 1; }
-                            continue;
-                        }
-                        if tok_kind(toks, bp) == TOK_LBRACE {
-                            bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
-                            continue;
-                        }
-                        bp += 1;
+                        let cex: i64 = fmx_ast_push(contract_extras, cs, ce, st, wex);
+                        fmx_ast_push(contracts, CHK_CONTRACT_OBSERVE, fi, cex, gtok);
+                        n_contracts += 1;
+                        n_ghosts += 1;
                     }
                 }
+                gi += 1;
+            }
             fmx_ast_free(iv);
         }
         fi += 1;
@@ -1185,7 +1135,7 @@ fn emit_json_tok_span(toks: i64, src: i64, out: i64, start_pos: i64, end_pos: i6
         let tmp: i64 = fmx_str_new();
         var sp: i64 = start_pos;
         var first: bool = true;
-        while sp < end_pos && tok_kind(toks, sp) != TOK_EOF {
+        while sp < end_pos {
             if !first {
                 fmx_str_push_cstr(tmp, " ");
             }

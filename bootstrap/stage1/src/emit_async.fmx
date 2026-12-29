@@ -19,18 +19,46 @@ import fcore_v2_stmt;
 //     deterministic LIFO `errdefer`/`defer` unwinding via `cleanup_mask`.
 // ============================================================================
 
-fn infer_async_print_val_kind(
+fn async_emit_op_text(out: i64, op_tok: i64) using (FFI) {
+    if op_tok == TOK_PLUS { fmx_str_push_cstr(out, "+"); }
+    else if op_tok == TOK_MINUS { fmx_str_push_cstr(out, "-"); }
+    else if op_tok == TOK_STAR { fmx_str_push_cstr(out, "*"); }
+    else if op_tok == TOK_SLASH { fmx_str_push_cstr(out, "/"); }
+    else if op_tok == TOK_PERCENT { fmx_str_push_cstr(out, "%"); }
+    else if op_tok == TOK_AMP { fmx_str_push_cstr(out, "&"); }
+    else if op_tok == TOK_PIPE { fmx_str_push_cstr(out, "|"); }
+    else if op_tok == TOK_CARET { fmx_str_push_cstr(out, "^"); }
+    else if op_tok == TOK_SHL { fmx_str_push_cstr(out, "<<"); }
+    else if op_tok == TOK_SHR { fmx_str_push_cstr(out, ">>"); }
+    else if op_tok == TOK_EQEQ { fmx_str_push_cstr(out, "=="); }
+    else if op_tok == TOK_NE { fmx_str_push_cstr(out, "!="); }
+    else if op_tok == TOK_LT { fmx_str_push_cstr(out, "<"); }
+    else if op_tok == TOK_LE { fmx_str_push_cstr(out, "<="); }
+    else if op_tok == TOK_GT { fmx_str_push_cstr(out, ">"); }
+    else if op_tok == TOK_GE { fmx_str_push_cstr(out, ">="); }
+    else if op_tok == TOK_ANDAND { fmx_str_push_cstr(out, "&&"); }
+    else if op_tok == TOK_OROR { fmx_str_push_cstr(out, "||"); }
+    else if op_tok == TOK_BANG { fmx_str_push_cstr(out, "!"); }
+    else if op_tok == TOK_TILDE { fmx_str_push_cstr(out, "~"); }
+}
+
+fn infer_async_print_val_kind_ir(
+    m: FcoreV2Module,
     stream: i64, src: i64,
     ctx: i64,
-    start: i64,
-    end: i64,
+    eid: ExprId,
     fields: i64,
     n_fields: i64
 ) -> i64 using (FFI) {
-    if end == start + 1 {
+    if !expr_id_is_valid(eid) {
+        return classify_print_val_type(stream, src, INFER_TY_I64);
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    if op == FC2_EXPR_IDENT {
         var fi: i64 = 0;
         while fi < n_fields {
-            if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), start) {
+            if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), aux) {
                 let ftp: i64 = fmx_ast_b(fields, fi);
                 if ftp >= 0 {
                     return classify_print_val_type(stream, src, ftp);
@@ -39,9 +67,167 @@ fn infer_async_print_val_kind(
             }
             fi += 1;
         }
+        return infer_expr_type_range(stream, src, aux, aux + 1, ctx, -1, -1);
     }
-    let vtp: i64 = infer_expr_type_range(stream, src, start, end, ctx, -1, -1);
-    return classify_print_val_type(stream, src, vtp);
+    if op == FC2_EXPR_CONST_BOOL {
+        return classify_print_val_type(stream, src, INFER_TY_BOOL);
+    }
+    if op == FC2_EXPR_CONST_STR {
+        return classify_print_val_type(stream, src, INFER_TY_STR);
+    }
+    if op == FC2_EXPR_CONST_FLOAT {
+        return classify_print_val_type(stream, src, INFER_TY_F64);
+    }
+    return classify_print_val_type(stream, src, INFER_TY_I64);
+}
+
+fn emit_async_fc2_expr(
+    m: FcoreV2Module,
+    stream: i64, src: i64,
+    out: i64,
+    ctx: i64,
+    eid: ExprId,
+    fields: i64,
+    n_fields: i64,
+    depth: i64,
+    wrap_binop: bool
+) using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
+        return;
+    }
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    let lhs: ExprId = fc2_expr_lhs(m, eid);
+    let rhs: ExprId = fc2_expr_rhs(m, eid);
+    if op == FC2_EXPR_CONST_INT {
+        fmx_str_push_i64(out, aux);
+        return;
+    }
+    if op == FC2_EXPR_CONST_BOOL {
+        if aux != 0 { fmx_str_push_cstr(out, "true"); } else { fmx_str_push_cstr(out, "false"); }
+        return;
+    }
+    if op == FC2_EXPR_CONST_STR || op == FC2_EXPR_CONST_FLOAT {
+        emit_tok_text(stream, src, out, aux);
+        return;
+    }
+    if op == FC2_EXPR_IDENT {
+        var matched: bool = false;
+        var fi: i64 = 0;
+        while fi < n_fields {
+            if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), aux) {
+                fmx_str_push_cstr(out, "self->");
+                emit_tok_text(stream, src, out, aux);
+                matched = true;
+                break;
+            }
+            fi += 1;
+        }
+        if !matched {
+            emit_tok_text(stream, src, out, aux);
+        }
+        return;
+    }
+    if op == FC2_EXPR_UNOP {
+        async_emit_op_text(out, aux);
+        fmx_str_push_cstr(out, "(");
+        emit_async_fc2_expr(m, stream, src, out, ctx, lhs, fields, n_fields, depth + 1, false);
+        fmx_str_push_cstr(out, ")");
+        return;
+    }
+    if op == FC2_EXPR_BINOP {
+        if wrap_binop { fmx_str_push_cstr(out, "("); }
+        emit_async_fc2_expr(m, stream, src, out, ctx, lhs, fields, n_fields, depth + 1, true);
+        fmx_str_push_cstr(out, " ");
+        async_emit_op_text(out, aux);
+        fmx_str_push_cstr(out, " ");
+        emit_async_fc2_expr(m, stream, src, out, ctx, rhs, fields, n_fields, depth + 1, true);
+        if wrap_binop { fmx_str_push_cstr(out, ")"); }
+        return;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let pkind: i64 = print_intrinsic_kind(stream, src, aux);
+        let arg_start: i64 = fc2_expr_arg_start(m, eid);
+        let argc: i64 = rhs.idx;
+        if pkind > 0 && argc >= 1 && arg_start >= 0 {
+            let a0: ExprId = expr_id_new(fc2_expr_arg_expr_id(m, arg_start));
+            let arg1_buf: i64 = fmx_str_new();
+            emit_async_fc2_expr(m, stream, src, arg1_buf, ctx, a0, fields, n_fields, depth + 1, false);
+            if pkind == 2 && argc >= 2 {
+                let a1: ExprId = expr_id_new(fc2_expr_arg_expr_id(m, arg_start + 1));
+                let arg2_buf: i64 = fmx_str_new();
+                emit_async_fc2_expr(m, stream, src, arg2_buf, ctx, a1, fields, n_fields, depth + 1, false);
+                let vkind: i64 = infer_async_print_val_kind_ir(m, stream, src, ctx, a1, fields, n_fields);
+                emit_print_dispatch(out, ctx, arg1_buf, arg2_buf, true, vkind);
+                fmx_str_free(arg2_buf);
+            } else {
+                let vkind: i64 = infer_async_print_val_kind_ir(m, stream, src, ctx, a0, fields, n_fields);
+                emit_print_dispatch(out, ctx, arg1_buf, -1, false, vkind);
+            }
+            fmx_str_free(arg1_buf);
+            return;
+        }
+        emit_tok_text(stream, src, out, aux);
+        fmx_str_push_cstr(out, "(");
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            if ai > 0 { fmx_str_push_cstr(out, ", "); }
+            emit_async_fc2_expr(m, stream, src, out, ctx, expr_id_new(fc2_expr_arg_expr_id(m, arg_start + ai)), fields, n_fields, depth + 1, false);
+            ai += 1;
+        }
+        fmx_str_push_cstr(out, ")");
+        return;
+    }
+    if op == FC2_EXPR_CALL {
+        let arg_start: i64 = fc2_expr_arg_start(m, eid);
+        let argc: i64 = rhs.idx;
+        emit_tok_text(stream, src, out, aux);
+        fmx_str_push_cstr(out, "(");
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            if ai > 0 { fmx_str_push_cstr(out, ", "); }
+            emit_async_fc2_expr(m, stream, src, out, ctx, expr_id_new(fc2_expr_arg_expr_id(m, arg_start + ai)), fields, n_fields, depth + 1, false);
+            ai += 1;
+        }
+        fmx_str_push_cstr(out, ")");
+        return;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        let arg_start: i64 = fc2_expr_arg_start(m, eid);
+        let argc: i64 = rhs.idx;
+        emit_async_fc2_expr(m, stream, src, out, ctx, lhs, fields, n_fields, depth + 1, true);
+        fmx_str_push_cstr(out, ".");
+        emit_tok_text(stream, src, out, aux);
+        fmx_str_push_cstr(out, "(");
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            if ai > 0 { fmx_str_push_cstr(out, ", "); }
+            emit_async_fc2_expr(m, stream, src, out, ctx, expr_id_new(fc2_expr_arg_expr_id(m, arg_start + ai)), fields, n_fields, depth + 1, false);
+            ai += 1;
+        }
+        fmx_str_push_cstr(out, ")");
+        return;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = rhs.idx;
+        let base_e: ExprId = fc2_load_base(m, load_id_new(lid));
+        let fpos: i64 = fc2_load_field_pos(m, lid);
+        emit_async_fc2_expr(m, stream, src, out, ctx, base_e, fields, n_fields, depth + 1, true);
+        if fpos >= 0 {
+            fmx_str_push_cstr(out, ".");
+            emit_tok_text(stream, src, out, fpos);
+        } else {
+            let off_e: ExprId = fc2_load_offset(m, lid);
+            fmx_str_push_cstr(out, "[");
+            emit_async_fc2_expr(m, stream, src, out, ctx, off_e, fields, n_fields, depth + 1, false);
+            fmx_str_push_cstr(out, "]");
+        }
+        return;
+    }
+    if op == FC2_EXPR_AWAIT || op == FC2_EXPR_TRY {
+        emit_async_fc2_expr(m, stream, src, out, ctx, lhs, fields, n_fields, depth + 1, false);
+        return;
+    }
 }
 
 fn emit_async_expr_range(
@@ -53,59 +239,32 @@ fn emit_async_expr_range(
     fields: i64,
     n_fields: i64
 ) using (FFI) {
-    var i: i64 = start;
-    while i < end && tok_kind(stream, i) != TOK_EOF {
-        let k: i64 = tok_kind(stream, i);
-        if k == TOK_AT && i + 2 < end && tok_kind(stream, i + 2) == TOK_LPAREN && print_intrinsic_kind(stream, src, i + 1) > 0 {
-            let is_kv: bool = print_intrinsic_kind(stream, src, i + 1) == 2;
-            let rp_end: i64 = skip_balanced(stream, i + 2, TOK_LPAREN, TOK_RPAREN);
-            let lim: i64 = rp_end - 1;
-            let a0_s: i64 = i + 3;
-            let a0_e: i64 = find_expr_arg_end(stream, a0_s, lim);
-            let arg1_buf: i64 = fmx_str_new();
-            emit_async_expr_range(stream, src, arg1_buf, ctx, a0_s, a0_e, fields, n_fields);
-            if is_kv && a0_e < lim && tok_kind(stream, a0_e) == TOK_COMMA {
-                let a1_s: i64 = a0_e + 1;
-                let a1_e: i64 = find_expr_arg_end(stream, a1_s, lim);
-                let arg2_buf: i64 = fmx_str_new();
-                emit_async_expr_range(stream, src, arg2_buf, ctx, a1_s, a1_e, fields, n_fields);
-                let vkind: i64 = infer_async_print_val_kind(stream, src, ctx, a1_s, a1_e, fields, n_fields);
-                emit_print_dispatch(out, ctx, arg1_buf, arg2_buf, true, vkind);
-                fmx_str_free(arg2_buf);
-            } else {
-                let vkind: i64 = infer_async_print_val_kind(stream, src, ctx, a0_s, a0_e, fields, n_fields);
-                emit_print_dispatch(out, ctx, arg1_buf, -1, false, vkind);
-            }
-            fmx_str_free(arg1_buf);
-            i = rp_end;
+    if start >= end {
+        return;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var cur: i64 = start;
+    var stmt_idx: i64 = 0;
+    while cur < end {
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout m, stream, src, cur, end, 0, inout root_id, 0, 0);
+        if np <= cur {
+            cur += 1;
             continue;
         }
-        if k == TOK_IDENT && (i == start || tok_kind(stream, i - 1) != TOK_DOT) {
-            var matched: bool = false;
-            var fi: i64 = 0;
-            while fi < n_fields {
-                if tok_eq_tok(stream, src, fmx_ast_a(fields, fi), i) {
-                    fmx_str_push_cstr(out, "self->");
-                    emit_tok_text(stream, src, out, i);
-                    matched = true;
-                    break;
-                }
-                fi += 1;
-            }
-            if !matched {
-                emit_tok_text(stream, src, out, i);
-            }
-        } else {
-            emit_tok_text(stream, src, out, i);
+        if stmt_idx > 0 {
+            fmx_str_push_cstr(out, "; ");
         }
-        if i + 1 < end {
-            let nk: i64 = tok_kind(stream, i + 1);
-            if k != TOK_LPAREN && k != TOK_DOT && nk != TOK_RPAREN && nk != TOK_COMMA && nk != TOK_SEMI && nk != TOK_DOT {
-                fmx_str_push_byte(out, 32);
-            }
+        emit_async_fc2_expr(m, stream, src, out, ctx, expr_id_new(root_id), fields, n_fields, 0, false);
+        stmt_idx += 1;
+        cur = np;
+        if cur < end {
+            cur += 1;
         }
-        i += 1;
     }
+    fc2_module_free(m);
 }
 
 fn async_find_field(stream: i64, src: i64, fields: i64, n_fields: i64, ident_pos: i64) -> i64 using (FFI) {
@@ -148,23 +307,9 @@ fn async_find_child_call(
     expr_e: i64,
     out_lp: i64
 ) -> i64 using (FFI) {
-    var s: i64 = expr_s;
-    var e: i64 = expr_e;
-    while s < e && tok_kind(stream, s) == TOK_LPAREN {
-        let rp_end: i64 = skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN);
-        if rp_end == e {
-            s += 1;
-            e -= 1;
-        } else {
-            break;
-        }
-    }
-    if s + 2 <= e && tok_kind(stream, s) == TOK_IDENT && tok_kind(stream, s + 1) == TOK_LPAREN {
-        let call_end: i64 = skip_balanced(stream, s + 1, TOK_LPAREN, TOK_RPAREN);
-        if call_end == e && async_is_defined_async_fn(v2, stream, src, s) {
-            fmx_ast_push(out_lp, s + 1, call_end - 1, 0, 0);
-            return s;
-        }
+    let cname: i64 = fc2_unwrap_direct_call(stream, src, expr_s, expr_e, out_lp);
+    if cname >= 0 && async_is_defined_async_fn(v2, stream, src, cname) {
+        return cname;
     }
     return -1;
 }
@@ -192,14 +337,7 @@ fn async_find_cleanup(cleanups: i64, n_cleanups: i64, cs: i64, ce: i64) -> i64 u
 }
 
 fn async_scan_await_in_range(stream: i64, src: i64, start: i64, end: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    while p < end && tok_kind(stream, p) != TOK_EOF {
-        if tok_kind(stream, p) == TOK_DOT && p + 1 < end && tok_is_kw(stream, src, p + 1, "await") {
-            return p;
-        }
-        p += 1;
-    }
-    return -1;
+    return fc2_find_await_in_expr(stream, src, start, end);
 }
 
 fn async_try_record_sub(
@@ -936,11 +1074,11 @@ fn emit_async_unwind_and_cancel(
         if ckind == 1 {
             fmx_str_push_cstr(out, "        if (is_error_or_cancel) {\n            ");
             emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
-            fmx_str_push_cstr(out, "\n        }\n");
+            fmx_str_push_cstr(out, ";\n        }\n");
         } else {
             fmx_str_push_cstr(out, "        ");
             emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
-            fmx_str_push_cstr(out, "\n");
+            fmx_str_push_cstr(out, ";\n");
         }
         fmx_str_push_cstr(out, "        self->cleanup_mask &= ~(1U << ");
         fmx_str_push_i64(out, ci);
