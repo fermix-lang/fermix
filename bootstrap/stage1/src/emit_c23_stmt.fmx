@@ -741,7 +741,7 @@ fn emit_assign_block_body(stream: i64, src: i64,
             }
             continue;
         }
-        if sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE || tok_is_kw(stream, src, p, "raw") || tok_is_kw(stream, src, p, "yield") || tok_is_kw(stream, src, p, "ghost") || tok_is_kw(stream, src, p, "observe") {
+        if sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE || sk == FC2_STMT_UNSAFE_SCOPED || tok_is_kw(stream, src, p, "yield") || tok_is_kw(stream, src, p, "ghost") || tok_is_kw(stream, src, p, "observe") {
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
             continue;
         }
@@ -2535,7 +2535,7 @@ fn emit_raw_assign_block(stream: i64, src: i64, out: i64, start_p: i64, ctx: i64
         let sid: i64 = if bi < n_items { fc2_mod_block_item(bm, root_blk, bi) } else { -1 };
         let sk: i64 = if sid >= 0 { fc2_mod_stmt_kind(bm, sid) } else { FC2_STMT_EXPR };
         bi += 1;
-        if sk == FC2_STMT_LET || sk == FC2_STMT_IF || sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_MATCH_STMT || sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE || tok_is_kw(stream, src, p, "raw") || tok_is_kw(stream, src, p, "yield") {
+        if sk == FC2_STMT_LET || sk == FC2_STMT_IF || sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_MATCH_STMT || sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE || sk == FC2_STMT_UNSAFE_SCOPED || tok_is_kw(stream, src, p, "yield") {
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
             continue;
         }

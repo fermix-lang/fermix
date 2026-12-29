@@ -1141,9 +1141,7 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
     while di < v2.n_decls {
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0 {
             let np: i64 = fmx_ast_b(v2.decls, di) + 1;
-            if tok_kind(toks, np) == TOK_IDENT {
-                ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
-            }
+            ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
         }
         di += 1;
     }
@@ -1281,9 +1279,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
     while di < v2.n_decls {
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0 {
             let np: i64 = fmx_ast_b(v2.decls, di) + 1;
-            if tok_kind(toks, np) == TOK_IDENT {
-                ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
-            }
+            ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
         }
         di += 1;
     }
@@ -1293,7 +1289,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, name_pos) == TOK_IDENT {
+        if name_pos >= 0 && rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             let using_pos: i64 = skip_fn_ret(toks, src, rp);
             let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, using_pos);
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
@@ -1869,23 +1865,7 @@ fn nu_chk_body(
 
             // E1004: non-escape check for `with(...)` bindings in `return` statements
             if with_depth > 0 && cap_slice_eq(src, ps, pn, "return") {
-                var r_end: i64 = p + 1;
-                var r_dp: i64 = 0;
-                var r_db: i64 = 0;
-                var r_dc: i64 = 0;
-                while r_end < end_tok {
-                    let rk: i64 = tok_kind(toks, r_end);
-                    if rk == TOK_LPAREN { r_dp += 1; }
-                    else if rk == TOK_RPAREN { r_dp -= 1; }
-                    else if rk == TOK_LBRACKET { r_db += 1; }
-                    else if rk == TOK_RBRACKET { r_db -= 1; }
-                    else if rk == TOK_LBRACE { r_dc += 1; }
-                    else if rk == TOK_RBRACE { r_dc -= 1; }
-                    else if rk == TOK_SEMI && r_dp == 0 && r_db == 0 && r_dc == 0 {
-                        break;
-                    }
-                    r_end += 1;
-                }
+                let r_end: i64 = fc2_scan_mod_semi(toks, p + 1, end_tok);
                 let r_len: i64 = r_end - (p + 1);
                 if r_len == 1 && p1k == TOK_IDENT {
                     if nu_chk_env_has_with_var_or_name(env_pool, env_top, toks, src, p + 1) {
