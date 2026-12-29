@@ -504,6 +504,9 @@ fn catch_mod_stmt_diverges(st: FcoreV2Module, sid: i64, stream: i64, src: i64, i
         return catch_mod_block_diverges(st, p0, stream, src, in_switch);
     }
     if sk == FC2_STMT_LOOP_LABELED {
+        if a0 != 0 {
+            return false;
+        }
         return !catch_mod_block_has_break(st, p0);
     }
     if sk == FC2_STMT_MATCH_STMT {
