@@ -234,7 +234,7 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
         let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && tok_kind(toks, fname) == TOK_IDENT {
+        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             if tok_kind(toks, prp) == TOK_ARROW && ce_is_fn_type_at(toks, src, prp + 1) {
                 emit_diag(diag_out, src, toks, prp + 1, "E1004", fname, "non-escaping stack closure type `fn(...)` cannot escape via function return type");
                 errs += 1;
@@ -362,6 +362,19 @@ fn ce_flags_from_v2_using(
     return flags;
 }
 
+fn ce_fn_is_extern(v2: FcoreV2Module, name_pos: i64) -> bool using (FFI) {
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN
+            && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0
+            && fmx_ast_b(v2.decls, di) + 1 == name_pos {
+            return true;
+        }
+        di += 1;
+    }
+    return false;
+}
+
 fn collect_cap_map(v2: FcoreV2Module, toks: i64, src: i64, names: i64, flags_arr: i64) -> i64 using (FFI) {
     var n: i64 = 0;
     var hi: i64 = 0;
@@ -369,13 +382,12 @@ fn collect_cap_map(v2: FcoreV2Module, toks: i64, src: i64, names: i64, flags_arr
         if !fc2_fn_hdr_is_subscript(v2, hi) {
             let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
-            if name_pos >= 0 && rp >= 0 && tok_kind(toks, name_pos) == TOK_IDENT {
+            if name_pos >= 0 && rp >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
                 var fl: i64 = 0;
                 if fc2_fn_hdr_has_using(v2, hi) {
                     fl = ce_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 }
-                let p: i64 = name_pos - 1;
-                if (p >= 1 && tok_is_kw(toks, src, p - 1, "extern")) || (p >= 2 && tok_kind(toks, p - 1) == TOK_STR && tok_is_kw(toks, src, p - 2, "extern")) {
+                if ce_fn_is_extern(v2, name_pos) {
                     fl = fl | 1;
                 }
                 fmx_ast_push(names, 0, name_pos, 0, 0);
@@ -466,7 +478,7 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
         let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, fname) == TOK_IDENT {
+        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             let fn_using_pos: i64 = skip_fn_ret(toks, src, prp);
             let fn_caps: i64 = ce_flags_from_v2_using(v2, toks, src, fname, fn_using_pos);
             if true {
