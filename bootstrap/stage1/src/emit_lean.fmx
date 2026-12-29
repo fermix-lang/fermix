@@ -2676,8 +2676,11 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 if all_params_pure && ret_kind > 0 && !is_main_fn {
                     n_efns = lean_emit_tcb_boundary(amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, true);
                 }
-            } else if fc2_fn_hdr_has_block_body(v2mod, hi_l) {
-                let body_end: i64 = fc2_fn_hdr_body_end(v2mod, hi_l);
+            } else if fc2_fn_hdr_has_block_body(v2mod, hi_l) || is_expr_fn_arrow(stream, cur) {
+                let is_expr_fn: bool = is_expr_fn_arrow(stream, cur);
+                let body_s: i64 = if is_expr_fn { cur + 2 } else { cur + 1 };
+                let body_end: i64 = if is_expr_fn { fc2_scan_mod_semi(stream, body_s, body_s + 256) } else { fc2_fn_hdr_body_end(v2mod, hi_l) };
+                let body_e: i64 = if is_expr_fn { body_end } else { body_end - 1 };
                 let is_tcb: bool = lean_fn_is_tcb(stream, src, using_s, using_e, cur, body_end);
 
                 // (a) Explicit TCB Boundary for effectful FFI/Raw/MMIO/Asm functions
@@ -2704,7 +2707,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 var def_emitted: bool = false;
                 var def_bv_mode: bool = false;
                 if !is_tcb && !is_main_fn && all_params_pure && ret_kind > 0 {
-                    let want_bv: bool = lean_range_has_bv_ops(stream, src, cur + 1, body_end - 1) && lean_params_bv_ok(ptab, pn, ret_icode) && (ret_kind == 1 || ret_kind == 2);
+                    let want_bv: bool = lean_range_has_bv_ops(stream, src, body_s, body_e) && lean_params_bv_ok(ptab, pn, ret_icode) && (ret_kind == 1 || ret_kind == 2);
                     let empty_ltab: i64 = fmx_ast_new();
                     let lctx: LeanCtx = LeanCtx.{
                         stream: stream,
@@ -2719,13 +2722,22 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         n_es: n_es,
                     };
                     let def_body: i64 = fmx_str_new();
-                    if want_bv && lean_extract_block(amod, lctx, def_body, cur + 1, body_end - 1, true, 0) {
+                    let ok_bv: bool = if want_bv {
+                        if is_expr_fn { lean_extract_expr(amod, lctx, def_body, body_s, body_e, true, false) }
+                        else { lean_extract_block(amod, lctx, def_body, body_s, body_e, true, 0) }
+                    } else { false };
+                    if ok_bv {
                         def_emitted = true;
                         def_bv_mode = true;
                     } else {
                         fmx_str_free(def_body);
                         let def_body2: i64 = fmx_str_new();
-                        if lean_extract_block(amod, lctx, def_body2, cur + 1, body_end - 1, false, 0) {
+                        let ok_int: bool = if is_expr_fn {
+                            lean_extract_expr(amod, lctx, def_body2, body_s, body_e, false, false)
+                        } else {
+                            lean_extract_block(amod, lctx, def_body2, body_s, body_e, false, 0)
+                        };
+                        if ok_int {
                             def_emitted = true;
                             def_bv_mode = false;
                             if is_ghost_fn {
@@ -2860,7 +2872,9 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 }
 
                 // (e) Loop invariant & bounded-loop termination obligations
-                ob_id = lean_emit_body_loop_obligations(v2mod, amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs);
+                if !is_expr_fn {
+                    ob_id = lean_emit_body_loop_obligations(v2mod, amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs);
+                }
 
                 // (f) Unified F-Core v2 BCE proof records & `ghost`/`observe` obligations (#85, #447)
                 let core_fi: i64 = fc2_find_fn_idx(v2mod, stream, src, fn_name_pos);
