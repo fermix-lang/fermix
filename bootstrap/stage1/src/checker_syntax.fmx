@@ -897,7 +897,7 @@ fn is_reserved_security_vendor_prefix(toks: i64, src: i64, vendor_pos: i64) -> b
         || tok_is_kw(toks, src, vendor_pos, "kernel");
 }
 
-fn check_vendor_attributes(toks: i64, src: i64, diag_out: i64, deny_unknown_attr: bool) -> i64 using (FFI) {
+fn check_vendor_attributes(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, deny_unknown_attr: bool) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
     while true {
@@ -910,7 +910,7 @@ fn check_vendor_attributes(toks: i64, src: i64, diag_out: i64, deny_unknown_attr
                 p += 3;
                 continue;
             }
-            if k3 != TOK_IDENT || e0101_is_top_decl_start(toks, src, p + 3) {
+            if k3 != TOK_IDENT || e0101_span_has_newline(src, fmx_ast_b(toks, p + 2), fmx_ast_a(toks, p + 3)) || e0101_is_top_decl_start_v2(v2, toks, src, p + 3) {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "malformed namespaced attribute; expected `@<vendor>.<attr>`", "use `@vendor.attr` or `@vendor.attr(...)`");
                 errs += 1;
                 p += 3;
@@ -1744,29 +1744,24 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
 // instead of adding flat token-stream scans (`tok_is_kw` / `skip_balanced`).
 // ============================================================================
 
-fn e0101_is_top_decl_start(toks: i64, src: i64, p: i64) -> bool using (FFI) {
-    let k: i64 = tok_kind(toks, p);
-    if k == TOK_AT {
+fn e0101_is_top_decl_start_v2(v2: FcoreV2Module, toks: i64, src: i64, p: i64) -> bool using (FFI) {
+    if tok_kind(toks, p) == TOK_AT {
         return true;
     }
-    return tok_is_kw(toks, src, p, "module")
-        || tok_is_kw(toks, src, p, "import")
-        || tok_is_kw(toks, src, p, "pub")
-        || tok_is_kw(toks, src, p, "fn")
-        || tok_is_kw(toks, src, p, "struct")
-        || tok_is_kw(toks, src, p, "enum")
-        || tok_is_kw(toks, src, p, "interface")
-        || tok_is_kw(toks, src, p, "impl")
-        || tok_is_kw(toks, src, p, "const")
-        || tok_is_kw(toks, src, p, "type")
-        || tok_is_kw(toks, src, p, "extern")
-        || tok_is_kw(toks, src, p, "export")
-        || tok_is_kw(toks, src, p, "comptime")
-        || tok_is_kw(toks, src, p, "ghost")
-        || tok_is_kw(toks, src, p, "async")
-        || tok_is_kw(toks, src, p, "frozen")
-        || tok_is_kw(toks, src, p, "resilient")
-        || tok_is_kw(toks, src, p, "static");
+    if tok_is_kw(toks, src, p, "module") || tok_is_kw(toks, src, p, "import") {
+        return true;
+    }
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dp: i64 = fmx_ast_a(v2.decls, di);
+        let db: i64 = fmx_ast_b(v2.decls, di);
+        if dp == p || ((dk == FC2_DECL_FN || dk == FC2_DECL_GLOBAL || dk == FC2_DECL_ENUM) && db == p) {
+            return true;
+        }
+        di += 1;
+    }
+    return false;
 }
 
 fn e0101_span_has_newline(src: i64, start_off: i64, end_off: i64) -> bool using (FFI) {
@@ -1780,7 +1775,7 @@ fn e0101_span_has_newline(src: i64, start_off: i64, end_off: i64) -> bool using 
     return false;
 }
 
-fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn check_missing_syntax_tokens(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let stack: i64 = fmx_ast_new();
     var top: i64 = -1;
@@ -1832,7 +1827,7 @@ fn check_missing_syntax_tokens(toks: i64, src: i64, diag_out: i64) -> i64 using 
                 if !seen_nl && e0101_span_has_newline(src, fmx_ast_b(toks, q - 1), fmx_ast_a(toks, q)) {
                     seen_nl = true;
                 }
-                if seen_nl && e0101_is_top_decl_start(toks, src, q) {
+                if seen_nl && e0101_is_top_decl_start_v2(v2, toks, src, q) {
                     emit_diag_with_hint(
                         diag_out, src, toks, q - 1, "E0101", -1,
                         "expected `;` after declaration",
