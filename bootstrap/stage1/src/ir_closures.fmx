@@ -799,21 +799,13 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
     fmx_ast_free(cl_meta);
     fmx_ast_free(cl_out);
 
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let fn_name_pos: i64 = p + 1;
-            var q: i64 = p + 2;
-            if tok_kind(toks, q) == TOK_LBRACKET {
-                q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, q) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            let plp: i64 = q;
-            let prp: i64 = core_skip_balanced(toks, plp, TOK_LPAREN, TOK_RPAREN);
-
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let fn_name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
+        let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
+        let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if fn_name_pos >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && plp >= 0 && prp > plp {
             // Validate fixed-size array parameter lengths `[T; N]` (must be positive constant)
             var pp: i64 = plp + 1;
             while pp < prp - 1 && tok_kind(toks, pp) != TOK_EOF {
@@ -851,12 +843,8 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                 }
             }
 
-            q = prp;
-            while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
-                q += 1;
-            }
-            if tok_kind(toks, q) != TOK_LBRACE {
-                p = q + 1;
+            if q < 0 || tok_kind(toks, q) != TOK_LBRACE {
+                hi += 1;
                 continue;
             }
             let brb: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
@@ -956,10 +944,8 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                 }
                 bp += 1;
             }
-            p = brb;
-            continue;
         }
-        p += 1;
+        hi += 1;
     }
     return err_cnt;
 }
