@@ -777,26 +777,6 @@ fn emit_tuple_destructure_stmt(
     return pos + 1;
 }
 
-fn for_header_has_range(stream: i64, start_p: i64) -> bool using (FFI) {
-    var q: i64 = start_p;
-    var depth: i64 = 0;
-    while true {
-        let k: i64 = tok_kind(stream, q);
-        if k == TOK_EOF || (depth == 0 && k == TOK_LBRACE) {
-            return false;
-        }
-        if k == TOK_LPAREN || k == TOK_LBRACKET {
-            depth += 1;
-        } else if k == TOK_RPAREN || k == TOK_RBRACKET {
-            if depth > 0 { depth -= 1; }
-        } else if depth == 0 && k == TOK_DOT && tok_kind(stream, q + 1) == TOK_DOT {
-            return true;
-        }
-        q += 1;
-    }
-    return false;
-}
-
 fn emit_for_idx_name(stream: i64, src: i64, out: i64, use_user_idx: bool, bind_idx_pos: i64, pos: i64) using (FFI) {
     if use_user_idx {
         emit_tok_text(stream, src, out, bind_idx_pos);
