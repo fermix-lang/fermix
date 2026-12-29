@@ -60,6 +60,30 @@ resilient struct Config { timeout: u64 }   // cross-module access via "FMX1" Val
 let h = Header.{ tag: 1, len: 16 };        // canonical dot-brace literal
 ```
 
+### Surface Ergonomics & Pattern Sugars (前端脱糖速览)
+```fermix
+// Single-expression function / method bodies
+fn add(a: i64, b: i64) -> i64 => a + b;
+
+// Indexed slice loop (lowers to 0..xs.len, BCE-proven)
+for (i, v) in xs { ... }
+
+// Range membership & diverging orelse
+if x in 0..=10 { ... }
+let val = maybe_opt orelse return err_code;   // also supports `break` / `continue`
+
+// Struct destructuring with rename & `..` rest
+let Header.{ tag: t, .. } = h;
+
+// Match guards, ranges, rest patterns, and `@matches` predicate
+match ev {
+    Ev.Pair(10, y) if y > 0 => y,
+    0..=9 => 1,
+    _ => 0,
+}
+if @matches(ev, Ev.Rect.{ w, h }) { ... }     // dotted `.{ ... }` under strict LL(2)
+```
+
 ### Slices `[T]`, Parameter Modes & `.inout.` / `.sink.` Sugar
 - Read-only borrow (default): `fn f(x: T)` — call as `f(x)` (or `x.f()` only when an `impl T` / interface declares `f`)
 - Exclusive mutable borrow: `fn f(inout x: T)` — call as `f(inout x)` or `x.inout.f()` (with `inout` receiver method)
