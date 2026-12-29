@@ -87,7 +87,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/checker_syntax.fmx": {
         "tok_is_kw": 121,
         "skip_balanced": 27,
-        "tok_kind": 115,
+        "tok_kind": 111,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/checker_types.fmx": {
@@ -129,13 +129,13 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_c23_stmt.fmx": {
         "tok_is_kw": 220,
         "skip_balanced": 69,
-        "tok_kind": 313,
+        "tok_kind": 311,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_c23_types.fmx": {
-        "tok_is_kw": 33,
+        "tok_is_kw": 19,
         "skip_balanced": 0,
-        "tok_kind": 88,
+        "tok_kind": 85,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr.fmx": {
@@ -147,11 +147,11 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_expr_calls.fmx": {
         "tok_is_kw": 8,
         "skip_balanced": 0,
-        "tok_kind": 113,
+        "tok_kind": 112,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_expr_contracts.fmx": {
-        "tok_is_kw": 34,
+        "tok_is_kw": 26,
         "skip_balanced": 24,
         "tok_kind": 54,
         "desugar_passes": 0,
@@ -171,7 +171,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/emit_lean.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 108,
+        "tok_kind": 101,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
@@ -211,9 +211,9 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/loader.fmx": {
-        "tok_is_kw": 3,
+        "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 8,
+        "tok_kind": 0,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/lowering.fmx": {
