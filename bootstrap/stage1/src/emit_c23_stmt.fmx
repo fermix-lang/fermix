@@ -2420,18 +2420,27 @@ fn emit_comptime_for_stmt(
     locals_head: i64, cur_top: i64,
     scope_depth: i64, depth: i64
 ) -> i64 using (FFI) {
-    let var_pos: i64 = pos + 2;
-    var p: i64 = var_pos + 1;
-    if tok_is_kw(stream, src, p, "in") {
-        p += 1;
+    var fm: FcoreV2Module = fc2_module_new();
+    var body_rb: i64 = pos + 2;
+    let fsid: i64 = fc2_lower_mod_for(inout fm, stream, src, pos + 1, pos + 4096, inout body_rb);
+    if fsid < 0 {
+        fc2_module_free(fm);
+        return pos + 2;
     }
-    let iter_s: i64 = p;
+    let fmode: i64 = fc2_mod_stmt_a2(fm, fsid);
+    let var_pos: i64 = fc2_mod_stmt_p0(fm, fsid);
+    let is_range: bool = fmode == 2 || fmode == 3;
+    let is_incl: bool = fmode == 3;
+    let iter_s: i64 = if is_range { fc2_mod_stmt_p1(fm, fsid) } else { fc2_mod_stmt_a0(fm, fsid) };
+    let dot_pos: i64 = if is_range { fc2_mod_stmt_a0(fm, fsid) } else { -1 };
+    let hi_s: i64 = if is_range { fc2_mod_stmt_a1(fm, fsid) } else { -1 };
+    let arr_body_lb: i64 = if !is_range { fc2_mod_stmt_a1(fm, fsid) } else { -1 };
+    fc2_module_free(fm);
 
     // Case A: Array literal `[c0, c1, ...]`
     if tok_kind(stream, iter_s) == TOK_LBRACKET {
         let rb_end: i64 = skip_balanced(stream, iter_s, TOK_LBRACKET, TOK_RBRACKET);
-        let body_lb: i64 = rb_end;
-        let body_rb: i64 = skip_balanced(stream, body_lb, TOK_LBRACE, TOK_RBRACE);
+        let body_lb: i64 = arr_body_lb;
 
         let scr: i64 = fmx_ast_new();
         var ep: i64 = iter_s + 1;
@@ -2463,24 +2472,8 @@ fn emit_comptime_for_stmt(
     }
 
     // Case B: Range `lo..hi` or `lo..=hi`
-    var dot_pos: i64 = iter_s;
-    while true {
-        let dk: i64 = tok_kind(stream, dot_pos);
-        if dk == TOK_EOF || dk == TOK_LBRACE { break; }
-        if dk == TOK_LPAREN { dot_pos = skip_balanced(stream, dot_pos, TOK_LPAREN, TOK_RPAREN); continue; }
-        if dk == TOK_LBRACKET { dot_pos = skip_balanced(stream, dot_pos, TOK_LBRACKET, TOK_RBRACKET); continue; }
-        if dk == TOK_DOT && tok_kind(stream, dot_pos + 1) == TOK_DOT { break; }
-        dot_pos += 1;
-    }
-    var is_incl: bool = false;
-    var hi_s: i64 = dot_pos + 2;
-    if tok_kind(stream, hi_s) == TOK_EQ {
-        is_incl = true;
-        hi_s += 1;
-    }
     let hi_e: i64 = skip_header_to_brace(stream, hi_s, -1);
     let body_lb: i64 = hi_e;
-    let body_rb: i64 = skip_balanced(stream, body_lb, TOK_LBRACE, TOK_RBRACE);
 
     let scr: i64 = fmx_ast_new();
     let lo_ev: i64 = core_eval_module_const_int(stream, src, iter_s, dot_pos, -1, scr);
@@ -2511,15 +2504,24 @@ fn emit_comptime_for_stmt(
 
 fn emit_raw_assign_block(stream: i64, src: i64, out: i64, start_p: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64, scope_depth: i64, depth: i64, name_pos: i64, assign_op: i64, lhs_buf: i64) -> i64 using (FFI) {
     var p: i64 = start_p;
-    if tok_kind(stream, p) == TOK_LBRACE {
+    let is_blk: bool = tok_kind(stream, p) == TOK_LBRACE;
+    if is_blk {
         p += 1;
     }
+    let blk_rb: i64 = if is_blk { skip_balanced(stream, start_p, TOK_LBRACE, TOK_RBRACE) } else { p + 4096 };
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, p, blk_rb - 1);
+    let n_items: i64 = fc2_mod_block_count(bm, root_blk);
+    var bi: i64 = 0;
     while true {
         let pk: i64 = tok_kind(stream, p);
         if pk == TOK_RBRACE || pk == TOK_EOF {
             break;
         }
-        if tok_is_kw(stream, src, p, "let") || tok_is_kw(stream, src, p, "var") || tok_is_kw(stream, src, p, "if") || tok_is_kw(stream, src, p, "while") || tok_is_kw(stream, src, p, "loop") || tok_is_kw(stream, src, p, "for") || tok_is_kw(stream, src, p, "match") || tok_is_kw(stream, src, p, "raw") || tok_is_kw(stream, src, p, "yield") || is_catch_direct_jump_kw(stream, src, p) {
+        let sid: i64 = if bi < n_items { fc2_mod_block_item(bm, root_blk, bi) } else { -1 };
+        let sk: i64 = if sid >= 0 { fc2_mod_stmt_kind(bm, sid) } else { FC2_STMT_EXPR };
+        bi += 1;
+        if sk == FC2_STMT_LET || sk == FC2_STMT_IF || sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_MATCH_STMT || sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE || tok_is_kw(stream, src, p, "raw") || tok_is_kw(stream, src, p, "yield") {
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
             continue;
         }
@@ -2542,6 +2544,7 @@ fn emit_raw_assign_block(stream: i64, src: i64, out: i64, start_p: i64, ctx: i64
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 1);
         }
     }
+    fc2_module_free(bm);
     if tok_kind(stream, p) == TOK_RBRACE {
         p += 1;
     }
