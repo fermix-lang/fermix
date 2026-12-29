@@ -474,13 +474,13 @@ fn fn_has_simple_forwardable_params(stream: i64, src: i64, name_pos: i64) -> boo
         let tp: i64 = p + 2;
         if is_slice_type(stream, src, tp) {
             p = skip_slice_type(stream, src, tp);
-        } else if tok_is_kw(stream, src, tp, "i8") || tok_is_kw(stream, src, tp, "i16") || tok_is_kw(stream, src, tp, "i32") || tok_is_kw(stream, src, tp, "i64")
-            || tok_is_kw(stream, src, tp, "u8") || tok_is_kw(stream, src, tp, "u16") || tok_is_kw(stream, src, tp, "u32") || tok_is_kw(stream, src, tp, "u64")
-            || tok_is_kw(stream, src, tp, "usize") || tok_is_kw(stream, src, tp, "isize") || tok_is_kw(stream, src, tp, "bool")
-            || tok_is_kw(stream, src, tp, "f32") || tok_is_kw(stream, src, tp, "f64") {
-            p = tp + 1;
         } else {
-            return false;
+            let pr: i64 = et_classify_prim(stream, src, tp);
+            if pr >= ET_PRIM_I8 && pr <= ET_PRIM_BOOL {
+                p = tp + 1;
+            } else {
+                return false;
+            }
         }
         let after_tk: i64 = tok_kind(stream, p);
         if after_tk == TOK_COMMA {

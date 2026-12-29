@@ -2124,21 +2124,10 @@ fn check_syntax_ergonomics(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64
 // Check 15: `Simd[T, N]` Surface Bounds & `E6002` ABI Boundary Guard (#167)
 // ============================================================================
 fn simd_is_valid_elem_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
-        return false;
+    if fc2_parse_int_suffix_prim(toks, src, pos, pos + 1) >= 0 {
+        return true;
     }
-    return tok_is_kw(toks, src, pos, "i8")
-        || tok_is_kw(toks, src, pos, "i16")
-        || tok_is_kw(toks, src, pos, "i32")
-        || tok_is_kw(toks, src, pos, "i64")
-        || tok_is_kw(toks, src, pos, "u8")
-        || tok_is_kw(toks, src, pos, "u16")
-        || tok_is_kw(toks, src, pos, "u32")
-        || tok_is_kw(toks, src, pos, "u64")
-        || tok_is_kw(toks, src, pos, "isize")
-        || tok_is_kw(toks, src, pos, "usize")
-        || tok_is_kw(toks, src, pos, "f32")
-        || tok_is_kw(toks, src, pos, "f64");
+    return tok_is_kw(toks, src, pos, "f32") || tok_is_kw(toks, src, pos, "f64");
 }
 
 fn simd_lookup_const_int(consts: i64, n_consts: i64, toks: i64, src: i64, name_pos: i64, inout out_val: i64) -> bool using (FFI) {
