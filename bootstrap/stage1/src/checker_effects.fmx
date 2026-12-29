@@ -207,8 +207,8 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
             let sname: i64 = fmx_ast_b(v2.decls, di);
             let q: i64 = ce_skip_to_lbrace_or_semi(toks, sname + 1);
-            if tok_kind(toks, q) == TOK_LBRACE {
-                let srb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            let srb: i64 = ce_skip_if_lbrace(toks, q);
+            if srb > q {
                 var fp: i64 = q + 1;
                 while fp < srb - 1 {
                     if tok_kind(toks, fp) == TOK_COLON {
@@ -2015,7 +2015,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             let lp: i64 = fc2_fn_hdr_lparen(cf_v2, chi);
             let rp: i64 = fc2_fn_hdr_after_params(cf_v2, chi);
             let lb: i64 = fc2_fn_hdr_body_pos(cf_v2, chi);
-            if lp >= 0 && rp >= 0 && lb >= 0 && tok_kind(toks, lp) == TOK_LPAREN && tok_kind(toks, lb) == TOK_LBRACE {
+            if lp >= 0 && rp >= 0 && fc2_fn_hdr_has_block_body(cf_v2, chi) {
                 var si: i64 = 0;
                 while si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, si) != lp {
                     si += 1;
@@ -2059,8 +2059,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                 let cf_hi: i64 = fc2_find_fn_hdr(cf_v2, p + 1);
                 if cf_hi >= 0 {
                     let cf_lp: i64 = fc2_fn_hdr_lparen(cf_v2, cf_hi);
-                    let cf_lb: i64 = fc2_fn_hdr_body_pos(cf_v2, cf_hi);
-                    if cf_lp >= 0 && cf_lb >= 0 && tok_kind(toks, cf_lb) == TOK_LBRACE {
+                    if cf_lp >= 0 && fc2_fn_hdr_has_block_body(cf_v2, cf_hi) {
                         var cf_si: i64 = 0;
                         while cf_si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, cf_si) != cf_lp {
                             cf_si += 1;
@@ -2198,19 +2197,30 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             }
             // `where [static] requires(...)` / `where [static] ensures(...)`
             if ce_tok_slice_is(src, ps, plen, "where") {
-                var q: i64 = p + 1;
-                while true {
-                    let qk: i64 = tok_kind(toks, q);
-                    if qk == TOK_LBRACE || qk == TOK_SEMI || qk == TOK_EOF { break; }
-                    if tok_is_kw(toks, src, q, "requires") || tok_is_kw(toks, src, q, "ensures") {
-                        let wpos: i64 = q;
-                        q += 1;
-                        if tok_kind(toks, q) == TOK_LPAREN {
-                            let wend: i64 = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                var w_sig: i64 = -1;
+                var wsi: i64 = 0;
+                while wsi < cf_v2.n_fn_sigs {
+                    if fc2_fn_where_start(cf_v2, fn_id_new(wsi)) == p {
+                        w_sig = wsi;
+                        break;
+                    }
+                    wsi += 1;
+                }
+                if w_sig >= 0 {
+                    let wfid: FnId = fn_id_new(w_sig);
+                    let w_first: i64 = fc2_fn_where_first(cf_v2, wfid);
+                    let w_count: i64 = fc2_fn_where_count(cf_v2, wfid);
+                    var wi: i64 = 0;
+                    while wi < w_count {
+                        let widx: i64 = w_first + wi;
+                        if fc2_where_has_outer_parens(cf_v2, widx) {
+                            let cs: i64 = fc2_where_cond_pos(cf_v2, widx);
+                            let ce: i64 = fc2_where_cond_end(cf_v2, widx);
+                            let wpos: i64 = if cs >= 2 { cs - 2 } else { cs };
                             let saved_fuel: i64 = fuel_used;
-                            var wc: i64 = q + 1;
+                            var wc: i64 = cs;
                             var wval: i64 = 0;
-                            let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout wc, wend - 1, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
+                            let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout wc, ce, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
                             if err_kind == 2 {
                                 emit_comptime_depth_diag(diag_out, src, toks, wpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                                 fmx_ast_free(env);
@@ -2225,19 +2235,20 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                             }
                             if !eval_ok {
                                 fuel_used = saved_fuel;
-                                if !ct_charge_fallback_fuel(toks, src, diag_out, wpos, cur_fn_pos, q + 1, wend - 1, inout fuel_used, fuel_limit) {
+                                if !ct_charge_fallback_fuel(toks, src, diag_out, wpos, cur_fn_pos, cs, ce, inout fuel_used, fuel_limit) {
                                     fmx_ast_free(env);
                                     fmx_ast_free(ct_fns);
                                     return 1;
                                 }
                             }
-                            q = wend;
-                            continue;
                         }
+                        wi += 1;
                     }
-                    q += 1;
+                    let w_end: i64 = fc2_fn_where_end(cf_v2, wfid);
+                    p = if w_end > p { w_end } else { ce_skip_to_lbrace_or_semi(toks, p + 1) };
+                } else {
+                    p = ce_skip_to_lbrace_or_semi(toks, p + 1);
                 }
-                p = q;
                 continue;
             }
         }
@@ -2474,8 +2485,8 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
     while hi < v2.n_fn_hdrs {
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_pos >= 0 && cur >= 0 && tok_kind(toks, fn_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
-            let body_end: i64 = skip_fn_body(toks, cur);
+        if fn_pos >= 0 && cur >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             var st: FcoreV2Module = fc2_module_new();
             let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_end - 1);
             errs += ce_check_fallible_block(st, root_blk, toks, src, diag_out, ctx, fn_pos);
@@ -3004,7 +3015,7 @@ fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_pos >= 0 && rp_end >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, fn_pos) == TOK_IDENT {
+        if fn_pos >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && rp_end >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
             let err_tp: i64 = fc2_fn_hdr_res_err(v2, hi);
             let is_fallible: bool = err_tp >= 0;
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
@@ -3221,7 +3232,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
             }
             let body_lb: i64 = fc2_fn_body_start(v2, fid2);
             let body_rb: i64 = fc2_fn_body_end(v2, fid2);
-            if cur >= 0 && cur == body_lb && body_rb > body_lb && tok_kind(toks, cur) == TOK_LBRACE {
+            if hi2 >= 0 && cur == body_lb && body_rb > body_lb && fc2_fn_hdr_has_block_body(v2, hi2) {
                         var q: i64 = cur + 1;
                         while q < body_rb - 1 {
                             let qk: i64 = tok_kind(toks, q);
