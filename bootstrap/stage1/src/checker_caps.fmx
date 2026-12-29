@@ -969,7 +969,7 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
             if rp >= 0 && p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
-                let flags: i64 = parse_using_flags(toks, src, skip_fn_ret(toks, src, rp));
+                let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 let body_end: i64 = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
                 var q: i64 = p + 1;
                 while q < body_end - 1 {
@@ -1910,8 +1910,9 @@ fn nu_chk_body(
             // Direct call site to a `fn` declaring named `using(...)` capabilities
             if p1k == TOK_LPAREN {
                 var is_method: bool = false;
+                var prev_k: i64 = -1;
                 if p > start_tok {
-                    let prev_k: i64 = tok_kind(toks, p - 1);
+                    prev_k = tok_kind(toks, p - 1);
                     if prev_k == TOK_DOT || (prev_k == TOK_IDENT && cap_tok_eq(toks, src, p - 1, "fn")) {
                         is_method = true;
                     }
@@ -1919,7 +1920,7 @@ fn nu_chk_body(
                 if is_method {
                     // Method call on a receiver whose type (e.g. `dyn Interface using (...)`)
                     // carries named capabilities: the capabilities are implicitly threaded.
-                    if p - 2 >= start_tok && tok_kind(toks, p - 1) == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT {
+                    if p - 2 >= start_tok && prev_k == TOK_DOT && tok_kind(toks, p - 2) == TOK_IDENT {
                         let recv_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p - 2);
                         if recv_type >= 0 {
                             let type_end: i64 = nu_chk_type_span_end(toks, recv_type, end_tok);
@@ -2077,25 +2078,17 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                     var has_named: bool = false;
                     let fn_idx: i64 = cap_fn_sig_idx(v2, fn_name_tok);
                     let clause_id: i64 = if fn_idx >= 0 { fc2_find_using_clause_by_fn(v2, fn_idx) } else { -1 };
-                    if clause_id >= 0 {
-                        let cap_start: i64 = fc2_using_cap_start(v2, clause_id);
-                        let cap_count: i64 = fc2_using_cap_count(v2, clause_id);
-                        if cap_start >= 0 && cap_count >= 0 && cap_start + cap_count <= v2.n_cap_uses {
-                            var ci: i64 = cap_start;
-                            let cap_end: i64 = cap_start + cap_count;
-                            while ci < cap_end {
-                                if (fc2_cap_use_flags(v2, ci) & FC2_CAP_NAMED) != 0 {
-                                    let ctok: i64 = fc2_cap_use_tok(v2, ci);
-                                    let ptok: i64 = fc2_cap_use_provider(v2, ci);
-                                    var is_inout: i64 = 0;
-                                    if ctok > 0 && cap_tok_eq(toks, src, ctok - 1, "inout") {
-                                        is_inout = 1;
-                                    }
-                                    rev_caps = fmx_ast_push(cap_tmp, is_inout, ctok, ptok, rev_caps);
-                                    has_named = true;
-                                }
-                                ci += 1;
+                    if fn_idx >= 0 && clause_id >= 0 {
+                        var upi: i64 = 0;
+                        while upi < v2.n_using_params {
+                            if fc2_using_param_fn_idx(v2, upi) == fn_idx {
+                                let ctok: i64 = fc2_using_param_cap_tok(v2, upi);
+                                let ptok: i64 = ctok + 2;
+                                let is_inout: i64 = if fc2_using_param_mode(v2, upi) == FC2_CAP_MODE_INOUT { 1 } else { 0 };
+                                rev_caps = fmx_ast_push(cap_tmp, is_inout, ctok, ptok, rev_caps);
+                                has_named = true;
                             }
+                            upi += 1;
                         }
                     } else {
                         // Generic functions have no `fn_sigs` / `using_clauses` entries:
