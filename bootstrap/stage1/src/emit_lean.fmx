@@ -2601,7 +2601,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 if ppk == TOK_COMMA { pp += 1; }
             }
 
-            // Parse `where` clauses
+            // Load `where` clauses from populated `v2mod.where_clauses`
             let req_strs: i64 = fmx_ast_new();
             var n_reqs: i64 = 0;
             let req_ranges: i64 = fmx_ast_new();
@@ -2611,67 +2611,39 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             let ens_ranges: i64 = fmx_ast_new();
             var n_ens: i64 = 0;
 
-            while ck == TOK_IDENT && lean_ident_eq(stream, src, cur, "where") {
-                cur += 1;
-                while true {
-                    ck = tok_kind(stream, cur);
-                    if ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                    var is_static: bool = false;
-                    if ck == TOK_IDENT && lean_ident_eq(stream, src, cur, "static") {
-                        is_static = true;
-                        cur += 1;
-                        ck = tok_kind(stream, cur);
-                    }
-                    var pred_kind: i64 = 0;
-                    if ck == TOK_IDENT {
-                        let wst: i64 = fmx_ast_a(stream, cur);
-                        let wlen: i64 = fmx_ast_b(stream, cur) - wst;
-                        if wlen == 8 && lean_slice_eq(src, wst, wlen, "requires") { pred_kind = 1; cur += 1; ck = tok_kind(stream, cur); }
-                        else if wlen == 7 && lean_slice_eq(src, wst, wlen, "ensures") { pred_kind = 2; cur += 1; ck = tok_kind(stream, cur); }
-                    }
-                    if pred_kind > 0 {
-                        var expr_s: i64 = cur;
-                        var expr_e: i64 = cur;
-                        if ck == TOK_LPAREN {
-                            let after_p: i64 = core_skip_balanced(stream, cur, TOK_LPAREN, TOK_RPAREN);
-                            expr_s = cur + 1;
-                            expr_e = after_p - 1;
-                            cur = after_p;
-                            ck = tok_kind(stream, cur);
-                        } else {
-                            while true {
-                                ck = tok_kind(stream, cur);
-                                if ck == TOK_COMMA || ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                                if ck == TOK_LPAREN { cur = core_skip_balanced(stream, cur, TOK_LPAREN, TOK_RPAREN); }
-                                else { cur += 1; }
-                            }
-                            expr_e = cur;
-                        }
-                        if pred_kind == 1 {
-                            var st_flag: i64 = 0;
-                            if is_static { st_flag = 1; }
-                            fmx_ast_push(req_ranges, st_flag, expr_s, expr_e, 0);
-                            n_req_ranges += 1;
-                            let buf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, buf, expr_s, expr_e, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
-                                if is_static { fmx_ast_push(sreq_strs, 1, buf, 0, 0); n_sreqs += 1; }
-                                else { fmx_ast_push(req_strs, 1, buf, 0, 0); n_reqs += 1; }
-                            } else { fmx_str_free(buf); }
-                        } else {
-                            fmx_ast_push(ens_ranges, 1, expr_s, expr_e, 0);
-                            n_ens += 1;
-                        }
-                    } else {
-                        while true {
-                            ck = tok_kind(stream, cur);
-                            if ck == TOK_COMMA || ck == TOK_LBRACE || ck == TOK_SEMI || ck == TOK_EOF { break; }
-                            cur += 1;
-                        }
-                    }
-                    if ck == TOK_COMMA { cur += 1; } else { break; }
-                }
-                ck = tok_kind(stream, cur);
+            var lean_fsi: i64 = 0;
+            while lean_fsi < v2mod.n_fn_sigs && fmx_ast_tag(v2mod.fn_spans, lean_fsi) != lparen {
+                lean_fsi += 1;
             }
+            if lean_fsi < v2mod.n_fn_sigs {
+                let lean_fid: FnId = fn_id_new(lean_fsi);
+                let wf: i64 = fc2_fn_where_first(v2mod, lean_fid);
+                let wc: i64 = fc2_fn_where_count(v2mod, lean_fid);
+                var wi: i64 = 0;
+                while wi < wc {
+                    let widx: i64 = wf + wi;
+                    let is_static: bool = fc2_where_is_static(v2mod, widx);
+                    let wkind: i64 = fc2_where_kind(v2mod, widx);
+                    let expr_s: i64 = fc2_where_cond_pos(v2mod, widx);
+                    let expr_e: i64 = fc2_where_cond_end(v2mod, widx);
+                    if wkind == CORE_CONTRACT_REQUIRES {
+                        let st_flag: i64 = if is_static { 1 } else { 0 };
+                        fmx_ast_push(req_ranges, st_flag, expr_s, expr_e, 0);
+                        n_req_ranges += 1;
+                        let buf: i64 = fmx_str_new();
+                        if lean_project_tokens_full(amod, stream, src, buf, expr_s, expr_e, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
+                            if is_static { fmx_ast_push(sreq_strs, 1, buf, 0, 0); n_sreqs += 1; }
+                            else { fmx_ast_push(req_strs, 1, buf, 0, 0); n_reqs += 1; }
+                        } else { fmx_str_free(buf); }
+                    } else if wkind == CORE_CONTRACT_ENSURES {
+                        fmx_ast_push(ens_ranges, 1, expr_s, expr_e, 0);
+                        n_ens += 1;
+                    }
+                    wi += 1;
+                }
+            }
+            cur = fc2_fn_hdr_body_pos(v2mod, hi_l);
+            ck = tok_kind(stream, cur);
 
             let is_main_fn: bool = lean_ident_eq(stream, src, fn_name_pos, "main");
             if is_extern_fn && ck == TOK_SEMI {
