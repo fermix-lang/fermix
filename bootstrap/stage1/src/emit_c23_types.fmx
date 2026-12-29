@@ -2357,7 +2357,18 @@ fn fc2_emit_pwt_c_decls_mode(v2: FcoreV2Module, stream: i64, src: i64, ctx: i64,
 
 fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
     fc2_populate_fn_fastpath(v2, stream, src, ctx);
-    abi_emit_generic_decls(stream, src, out, 0);
+    var has_gen: bool = false;
+    var gdi: i64 = 0;
+    while gdi < v2.n_decls {
+        if (fmx_ast_c(v2.decls, gdi) & FC2_DFLAG_EXPORT_GENERIC) != 0 {
+            has_gen = true;
+            break;
+        }
+        gdi += 1;
+    }
+    if has_gen {
+        abi_emit_generic_preamble(out, 0);
+    }
     fc2_emit_pwt_c_decls_mode(v2, stream, src, ctx, out, false, true);
     var di: i64 = 0;
     while di < v2.n_decls {
