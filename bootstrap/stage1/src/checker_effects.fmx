@@ -2297,8 +2297,9 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
                     var pi: i64 = 0;
                     while pi < pcount {
                         let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
-                        let is_inout: bool = pmode == FC2_PM_INOUT || pmode == FC2_PM_IN;
                         let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                        let is_byref: bool = pname.idx >= 2 && is_byref_param_attr(toks, src, pname.idx - 2);
+                        let is_inout: bool = pmode == FC2_PM_INOUT || pmode == FC2_PM_IN || is_byref;
                         let ty_pos: i64 = pname.idx + 2;
                         let pkind: i64 = non_frozen_struct_kind(res_arr, res_n, toks, src, ty_pos);
                         if !is_inout && pkind == 1 {
