@@ -2150,6 +2150,141 @@ fn gds_list_find_tok(arr: i64, n: i64, toks: i64, src: i64, target: i64) -> i64 
     return -1;
 }
 
+fn gds_check_expr_span(
+    v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, fn_pos: i64,
+    gvars: i64, n_gv: i64, bounds: i64, n_bounds: i64,
+    es: i64, ee: i64
+) -> i64 using (FFI) {
+    if es < 0 || es >= ee { return 0; }
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
+    var p: i64 = es;
+    while p < ee {
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, ee, 0, inout root_id, 0, 0);
+        p = if np > p { np } else { p + 1 };
+    }
+    var errs: i64 = 0;
+    var i: i64 = 0;
+    while i < em.n_exprs {
+        let eid: ExprId = expr_id_new(i);
+        if fc2_expr_op(em, eid) == FC2_EXPR_METHOD_CALL {
+            let lhs: ExprId = fc2_expr_lhs(em, eid);
+            if expr_id_is_valid(lhs) && fc2_expr_op(em, lhs) == FC2_EXPR_IDENT {
+                let recv_tok: i64 = fc2_expr_aux(em, lhs);
+                let mtok: i64 = fc2_expr_aux(em, eid);
+                let gv_idx: i64 = gds_list_find_tok(gvars, n_gv, toks, src, recv_tok);
+                if gv_idx >= 0 {
+                    let tp_idx: i64 = fmx_ast_a(gvars, gv_idx);
+                    var tp_bound_count: i64 = 0;
+                    var all_bounds_known: bool = true;
+                    var method_ok: bool = false;
+                    var bi: i64 = 0;
+                    while bi < n_bounds {
+                        if fmx_ast_tag(bounds, bi) == tp_idx {
+                            tp_bound_count += 1;
+                            let bname: i64 = fmx_ast_a(bounds, bi);
+                            let iface_di_g: i64 = fc2_iface_decl_find_by_name(v2, toks, src, bname);
+                            if iface_di_g < 0 {
+                                all_bounds_known = false;
+                            } else {
+                                var imi_g: i64 = 0;
+                                while imi_g < v2.n_iface_methods {
+                                    if fc2_iface_method_owner(v2, imi_g) == iface_di_g && (fc2_iface_method_flags(v2, imi_g) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
+                                        let fm_g: i64 = fc2_iface_method_name(v2, imi_g);
+                                        if fm_g >= 0 && tok_eq_tok(toks, src, fm_g, mtok) {
+                                            method_ok = true;
+                                            break;
+                                        }
+                                    }
+                                    imi_g += 1;
+                                }
+                                if method_ok { break; }
+                            }
+                        }
+                        bi += 1;
+                    }
+                    if !method_ok && (tp_bound_count == 0 || all_bounds_known) {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, mtok, "E3008", fn_pos,
+                            "method `", mtok, "` is not guaranteed by the generic type parameter's `where` interface bounds",
+                            "add the interface declaring this method to the `where T: Interface` clause"
+                        );
+                        errs += 1;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    fc2_module_free(em);
+    return errs;
+}
+
+fn gds_walk_stmt(
+    v2: FcoreV2Module, st: FcoreV2Module, sid: i64,
+    toks: i64, src: i64, diag_out: i64, fn_pos: i64,
+    gvars: i64, n_gv: i64, bounds: i64, n_bounds: i64
+) -> i64 using (FFI) {
+    if sid < 0 { return 0; }
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p1: i64 = fc2_mod_stmt_p1(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    if sk == FC2_STMT_LET {
+        return if a1 != 0 { gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p2, a0) } else { 0 };
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        return gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p1, p2);
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        return gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p0, p1);
+    }
+    if sk == FC2_STMT_IF {
+        var errs: i64 = gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p0, p1);
+        errs += gds_walk_block(v2, st, p2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+        if a0 >= 0 { errs += gds_walk_block(v2, st, a0, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds); }
+        if a1 >= 0 { errs += gds_walk_stmt(v2, st, a1, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds); }
+        return errs;
+    }
+    if sk == FC2_STMT_WHILE {
+        return gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p0, p1)
+            + gds_walk_block(v2, st, p2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+    }
+    if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
+        return gds_walk_block(v2, st, p0, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var errs: i64 = gds_check_expr_span(v2, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds, p0, p1);
+        var ai: i64 = 0;
+        while ai < a0 {
+            errs += gds_walk_block(v2, st, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+            ai += 1;
+        }
+        return errs;
+    }
+    return 0;
+}
+
+fn gds_walk_block(
+    v2: FcoreV2Module, st: FcoreV2Module, blk_id: i64,
+    toks: i64, src: i64, diag_out: i64, fn_pos: i64,
+    gvars: i64, n_gv: i64, bounds: i64, n_bounds: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        errs += gds_walk_stmt(v2, st, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+        bi += 1;
+    }
+    return errs;
+}
+
 fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     // Reject malformed `fn name.[T]` declarations using `v2.decls`.
@@ -2295,57 +2430,10 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
 
             if n_gv > 0 && tok_kind(toks, cur) == TOK_LBRACE {
                 let body_rb: i64 = skip_fn_body(toks, cur);
-                var bp: i64 = cur + 1;
-                while bp < body_rb - 1 {
-                    let bpk: i64 = tok_kind(toks, bp);
-                    if bpk == TOK_EOF { break; }
-                    if bpk == TOK_IDENT && tok_kind(toks, bp + 1) == TOK_DOT && tok_kind(toks, bp + 2) == TOK_IDENT && tok_kind(toks, bp + 3) == TOK_LPAREN {
-                        let gv_idx: i64 = gds_list_find_tok(gvars, n_gv, toks, src, bp);
-                        if gv_idx >= 0 {
-                            let tp_idx: i64 = fmx_ast_a(gvars, gv_idx);
-                            let mtok: i64 = bp + 2;
-                            var tp_bound_count: i64 = 0;
-                            var all_bounds_known: bool = true;
-                            var method_ok: bool = false;
-                            var bi: i64 = 0;
-                            while bi < n_bounds {
-                                if fmx_ast_tag(bounds, bi) == tp_idx {
-                                    tp_bound_count += 1;
-                                    let bname: i64 = fmx_ast_a(bounds, bi);
-                                    let iface_di_g: i64 = fc2_iface_decl_find_by_name(v2, toks, src, bname);
-                                    if iface_di_g < 0 {
-                                        all_bounds_known = false;
-                                    } else {
-                                        var imi_g: i64 = 0;
-                                        while imi_g < v2.n_iface_methods {
-                                            if fc2_iface_method_owner(v2, imi_g) == iface_di_g && (fc2_iface_method_flags(v2, imi_g) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
-                                                let fm_g: i64 = fc2_iface_method_name(v2, imi_g);
-                                                if fm_g >= 0 && tok_eq_tok(toks, src, fm_g, mtok) {
-                                                    method_ok = true;
-                                                    break;
-                                                }
-                                            }
-                                            imi_g += 1;
-                                        }
-                                        if method_ok {
-                                            break;
-                                        }
-                                    }
-                                }
-                                bi += 1;
-                            }
-                            if !method_ok && (tp_bound_count == 0 || all_bounds_known) {
-                                emit_diag_ident_with_hint(
-                                    diag_out, src, toks, mtok, "E3008", fn_pos,
-                                    "method `", mtok, "` is not guaranteed by the generic type parameter's `where` interface bounds",
-                                    "add the interface declaring this method to the `where T: Interface` clause"
-                                );
-                                errs += 1;
-                            }
-                        }
-                    }
-                    bp += 1;
-                }
+                var st: FcoreV2Module = fc2_module_new();
+                let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_rb - 1);
+                errs += gds_walk_block(v2, st, root_blk, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+                fc2_module_free(st);
             }
             fmx_ast_free(bounds);
             fmx_ast_free(gvars);
