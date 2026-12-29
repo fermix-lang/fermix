@@ -2646,6 +2646,16 @@ fn fc2_lower_mod_block(inout m: FcoreV2Module, toks: i64, src: i64, start: i64, 
             sp = np;
             continue;
         }
+        if tok_is_kw(toks, src, sp, "for") {
+            var np: i64 = sp;
+            let sid: i64 = fc2_lower_mod_for(inout m, toks, src, sp, end, inout np);
+            if sid >= 0 {
+                fmx_ast_push(tmp_items, sid, 0, 0, 0);
+                n_items += 1;
+            }
+            sp = np;
+            continue;
+        }
         if spk == TOK_LBRACE {
             let brb: i64 = skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
             let iblk: i64 = fc2_lower_mod_block(inout m, toks, src, sp + 1, brb - 1);
@@ -6869,8 +6879,9 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
             p += 1;
             continue;
         }
-        if tok_is_kw(toks, src, p, "let") || tok_is_kw(toks, src, p, "var") {
-            let is_mut: bool = tok_is_kw(toks, src, p, "var");
+        let is_let: bool = tok_is_kw(toks, src, p, "let");
+        if is_let || tok_is_kw(toks, src, p, "var") {
+            let is_mut: bool = !is_let;
             var name_pos: i64 = p + 1;
             if tok_is_kw(toks, src, name_pos, "mut") {
                 name_pos += 1;
@@ -7179,8 +7190,9 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                 continue;
             }
         }
-        if tok_is_kw(toks, src, p, "defer") || tok_is_kw(toks, src, p, "errdefer") {
-            let is_err: bool = tok_is_kw(toks, src, p, "errdefer");
+        let is_defer: bool = tok_is_kw(toks, src, p, "defer");
+        if is_defer || tok_is_kw(toks, src, p, "errdefer") {
+            let is_err: bool = !is_defer;
             let ds: i64 = p + 1;
             var de: i64 = ds;
             if ds < be && tok_kind(toks, ds) == TOK_LBRACE {
