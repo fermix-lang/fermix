@@ -2354,6 +2354,38 @@ fn lean_emit_mod_block_loop_obligations(
                 }
             }
             ob_id = lean_emit_mod_block_loop_obligations(v2mod, bblk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            let fmode: i64 = fc2_mod_stmt_a2(v2mod, sid);
+            let body_blk: i64 = fc2_mod_stmt_p2(v2mod, sid);
+            fmx_str_push_cstr(out, "-- for-range (");
+            if fmode == 1 {
+                fmx_str_push_cstr(out, "indexed slice BCE");
+            } else if fmode == 3 {
+                fmx_str_push_cstr(out, "inclusive");
+            } else if fmode == 2 {
+                fmx_str_push_cstr(out, "half-open");
+            } else {
+                fmx_str_push_cstr(out, "slice BCE");
+            }
+            fmx_str_push_cstr(out, "): ");
+            if mod_name_pos >= 0 { emit_tok_text(stream, src, out, mod_name_pos); } else { fmx_str_push_cstr(out, "main"); }
+            fmx_str_push_cstr(out, "::");
+            emit_tok_text(stream, src, out, fn_name_pos);
+            fmx_str_push_cstr(out, "\n-- obligation_id: ");
+            fmx_str_push_i64(out, ob_id);
+            fmx_str_push_cstr(out, "\ntheorem obligation_");
+            fmx_str_push_i64(out, ob_id);
+            if fmode == 3 {
+                fmx_str_push_cstr(out, "\n    (iter bound : I64)\n    (_h_iter_lo : (0 : Int) <= iter.toInt)\n    (_h_iter_hi : iter.toInt <= bound.toInt)\n    : (((bound.toInt + 1) - (iter.toInt + 1)) < ((bound.toInt + 1) - iter.toInt) /\\ (0 : Int) <= ((bound.toInt + 1) - (iter.toInt + 1))) := by\n  omega\n\n#print axioms obligation_");
+            } else if fmode == 2 {
+                fmx_str_push_cstr(out, "\n    (iter bound : I64)\n    (_h_iter_lo : (0 : Int) <= iter.toInt)\n    (_h_iter_hi : iter.toInt < bound.toInt)\n    : ((bound.toInt - (iter.toInt + 1)) < (bound.toInt - iter.toInt) /\\ (0 : Int) <= (bound.toInt - (iter.toInt + 1))) := by\n  omega\n\n#print axioms obligation_");
+            } else {
+                fmx_str_push_cstr(out, "\n    (iter len : I64)\n    (_h_iter_lo : (0 : Int) <= iter.toInt)\n    (_h_iter_hi : iter.toInt < len.toInt)\n    : (((len.toInt - (iter.toInt + 1)) < (len.toInt - iter.toInt) /\\ (0 : Int) <= (len.toInt - (iter.toInt + 1))) /\\ ((0 : Int) <= iter.toInt /\\ iter.toInt < len.toInt)) := by\n  omega\n\n#print axioms obligation_");
+            }
+            fmx_str_push_i64(out, ob_id);
+            fmx_str_push_cstr(out, "\n\n");
+            ob_id += 1;
+            ob_id = lean_emit_mod_block_loop_obligations(v2mod, body_blk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
         } else if sk == FC2_STMT_IF {
             ob_id = lean_emit_mod_block_loop_obligations(v2mod, fc2_mod_stmt_p2(v2mod, sid), amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
             let else_blk: i64 = fc2_mod_stmt_a0(v2mod, sid);
