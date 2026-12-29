@@ -683,7 +683,7 @@ fn emit_fn_sig_full_2_lib(
     } else if linkage == LINK_STATIC {
         if is_weak_fn {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(stream, src, name_pos) {
+        } else if prefix_pos < 0 && suffix_pos < 0 && suffix_pos2 < 0 && !ctx_is_audit(ctx) && fn_is_inline_candidate(ctx, name_pos) {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
         } else {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
@@ -2078,6 +2078,7 @@ fn emit_mono_drop_sig(stream: i64, src: i64, out: i64, sname: i64, ta1: i64, ta2
 }
 
 fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, lib_mode: bool) using (FFI) {
+    fc2_populate_fn_fastpath(v2, stream, src, ctx);
     abi_emit_generic_decls(stream, src, out, 0);
     abi_emit_pwt_c_decls_mode(stream, src, ctx, out, false, true);
     var di: i64 = 0;

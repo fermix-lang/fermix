@@ -1235,6 +1235,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
     fmx_ast_push(ctx, tuple_types, tt_count, -1, 0);
     fmx_ast_push(ctx, fmx_str_new(), 0, 0, 0);
     fmx_ast_push(ctx, const_defs, cd_count, ctx_build_sorted_index(const_defs, cd_count, toks, src, false), 0);
+    fmx_ast_push(ctx, fmx_ast_new(), fmx_ast_new(), fmx_str_new(), fmx_str_new());
     return ctx;
 }
 

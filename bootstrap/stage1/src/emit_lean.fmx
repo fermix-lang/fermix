@@ -2208,30 +2208,40 @@ fn lean_find_loop_step_var(stream: i64, src: i64, lb: i64, rb: i64, inv_s: i64, 
     return step_var;
 }
 
-fn lean_emit_body_loop_obligations(amod: AbiModule, stream: i64, src: i64, out: i64, mod_name_pos: i64, fn_name_pos: i64, ob_id_in: i64, ptab: i64, pn_in: i64, req_strs: i64, n_reqs: i64, body_start: i64, body_end: i64) -> i64 using (FFI) {
+fn lean_emit_mod_block_loop_obligations(
+    v2mod: FcoreV2Module,
+    blk_id: i64,
+    amod: AbiModule,
+    stream: i64, src: i64,
+    out: i64,
+    mod_name_pos: i64,
+    fn_name_pos: i64,
+    ob_id_in: i64,
+    ptab: i64,
+    inout pn: i64,
+    req_strs: i64,
+    n_reqs: i64,
+    inits: i64,
+    inout n_inits: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return ob_id_in; }
     var ob_id: i64 = ob_id_in;
-    var pn: i64 = pn_in;
-    let inits: i64 = fmx_ast_new();
-    var n_inits: i64 = 0;
-    var p: i64 = body_start + 1;
-    while p < body_end - 1 {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_IDENT {
-            let st: i64 = fmx_ast_a(stream, p);
-            let slen: i64 = fmx_ast_b(stream, p) - st;
-            if slen == 3 && (lean_slice_eq(src, st, slen, "var") || lean_slice_eq(src, st, slen, "let")) && tok_kind(stream, p + 1) == TOK_IDENT && tok_kind(stream, p + 2) == TOK_COLON {
-                let vpos: i64 = p + 1;
-                let icode: i64 = lean_int_type_code(stream, src, p + 3);
-                if icode > 0 && tok_kind(stream, p + 4) == TOK_EQ {
-                    var se: i64 = p + 5;
-                    while se < body_end - 1 {
-                        let sk: i64 = tok_kind(stream, se);
-                        if sk == TOK_SEMI || sk == TOK_EOF { break; }
-                        se += 1;
-                    }
+    let cnt: i64 = fc2_mod_block_count(v2mod, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(v2mod, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(v2mod, sid);
+        if sk == FC2_STMT_LET {
+            let vpos: i64 = fc2_mod_stmt_p0(v2mod, sid);
+            let ttype: i64 = fc2_mod_stmt_p1(v2mod, sid);
+            let es: i64 = fc2_mod_stmt_p2(v2mod, sid);
+            let ee: i64 = fc2_mod_stmt_a0(v2mod, sid);
+            let has_init: i64 = fc2_mod_stmt_a1(v2mod, sid);
+            if ttype >= 0 && has_init != 0 && ee > es {
+                let icode: i64 = lean_int_type_code(stream, src, ttype);
+                if icode > 0 {
                     let ibuf: i64 = fmx_str_new();
-                    if lean_project_tokens_full(amod, stream, src, ibuf, p + 5, se, ptab, pn, -1, 0, -1, 0, -1, false, false) {
+                    if lean_project_tokens_full(amod, stream, src, ibuf, es, ee, ptab, pn, -1, 0, -1, 0, -1, false, false) {
                         fmx_ast_push(ptab, 1, vpos, icode, 0);
                         pn += 1;
                         fmx_ast_push(inits, 1, vpos, ibuf, 0);
@@ -2239,12 +2249,14 @@ fn lean_emit_body_loop_obligations(amod: AbiModule, stream: i64, src: i64, out: 
                     } else {
                         fmx_str_free(ibuf);
                     }
-                    p = se + 1;
-                    continue;
                 }
             }
-            if slen == 4 && lean_slice_eq(src, st, slen, "loop") && tok_kind(stream, p + 1) == TOK_LPAREN && lean_tok_is_ident_eq(stream, src, p + 2, "max") && tok_kind(stream, p + 3) == TOK_EQ && tok_kind(stream, p + 4) == TOK_INT {
-                let max_n: i64 = fmx_ast_c(stream, p + 4);
+        } else if sk == FC2_STMT_LOOP_LABELED {
+            let bblk: i64 = fc2_mod_stmt_p0(v2mod, sid);
+            let lp: i64 = fc2_mod_stmt_p1(v2mod, sid);
+            let rp: i64 = fc2_mod_stmt_p2(v2mod, sid);
+            if fc2_mod_stmt_a0(v2mod, sid) != 0 && rp == lp + 5 && lean_tok_is_ident_eq(stream, src, lp + 1, "max") && tok_kind(stream, lp + 2) == TOK_EQ && tok_kind(stream, lp + 3) == TOK_INT {
+                let max_n: i64 = fmx_ast_c(stream, lp + 3);
                 if max_n > 0 {
                     fmx_str_push_cstr(out, "-- function: ");
                     if mod_name_pos >= 0 { emit_tok_text(stream, src, out, mod_name_pos); } else { fmx_str_push_cstr(out, "main"); }
@@ -2267,88 +2279,102 @@ fn lean_emit_body_loop_obligations(amod: AbiModule, stream: i64, src: i64, out: 
                     fmx_str_push_cstr(out, "\n\n");
                     ob_id += 1;
                 }
-                p += 5;
-                continue;
             }
-            if slen == 5 && lean_slice_eq(src, st, slen, "while") {
-                let cond_s: i64 = p + 1;
-                var q: i64 = cond_s;
-                var cond_e: i64 = -1;
-                var qk: i64 = TOK_EOF;
-                while q < body_end - 1 {
-                    qk = tok_kind(stream, q);
-                    if qk == TOK_LBRACE || qk == TOK_EOF { break; }
-                    if cond_e < 0 && qk == TOK_IDENT && (lean_ident_eq(stream, src, q, "invariant") || lean_ident_eq(stream, src, q, "where")) { cond_e = q; }
-                    if qk == TOK_LPAREN { q = core_skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN); }
-                    else if qk == TOK_LBRACKET { q = core_skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET); }
-                    else { q += 1; }
+            ob_id = lean_emit_mod_block_loop_obligations(v2mod, bblk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
+        } else if sk == FC2_STMT_WHILE {
+            let cond_s: i64 = fc2_mod_stmt_p0(v2mod, sid);
+            let loop_lb: i64 = fc2_mod_stmt_p1(v2mod, sid);
+            let bblk: i64 = fc2_mod_stmt_p2(v2mod, sid);
+            let loop_rb: i64 = fc2_mod_stmt_a0(v2mod, sid);
+            var cond_e: i64 = -1;
+            var ip_scan: i64 = cond_s;
+            while ip_scan < loop_lb {
+                if lean_tok_is_ident_eq(stream, src, ip_scan, "invariant") || lean_tok_is_ident_eq(stream, src, ip_scan, "where") {
+                    cond_e = ip_scan;
+                    break;
                 }
-                if cond_e > cond_s && qk == TOK_LBRACE {
-                    let loop_lb: i64 = q;
-                    let loop_rb: i64 = core_skip_balanced(stream, loop_lb, TOK_LBRACE, TOK_RBRACE);
-                    var ip: i64 = cond_e;
-                    while ip < loop_lb {
-                        if lean_tok_is_ident_eq(stream, src, ip, "invariant") && tok_kind(stream, ip + 1) == TOK_LPAREN {
-                            let after_inv: i64 = core_skip_balanced(stream, ip + 1, TOK_LPAREN, TOK_RPAREN);
-                            let inv_s: i64 = ip + 2;
-                            let inv_e: i64 = after_inv - 1;
-                            let inv_buf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, inv_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, -1, false, false) {
-                                fmx_str_push_cstr(out, "-- loop invariant (entry)\n");
-                                lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
-                                var ii: i64 = 0;
-                                while ii < n_inits {
-                                    fmx_str_push_cstr(out, "    (_hinit_");
-                                    lean_emit_ident(stream, src, out, fmx_ast_a(inits, ii));
-                                    fmx_str_push_cstr(out, " : ");
-                                    lean_emit_ident(stream, src, out, fmx_ast_a(inits, ii));
-                                    fmx_str_push_cstr(out, ".toInt = (");
-                                    fmx_str_push_handle(out, fmx_ast_b(inits, ii));
-                                    fmx_str_push_cstr(out, "))\n");
-                                    ii += 1;
-                                }
-                                fmx_str_push_cstr(out, "    : ");
-                                fmx_str_push_handle(out, inv_buf);
-                                fmx_str_push_cstr(out, " := by\n  omega\n\n#print axioms obligation_");
-                                fmx_str_push_i64(out, ob_id);
-                                fmx_str_push_cstr(out, "\n\n");
-                                ob_id += 1;
-
-                                let step_v: i64 = lean_find_loop_step_var(stream, src, loop_lb, loop_rb, inv_s, inv_e, inits, n_inits);
-                                if step_v >= 0 {
-                                    let cond_buf: i64 = fmx_str_new();
-                                    let inv_step_buf: i64 = fmx_str_new();
-                                    if lean_project_tokens_full(amod, stream, src, cond_buf, cond_s, cond_e, ptab, pn, -1, 0, -1, 0, -1, false, false) && lean_project_tokens_full(amod, stream, src, inv_step_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, step_v, false, false) {
-                                        fmx_str_push_cstr(out, "-- loop invariant (preservation)\n");
-                                        lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
-                                        fmx_str_push_cstr(out, "    (_h_cond : ");
-                                        fmx_str_push_handle(out, cond_buf);
-                                        fmx_str_push_cstr(out, ")\n    (_h_inv : ");
-                                        fmx_str_push_handle(out, inv_buf);
-                                        fmx_str_push_cstr(out, ")\n    : ");
-                                        fmx_str_push_handle(out, inv_step_buf);
-                                        fmx_str_push_cstr(out, " := by\n  omega\n\n#print axioms obligation_");
-                                        fmx_str_push_i64(out, ob_id);
-                                        fmx_str_push_cstr(out, "\n\n");
-                                        ob_id += 1;
-                                    }
-                                    fmx_str_free(cond_buf);
-                                    fmx_str_free(inv_step_buf);
-                                }
+                ip_scan += 1;
+            }
+            if cond_e > cond_s {
+                var ip: i64 = cond_e;
+                while ip < loop_lb {
+                    if lean_tok_is_ident_eq(stream, src, ip, "invariant") && tok_kind(stream, ip + 1) == TOK_LPAREN {
+                        let after_inv: i64 = core_skip_balanced(stream, ip + 1, TOK_LPAREN, TOK_RPAREN);
+                        let inv_s: i64 = ip + 2;
+                        let inv_e: i64 = after_inv - 1;
+                        let inv_buf: i64 = fmx_str_new();
+                        if lean_project_tokens_full(amod, stream, src, inv_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, -1, false, false) {
+                            fmx_str_push_cstr(out, "-- loop invariant (entry)\n");
+                            lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
+                            var ii: i64 = 0;
+                            while ii < n_inits {
+                                fmx_str_push_cstr(out, "    (_hinit_");
+                                lean_emit_ident(stream, src, out, fmx_ast_a(inits, ii));
+                                fmx_str_push_cstr(out, " : ");
+                                lean_emit_ident(stream, src, out, fmx_ast_a(inits, ii));
+                                fmx_str_push_cstr(out, ".toInt = (");
+                                fmx_str_push_handle(out, fmx_ast_b(inits, ii));
+                                fmx_str_push_cstr(out, "))\n");
+                                ii += 1;
                             }
-                            fmx_str_free(inv_buf);
-                            ip = after_inv;
-                        } else {
-                            ip += 1;
+                            fmx_str_push_cstr(out, "    : ");
+                            fmx_str_push_handle(out, inv_buf);
+                            fmx_str_push_cstr(out, " := by\n  omega\n\n#print axioms obligation_");
+                            fmx_str_push_i64(out, ob_id);
+                            fmx_str_push_cstr(out, "\n\n");
+                            ob_id += 1;
+
+                            let step_v: i64 = lean_find_loop_step_var(stream, src, loop_lb, loop_rb, inv_s, inv_e, inits, n_inits);
+                            if step_v >= 0 {
+                                let cond_buf: i64 = fmx_str_new();
+                                let inv_step_buf: i64 = fmx_str_new();
+                                if lean_project_tokens_full(amod, stream, src, cond_buf, cond_s, cond_e, ptab, pn, -1, 0, -1, 0, -1, false, false) && lean_project_tokens_full(amod, stream, src, inv_step_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, step_v, false, false) {
+                                    fmx_str_push_cstr(out, "-- loop invariant (preservation)\n");
+                                    lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
+                                    fmx_str_push_cstr(out, "    (_h_cond : ");
+                                    fmx_str_push_handle(out, cond_buf);
+                                    fmx_str_push_cstr(out, ")\n    (_h_inv : ");
+                                    fmx_str_push_handle(out, inv_buf);
+                                    fmx_str_push_cstr(out, ")\n    : ");
+                                    fmx_str_push_handle(out, inv_step_buf);
+                                    fmx_str_push_cstr(out, " := by\n  omega\n\n#print axioms obligation_");
+                                    fmx_str_push_i64(out, ob_id);
+                                    fmx_str_push_cstr(out, "\n\n");
+                                    ob_id += 1;
+                                }
+                                fmx_str_free(cond_buf);
+                                fmx_str_free(inv_step_buf);
+                            }
                         }
+                        fmx_str_free(inv_buf);
+                        ip = after_inv;
+                    } else {
+                        ip += 1;
                     }
-                    p = loop_rb;
-                    continue;
                 }
             }
+            ob_id = lean_emit_mod_block_loop_obligations(v2mod, bblk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
+        } else if sk == FC2_STMT_IF {
+            ob_id = lean_emit_mod_block_loop_obligations(v2mod, fc2_mod_stmt_p2(v2mod, sid), amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
+            let else_blk: i64 = fc2_mod_stmt_a0(v2mod, sid);
+            if else_blk >= 0 {
+                ob_id = lean_emit_mod_block_loop_obligations(v2mod, else_blk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
+            }
+        } else if sk == FC2_STMT_BLOCK {
+            ob_id = lean_emit_mod_block_loop_obligations(v2mod, fc2_mod_stmt_p0(v2mod, sid), amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
         }
-        p += 1;
+        bi += 1;
     }
+    return ob_id;
+}
+
+fn lean_emit_body_loop_obligations(v2mod: FcoreV2Module, amod: AbiModule, stream: i64, src: i64, out: i64, mod_name_pos: i64, fn_name_pos: i64, ob_id_in: i64, ptab: i64, pn_in: i64, req_strs: i64, n_reqs: i64) -> i64 using (FFI) {
+    var ob_id: i64 = ob_id_in;
+    var pn: i64 = pn_in;
+    let inits: i64 = fmx_ast_new();
+    var n_inits: i64 = 0;
+    let root_blk: i64 = fc2_find_fn_body_blk(v2mod, fn_name_pos);
+    ob_id = lean_emit_mod_block_loop_obligations(v2mod, root_blk, amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, inout pn, req_strs, n_reqs, inits, inout n_inits);
     var fi_init: i64 = 0;
     while fi_init < n_inits {
         fmx_str_free(fmx_ast_b(inits, fi_init));
@@ -2650,8 +2676,8 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 if all_params_pure && ret_kind > 0 && !is_main_fn {
                     n_efns = lean_emit_tcb_boundary(amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, true);
                 }
-            } else if ck == TOK_LBRACE {
-                let body_end: i64 = core_skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
+            } else if fc2_fn_hdr_has_block_body(v2mod, hi_l) {
+                let body_end: i64 = fc2_fn_hdr_body_end(v2mod, hi_l);
                 let is_tcb: bool = lean_fn_is_tcb(stream, src, using_s, using_e, cur, body_end);
 
                 // (a) Explicit TCB Boundary for effectful FFI/Raw/MMIO/Asm functions
@@ -2834,7 +2860,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 }
 
                 // (e) Loop invariant & bounded-loop termination obligations
-                ob_id = lean_emit_body_loop_obligations(amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, cur, body_end);
+                ob_id = lean_emit_body_loop_obligations(v2mod, amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs);
 
                 // (f) Unified F-Core v2 BCE proof records & `ghost`/`observe` obligations (#85, #447)
                 let core_fi: i64 = fc2_find_fn_idx(v2mod, stream, src, fn_name_pos);
