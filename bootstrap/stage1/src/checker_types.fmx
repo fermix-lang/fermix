@@ -2855,6 +2855,7 @@ fn check_one_match(
     var pat_enum_pos: i64 = -1;
     let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, match_pos + 1, lbrace_pos);
 
+    var pm: FcoreV2Module = fc2_module_new();
     var ap: i64 = lbrace_pos + 1;
     while ap < match_end - 1 && tok_kind(toks, ap) != TOK_EOF {
         var arm_has_guard: bool = false;
@@ -2864,7 +2865,7 @@ fn check_one_match(
         let arm_variants: i64 = fmx_ast_new();
         var arm_variants_n: i64 = 0;
 
-        // Parse arm pattern(s) and optional `if <guard>` up to `=>`
+        // Parse arm pattern(s) via FcoreV2 `fc2_parse_pattern` and optional `if <guard>` up to `=>`
         while ap < match_end - 1 {
             let apk: i64 = tok_kind(toks, ap);
             if apk == TOK_EOF {
@@ -2873,6 +2874,14 @@ fn check_one_match(
             if apk == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
                 ap += 2;
                 break;
+            }
+            if apk == TOK_PIPE {
+                ap += 1;
+                continue;
+            }
+            if apk == TOK_LPAREN {
+                ap = ct_group_end_paren(toks, ap);
+                continue;
             }
             if cty_kw_at(toks, src, ap, apk, "if") {
                 arm_has_guard = true;
@@ -2892,115 +2901,59 @@ fn check_one_match(
                 }
                 continue;
             }
-            if cty_kw_at(toks, src, ap, apk, "_") {
-                arm_has_wildcard = true;
+            let pid: i64 = fc2_parse_pattern(inout pm, toks, src, ap, match_end - 1, false);
+            if pid < 0 {
                 ap += 1;
-            } else if cty_kw_at(toks, src, ap, apk, "true") {
-                arm_has_true = true;
-                saw_bool_pat = true;
-                ap += 1;
-            } else if cty_kw_at(toks, src, ap, apk, "false") {
-                arm_has_false = true;
-                saw_bool_pat = true;
-                ap += 1;
-            } else if apk == TOK_INT || (apk == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT) {
-                saw_int_pat = true;
-                let range_start: i64 = ap;
-                var lo_val: i64 = 0;
-                if apk == TOK_MINUS {
-                    lo_val = 0 - fmx_ast_c(toks, ap + 1);
-                    ap += 2;
-                } else {
-                    lo_val = fmx_ast_c(toks, ap);
-                    ap += 1;
-                }
-                if tok_kind(toks, ap) == TOK_DOT && tok_kind(toks, ap + 1) == TOK_DOT {
-                    ap += 2;
-                    var inclusive: bool = false;
-                    if tok_kind(toks, ap) == TOK_EQ {
-                        inclusive = true;
-                        ap += 1;
-                    }
-                    if scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) == NTY_UNKNOWN && !cty_is_kw(toks, src, scrut_tp, "char") {
-                        emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "range pattern requires an integer or char scrutinee", "use an integer or char value when matching with `..` or `..=`");
-                        errs += 1;
-                    }
-                    let hik: i64 = tok_kind(toks, ap);
-                    if hik == TOK_INT || (hik == TOK_MINUS && tok_kind(toks, ap + 1) == TOK_INT) {
-                        var hi_val: i64 = 0;
-                        if hik == TOK_MINUS {
-                            hi_val = 0 - fmx_ast_c(toks, ap + 1);
-                            ap += 2;
-                        } else {
-                            hi_val = fmx_ast_c(toks, ap);
-                            ap += 1;
-                        }
-                        if inclusive && lo_val > hi_val {
-                            emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "inverted inclusive range pattern: lower bound exceeds upper bound", "ensure `lo <= hi` in `lo..=hi` match range patterns");
-                            errs += 1;
-                        } else if !inclusive && lo_val >= hi_val {
-                            emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "empty or inverted exclusive range pattern: lower bound must be less than upper bound", "ensure `lo < hi` in `lo..hi` match range patterns (or use `..=` for a single-value range)");
-                            errs += 1;
-                        }
-                    } else {
-                        emit_diag_with_hint(diag_out, src, toks, range_start, "E1006", fn_pos, "range pattern upper bound must be an integer or char literal", "write `lo..hi` or `lo..=hi` with literal bounds");
-                        errs += 1;
-                    }
-                }
-            } else if apk == TOK_IDENT {
-                let apk1: i64 = tok_kind(toks, ap + 1);
-                if apk1 == TOK_DOT {
-                    let apk2: i64 = tok_kind(toks, ap + 2);
-                    if apk2 == TOK_LBRACE {
-                        // Struct pattern `StructName.{ ... }`
-                        saw_struct_pat = true;
-                        let st_tp: i64 = ap;
-                        let slb: i64 = ap + 2;
-                        let srb: i64 = ct_group_end_brace(toks, slb);
-                        errs += check_struct_pat_fields(toks, src, diag_out, ctx, st_tp, slb, srb, fn_pos);
-                        if struct_pat_is_irrefutable(toks, src, slb, srb) {
-                            arm_has_wildcard = true;
-                        }
-                        ap = srb;
-                    } else if apk2 == TOK_IDENT {
-                        if pat_enum_pos < 0 {
-                            pat_enum_pos = ap;
-                        }
-                        fmx_ast_push(arm_variants, 1, ap + 2, 0, 0);
-                        arm_variants_n += 1;
-                        ap += 3;
-                        let ek: i64 = tok_kind(toks, ap);
-                        if ek == TOK_LPAREN {
-                            ap = ct_group_end_paren(toks, ap);
-                        } else if ek == TOK_LBRACE {
-                            ap = ct_group_end_brace(toks, ap);
-                        }
-                    } else {
-                        ap += 1;
-                    }
-                } else if apk1 == TOK_COLON && tok_kind(toks, ap + 2) == TOK_COLON && tok_kind(toks, ap + 3) == TOK_IDENT {
-                    if pat_enum_pos < 0 {
-                        pat_enum_pos = ap;
-                    }
-                    fmx_ast_push(arm_variants, 1, ap + 3, 0, 0);
-                    arm_variants_n += 1;
-                    ap += 4;
-                    let ek: i64 = tok_kind(toks, ap);
-                    if ek == TOK_LPAREN {
-                        ap = ct_group_end_paren(toks, ap);
-                    } else if ek == TOK_LBRACE {
-                        ap = ct_group_end_brace(toks, ap);
-                    }
-                } else {
-                    ap += 1;
-                }
-            } else if apk == TOK_PIPE {
-                ap += 1;
-            } else if apk == TOK_LPAREN {
-                ap = ct_group_end_paren(toks, ap);
-            } else {
-                ap += 1;
+                continue;
             }
+            let pk_ir: i64 = fc2_pat_kind(pm, pid);
+            let p_sym: i64 = fc2_pat_sym(pm, pid);
+            let p_va: i64 = fc2_pat_val_a(pm, pid);
+            let p_vb: i64 = fc2_pat_val_b(pm, pid);
+            let p_fl: i64 = fc2_pat_flags(pm, pid);
+            let p_end: i64 = fc2_mod_pat_end(pm, pid);
+            if pk_ir == FC2_PAT_WILD {
+                arm_has_wildcard = true;
+            } else if pk_ir == FC2_PAT_LIT {
+                if p_vb == 2 {
+                    saw_bool_pat = true;
+                    if p_va != 0 { arm_has_true = true; } else { arm_has_false = true; }
+                } else if p_vb == 1 {
+                    saw_int_pat = true;
+                }
+            } else if pk_ir == FC2_PAT_RANGE {
+                saw_int_pat = true;
+                if scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) == NTY_UNKNOWN && !cty_is_kw(toks, src, scrut_tp, "char") {
+                    emit_diag_with_hint(diag_out, src, toks, p_sym, "E1006", fn_pos, "range pattern requires an integer or char scrutinee", "use an integer or char value when matching with `..` or `..=`");
+                    errs += 1;
+                }
+                let inclusive: bool = (p_fl & FC2_PAT_FLAG_RANGE_INCLUSIVE) != 0;
+                let lo_val: i64 = if (p_fl & 4) != 0 { 0 - p_va } else { p_va };
+                let hi_val: i64 = if (p_fl & 8) != 0 { 0 - p_vb } else { p_vb };
+                if p_end <= p_sym || tok_kind(toks, p_end - 1) != TOK_INT {
+                    emit_diag_with_hint(diag_out, src, toks, p_sym, "E1006", fn_pos, "range pattern upper bound must be an integer or char literal", "write `lo..hi` or `lo..=hi` with literal bounds");
+                    errs += 1;
+                } else if inclusive && lo_val > hi_val {
+                    emit_diag_with_hint(diag_out, src, toks, p_sym, "E1006", fn_pos, "inverted inclusive range pattern: lower bound exceeds upper bound", "ensure `lo <= hi` in `lo..=hi` match range patterns");
+                    errs += 1;
+                } else if !inclusive && lo_val >= hi_val {
+                    emit_diag_with_hint(diag_out, src, toks, p_sym, "E1006", fn_pos, "empty or inverted exclusive range pattern: lower bound must be less than upper bound", "ensure `lo < hi` in `lo..hi` match range patterns (or use `..=` for a single-value range)");
+                    errs += 1;
+                }
+            } else if pk_ir == FC2_PAT_STRUCT && p_vb == 2 {
+                saw_struct_pat = true;
+                errs += check_struct_pat_fields(toks, src, diag_out, ctx, p_sym, p_va, p_end, fn_pos);
+                if struct_pat_is_irrefutable(toks, src, p_va, p_end) {
+                    arm_has_wildcard = true;
+                }
+            } else if pk_ir == FC2_PAT_VARIANT || pk_ir == FC2_PAT_PAYLOAD || (pk_ir == FC2_PAT_STRUCT && p_vb == 1) {
+                if pat_enum_pos < 0 {
+                    pat_enum_pos = p_sym;
+                }
+                fmx_ast_push(arm_variants, 1, p_va, 0, 0);
+                arm_variants_n += 1;
+            }
+            ap = if p_end > ap { p_end } else { ap + 1 };
         }
 
         // Soundness rule: a guarded arm NEVER contributes to E3005 exhaustiveness.
@@ -3124,6 +3077,7 @@ fn check_one_match(
         errs += 1;
     }
 
+    fc2_module_free(pm);
     fmx_ast_free(covered);
     return errs;
 }
