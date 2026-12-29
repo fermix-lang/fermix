@@ -607,12 +607,12 @@ fn core_collect_module_closures_v2(
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if bp >= 0 && tok_kind(toks, bp) == TOK_LBRACE && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
+        if fc2_fn_hdr_has_block_body(v2, hi) && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             let fn_name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
             let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let si: i64 = core_fc2_sig_for_lparen(v2, plp);
-            var brb: i64 = core_skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+            var brb: i64 = fc2_fn_hdr_body_end(v2, hi);
             let outer_locals: i64 = fmx_ast_new();
             var outer_n: i64 = 0;
             if si >= 0 {
@@ -836,11 +836,11 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                 }
             }
 
-            if q < 0 || tok_kind(toks, q) != TOK_LBRACE {
+            if !fc2_fn_hdr_has_block_body(v2, hi) {
                 hi += 1;
                 continue;
             }
-            let brb: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
             var bp: i64 = q + 1;
             while bp < brb - 1 && tok_kind(toks, bp) != TOK_EOF {
                 let k: i64 = tok_kind(toks, bp);

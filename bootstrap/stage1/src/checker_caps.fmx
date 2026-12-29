@@ -916,8 +916,8 @@ fn check_loop_control(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> 
         if !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if q >= 0 && tok_kind(toks, q) == TOK_LBRACE {
-                let body_end: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            if fc2_fn_hdr_has_block_body(v2, hi) {
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 errs += check_loop_block(toks, src, diag_out, q, body_end, name_pos, 0);
             }
         }
@@ -968,9 +968,9 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
             let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if rp >= 0 && p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
+            if rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
                 let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
-                let body_end: i64 = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 var q: i64 = p + 1;
                 while q < body_end - 1 {
                     let qk: i64 = tok_kind(toks, q);
@@ -1170,9 +1170,9 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
             let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
-            if rp >= 0 && p >= 0 && tok_kind(toks, p) == TOK_LBRACE {
+            if rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
                 let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
-                let body_end: i64 = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 errs += check_cap_body_range(toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, p + 1, body_end - 1, flags);
             }
         }
@@ -1293,10 +1293,10 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if name_pos >= 0 && rp >= 0 && q >= 0 && tok_kind(toks, name_pos) == TOK_IDENT && tok_kind(toks, q) == TOK_LBRACE {
+        if name_pos >= 0 && rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, name_pos) == TOK_IDENT {
             let using_pos: i64 = skip_fn_ret(toks, src, rp);
             let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, using_pos);
-            let body_end: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             cap_head = fmx_ast_push(cap_env, fn_count + 1, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), cap_head);
             fmx_ast_push(fn_meta, flags, name_pos, using_pos, q);
             fmx_ast_push(fn_end, body_end, 0, 0, 0);
@@ -2127,9 +2127,9 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                         let bq: i64 = fc2_fn_hdr_body_pos(v2, hi);
                         var lb_pos: i64 = -1;
                         var rb_pos: i64 = -1;
-                        if bq >= 0 && tok_kind(toks, bq) == TOK_LBRACE {
+                        if fc2_fn_hdr_has_block_body(v2, hi) {
                             lb_pos = bq;
-                            rb_pos = core_skip_balanced(toks, bq, TOK_LBRACE, TOK_RBRACE) - 1;
+                            rb_pos = fc2_fn_hdr_body_end(v2, hi) - 1;
                         }
                         let fid: i64 = fn_count;
                         fn_count += 1;
@@ -2180,8 +2180,8 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             } else {
                 let hi2: i64 = fc2_find_fn_hdr(v2, fn_name_tok);
                 let bq: i64 = if hi2 >= 0 { fc2_fn_hdr_body_pos(v2, hi2) } else { -1 };
-                if bq >= 0 && tok_kind(toks, bq) == TOK_LBRACE {
-                    let rb_pos: i64 = core_skip_balanced(toks, bq, TOK_LBRACE, TOK_RBRACE) - 1;
+                if hi2 >= 0 && fc2_fn_hdr_has_block_body(v2, hi2) {
+                    let rb_pos: i64 = fc2_fn_hdr_body_end(v2, hi2) - 1;
                     var fn_vt: i64 = nu_chk_collect_fn_param_types(toks, src, fn_name_tok, vt_pool, -1);
                     nu_chk_body(
                         toks, src, diag_out,
