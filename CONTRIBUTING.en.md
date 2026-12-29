@@ -27,6 +27,16 @@ Thanks for helping build Fermix. This repository follows an independent single-m
    *(The legacy Rust Stage-0 reference implementation has been archived to [fermix-lang/fermix-stage0-archive](https://github.com/fermix-lang/fermix-stage0-archive) and removed from this repository; see [docs/STAGE0_FREEZE.md](docs/STAGE0_FREEZE.md).)*
 4. Use an English Conventional Commits PR title (e.g. `feat(check): enforce definition-site generic bounds`) place a collapsible `<details><summary>简体中文</summary>...</details>` section at the top before `## Summary`, and check only the verification items you actually ran in `.github/PULL_REQUEST_TEMPLATE.md`.
 
+## Release Versioning & CI Triggers
+
+- **Release tags (CalVer + compat suffix)**: Compiler releases use `vYYYY.MM.DD-<compat>` (first release tag: `v2026.12.29-abi1`), matching `.github/workflows/release.yml` (`tags: ["v*.*.*"]` and `^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`). When writing `package.json` or Cargo SemVer constraints during packaging, omit leading zeros on month and day. Normative ABI version numbers (e.g., `ABI v1.0.0` / `1.0.0-beta.2`) remain independent and unchanged.
+- **CI/CD workflow triggers** (post-`#1020`):
+  - `codeql.yml`: daily schedule (`17 3 * * *`) + `workflow_dispatch` (does not run on every `push: main`).
+  - `pr-abi-summary.yml`: path-filtered `pull_request` (`bootstrap/**`, `runtime/**`, `docs/abi.md`, `SPEC.md`, `scripts/abi_diff.py`, `tests/**`).
+  - `notify-pin-sync.yml`: path-filtered `push: main` + `workflow_dispatch`.
+  - `sync-issue-checklist.yml`: `push: main` only (not `pull_request: closed`).
+  - `sync-agent-labels.yml`: `pull_request` (without `edited`) and `issue_comment` (`created`) requiring `/` in the comment body.
+
 ## Contact
 
 Open an Issue or Discussion on [fermix-lang/fermix](https://github.com/fermix-lang/fermix), or email <sumingkai1@outlook.com>.

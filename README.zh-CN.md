@@ -186,7 +186,7 @@ fermix-full native /tmp/out.fcore2 -o /tmp/out.elf
 ## 当前已证明边界 vs 规划路线图
 
 ### 已在 CI 中验证落地（`1.0.0-beta.2` 预发布线）
-> *说明*：按 [docs/abi.md](docs/abi.md)，**Fermix ABI `1.0.0-beta.2`（`"FMX1"`）** 规范与密码算法注册表已冻结并锚定至 `fermix-formal` `v1.0.0-beta.2`，而 Stage-1 编译器 `1.0.0-beta.2` 正式版本仍在 `main` 推进中（upcoming on `main`）。
+> *说明*：按 [docs/abi.md](docs/abi.md)，**Fermix ABI `1.0.0-beta.2`（`"FMX1"`）** 规范与密码算法注册表已冻结并锚定至 `fermix-formal` `v1.0.0-beta.2`。Stage-1 编译器发布标签采用 **CalVer + 自由兼容后缀** 约定（`vYYYY.MM.DD-<compat>`，首个发布标签为 `v2026.12.29-abi1`，兼容既有 `tags: ["v*.*.*"]` 与正则 `^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`）；在 `package.json` 或 Cargo SemVer 约束中打包时，请省略月份/日期的前导零。
 
 - **紧凑的自举三阶段编译器（`<= 8 MiB` 预算）**：`bootstrap/stage1/`（`fermix1.fmx`、`stdlib_core.fmx`、`stdlib_generic.fmx`、`src/`、`tests/`）自我编译并在 `bootstrap/seed/fermix1.c` 达成 SHA-256 逐字节固定点（strip 后体积在 `8 MiB` 预算内；本地可用 `python3 scripts/verify-bootstrap.py` 复现）。
 - **ABI v1.0.0-beta.2（`1.0.0-beta.2`）黄金快照门禁**：C89/C99/C23 裸机头文件、Rust 绑定、`.fmxi` 接口文件与 `"FMX1"` VWT 产物在 `LP64` 与 `ILP32` 下逐字节锁定（`python3 scripts/verify-abi-v1.py`），并在 `export "C"` 边界以 `E4001` 拦截非 `frozen` 结构体。

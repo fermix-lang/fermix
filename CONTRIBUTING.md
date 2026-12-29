@@ -27,6 +27,16 @@
    *（历史 Rust Stage-0 参考实现已迁出至 [fermix-lang/fermix-stage0-archive](https://github.com/fermix-lang/fermix-stage0-archive) 并从主仓移除；详见 [docs/STAGE0_FREEZE.zh-CN.md](docs/STAGE0_FREEZE.zh-CN.md)。）*
 4. 使用英文 Conventional Commits 填写 PR 标题（如 `feat(check): enforce definition-site generic bounds`），按 `.github/PULL_REQUEST_TEMPLATE.md` 在顶部（`## Summary` 之前）使用 `<details><summary>简体中文</summary>...</details>` 折叠块填写中文摘要并如实勾选实跑验证项。
 
+## 发布版本规范与 CI 触发器
+
+- **发布标签（CalVer + 兼容后缀）**：编译器发布标签采用 `vYYYY.MM.DD-<compat>` 格式（首个发布标签：`v2026.12.29-abi1`），匹配 `.github/workflows/release.yml`（`tags: ["v*.*.*"]` 与正则 `^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`）。在 `package.json` 或 Cargo SemVer 约束中打包时，须省略月份和日期的前导零。规范性 ABI 版本号（如 `ABI v1.0.0` / `1.0.0-beta.2`）保持独立且不变。
+- **CI/CD 工作流触发器**（`#1020` 合并后）：
+  - `codeql.yml`：每日定时任务（`17 3 * * *`）+ `workflow_dispatch`（不在每次 `push: main` 时运行）。
+  - `pr-abi-summary.yml`：按路径过滤的 `pull_request`（`bootstrap/**`、`runtime/**`、`docs/abi.md`、`SPEC.md`、`scripts/abi_diff.py`、`tests/**`）。
+  - `notify-pin-sync.yml`：按路径过滤的 `push: main` + `workflow_dispatch`。
+  - `sync-issue-checklist.yml`：仅 `push: main`（不触发 `pull_request: closed`）。
+  - `sync-agent-labels.yml`：`pull_request`（无 `edited`）与 `issue_comment`（`created`，且评论正文须包含 `/`）。
+
 ## 联系方式
 
 如有问题请在 [fermix-lang/fermix](https://github.com/fermix-lang/fermix) 提交 Issue / Discussion，或邮件联系 <sumingkai1@outlook.com>。

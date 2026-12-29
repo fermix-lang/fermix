@@ -186,7 +186,7 @@ See [tools/fermix-full/README.md](tools/fermix-full/README.md) for the bundle ar
 ## Current Proven Boundary vs. Open Roadmap
 
 ### Proven in CI (`1.0.0-beta.2` Pre-Release Line)
-> *Note*: Per [docs/abi.md](docs/abi.md), the **Fermix ABI `1.0.0-beta.2` (`"FMX1"`)** specification and cryptographic registry are frozen and anchored by `fermix-formal` `v1.0.0-beta.2`, while the Stage-1 compiler `1.0.0-beta.2` release remains upcoming on `main`.
+> *Note*: Per [docs/abi.md](docs/abi.md), the **Fermix ABI `1.0.0-beta.2` (`"FMX1"`)** specification and cryptographic registry are frozen and anchored by `fermix-formal` `v1.0.0-beta.2`. Stage-1 compiler release tags use **CalVer + free compatibility suffix** (`vYYYY.MM.DD-<compat>`, first release tag: `v2026.12.29-abi1`, matching `tags: ["v*.*.*"]` and `^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$`); omit leading zeros on month/day in `package.json` or Cargo SemVer constraints when packaging.
 
 - **Self-hosted 3-stage compiler (`<= 8 MiB` budget)**: `bootstrap/stage1/` (`fermix1.fmx`, `stdlib_core.fmx`, `stdlib_generic.fmx`, `src/`, `tests/`) compiles itself to a byte-for-byte SHA-256 fixed point in `bootstrap/seed/fermix1.c` (stripped binary within the `8 MiB` budget; verify locally with `python3 scripts/verify-bootstrap.py`).
 - **ABI v1.0.0-beta.2 (`1.0.0-beta.2`) golden gate**: C89/C99/C23 freestanding headers, Rust bindings, `.fmxi` interfaces, and `"FMX1"` VWT outputs are verified byte-for-byte across `LP64` and `ILP32` (`python3 scripts/verify-abi-v1.py`), including `E4001` rejection of non-`frozen` structs on `export "C"`.
