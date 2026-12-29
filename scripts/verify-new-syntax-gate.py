@@ -183,7 +183,7 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
     "bootstrap/stage1/src/flatten_audit.fmx": {
         "tok_is_kw": 0,
         "skip_balanced": 0,
-        "tok_kind": 145,
+        "tok_kind": 120,
         "desugar_passes": 0,
     },
     "bootstrap/stage1/src/ir_closures.fmx": {
