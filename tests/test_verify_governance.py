@@ -90,7 +90,7 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
         self.assertFalse((wf_dir / "pr-cleanup.yml").exists())
 
         # Top-level permissions must be read-only across workflows that write in jobs.
-        for name in ("pr-abi-comment.yml", "sync-agent-labels.yml", "sync-issue-checklist.yml", "seed-refresh.yml"):
+        for name in ("pr-abi-comment.yml", "seed-refresh.yml"):
             wf_text = (wf_dir / name).read_text(encoding="utf-8")
             top = wf_text.split("jobs:", 1)[0]
             self.assertIn("contents: read", top, name)
@@ -323,12 +323,9 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 encoding="utf-8",
             )
             for wf in (
-                "ci-refresh-open-prs.yml",
-                "domino-leaf-batch.yml",
+                "mirror-cn.yml",
                 "pr-auto-merge.yml",
                 "pr-governance.yml",
-                "sync-agent-labels.yml",
-                "sync-issue-checklist.yml",
             ):
                 (root / ".github" / "workflows" / wf).write_text(
                     f"uses: fermix-lang/.github/.github/workflows/{wf}@{'d' * 40}\n"
@@ -350,7 +347,7 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
             self.assertTrue(any("SPEC.md" in e and "§3.12" in e for e in errors), errors)
             self.assertTrue(any("FERMIX_FORMAL_SHA" in e for e in errors), errors)
             self.assertTrue(any("ci.yml" in e and "reusable workflow pin" in e for e in errors), errors)
-            self.assertTrue(any("sync-agent-labels.yml" in e and "reusable workflow pin" in e for e in errors), errors)
+            self.assertTrue(any("mirror-cn.yml" in e and "reusable workflow pin" in e for e in errors), errors)
             self.assertTrue(any("pr-governance.yml" in e and "reusable workflow pin" in e for e in errors), errors)
             self.assertTrue(any("pr-governance.yml" in e and "control_plane_ref" in e for e in errors), errors)
             self.assertTrue(any("README.md" in e and "fermix_wheels_count" in e for e in errors), errors)

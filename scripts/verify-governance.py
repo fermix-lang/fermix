@@ -99,13 +99,9 @@ AGENTS_SEMVER_RE = re.compile(
 SPEC_PARAM_MODE_RE = re.compile(r"(?m)^ParamMode\s*=\s*([^;]+);")
 ORG_PINNED_WORKFLOWS: tuple[str, ...] = (
     ".github/workflows/ci.yml",
-    ".github/workflows/ci-refresh-open-prs.yml",
-    ".github/workflows/domino-leaf-batch.yml",
     ".github/workflows/mirror-cn.yml",
     ".github/workflows/pr-auto-merge.yml",
     ".github/workflows/pr-governance.yml",
-    ".github/workflows/sync-agent-labels.yml",
-    ".github/workflows/sync-issue-checklist.yml",
 )
 STAGE1_C23_EMIT_SOURCES: tuple[str, ...] = ("emit_c23.fmx", "emit_expr.fmx")
 SPEC_REQUIRED_PARAM_MODES: tuple[str, ...] = ("let", "in", "inout", "sink", "comptime")
