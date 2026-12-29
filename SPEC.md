@@ -717,6 +717,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E5003` | Async Safety | `inout` borrow, `[T]` slice view, or `subscript` projection held live across `.await` (No-Self-Referential Future Rule) |
 | `E5004` | Async Safety | Synthesized future frame size exceeds `@max_future_bytes(N)` ceiling |
 | `E5005` | Async Safety | `@no_await` guard type (e.g. spinlock / DMA guard) held live across `.await` |
+| `E5006` | Async Safety | `.await` used outside an `async fn` |
 | `E6001` | Zero-Cost Flatten | `@flatten` function violates zero-overhead flattening guarantee (address escape, raw pointer aliasing, indirect call, unguarded/wrapping interval, non-pure effect / residual runtime assert, >64B pass-by-value parameter, or mixing `@flatten` with cross-boundary ABI-erased resilient generics) |
 | `E6002` | SIMD ABI Boundary | Sizeless register-only VLA vector or fixed-width `Simd[T, N]` used in a `struct` field (incl. `resilient struct`), `sizeof` / layout query, or passed/returned by value across `@export` / `export "C"` / `extern "C"` / `"FMX1"` boundaries (`#639`, ADR-16) |
 
