@@ -33,10 +33,10 @@ MANIFEST_FILENAMES: tuple[str, ...] = ("fermix.toml", "fmxpkg.toml", "wheel.toml
 SUPPORTED_EDITIONS: frozenset[str] = frozenset({"2026"})
 DEFAULT_EDITION: str = "2026"
 
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_CAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_CAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ALLOWED_TOP_KEYS = frozenset({"package", "targets", "security", "dependencies"})
 _ALLOWED_FMXPKG_TOP_KEYS = frozenset(
     {"package", "entrypoints", "capabilities", "targets", "security", "dependencies"}

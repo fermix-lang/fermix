@@ -19,8 +19,8 @@ from typing import Any
 INLINE_ENVELOPE_HEADER_FMT = "<HBBI16s"
 INLINE_ENVELOPE_HEADER_SIZE = struct.calcsize(INLINE_ENVELOPE_HEADER_FMT)  # 24 bytes
 KEY_ID_SIZE = 16
-KEY_ID_HEX_RE = re.compile(r"^[0-9a-f]{32}$")
-SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+KEY_ID_HEX_RE = re.compile(r"^[0-9a-f]{32}\Z")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 # Inline Hash Registry (hash_id: u8)
 HASH_ID_RESERVED = 0x00

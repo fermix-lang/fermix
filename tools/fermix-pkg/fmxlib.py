@@ -38,10 +38,10 @@ SIGNATURE_ENVELOPE_ENTRY = "meta/signature.fmxenv"
 PUBLIC_HEADER_ENTRY = "abi/public.h"
 DEFAULT_ABI_VERSION = "1.0"
 
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_CAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_CAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _RESERVED_ENTRIES = frozenset({MANIFEST_ENTRY, SIGNATURE_ENVELOPE_ENTRY})
 
 

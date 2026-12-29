@@ -1005,6 +1005,71 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
             with self.assertRaises(manifest.ManifestError):
                 manifest.parse_manifest_toml(text)
 
+    def test_trailing_newline_rejected_by_strict_end_anchors(self) -> None:
+        with self.assertRaises(crypto_registry.CryptoPolicyError):
+            crypto_registry.validate_key_id_hex("0" * 32 + "\n")
+
+        hello_sha256 = fmxlib.sha256_hex(b"hello")
+        with self.assertRaises(crypto_registry.CryptoPolicyError):
+            crypto_registry.verify_inline_digest(b"hello", hello_sha256 + "\n")
+
+        self.assertIsNone(crypto_registry.KEY_ID_HEX_RE.match("0" * 32 + "\n"))
+        self.assertIsNone(crypto_registry.SHA256_HEX_RE.match("0" * 64 + "\n"))
+        self.assertIsNone(fmxlib._SHA256_RE.match("0" * 64 + "\n"))
+        self.assertIsNone(manifest._SHA256_RE.match("0" * 64 + "\n"))
+
+        with self.assertRaises(fmxlib.FmxPkgError):
+            fmxlib.pack_fmxlib(
+                name="demo",
+                version="0.1.0",
+                abi_version="1.0",
+                capabilities=["RING0_EXEC\n"],
+                public_header=b"void ok(void);\n",
+                objects={"x86_64-linux": b"\x7fELF"},
+            )
+        with self.assertRaises(fmxlib.FmxPkgError):
+            fmxlib.pack_fmxlib(
+                name="demo\n",
+                version="0.1.0",
+                abi_version="1.0",
+                public_header=b"void ok(void);\n",
+                objects={"x86_64-linux": b"\x7fELF"},
+            )
+        with self.assertRaises(fmxlib.FmxPkgError):
+            fmxlib.pack_fmxlib(
+                name="demo",
+                version="0.1.0",
+                abi_version="1.0",
+                public_header=b"void ok(void);\n",
+                objects={"x86_64-linux\n": b"\x7fELF"},
+            )
+
+        bad_cap_toml = (
+            '[package]\nname = "demo"\nversion = "0.1.0"\n'
+            'capabilities = ["RING0_EXEC\\n"]\n'
+        )
+        with self.assertRaises(manifest.ManifestError):
+            manifest.parse_manifest_toml(bad_cap_toml)
+
+        bad_name_toml = '[package]\nname = "demo\\n"\nversion = "0.1.0"\n'
+        with self.assertRaises(manifest.ManifestError):
+            manifest.parse_manifest_toml(bad_name_toml)
+
+        bad_target_toml = (
+            '[package]\nname = "demo"\nversion = "0.1.0"\n'
+            '[targets]\ndefault = "x86_64-linux\\n"\n'
+        )
+        with self.assertRaises(manifest.ManifestError):
+            manifest.parse_manifest_toml(bad_target_toml)
+
+        bad_sha_toml = (
+            '[package]\nname = "demo"\nversion = "0.1.0"\n'
+            '[dependencies]\n'
+            f'dep = {{ wheel = "dep", version = "0.1.0", sha256 = "{"0" * 64}\\n" }}\n'
+        )
+        with self.assertRaises(manifest.ManifestError):
+            manifest.parse_manifest_toml(bad_sha_toml)
+
 
 if __name__ == "__main__":
     unittest.main()
