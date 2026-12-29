@@ -239,8 +239,8 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                 emit_diag(diag_out, src, toks, prp + 1, "E1004", fname, "non-escaping stack closure type `fn(...)` cannot escape via function return type");
                 errs += 1;
             }
-            if q >= 0 && tok_kind(toks, q) == TOK_LBRACE {
-                let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+            if fc2_fn_hdr_has_block_body(v2, hi) {
+                let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
                 // Track local closure variable names (params + let/var bindings with `fn(...)` type)
                 let cl_vars: i64 = fmx_ast_new();
                 var cv_n: i64 = 0;
@@ -466,11 +466,11 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
         let plp: i64 = fc2_fn_hdr_lparen(v2, hi);
         let prp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let q: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && q >= 0 && tok_kind(toks, fname) == TOK_IDENT && tok_kind(toks, q) == TOK_LBRACE {
+        if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, fname) == TOK_IDENT {
             let fn_using_pos: i64 = skip_fn_ret(toks, src, prp);
-            let fn_caps: i64 = parse_using_flags(toks, src, fn_using_pos);
+            let fn_caps: i64 = ce_flags_from_v2_using(v2, toks, src, fname, fn_using_pos);
             if true {
-                let brb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+                let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
                 let locals: i64 = fmx_ast_new();
                 var loc_n: i64 = 0;
                 var pp: i64 = plp + 1;
@@ -669,8 +669,8 @@ fn cap_enclosing_fn_using_pos(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i6
     while hi < v2.n_fn_hdrs {
         let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
         let lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if !fc2_fn_hdr_is_subscript(v2, hi) && rp >= 0 && lb >= 0 && tok_kind(toks, lb) == TOK_LBRACE {
-            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+        if !fc2_fn_hdr_is_subscript(v2, hi) && rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
+            let rb: i64 = fc2_fn_hdr_body_end(v2, hi);
             if cl_pos > lb && cl_pos < rb {
                 let span: i64 = rb - lb;
                 if best_span < 0 || span < best_span {
@@ -2992,11 +2992,10 @@ fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
         let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
-        if fn_pos >= 0 && rp_end >= 0 && cur >= 0 && tok_kind(toks, fn_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
-            let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
-            let is_fallible: bool = tok_kind(toks, rp_end) == TOK_ARROW && fn_ret_has_bang(toks, rp_end + 1, ret_end);
-            let err_tp: i64 = if is_fallible { fn_ret_err_type_pos(toks, rp_end + 1, ret_end) } else { -1 };
-            let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
+        if fn_pos >= 0 && rp_end >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && tok_kind(toks, fn_pos) == TOK_IDENT {
+            let err_tp: i64 = fc2_fn_hdr_res_err(v2, hi);
+            let is_fallible: bool = err_tp >= 0;
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
         }
         hi += 1;
