@@ -573,9 +573,162 @@ fn compile_file_to_c(in_path: str, out_path: str) -> i32 using (FFI) {
     return compile_file_to_c_with_config(in_path, out_path, PROFILE_HOSTED, C_STD_C23);
 }
 
-fn emit_c_header(toks: i64, src: i64, h_out: i64, ctx: i64, include_internal: bool) using (FFI) {
+fn fc2_budget_scan_block(
+    m: FcoreV2Module,
+    blk_id: i64,
+    toks: i64,
+    src: i64,
+    inout has_bounded: bool,
+    inout unbounded: bool,
+    inout max_iters: i64,
+    inout est_bytes: i64
+) using (FFI) {
+    if blk_id < 0 {
+        return;
+    }
+    let cnt: i64 = fc2_mod_block_count(m, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(m, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(m, sid);
+        if sk == FC2_STMT_LET {
+            let ttype: i64 = fc2_mod_stmt_p1(m, sid);
+            var lsz: i64 = 8;
+            if ttype >= 0 {
+                lsz = abi_type_stack_size(toks, src, ttype);
+                if lsz < 8 { lsz = 8; }
+            }
+            est_bytes += lsz;
+        } else if sk == FC2_STMT_LOOP_LABELED {
+            let bblk: i64 = fc2_mod_stmt_p0(m, sid);
+            let lp: i64 = fc2_mod_stmt_p1(m, sid);
+            let rp: i64 = fc2_mod_stmt_p2(m, sid);
+            if fc2_mod_stmt_a0(m, sid) != 0 && rp - lp >= 3 {
+                let bound_s: i64 = if rp == lp + 5 { lp + 3 } else { lp + 1 };
+                let bound_e: i64 = rp - 1;
+                let sc: i64 = fmx_ast_new();
+                let res: i64 = core_eval_module_const_int(toks, src, bound_s, bound_e, -1, sc);
+                if res >= 0 && fmx_ast_tag(sc, res) == 1 && fmx_ast_a(sc, res) > 0 {
+                    has_bounded = true;
+                    max_iters += fmx_ast_a(sc, res);
+                } else {
+                    unbounded = true;
+                }
+                fmx_ast_free(sc);
+            } else {
+                unbounded = true;
+            }
+            fc2_budget_scan_block(m, bblk, toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+        } else if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE {
+            unbounded = true;
+            fc2_budget_scan_block(m, fc2_mod_stmt_p2(m, sid), toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+        } else if sk == FC2_STMT_BLOCK {
+            fc2_budget_scan_block(m, fc2_mod_stmt_p0(m, sid), toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+        } else if sk == FC2_STMT_IF {
+            fc2_budget_scan_block(m, fc2_mod_stmt_p2(m, sid), toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+            let else_if_sid: i64 = fc2_mod_stmt_a1(m, sid);
+            let else_blk: i64 = fc2_mod_stmt_a0(m, sid);
+            if else_if_sid >= 0 {
+                fc2_budget_scan_block(m, fc2_mod_stmt_p2(m, else_if_sid), toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+            } else if else_blk >= 0 {
+                fc2_budget_scan_block(m, else_blk, toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+            }
+        } else if sk == FC2_STMT_MATCH_STMT {
+            let arm_start: i64 = fc2_mod_stmt_p2(m, sid);
+            let arm_count: i64 = fc2_mod_stmt_a0(m, sid);
+            var ai: i64 = 0;
+            while ai < arm_count {
+                fc2_budget_scan_block(m, fc2_match_arm_body(m, arm_start + ai), toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+                ai += 1;
+            }
+        }
+        bi += 1;
+    }
+}
+
+fn fc2_emit_static_budget_metadata(m: FcoreV2Module, toks: i64, src: i64, h_out: i64) using (FFI) {
+    var emitted_hdr: bool = false;
+    var di: i64 = 0;
+    while di < m.n_decls {
+        let dk: i64 = fmx_ast_tag(m.decls, di);
+        let df: i64 = fmx_ast_c(m.decls, di);
+        if dk == FC2_DECL_FN && (df & FC2_DFLAG_EXPORT) != 0 && (df & FC2_DFLAG_EXTERN) == 0 {
+            let name_pos: i64 = fmx_ast_b(m.decls, di) + 1;
+            let hi: i64 = fc2_find_fn_hdr(m, name_pos);
+            if hi >= 0 && fc2_fn_hdr_has_block_body(m, hi) {
+                let no_rec: bool = fc2_decl_has_attr(m, toks, src, di, "no_recursion");
+                var has_bounded: bool = false;
+                var unbounded: bool = false;
+                var max_iters: i64 = 0;
+                var est_bytes: i64 = 32;
+                let fid: FnId = fc2_find_fn_sig_id(m, toks, src, sym_id_new(name_pos));
+                if fc2_fn_is_valid(m, fid) {
+                    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
+                    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+                    var pi: i64 = 0;
+                    while pi < pcount {
+                        let ptid: i64 = fmx_ast_tag(m.fn_params, pstart + pi);
+                        var sz: i64 = 8;
+                        if ptid >= 0 && ptid < m.n_types {
+                            let plid: i64 = fmx_ast_c(m.types, ptid);
+                            if plid >= 0 && plid < m.n_layouts {
+                                sz = fmx_ast_tag(m.layouts, plid);
+                            }
+                        }
+                        if sz < 8 { sz = 8; }
+                        est_bytes += sz;
+                        pi += 1;
+                    }
+                }
+                let root_blk: i64 = fc2_find_fn_body_blk(m, name_pos);
+                fc2_budget_scan_block(m, root_blk, toks, src, inout has_bounded, inout unbounded, inout max_iters, inout est_bytes);
+                if no_rec || has_bounded {
+                    let aligned_bytes: i64 = ((est_bytes + 15) / 16) * 16;
+                    if !emitted_hdr {
+                        fmx_str_push_cstr(h_out, "\n/* Static loop upper-bound & stack-frame budget metadata (#43 P3.3) */\n");
+                        emitted_hdr = true;
+                    }
+                    fmx_str_push_cstr(h_out, "/* FMX_STATIC_BUDGET(");
+                    emit_tok_text(toks, src, h_out, name_pos);
+                    if unbounded {
+                        fmx_str_push_cstr(h_out, "): max_loop_iters=unbounded, est_stack_bytes=");
+                    } else {
+                        fmx_str_push_cstr(h_out, "): max_loop_iters=");
+                        fmx_str_push_i64(h_out, max_iters);
+                        fmx_str_push_cstr(h_out, ", est_stack_bytes=");
+                    }
+                    fmx_str_push_i64(h_out, aligned_bytes);
+                    fmx_str_push_cstr(h_out, ", no_recursion=");
+                    if no_rec {
+                        fmx_str_push_cstr(h_out, "1 */\n");
+                    } else {
+                        fmx_str_push_cstr(h_out, "0 */\n");
+                    }
+                    if !unbounded {
+                        fmx_str_push_cstr(h_out, "#define FMX_MAX_LOOP_ITERS_");
+                        emit_tok_text(toks, src, h_out, name_pos);
+                        fmx_str_push_cstr(h_out, " ");
+                        fmx_str_push_i64(h_out, max_iters);
+                        fmx_str_push_cstr(h_out, "u\n");
+                    }
+                    fmx_str_push_cstr(h_out, "#define FMX_EST_STACK_BYTES_");
+                    emit_tok_text(toks, src, h_out, name_pos);
+                    fmx_str_push_cstr(h_out, " ");
+                    fmx_str_push_i64(h_out, aligned_bytes);
+                    fmx_str_push_cstr(h_out, "u\n");
+                }
+            }
+        }
+        di += 1;
+    }
+}
+
+fn emit_c_header(v2: FcoreV2Module, toks: i64, src: i64, h_out: i64, ctx: i64, include_internal: bool) using (FFI) {
     let amod: AbiModule = extract_abi_module(toks, src, ctx);
-    abi_emit_c_header(amod, toks, src, h_out, ctx, include_internal);
+    let budget_buf: i64 = fmx_str_new();
+    fc2_emit_static_budget_metadata(v2, toks, src, budget_buf);
+    abi_emit_c_header(amod, toks, src, h_out, ctx, include_internal, budget_buf);
+    fmx_str_free(budget_buf);
     free_abi_module(amod);
 }
 
@@ -638,7 +791,7 @@ fn compile_file_to_lib_with_provenance(in_path: str, out_prefix: str, profile: i
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
         let emit_os_args: bool = (v2.scan_flags & FC2_SCAN_OS_ARGS) != 0;
 
-        emit_c_header(toks, src, h_out, ctx, true);
+        emit_c_header(v2, toks, src, h_out, ctx, true);
 
         // Emit `<out_prefix>.c` with exact body-driven dead-prelude pruning (`#526`).
         let base_h: i64 = path_basename(out_prefix);
@@ -2963,7 +3116,12 @@ fn run_export_h_cmd(argc: i64) -> i32 using (FFI) {
         ctx_set_entry_module(ctx, entry_mod_h);
         let amod: AbiModule = extract_abi_module(toks, src, ctx);
         if !explain_abi || has_out {
-            abi_emit_c_header(amod, toks, src, h_out, ctx, false);
+            let v2_hdr: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+            let budget_buf: i64 = fmx_str_new();
+            fc2_emit_static_budget_metadata(v2_hdr, toks, src, budget_buf);
+            abi_emit_c_header(amod, toks, src, h_out, ctx, false, budget_buf);
+            fmx_str_free(budget_buf);
+            fc2_module_free(v2_hdr);
         }
         if explain_abi {
             abi_emit_explain_report(amod, toks, src, ctx, explain_out);

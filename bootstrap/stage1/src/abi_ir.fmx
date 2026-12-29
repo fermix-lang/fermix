@@ -2932,7 +2932,8 @@ fn abi_emit_c_header(
     src: i64,
     h_out: i64,
     ctx: i64,
-    include_internal: bool
+    include_internal: bool,
+    budget_buf: i64
 ) using (FFI) {
     let cl: AbiHeaderClosure = abi_compute_header_closure(amod, toks, src);
     let has_resilient: bool = (cl.flags & ABI_CL_RESILIENT) != 0;
@@ -3162,7 +3163,9 @@ fn abi_emit_c_header(
     abi_emit_generic_decls(toks, src, h_out, if has_resilient { 1 } else { 4 });
     abi_emit_exported_statics(toks, src, h_out, ctx);
     fmx_str_push_cstr(h_out, "#ifdef __cplusplus\n}\n#endif\n");
-    abi_emit_static_budget_metadata(toks, src, h_out);
+    if budget_buf >= 0 {
+        fmx_str_push_handle(h_out, budget_buf);
+    }
     fmx_str_push_cstr(h_out, "#endif /* ");
     abi_emit_module_guard_ident(toks, src, ctx, h_out);
     fmx_str_push_cstr(h_out, " */\n");
@@ -3294,130 +3297,6 @@ fn abi_type_stack_size(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         return 16;
     }
     return 8;
-}
-
-fn abi_emit_static_budget_metadata(toks: i64, src: i64, h_out: i64) using (FFI) {
-    var emitted_hdr: bool = false;
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        var no_rec: bool = false;
-        while tok_kind(toks, p) == TOK_AT {
-            if tok_is_kw(toks, src, p + 1, "no_recursion") {
-                no_rec = true;
-            }
-            p = skip_decorator(toks, p);
-        }
-        var is_export_c: bool = false;
-        if tok_is_kw(toks, src, p, "export") {
-            is_export_c = true;
-            p += 1;
-            if tok_kind(toks, p) == TOK_STR {
-                p += 1;
-            }
-        }
-        if tok_is_kw(toks, src, p, "pub") {
-            p += 1;
-        }
-        if is_export_c && tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lp: i64 = name_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var cur: i64 = skip_fn_ret(toks, src, rp_end);
-                cur = skip_using_clause(toks, src, cur);
-                cur = skip_where_clause(toks, src, cur);
-                if tok_kind(toks, cur) == TOK_LBRACE {
-                    let body_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-                    var has_bounded: bool = false;
-                    var unbounded: bool = false;
-                    var max_iters: i64 = 0;
-                    var est_bytes: i64 = 32;
-                    // Count parameter stack slots
-                    var pp: i64 = lp + 1;
-                    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
-                        if tok_kind(toks, pp) == TOK_COLON {
-                            var sz: i64 = abi_type_stack_size(toks, src, pp + 1);
-                            if sz < 8 { sz = 8; }
-                            est_bytes += sz;
-                        }
-                        pp += 1;
-                    }
-                    // Scan body for bounded/unbounded loops and locals
-                    var q: i64 = cur + 1;
-                    while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
-                        if tok_is_kw(toks, src, q, "loop") {
-                            if tok_kind(toks, q + 1) == TOK_LPAREN && tok_is_kw(toks, src, q + 2, "max") && tok_kind(toks, q + 3) == TOK_EQ && tok_kind(toks, q + 4) == TOK_INT {
-                                let n: i64 = fmx_ast_c(toks, q + 4);
-                                if n > 0 {
-                                    has_bounded = true;
-                                    max_iters += n;
-                                } else {
-                                    unbounded = true;
-                                }
-                            } else {
-                                unbounded = true;
-                            }
-                        } else if tok_is_kw(toks, src, q, "while") || tok_is_kw(toks, src, q, "for") {
-                            unbounded = true;
-                        } else if (tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var")) && tok_kind(toks, q + 1) == TOK_IDENT {
-                            var lsz: i64 = 8;
-                            if tok_kind(toks, q + 2) == TOK_COLON {
-                                lsz = abi_type_stack_size(toks, src, q + 3);
-                                if lsz < 8 { lsz = 8; }
-                            }
-                            est_bytes += lsz;
-                        }
-                        q += 1;
-                    }
-                    if no_rec || has_bounded {
-                        let aligned_bytes: i64 = ((est_bytes + 15) / 16) * 16;
-                        if !emitted_hdr {
-                            fmx_str_push_cstr(h_out, "\n/* Static loop upper-bound & stack-frame budget metadata (#43 P3.3) */\n");
-                            emitted_hdr = true;
-                        }
-                        fmx_str_push_cstr(h_out, "/* FMX_STATIC_BUDGET(");
-                        emit_tok_text(toks, src, h_out, name_pos);
-                        if unbounded {
-                            fmx_str_push_cstr(h_out, "): max_loop_iters=unbounded, est_stack_bytes=");
-                        } else {
-                            fmx_str_push_cstr(h_out, "): max_loop_iters=");
-                            fmx_str_push_i64(h_out, max_iters);
-                            fmx_str_push_cstr(h_out, ", est_stack_bytes=");
-                        }
-                        fmx_str_push_i64(h_out, aligned_bytes);
-                        fmx_str_push_cstr(h_out, ", no_recursion=");
-                        if no_rec {
-                            fmx_str_push_cstr(h_out, "1 */\n");
-                        } else {
-                            fmx_str_push_cstr(h_out, "0 */\n");
-                        }
-                        if !unbounded {
-                            fmx_str_push_cstr(h_out, "#define FMX_MAX_LOOP_ITERS_");
-                            emit_tok_text(toks, src, h_out, name_pos);
-                            fmx_str_push_cstr(h_out, " ");
-                            fmx_str_push_i64(h_out, max_iters);
-                            fmx_str_push_cstr(h_out, "u\n");
-                        }
-                        fmx_str_push_cstr(h_out, "#define FMX_EST_STACK_BYTES_");
-                        emit_tok_text(toks, src, h_out, name_pos);
-                        fmx_str_push_cstr(h_out, " ");
-                        fmx_str_push_i64(h_out, aligned_bytes);
-                        fmx_str_push_cstr(h_out, "u\n");
-                    }
-                    p = body_end;
-                    continue;
-                }
-            }
-        }
-        if tok_kind(toks, p) == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        p += 1;
-    }
 }
 
 // ============================================================================
