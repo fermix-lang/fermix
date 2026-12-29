@@ -5690,19 +5690,19 @@ fn fc2_emit_anf_expr_c23(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, out
             return ok_l && ok_r;
         }
         if aux == TOK_ANDAND {
-            fmx_str_push_cstr(out, "((");
+            fmx_str_push_cstr(out, "(");
             let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(lhs), out, depth + 1);
-            fmx_str_push_cstr(out, ") ? ((bool)(!!(");
+            fmx_str_push_cstr(out, " && ");
             let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(rhs), out, depth + 1);
-            fmx_str_push_cstr(out, "))) : false)");
+            fmx_str_push_cstr(out, ")");
             return ok_l && ok_r;
         }
         if aux == TOK_OROR {
-            fmx_str_push_cstr(out, "((");
+            fmx_str_push_cstr(out, "(");
             let ok_l: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(lhs), out, depth + 1);
-            fmx_str_push_cstr(out, ") ? true : ((bool)(!!(");
+            fmx_str_push_cstr(out, " || ");
             let ok_r: bool = fc2_emit_anf_expr_c23(m, toks, src, expr_id_new(rhs), out, depth + 1);
-            fmx_str_push_cstr(out, "))))");
+            fmx_str_push_cstr(out, ")");
             return ok_l && ok_r;
         }
         if depth > 0 { fmx_str_push_cstr(out, "("); }
