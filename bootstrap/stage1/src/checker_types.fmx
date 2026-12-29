@@ -2049,9 +2049,12 @@ fn check_narrow_calls_in_range(
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = start;
-    while p < end && tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_IDENT && p + 1 < end && tok_kind(toks, p + 1) == TOK_LPAREN && !is_non_call_kw(toks, src, p) {
-            let prev_is_qual: bool = p > 0 && (tok_kind(toks, p - 1) == TOK_DOT || tok_kind(toks, p - 1) == TOK_COLON || tok_kind(toks, p - 1) == TOK_AT);
+    while p < end {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_IDENT && p + 1 < end && tok_kind(toks, p + 1) == TOK_LPAREN && !is_non_call_kw(toks, src, p) {
+            let prev_k: i64 = if p > 0 { tok_kind(toks, p - 1) } else { -1 };
+            let prev_is_qual: bool = prev_k == TOK_DOT || prev_k == TOK_COLON || prev_k == TOK_AT;
             let local_tp: i64 = env_lookup(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
             if !prev_is_qual && local_tp < 0 {
                 let lparen: i64 = p + 1;
@@ -3409,15 +3412,17 @@ fn check_arith_block(toks: i64, src: i64, diag_out: i64, ctx: i64, block_start: 
     var var_head: i64 = init_head;
     var thead: i64 = init_thead;
     var q: i64 = block_start + 1;
-    while q < block_end - 1 && tok_kind(toks, q) != TOK_EOF {
+    while q < block_end - 1 {
         let k: i64 = tok_kind(toks, q);
+        if k == TOK_EOF { break; }
         if k == TOK_LBRACE {
             let sub_end: i64 = ct_group_end_brace(toks, q);
             errs += check_arith_block(toks, src, diag_out, ctx, q, sub_end, fn_pos, env, var_head, tenv, thead);
             q = sub_end;
             continue;
         }
-        if (cty_is_kw(toks, src, q, "let") || (cty_is_kw(toks, src, q, "var") && tok_kind(toks, q - 1) != TOK_STAR)) && tok_kind(toks, q + 1) == TOK_IDENT && (tok_kind(toks, q + 2) == TOK_COLON || tok_kind(toks, q + 2) == TOK_EQ) {
+        let q2k: i64 = tok_kind(toks, q + 2);
+        if (cty_is_kw(toks, src, q, "let") || (cty_is_kw(toks, src, q, "var") && tok_kind(toks, q - 1) != TOK_STAR)) && tok_kind(toks, q + 1) == TOK_IDENT && (q2k == TOK_COLON || q2k == TOK_EQ) {
             var is_mut: i64 = 0;
             if cty_is_kw(toks, src, q, "var") {
                 is_mut = 1;
@@ -3425,9 +3430,9 @@ fn check_arith_block(toks: i64, src: i64, diag_out: i64, ctx: i64, block_start: 
             let name_pos: i64 = q + 1;
             var_head = fmx_ast_push(env, is_mut, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), var_head);
             var ltp: i64 = -1;
-            if tok_kind(toks, name_pos + 1) == TOK_COLON {
+            if q2k == TOK_COLON {
                 ltp = name_pos + 2;
-            } else if tok_kind(toks, name_pos + 1) == TOK_EQ {
+            } else if q2k == TOK_EQ {
                 let s_end: i64 = find_stmt_end(toks, q, block_end - 1);
                 var rhs_e: i64 = s_end;
                 if rhs_e > name_pos + 2 && tok_kind(toks, rhs_e - 1) == TOK_SEMI {
