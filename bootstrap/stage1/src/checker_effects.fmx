@@ -1087,6 +1087,45 @@ fn emit_comptime_depth_diag(diag_out: i64, src: i64, toks: i64, pos: i64, fn_pos
     fmx_str_free(msg);
 }
 
+fn emit_comptime_div_zero_diag(diag_out: i64, src: i64, toks: i64, pos: i64, fn_pos: i64) using (FFI) {
+    emit_diag_with_hint(
+        diag_out,
+        src,
+        toks,
+        pos,
+        "E0401",
+        fn_pos,
+        "compile-time division or modulo by zero",
+        "ensure constant divisors and modulo operands are non-zero"
+    );
+}
+
+fn emit_comptime_div_overflow_diag(diag_out: i64, src: i64, toks: i64, pos: i64, fn_pos: i64) using (FFI) {
+    emit_diag_with_hint(
+        diag_out,
+        src,
+        toks,
+        pos,
+        "E0401",
+        fn_pos,
+        "compile-time signed 64-bit division or modulo overflow (`i64::MIN / -1` or `% -1`)",
+        "avoid dividing or taking remainder of `i64::MIN` by `-1`"
+    );
+}
+
+fn emit_comptime_const_cycle_diag(diag_out: i64, src: i64, toks: i64, pos: i64) using (FFI) {
+    emit_diag_with_hint(
+        diag_out,
+        src,
+        toks,
+        pos,
+        "E0401",
+        -1,
+        "cyclic `const` definition detected during compile-time evaluation",
+        "break the circular dependency between `const` declarations"
+    );
+}
+
 fn ct_parse_int_tok(toks: i64, src: i64, pos: i64, inout out_val: i64) -> bool using (FFI) {
     if tok_kind(toks, pos) != TOK_INT {
         return false;
@@ -1333,15 +1372,40 @@ fn ct_eval_mul(
         if op != TOK_STAR && op != TOK_SLASH && op != TOK_PERCENT {
             break;
         }
+        let op_pos: i64 = p;
         p += 1;
         var rhs: i64 = 0;
         if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
             return false;
         }
         if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        if op == TOK_STAR { acc = acc * rhs; }
-        else if op == TOK_SLASH { if rhs == 0 { return false; } acc = acc / rhs; }
-        else { if rhs == 0 { return false; } acc = acc % rhs; }
+        if op == TOK_STAR {
+            acc = acc * rhs;
+        } else if op == TOK_SLASH {
+            if rhs == 0 {
+                err_kind = 3;
+                err_pos = op_pos;
+                return false;
+            }
+            if acc == CORE_BV64_MIN && rhs == -1 {
+                err_kind = 4;
+                err_pos = op_pos;
+                return false;
+            }
+            acc = acc / rhs;
+        } else {
+            if rhs == 0 {
+                err_kind = 3;
+                err_pos = op_pos;
+                return false;
+            }
+            if acc == CORE_BV64_MIN && rhs == -1 {
+                err_kind = 4;
+                err_pos = op_pos;
+                return false;
+            }
+            acc = acc % rhs;
+        }
     }
     out_val = acc;
     return true;
@@ -1912,6 +1976,23 @@ fn ct_check_comptime_for(
 }
 
 fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
+    // Pass 0: Structured F-Core v2 global `const` evaluation guards
+    // (division/modulo by zero, `i64::MIN / -1` or `% -1` overflow, cyclic `const` deps)
+    var gconst_err_pos: i64 = -1;
+    let gconst_err: i64 = fc2_check_global_const_eval(cf_v2, toks, src, inout gconst_err_pos);
+    if gconst_err == 3 {
+        emit_comptime_div_zero_diag(diag_out, src, toks, gconst_err_pos, -1);
+        return 1;
+    }
+    if gconst_err == 4 {
+        emit_comptime_div_overflow_diag(diag_out, src, toks, gconst_err_pos, -1);
+        return 1;
+    }
+    if gconst_err == 5 {
+        emit_comptime_const_cycle_diag(diag_out, src, toks, gconst_err_pos);
+        return 1;
+    }
+
     // Pass 1: Collect `comptime fn` definitions from FcoreV2 fn header/span tables
     let ct_fns: i64 = fmx_ast_new();
     var n_ct_fns: i64 = 0;
@@ -1942,6 +2023,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
 
     let env: i64 = fmx_ast_new();
     var env_head: i64 = -1;
+    var global_env_head: i64 = -1;
     var fuel_used: i64 = 0;
     var err_kind: i64 = 0;
     var err_pos: i64 = -1;
@@ -1955,6 +2037,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
         if fn_body_end >= 0 && p >= fn_body_end {
             cur_fn_pos = -1;
             fn_body_end = -1;
+            env_head = global_env_head;
         }
         if pk == TOK_IDENT {
             let ps: i64 = fmx_ast_a(toks, p);
@@ -1971,6 +2054,9 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                             cf_si += 1;
                         }
                         if cf_si < cf_v2.n_fn_sigs {
+                            if cur_fn_pos < 0 {
+                                global_env_head = env_head;
+                            }
                             cur_fn_pos = p + 1;
                             fn_body_end = fc2_fn_body_end(cf_v2, fn_id_new(cf_si));
                         }
@@ -2008,7 +2094,19 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                         fmx_ast_free(ct_fns);
                         return 1;
                     }
-                    if eval_ok && cur_fn_pos < 0 {
+                    if err_kind == 3 {
+                        emit_comptime_div_zero_diag(diag_out, src, toks, err_pos, cur_fn_pos);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if err_kind == 4 {
+                        emit_comptime_div_overflow_diag(diag_out, src, toks, err_pos, cur_fn_pos);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if eval_ok {
                         env_head = fmx_ast_push(env, cpos, cval, env_head, 0);
                     } else if !eval_ok {
                         // Fallback step charge for non-scalar / symbolic const initializers
@@ -2058,6 +2156,18 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                     }
                     if err_kind == 1 {
                         emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if err_kind == 3 {
+                        emit_comptime_div_zero_diag(diag_out, src, toks, err_pos, cur_fn_pos);
+                        fmx_ast_free(env);
+                        fmx_ast_free(ct_fns);
+                        return 1;
+                    }
+                    if err_kind == 4 {
+                        emit_comptime_div_overflow_diag(diag_out, src, toks, err_pos, cur_fn_pos);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
                         return 1;
