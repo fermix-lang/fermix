@@ -2153,6 +2153,170 @@ fn check_core_lowering_and_exprs(toks: i64, src: i64, diag_out: i64) -> i64 usin
 // ============================================================================
 // Check 13: Unhandled Fallible Calls (`E2002`, SPEC.md §3.6)
 // ============================================================================
+fn ce_check_fallible_expr(
+    em: FcoreV2Module,
+    toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64,
+    eid: ExprId,
+    handled: bool,
+    depth: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 { return 0; }
+    var errs: i64 = 0;
+    let op: i64 = fc2_expr_op(em, eid);
+    let lhs: ExprId = fc2_expr_lhs(em, eid);
+    let rhs: ExprId = fc2_expr_rhs(em, eid);
+    let aux: i64 = fc2_expr_aux(em, eid);
+    if op == FC2_EXPR_TRY {
+        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
+    }
+    if op == FC2_EXPR_CATCH {
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_AWAIT {
+        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, handled, depth + 1);
+    }
+    if op == FC2_EXPR_CALL {
+        if !handled && aux >= 0 && !is_non_call_kw(toks, src, aux) {
+            let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
+            if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) == TOK_BANG {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, aux, "E2002", fn_pos,
+                    "unhandled fallible call to `", aux, "` returning `T ! E`",
+                    "propagate the error with `?` or handle it inline with `catch`"
+                );
+                errs += 1;
+            }
+        }
+        let arg_s: i64 = fc2_expr_arg_start(em, eid);
+        let argc: i64 = rhs.idx;
+        var ai: i64 = 0;
+        while ai < argc && arg_s >= 0 {
+            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            ai += 1;
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        let arg_s: i64 = fc2_expr_arg_start(em, eid);
+        let argc: i64 = rhs.idx;
+        var ai: i64 = 0;
+        while ai < argc && arg_s >= 0 {
+            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            ai += 1;
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE {
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST {
+        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+    }
+    if op == FC2_EXPR_IF_EXPR {
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        if aux >= 0 {
+            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(aux), false, depth + 1);
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_LOAD_REF && aux >= 0 {
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, fc2_load_base(em, load_id_new(aux)), false, depth + 1);
+        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, fc2_load_offset(em, aux), false, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC && aux >= 0 && !ce_is_asm_at(toks, src, aux - 1) {
+        let arg_s: i64 = lhs.idx;
+        let argc: i64 = rhs.idx;
+        var ai: i64 = 0;
+        while ai < argc && arg_s >= 0 {
+            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            ai += 1;
+        }
+        return errs;
+    }
+    return 0;
+}
+
+fn ce_check_fallible_span(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, start: i64, end: i64) -> i64 using (FFI) {
+    if start < 0 || start >= end { return 0; }
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
+    var errs: i64 = 0;
+    var p: i64 = start;
+    while p < end {
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, end, 0, inout root_id, 0, 0);
+        if root_id >= 0 {
+            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(root_id), false, 0);
+        }
+        p = if np > p { np } else { p + 1 };
+    }
+    fc2_module_free(em);
+    return errs;
+}
+
+fn ce_check_fallible_stmt(st: FcoreV2Module, sid: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
+    if sid < 0 { return 0; }
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p1: i64 = fc2_mod_stmt_p1(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    if sk == FC2_STMT_LET {
+        return if a1 != 0 { ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p2, a0) } else { 0 };
+    }
+    if sk == FC2_STMT_IF {
+        var errs: i64 = ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
+        errs += ce_check_fallible_block(st, p2, toks, src, diag_out, ctx, fn_pos);
+        if a0 >= 0 { errs += ce_check_fallible_block(st, a0, toks, src, diag_out, ctx, fn_pos); }
+        if a1 >= 0 { errs += ce_check_fallible_stmt(st, a1, toks, src, diag_out, ctx, fn_pos); }
+        return errs;
+    }
+    if sk == FC2_STMT_WHILE {
+        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1)
+            + ce_check_fallible_block(st, p2, toks, src, diag_out, ctx, fn_pos);
+    }
+    if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
+        return ce_check_fallible_block(st, p0, toks, src, diag_out, ctx, fn_pos);
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var errs: i64 = ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
+        var ai: i64 = 0;
+        while ai < a0 {
+            errs += ce_check_fallible_block(st, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, ctx, fn_pos);
+            ai += 1;
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p1, p2);
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
+    }
+    return 0;
+}
+
+fn ce_check_fallible_block(st: FcoreV2Module, blk_id: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        errs += ce_check_fallible_stmt(st, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, ctx, fn_pos);
+        bi += 1;
+    }
+    return errs;
+}
+
 fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var hi: i64 = 0;
@@ -2161,58 +2325,10 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_pos >= 0 && cur >= 0 && tok_kind(toks, fn_pos) == TOK_IDENT && tok_kind(toks, cur) == TOK_LBRACE {
             let body_end: i64 = skip_fn_body(toks, cur);
-            var q: i64 = cur + 1;
-            while q < body_end - 1 {
-                let qk: i64 = tok_kind(toks, q);
-                if qk == TOK_EOF { break; }
-                if qk == TOK_AT && ce_is_asm_at(toks, src, q) {
-                    q += 2;
-                    if tok_kind(toks, q) == TOK_LPAREN {
-                        q = ce_skip_paren_or_bracket(toks, q, TOK_LPAREN);
-                    }
-                    continue;
-                }
-                if qk == TOK_IDENT && !is_non_call_kw(toks, src, q) {
-                    let prev_k: i64 = if q > cur + 1 { tok_kind(toks, q - 1) } else { TOK_EOF };
-                    if prev_k != TOK_DOT {
-                    var call_lp: i64 = q + 1;
-                    if tok_kind(toks, call_lp) == TOK_DOT && tok_kind(toks, call_lp + 1) == TOK_LBRACKET {
-                        call_lp = ce_skip_paren_or_bracket(toks, call_lp + 1, TOK_LBRACKET);
-                    }
-                    if tok_kind(toks, call_lp) == TOK_LPAREN {
-                        let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, q);
-                        if rtp >= 0 {
-                            let after_ok: i64 = skip_type_simple(toks, rtp);
-                            if tok_kind(toks, after_ok) == TOK_BANG {
-                                let call_rp: i64 = ce_skip_paren_or_bracket(toks, call_lp, TOK_LPAREN);
-                                let crk: i64 = tok_kind(toks, call_rp);
-                                let cr1k: i64 = tok_kind(toks, call_rp + 1);
-                                var handled: bool = crk == TOK_QUESTION || tok_is_kw(toks, src, call_rp, "catch");
-                                if !handled && crk == TOK_DOT && cr1k == TOK_IDENT && tok_kind(toks, call_rp + 2) == TOK_QUESTION {
-                                    let aw_s: i64 = fmx_ast_a(toks, call_rp + 1);
-                                    let aw_e: i64 = fmx_ast_b(toks, call_rp + 1);
-                                    if ce_tok_slice_is(src, aw_s, aw_e - aw_s, "await") {
-                                        handled = true;
-                                    }
-                                }
-                                if !handled && prev_k == TOK_LPAREN && crk == TOK_RPAREN {
-                                    handled = cr1k == TOK_QUESTION || tok_is_kw(toks, src, call_rp + 1, "catch");
-                                }
-                                if !handled {
-                                    emit_diag_ident_with_hint(
-                                        diag_out, src, toks, q, "E2002", fn_pos,
-                                        "unhandled fallible call to `", q, "` returning `T ! E`",
-                                        "propagate the error with `?` or handle it inline with `catch`"
-                                    );
-                                    errs += 1;
-                                }
-                            }
-                        }
-                    }
-                    }
-                }
-                q += 1;
-            }
+            var st: FcoreV2Module = fc2_module_new();
+            let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_end - 1);
+            errs += ce_check_fallible_block(st, root_blk, toks, src, diag_out, ctx, fn_pos);
+            fc2_module_free(st);
         }
         hi += 1;
     }
