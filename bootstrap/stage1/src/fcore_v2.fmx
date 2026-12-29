@@ -150,6 +150,15 @@ const FC2_ATTR_RESILIENT: i64 = 8;
 const FC2_ATTR_C_PRELUDE: i64 = 9;
 const FC2_ATTR_MAX_FUTURE_BYTES: i64 = 10;
 const FC2_ATTR_BITFIELD: i64 = 11;
+const FC2_ATTR_ALIGNED: i64 = 12;
+const FC2_ATTR_SECTION: i64 = 13;
+const FC2_ATTR_NAKED: i64 = 14;
+const FC2_ATTR_FLATTEN: i64 = 15;
+const FC2_ATTR_USED: i64 = 16;
+const FC2_ATTR_WEAK: i64 = 17;
+const FC2_ATTR_LINK_NAME: i64 = 18;
+const FC2_ATTR_CALLING_CONV: i64 = 19;
+const FC2_ATTR_MMIO: i64 = 20;
 const FC2_ATTR_CUSTOM: i64 = 99;
 
 // P7: Effect / capability / closure / fallible-site flags (`Fc2EffectContractTable`)
@@ -1694,6 +1703,15 @@ fn fc2_classify_attr_kind(toks: i64, src: i64, name_tok: i64) -> i64 using (FFI)
     if tok_is_kw(toks, src, name_tok, "c_prelude") { return FC2_ATTR_C_PRELUDE; }
     if tok_is_kw(toks, src, name_tok, "max_future_bytes") { return FC2_ATTR_MAX_FUTURE_BYTES; }
     if tok_is_kw(toks, src, name_tok, "bitfield") { return FC2_ATTR_BITFIELD; }
+    if tok_is_kw(toks, src, name_tok, "aligned") { return FC2_ATTR_ALIGNED; }
+    if tok_is_kw(toks, src, name_tok, "section") { return FC2_ATTR_SECTION; }
+    if tok_is_kw(toks, src, name_tok, "naked") { return FC2_ATTR_NAKED; }
+    if tok_is_kw(toks, src, name_tok, "flatten") { return FC2_ATTR_FLATTEN; }
+    if tok_is_kw(toks, src, name_tok, "used") { return FC2_ATTR_USED; }
+    if tok_is_kw(toks, src, name_tok, "weak") { return FC2_ATTR_WEAK; }
+    if tok_is_kw(toks, src, name_tok, "link_name") { return FC2_ATTR_LINK_NAME; }
+    if tok_is_kw(toks, src, name_tok, "calling_conv") { return FC2_ATTR_CALLING_CONV; }
+    if tok_is_kw(toks, src, name_tok, "mmio") { return FC2_ATTR_MMIO; }
     return FC2_ATTR_CUSTOM;
 }
 

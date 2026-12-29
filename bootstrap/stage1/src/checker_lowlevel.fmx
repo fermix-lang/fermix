@@ -421,73 +421,71 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                 emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
                 errs += 1;
             }
-        } else if ak == FC2_ATTR_CUSTOM {
-            if tok_is_kw(toks, src, p1, "aligned") {
-                emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "`@aligned(N)` was removed; use canonical `@align(N)`", "replace `@aligned(N)` with `@align(N)`");
+        } else if ak == FC2_ATTR_ALIGNED {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "`@aligned(N)` was removed; use canonical `@align(N)`", "replace `@aligned(N)` with `@align(N)`");
+            errs += 1;
+        } else if ak == FC2_ATTR_SECTION {
+            if !(has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN) {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "`@section` requires a string literal section name");
                 errs += 1;
-            } else if tok_is_kw(toks, src, p1, "section") {
-                if !(has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN) {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "`@section` requires a string literal section name");
+            }
+        } else if ak == FC2_ATTR_NAKED {
+            if has_args {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
+                errs += 1;
+            }
+            if owner_k == FC2_DECL_FN {
+                errs += check_naked_fn_decl(v2, toks, src, diag_out, p, fmx_ast_b(v2.decls, owner));
+            } else {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "`@naked` attribute is only valid on `fn` declarations");
+                errs += 1;
+            }
+        } else if ak == FC2_ATTR_FLATTEN {
+            if has_args {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
+                errs += 1;
+            }
+            if owner_k != FC2_DECL_FN {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "`@flatten` attribute is only valid on `fn` declarations");
+                errs += 1;
+            }
+        } else if ak == FC2_ATTR_USED || ak == FC2_ATTR_WEAK {
+            if has_args {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
+                errs += 1;
+            }
+        } else if ak == FC2_ATTR_LINK_NAME {
+            if !(has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN && fmx_ast_b(toks, arg0) - fmx_ast_a(toks, arg0) > 2) {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "`@link_name` requires a non-empty string literal symbol name");
+                errs += 1;
+            }
+        } else if ak == FC2_ATTR_CALLING_CONV {
+            var cc_ok: bool = false;
+            if has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN {
+                if tok_str_content_eq(toks, src, arg0, "C") || tok_str_content_eq(toks, src, arg0, "ms_abi") || tok_str_content_eq(toks, src, arg0, "efiapi") {
+                    cc_ok = true;
+                }
+            }
+            if !cc_ok {
+                emit_diag(diag_out, src, toks, p, "E1006", -1, "unknown `@calling_conv` calling convention; supported: \"C\", \"ms_abi\", \"efiapi\"");
+                errs += 1;
+            }
+        } else if ak == FC2_ATTR_MMIO && has_args && owner_k == FC2_DECL_GLOBAL && (fmx_ast_c(v2.decls, owner) & FC2_DFLAG_CONST) != 0 {
+            let cname: i64 = fmx_ast_b(v2.decls, owner) + 1;
+            let rp_end: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
+            let a0_e: i64 = find_expr_arg_end(toks, p + 3, rp_end - 1);
+            var acc: i64 = 0;
+            if tok_kind(toks, a0_e) == TOK_COMMA {
+                acc = mmio_access_code(toks, src, a0_e + 1);
+            }
+            if acc == 0 {
+                emit_diag_ident(diag_out, src, toks, p, "E1006", cname, "`@mmio` register `", cname, "` access mode must be `RO`, `WO`, or `RW`");
+                errs += 1;
+            }
+            if tok_kind(toks, cname + 1) == TOK_COLON {
+                if unsigned_fixed_bits_at(toks, src, cname + 2) == 0 {
+                    emit_diag_ident(diag_out, src, toks, cname + 2, "E1006", cname, "`@mmio` register `", cname, "` must have unsigned fixed-width type `u8`/`u16`/`u32`/`u64`");
                     errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "naked") {
-                if has_args {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
-                    errs += 1;
-                }
-                if owner_k == FC2_DECL_FN {
-                    errs += check_naked_fn_decl(v2, toks, src, diag_out, p, fmx_ast_b(v2.decls, owner));
-                } else {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "`@naked` attribute is only valid on `fn` declarations");
-                    errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "flatten") {
-                if has_args {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
-                    errs += 1;
-                }
-                if owner_k != FC2_DECL_FN {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "`@flatten` attribute is only valid on `fn` declarations");
-                    errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "used") || tok_is_kw(toks, src, p1, "weak") {
-                if has_args {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "attribute does not take arguments");
-                    errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "link_name") {
-                if !(has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN && fmx_ast_b(toks, arg0) - fmx_ast_a(toks, arg0) > 2) {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "`@link_name` requires a non-empty string literal symbol name");
-                    errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "calling_conv") {
-                var cc_ok: bool = false;
-                if has_args && tok_kind(toks, arg0) == TOK_STR && tok_kind(toks, arg0 + 1) == TOK_RPAREN {
-                    if tok_str_content_eq(toks, src, arg0, "C") || tok_str_content_eq(toks, src, arg0, "ms_abi") || tok_str_content_eq(toks, src, arg0, "efiapi") {
-                        cc_ok = true;
-                    }
-                }
-                if !cc_ok {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "unknown `@calling_conv` calling convention; supported: \"C\", \"ms_abi\", \"efiapi\"");
-                    errs += 1;
-                }
-            } else if tok_is_kw(toks, src, p1, "mmio") && has_args && owner_k == FC2_DECL_GLOBAL && (fmx_ast_c(v2.decls, owner) & FC2_DFLAG_CONST) != 0 {
-                let cname: i64 = fmx_ast_b(v2.decls, owner) + 1;
-                let rp_end: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
-                let a0_e: i64 = find_expr_arg_end(toks, p + 3, rp_end - 1);
-                var acc: i64 = 0;
-                if tok_kind(toks, a0_e) == TOK_COMMA {
-                    acc = mmio_access_code(toks, src, a0_e + 1);
-                }
-                if acc == 0 {
-                    emit_diag_ident(diag_out, src, toks, p, "E1006", cname, "`@mmio` register `", cname, "` access mode must be `RO`, `WO`, or `RW`");
-                    errs += 1;
-                }
-                if tok_kind(toks, cname + 1) == TOK_COLON {
-                    if unsigned_fixed_bits_at(toks, src, cname + 2) == 0 {
-                        emit_diag_ident(diag_out, src, toks, cname + 2, "E1006", cname, "`@mmio` register `", cname, "` must have unsigned fixed-width type `u8`/`u16`/`u32`/`u64`");
-                        errs += 1;
-                    }
                 }
             }
         }
