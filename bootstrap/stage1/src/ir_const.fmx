@@ -518,6 +518,9 @@ fn core_fc2_eval_const_expr(
     let op: i64 = fc2_expr_op(m, eid);
     let aux: i64 = fc2_expr_aux(m, eid);
     if op == FC2_EXPR_CONST_INT {
+        if fc2_expr_tid(m, eid).idx != m.default_i64_tid.idx {
+            return 0;
+        }
         ok = true;
         return aux;
     }
