@@ -1142,77 +1142,134 @@ fn lean_extract_expr(
 // early-return guard clauses (`if cond { return e1; } rest`), and `match`.
 // ============================================================================
 
-fn lean_extract_block(
+fn lean_extract_mod_if(
+    bm: FcoreV2Module,
+    sid: i64,
+    blk_id: i64,
+    next_bi: i64,
+    n_items: i64,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
-    b_start: i64,
-    b_end: i64,
     bv_mode: bool,
     depth: i64
 ) -> bool using (FFI) {
-    if b_start >= b_end || depth > 24 {
+    if sid < 0 || depth > 24 {
+        return false;
+    }
+    let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+    let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+    let then_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+    let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
+    let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+    if ce <= cs {
+        return false;
+    }
+    let cond_buf: i64 = fmx_str_new();
+    if !lean_extract_expr(amod, lctx, cond_buf, cs, ce, bv_mode, true) {
+        fmx_str_free(cond_buf);
+        return false;
+    }
+    let then_buf: i64 = fmx_str_new();
+    if !lean_extract_mod_block_at(bm, then_blk, 0, amod, lctx, then_buf, bv_mode, depth + 1) {
+        fmx_str_free(cond_buf);
+        fmx_str_free(then_buf);
+        return false;
+    }
+    let else_buf: i64 = fmx_str_new();
+    var ok_else: bool = false;
+    if else_if_sid >= 0 {
+        ok_else = lean_extract_mod_if(bm, else_if_sid, blk_id, next_bi, n_items, amod, lctx, else_buf, bv_mode, depth + 1);
+    } else if else_blk >= 0 {
+        if next_bi == n_items {
+            ok_else = lean_extract_mod_block_at(bm, else_blk, 0, amod, lctx, else_buf, bv_mode, depth + 1);
+        }
+    } else if next_bi < n_items {
+        ok_else = lean_extract_mod_block_at(bm, blk_id, next_bi, amod, lctx, else_buf, bv_mode, depth + 1);
+    }
+    if !ok_else {
+        fmx_str_free(cond_buf);
+        fmx_str_free(then_buf);
+        fmx_str_free(else_buf);
+        return false;
+    }
+    fmx_str_push_cstr(out, "(if (");
+    fmx_str_push_handle(out, cond_buf);
+    fmx_str_push_cstr(out, ") then (");
+    fmx_str_push_handle(out, then_buf);
+    fmx_str_push_cstr(out, ") else (");
+    fmx_str_push_handle(out, else_buf);
+    fmx_str_push_cstr(out, "))");
+    fmx_str_free(cond_buf);
+    fmx_str_free(then_buf);
+    fmx_str_free(else_buf);
+    return true;
+}
+
+fn lean_extract_mod_block_at(
+    bm: FcoreV2Module,
+    blk_id: i64,
+    bi: i64,
+    amod: AbiModule,
+    lctx: LeanCtx,
+    out: i64,
+    bv_mode: bool,
+    depth: i64
+) -> bool using (FFI) {
+    if blk_id < 0 || depth > 24 {
+        return false;
+    }
+    let n_items: i64 = fc2_mod_block_count(bm, blk_id);
+    if bi >= n_items {
         return false;
     }
     let stream: i64 = lctx.stream;
     let src: i64 = lctx.src;
-
-    let k0: i64 = tok_kind(stream, b_start);
-    var st0: i64 = 0;
-    var len0: i64 = 0;
-    if k0 == TOK_IDENT {
-        st0 = fmx_ast_a(stream, b_start);
-        len0 = fmx_ast_b(stream, b_start) - st0;
-    }
+    let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+    let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+    let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+    let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+    let a1: i64 = fc2_mod_stmt_a1(bm, sid);
 
     // 1. `return <expr>;`
-    if k0 == TOK_IDENT && len0 == 6 && lean_slice_eq(src, st0, len0, "return") {
-        let semi: i64 = lean_find_semi(stream, b_start + 1, b_end);
-        if semi < 0 || semi + 1 != b_end {
+    if sk == FC2_STMT_RETURN {
+        if p2 != 0 || bi + 1 != n_items || p1 <= p0 {
             return false;
         }
-        return lean_extract_expr(amod, lctx, out, b_start + 1, semi, bv_mode, false);
+        return lean_extract_expr(amod, lctx, out, p0, p1, bv_mode, false);
     }
 
     // 2. `let <id> (: <Type>)? = <expr>; <rest>` or `var <id> (: <Type>)? = <expr>; <rest>`
-    if k0 == TOK_IDENT && len0 == 3 && (lean_slice_eq(src, st0, len0, "let") || lean_slice_eq(src, st0, len0, "var")) && b_start + 3 < b_end && tok_kind(stream, b_start + 1) == TOK_IDENT {
-        let vname: i64 = b_start + 1;
-        var q: i64 = b_start + 2;
+    if sk == FC2_STMT_LET {
+        if a1 == 0 || bi + 1 >= n_items || a0 <= p2 {
+            return false;
+        }
         var vkind: i64 = 6;
         var vmeta: i64 = 0;
-        var qk: i64 = tok_kind(stream, q);
-        if qk == TOK_COLON {
-            q += 1;
-            let ic: i64 = lean_int_type_code(stream, src, q);
+        if p1 >= 0 {
+            if p1 + 1 != p2 - 1 {
+                return false;
+            }
+            let ic: i64 = lean_int_type_code(stream, src, p1);
             if ic > 0 {
                 vkind = 1;
                 vmeta = ic;
-                q += 1;
-            } else if lean_tok_is_ident_eq(stream, src, q, "bool") {
+            } else if lean_tok_is_ident_eq(stream, src, p1, "bool") {
                 vkind = 2;
-                q += 1;
-            } else if lean_is_unit_enum(amod, stream, src, q) {
+            } else if lean_is_unit_enum(amod, stream, src, p1) {
                 vkind = 4;
-                vmeta = q;
-                q += 1;
-            } else if lean_is_emitted_struct(lctx.es, lctx.n_es, stream, src, q) {
+                vmeta = p1;
+            } else if lean_is_emitted_struct(lctx.es, lctx.n_es, stream, src, p1) {
                 vkind = 5;
-                vmeta = q;
-                q += 1;
+                vmeta = p1;
             } else {
                 return false;
             }
-            qk = tok_kind(stream, q);
-        }
-        if q >= b_end || qk != TOK_EQ {
-            return false;
-        }
-        let semi: i64 = lean_find_semi(stream, q + 1, b_end);
-        if semi < 0 || semi + 1 >= b_end {
-            return false;
         }
         let init_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, init_buf, q + 1, semi, bv_mode, false) {
+        if !lean_extract_expr(amod, lctx, init_buf, p2, a0, bv_mode, false) {
             fmx_str_free(init_buf);
             return false;
         }
@@ -1222,7 +1279,7 @@ fn lean_extract_block(
             fmx_ast_push(next_ltab, fmx_ast_tag(lctx.ltab, li), fmx_ast_a(lctx.ltab, li), fmx_ast_b(lctx.ltab, li), fmx_ast_c(lctx.ltab, li));
             li += 1;
         }
-        fmx_ast_push(next_ltab, vkind, vname, vmeta, 0);
+        fmx_ast_push(next_ltab, vkind, p0, vmeta, 0);
         let next_ctx: LeanCtx = LeanCtx.{
             stream: lctx.stream,
             src: lctx.src,
@@ -1236,7 +1293,7 @@ fn lean_extract_block(
             n_es: lctx.n_es,
         };
         let rest_buf: i64 = fmx_str_new();
-        let ok_rest: bool = lean_extract_block(amod, next_ctx, rest_buf, semi + 1, b_end, bv_mode, depth + 1);
+        let ok_rest: bool = lean_extract_mod_block_at(bm, blk_id, bi + 1, amod, next_ctx, rest_buf, bv_mode, depth + 1);
         fmx_ast_free(next_ltab);
         if !ok_rest {
             fmx_str_free(init_buf);
@@ -1244,7 +1301,7 @@ fn lean_extract_block(
             return false;
         }
         fmx_str_push_cstr(out, "(let ");
-        lean_emit_ident(stream, src, out, vname);
+        lean_emit_ident(stream, src, out, p0);
         fmx_str_push_cstr(out, " := (");
         fmx_str_push_handle(out, init_buf);
         fmx_str_push_cstr(out, "); ");
@@ -1256,201 +1313,86 @@ fn lean_extract_block(
     }
 
     // 3. Straight-line reassignment of a local `var`: `<id> = <expr>; <rest>`
-    if k0 == TOK_IDENT && b_start + 2 < b_end && tok_kind(stream, b_start + 1) == TOK_EQ {
-        let lk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, stream, src, b_start);
-        if lk > 0 {
-            let semi: i64 = lean_find_semi(stream, b_start + 2, b_end);
-            if semi < 0 || semi + 1 >= b_end {
-                return false;
-            }
-            let rhs_buf: i64 = fmx_str_new();
-            if !lean_extract_expr(amod, lctx, rhs_buf, b_start + 2, semi, bv_mode, false) {
-                fmx_str_free(rhs_buf);
-                return false;
-            }
-            let rest_buf: i64 = fmx_str_new();
-            if !lean_extract_block(amod, lctx, rest_buf, semi + 1, b_end, bv_mode, depth + 1) {
-                fmx_str_free(rhs_buf);
-                fmx_str_free(rest_buf);
-                return false;
-            }
-            fmx_str_push_cstr(out, "(let ");
-            lean_emit_ident(stream, src, out, b_start);
-            fmx_str_push_cstr(out, " := (");
-            fmx_str_push_handle(out, rhs_buf);
-            fmx_str_push_cstr(out, "); ");
-            fmx_str_push_handle(out, rest_buf);
-            fmx_str_push_cstr(out, ")");
+    if sk == FC2_STMT_ASSIGN {
+        let lk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, stream, src, p0);
+        if lk <= 0 || bi + 1 >= n_items || p2 <= p1 {
+            return false;
+        }
+        let rhs_buf: i64 = fmx_str_new();
+        if !lean_extract_expr(amod, lctx, rhs_buf, p1, p2, bv_mode, false) {
+            fmx_str_free(rhs_buf);
+            return false;
+        }
+        let rest_buf: i64 = fmx_str_new();
+        if !lean_extract_mod_block_at(bm, blk_id, bi + 1, amod, lctx, rest_buf, bv_mode, depth + 1) {
             fmx_str_free(rhs_buf);
             fmx_str_free(rest_buf);
-            return true;
-        }
-    }
-
-    // 4. `if <cond> { <then> } (else if ... | else { <else> })? <rest>`
-    if k0 == TOK_IDENT && len0 == 2 && lean_slice_eq(src, st0, len0, "if") {
-        var q: i64 = b_start + 1;
-        var qk: i64 = TOK_EOF;
-        while q < b_end {
-            qk = tok_kind(stream, q);
-            if qk == TOK_LBRACE || qk == TOK_EOF { break; }
-            if qk == TOK_LPAREN { q = core_skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN); }
-            else if qk == TOK_LBRACKET { q = core_skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET); }
-            else { q += 1; }
-        }
-        if q <= b_start + 1 || q >= b_end || qk != TOK_LBRACE {
             return false;
         }
-        let then_lb: i64 = q;
-        let then_rb: i64 = core_skip_balanced(stream, then_lb, TOK_LBRACE, TOK_RBRACE);
-        if then_rb > b_end {
-            return false;
-        }
-        let cond_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, cond_buf, b_start + 1, then_lb, bv_mode, true) {
-            fmx_str_free(cond_buf);
-            return false;
-        }
-        let then_buf: i64 = fmx_str_new();
-        if !lean_extract_block(amod, lctx, then_buf, then_lb + 1, then_rb - 1, bv_mode, depth + 1) {
-            fmx_str_free(cond_buf);
-            fmx_str_free(then_buf);
-            return false;
-        }
-        let else_buf: i64 = fmx_str_new();
-        var ok_else: bool = false;
-        if then_rb < b_end && lean_tok_is_ident_eq(stream, src, then_rb, "else") {
-            if then_rb + 1 < b_end {
-                let ek: i64 = tok_kind(stream, then_rb + 1);
-                if ek == TOK_IDENT && lean_ident_eq(stream, src, then_rb + 1, "if") {
-                    ok_else = lean_extract_block(amod, lctx, else_buf, then_rb + 1, b_end, bv_mode, depth + 1);
-                } else if ek == TOK_LBRACE {
-                    let else_rb: i64 = core_skip_balanced(stream, then_rb + 1, TOK_LBRACE, TOK_RBRACE);
-                    if else_rb == b_end {
-                        ok_else = lean_extract_block(amod, lctx, else_buf, then_rb + 2, else_rb - 1, bv_mode, depth + 1);
-                    }
-                }
-            }
-        } else if then_rb < b_end {
-            // Early-return guard clause: `if cond { return e1; } <rest>`
-            ok_else = lean_extract_block(amod, lctx, else_buf, then_rb, b_end, bv_mode, depth + 1);
-        }
-        if !ok_else {
-            fmx_str_free(cond_buf);
-            fmx_str_free(then_buf);
-            fmx_str_free(else_buf);
-            return false;
-        }
-        fmx_str_push_cstr(out, "(if (");
-        fmx_str_push_handle(out, cond_buf);
-        fmx_str_push_cstr(out, ") then (");
-        fmx_str_push_handle(out, then_buf);
-        fmx_str_push_cstr(out, ") else (");
-        fmx_str_push_handle(out, else_buf);
-        fmx_str_push_cstr(out, "))");
-        fmx_str_free(cond_buf);
-        fmx_str_free(then_buf);
-        fmx_str_free(else_buf);
+        fmx_str_push_cstr(out, "(let ");
+        lean_emit_ident(stream, src, out, p0);
+        fmx_str_push_cstr(out, " := (");
+        fmx_str_push_handle(out, rhs_buf);
+        fmx_str_push_cstr(out, "); ");
+        fmx_str_push_handle(out, rest_buf);
+        fmx_str_push_cstr(out, ")");
+        fmx_str_free(rhs_buf);
+        fmx_str_free(rest_buf);
         return true;
     }
 
+    // 4. `if <cond> { <then> } (else if ... | else { <else> })? <rest>`
+    if sk == FC2_STMT_IF {
+        return lean_extract_mod_if(bm, sid, blk_id, bi + 1, n_items, amod, lctx, out, bv_mode, depth);
+    }
+
     // 5. `match <scrutinee> { pat => body, ... }`
-    if k0 == TOK_IDENT && len0 == 5 && lean_slice_eq(src, st0, len0, "match") {
-        var mlb: i64 = b_start + 1;
-        var mk: i64 = TOK_EOF;
-        while mlb < b_end {
-            mk = tok_kind(stream, mlb);
-            if mk == TOK_LBRACE || mk == TOK_EOF { break; }
-            if mk == TOK_LPAREN { mlb = core_skip_balanced(stream, mlb, TOK_LPAREN, TOK_RPAREN); }
-            else { mlb += 1; }
-        }
-        if mlb <= b_start + 1 || mlb >= b_end || mk != TOK_LBRACE {
-            return false;
-        }
-        let mrb: i64 = core_skip_balanced(stream, mlb, TOK_LBRACE, TOK_RBRACE);
-        if mrb != b_end && !(mrb + 1 == b_end && tok_kind(stream, mrb) == TOK_SEMI) {
+    if sk == FC2_STMT_MATCH_STMT {
+        if bi + 1 != n_items || p1 <= p0 || a0 <= 0 {
             return false;
         }
         let scr_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, scr_buf, b_start + 1, mlb, bv_mode, false) {
+        if !lean_extract_expr(amod, lctx, scr_buf, p0, p1, bv_mode, false) {
             fmx_str_free(scr_buf);
             return false;
         }
         let arms_buf: i64 = fmx_str_new();
-        var ap: i64 = mlb + 1;
-        var n_arms: i64 = 0;
-        while ap < mrb - 1 {
-            let apk: i64 = tok_kind(stream, ap);
-            if apk == TOK_EOF { break; }
-            // Find `=>` (`TOK_EQ` followed by `TOK_GT`)
-            var arrow: i64 = ap;
-            while arrow + 1 < mrb - 1 && !core_is_fat_arrow(stream, arrow) {
-                arrow += 1;
-            }
-            if arrow + 1 >= mrb - 1 || !core_is_fat_arrow(stream, arrow) {
-                fmx_str_free(scr_buf);
-                fmx_str_free(arms_buf);
-                return false;
-            }
-            // Emit pattern
+        var ai: i64 = 0;
+        while ai < a0 {
+            let pid: i64 = fc2_match_arm_pat(bm, p2 + ai);
+            let body_blk: i64 = fc2_match_arm_body(bm, p2 + ai);
+            let pk_ir: i64 = fc2_pat_kind(bm, pid);
+            let p_sym: i64 = fc2_pat_sym(bm, pid);
+            let p_va: i64 = fc2_pat_val_a(bm, pid);
+            let p_vb: i64 = fc2_pat_val_b(bm, pid);
+            let p_fl: i64 = fc2_pat_flags(bm, pid);
             fmx_str_push_cstr(arms_buf, "\n  | ");
-            if arrow == ap + 1 && apk == TOK_IDENT && lean_ident_eq(stream, src, ap, "_") {
+            if pk_ir == FC2_PAT_WILD {
                 fmx_str_push_cstr(arms_buf, "_");
-            } else if arrow == ap + 3 && apk == TOK_IDENT && tok_kind(stream, ap + 1) == TOK_DOT && tok_kind(stream, ap + 2) == TOK_IDENT && lean_is_unit_enum(amod, stream, src, ap) {
-                emit_tok_text(stream, src, arms_buf, ap);
+            } else if pk_ir == FC2_PAT_VARIANT && p_sym >= 0 && p_va >= 0 && lean_is_unit_enum(amod, stream, src, p_sym) {
+                emit_tok_text(stream, src, arms_buf, p_sym);
                 fmx_str_push_cstr(arms_buf, ".");
-                emit_tok_text(stream, src, arms_buf, ap + 2);
-            } else if arrow == ap + 1 && apk == TOK_INT {
-                if !lean_emit_int_lit(stream, src, arms_buf, ap) {
+                emit_tok_text(stream, src, arms_buf, p_va);
+            } else if pk_ir == FC2_PAT_LIT && p_vb == 1 && (p_fl & 1) == 0 && p_sym >= 0 {
+                if !lean_emit_int_lit(stream, src, arms_buf, p_sym) {
                     fmx_str_free(scr_buf);
                     fmx_str_free(arms_buf);
                     return false;
                 }
-            } else if arrow == ap + 1 && apk == TOK_IDENT && (lean_ident_eq(stream, src, ap, "true") || lean_ident_eq(stream, src, ap, "false")) {
-                emit_tok_text(stream, src, arms_buf, ap);
+            } else if pk_ir == FC2_PAT_LIT && p_vb == 2 && p_sym >= 0 {
+                emit_tok_text(stream, src, arms_buf, p_sym);
             } else {
                 fmx_str_free(scr_buf);
                 fmx_str_free(arms_buf);
                 return false;
             }
             fmx_str_push_cstr(arms_buf, " => ");
-            let arm_s: i64 = arrow + 2;
-            if arm_s < mrb - 1 && tok_kind(stream, arm_s) == TOK_LBRACE {
-                let arm_rb: i64 = core_skip_balanced(stream, arm_s, TOK_LBRACE, TOK_RBRACE);
-                if arm_rb > mrb - 1 {
-                    fmx_str_free(scr_buf);
-                    fmx_str_free(arms_buf);
-                    return false;
-                }
-                if !lean_extract_block(amod, lctx, arms_buf, arm_s + 1, arm_rb - 1, bv_mode, depth + 1) {
-                    fmx_str_free(scr_buf);
-                    fmx_str_free(arms_buf);
-                    return false;
-                }
-                ap = arm_rb;
-            } else {
-                let arm_e: i64 = lean_find_arg_end(stream, arm_s, mrb - 1);
-                if arm_e <= arm_s {
-                    fmx_str_free(scr_buf);
-                    fmx_str_free(arms_buf);
-                    return false;
-                }
-                if !lean_extract_expr(amod, lctx, arms_buf, arm_s, arm_e, bv_mode, false) {
-                    fmx_str_free(scr_buf);
-                    fmx_str_free(arms_buf);
-                    return false;
-                }
-                ap = arm_e;
+            if !lean_extract_mod_block_at(bm, body_blk, 0, amod, lctx, arms_buf, bv_mode, depth + 1) {
+                fmx_str_free(scr_buf);
+                fmx_str_free(arms_buf);
+                return false;
             }
-            if ap < mrb - 1 && tok_kind(stream, ap) == TOK_COMMA {
-                ap += 1;
-            }
-            n_arms += 1;
-        }
-        if n_arms == 0 {
-            fmx_str_free(scr_buf);
-            fmx_str_free(arms_buf);
-            return false;
+            ai += 1;
         }
         fmx_str_push_cstr(out, "(match (");
         fmx_str_push_handle(out, scr_buf);
@@ -1463,10 +1405,29 @@ fn lean_extract_block(
     }
 
     // 6. Bare expression (e.g., inside a match arm `{ expr }`)
-    if lean_find_semi(stream, b_start, b_end) < 0 {
-        return lean_extract_expr(amod, lctx, out, b_start, b_end, bv_mode, false);
+    if sk == FC2_STMT_EXPR && bi + 1 == n_items && p1 > p0 && lean_find_semi(stream, p0, p1) < 0 {
+        return lean_extract_expr(amod, lctx, out, p0, p1, bv_mode, false);
     }
     return false;
+}
+
+fn lean_extract_block(
+    amod: AbiModule,
+    lctx: LeanCtx,
+    out: i64,
+    b_start: i64,
+    b_end: i64,
+    bv_mode: bool,
+    depth: i64
+) -> bool using (FFI) {
+    if b_start >= b_end || depth > 24 {
+        return false;
+    }
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, lctx.stream, lctx.src, b_start, b_end);
+    let ok: bool = lean_extract_mod_block_at(bm, root_blk, 0, amod, lctx, out, bv_mode, depth);
+    fc2_module_free(bm);
+    return ok;
 }
 
 // ============================================================================
