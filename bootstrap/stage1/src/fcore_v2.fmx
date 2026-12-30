@@ -5124,6 +5124,30 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_ARRAY_LIT, t_i64, expr_id_new(first_el), cnt, 0, 0, fn_idx);
         out_id = e.idx;
         p = rb;
+    } else if tok_is_kw(toks, src, p, "fn") && p + 1 < lim && tok_kind(toks, p + 1) == TOK_LPAREN {
+        let cpos: i64 = p;
+        let lp: i64 = p + 1;
+        let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+        var cp: i64 = rp;
+        if cp < lim && tok_kind(toks, cp) == TOK_ARROW {
+            cp = skip_c_type_tokens(toks, src, cp + 1);
+            if cp < lim && tok_kind(toks, cp) == TOK_BANG {
+                cp = skip_c_type_tokens(toks, src, cp + 1);
+            }
+        }
+        var body_id: i64 = -1;
+        if cp < lim && tok_kind(toks, cp) == TOK_EQ && cp + 1 < lim && tok_kind(toks, cp + 1) == TOK_GT {
+            cp = fc2_parse_expr_bin(inout m, toks, src, cp + 2, lim, fn_idx, inout body_id, 0, depth + 1);
+        } else if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            let cb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
+            if cp + 1 < cb_end - 1 {
+                let _bp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, cb_end - 1, fn_idx, inout body_id, 0, depth + 1);
+            }
+            cp = cb_end;
+        }
+        let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CLOSURE, t_i64, expr_id_new(body_id), 0, cpos, 0, fn_idx);
+        out_id = e.idx;
+        p = cp;
     } else if k == TOK_PIPE {
         let cpos: i64 = p;
         var cp: i64 = p + 1;
