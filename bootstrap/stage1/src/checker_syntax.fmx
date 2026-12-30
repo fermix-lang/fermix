@@ -99,10 +99,6 @@ fn syn_is_at_panic(toks: i64, src: i64, p: i64, k: i64) -> bool using (FFI) {
     return k == TOK_AT && tok_is_kw(toks, src, p + 1, "panic");
 }
 
-fn syn_is_fat_arrow(toks: i64, p: i64, k: i64) -> bool using (FFI) {
-    return k == TOK_EQ && tok_kind(toks, p + 1) == TOK_GT;
-}
-
 fn syn_is_value_type_banned_tok(toks: i64, src: i64, p: i64, k: i64) -> bool using (FFI) {
     return k == TOK_STAR || k == TOK_LBRACKET || tok_is_kw(toks, src, p, "str");
 }
@@ -198,12 +194,13 @@ fn cs_val_kind_ir(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, depth: i64
     }
     if op == FC2_EXPR_CAST {
         if aux >= 0 {
-            if tok_is_kw(toks, src, aux, "bool") { return 3; }
-            if tok_is_kw(toks, src, aux, "f32") || tok_is_kw(toks, src, aux, "f64") { return 2; }
-            if tok_is_kw(toks, src, aux, "str") { return 4; }
             if classify_int_type(toks, src, aux) != NTY_UNKNOWN {
                 return 1;
             }
+            let ap: i64 = fc2_tok_to_abi_prim(toks, src, aux);
+            if ap == ABI_PRIM_BOOL { return 3; }
+            if ap == ABI_PRIM_F32 || ap == ABI_PRIM_F64 { return 2; }
+            if ap == ABI_PRIM_STR { return 4; }
         }
         return 0;
     }
@@ -318,26 +315,16 @@ fn check_if_expr_chain_ir(
     return 0;
 }
 
-fn check_if_expr_chain_k(toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos: i64, prev_kind: i64) -> i64 using (FFI) {
-    var bm: FcoreV2Module = fc2_module_new();
+fn check_if_expr_chain_k(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos: i64, prev_kind: i64) -> i64 using (FFI) {
     var np: i64 = if_pos;
     let sid: i64 = fc2_lower_mod_if(inout bm, toks, src, if_pos, if_pos + 1048576, inout np);
-    let errs: i64 = check_if_expr_chain_ir(bm, sid, toks, src, diag_out, if_pos, fn_pos, prev_kind, np);
-    fc2_module_free(bm);
-    return errs;
+    return check_if_expr_chain_ir(bm, sid, toks, src, diag_out, if_pos, fn_pos, prev_kind, np);
 }
 
-fn check_match_expr_arms(toks: i64, src: i64, diag_out: i64, match_pos: i64, fn_pos: i64) -> i64 using (FFI) {
-    let cur: i64 = syn_skip_to_lbrace(toks, match_pos + 1, -1, true);
-    if tok_kind(toks, cur) != TOK_LBRACE {
-        return 0;
-    }
-    let m_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-    var bm: FcoreV2Module = fc2_module_new();
+fn check_match_expr_arms(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, match_pos: i64, m_limit: i64, fn_pos: i64) -> i64 using (FFI) {
     var np: i64 = match_pos;
-    let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, match_pos, m_end, inout np);
+    let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, match_pos, m_limit, inout np);
     if msid < 0 {
-        fc2_module_free(bm);
         return 0;
     }
     let arm_start: i64 = fc2_mod_stmt_p2(bm, msid);
@@ -367,12 +354,12 @@ fn check_match_expr_arms(toks: i64, src: i64, diag_out: i64, match_pos: i64, fn_
         }
         ai += 1;
     }
-    fc2_module_free(bm);
     return errs;
 }
 
 fn check_if_expr_validity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
+    var bm: FcoreV2Module = fc2_module_new();
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
@@ -382,15 +369,16 @@ fn check_if_expr_validity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
             var q: i64 = cur + 1;
             while q < body_end - 1 {
                 if tok_is_kw(toks, src, q, "if") && is_if_expr_preceder(toks, src, q - 1) {
-                    errs += check_if_expr_chain_k(toks, src, diag_out, q, fn_name, 0);
+                    errs += check_if_expr_chain_k(inout bm, toks, src, diag_out, q, fn_name, 0);
                 } else if tok_is_kw(toks, src, q, "match") && is_if_expr_preceder(toks, src, q - 1) {
-                    errs += check_match_expr_arms(toks, src, diag_out, q, fn_name);
+                    errs += check_match_expr_arms(inout bm, toks, src, diag_out, q, body_end, fn_name);
                 }
                 q += 1;
             }
         }
         hi += 1;
     }
+    fc2_module_free(bm);
     return errs;
 }
 
@@ -1533,13 +1521,13 @@ fn check_iface_object_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
     while mi < v2.n_iface_methods {
         if fc2_iface_method_owner(v2, mi) == iface_di && (fc2_iface_method_flags(v2, mi) & FC2_IFACE_MFLAG_SUBSCRIPT) == 0 {
             let mname: i64 = fc2_iface_method_name(v2, mi);
-            if mname >= 0 && tok_kind(toks, mname + 1) == TOK_LBRACKET {
+            let hi: i64 = if mname >= 0 { fc2_find_fn_hdr(v2, mname) } else { -1 };
+            if hi >= 0 && fc2_fn_hdr_lparen(v2, hi) > mname + 1 {
                 emit_diag(diag_out, src, toks, use_pos, "E1011", iname, "interface with generic method is not dyn-compatible");
                 errs += 1;
-            } else if mname >= 0 {
+            } else if hi >= 0 {
                 let lp: i64 = fc2_iface_method_lparen(v2, mi);
-                let hi: i64 = fc2_find_fn_hdr(v2, mname);
-                let rp: i64 = if hi >= 0 { fc2_fn_hdr_after_params(v2, hi) } else if lp >= 0 { skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN) } else { -1 };
+                let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
                 if lp >= 0 && rp > lp {
                     var has_self: bool = false;
                     var pp: i64 = lp + 1;
@@ -2158,10 +2146,6 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                                 req_rp = fc2_fn_hdr_after_params(v2, req_hi);
                                 req_arity = count_fn_sig_params(toks, req_lp, req_rp);
                                 req_ret_is_arrow = fc2_fn_hdr_has_ret(v2, req_hi);
-                            } else if req_lp >= 0 {
-                                req_rp = skip_balanced(toks, req_lp, TOK_LPAREN, TOK_RPAREN);
-                                req_arity = count_fn_sig_params(toks, req_lp, req_rp);
-                                req_ret_is_arrow = req_rp >= 0 && tok_kind(toks, req_rp) == TOK_ARROW;
                             }
                             let req_ret_pos: i64 = if req_ret_is_arrow { req_rp + 1 } else { -1 };
 
@@ -2256,10 +2240,14 @@ fn check_impl_interface_conformance(v2: FcoreV2Module, toks: i64, src: i64, diag
                                 let found_sub: i64 = if found_sub_name > 0 { found_sub_name - 1 } else { found_sub_name };
                                 let imp_lp: i64 = fc2_iface_method_lparen(v2, found_idx);
                                 let imp_hi: i64 = fc2_find_fn_hdr(v2, found_sub_name);
-                                let imp_rp: i64 = if imp_hi >= 0 { fc2_fn_hdr_after_params(v2, imp_hi) } else { skip_balanced(toks, imp_lp, TOK_LPAREN, TOK_RPAREN) };
+                                if imp_hi < 0 || imp_lp < 0 {
+                                    mi += 1;
+                                    continue;
+                                }
+                                let imp_rp: i64 = fc2_fn_hdr_after_params(v2, imp_hi);
                                 let imp_arity: i64 = count_fn_sig_params(toks, imp_lp, imp_rp);
                                 let imp_p0_inout: bool = tok_is_kw(toks, src, imp_lp + 1, "inout");
-                                let imp_ret_is_arrow: bool = if imp_hi >= 0 { fc2_fn_hdr_has_ret(v2, imp_hi) } else { tok_kind(toks, imp_rp) == TOK_ARROW };
+                                let imp_ret_is_arrow: bool = fc2_fn_hdr_has_ret(v2, imp_hi);
                                 let imp_ret_is_inout: bool = (fc2_iface_method_flags(v2, found_idx) & FC2_IFACE_MFLAG_INOUT_RET) != 0;
                                 let imp_ret_pos: i64 = if imp_ret_is_inout { imp_rp + 2 } else if imp_ret_is_arrow { imp_rp + 1 } else { -1 };
                                 if imp_arity != req_arity {
@@ -2469,9 +2457,9 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
     var hi_g: i64 = 0;
     while hi_g < v2.n_fn_hdrs {
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi_g);
-        if !fc2_fn_hdr_is_unnamed_sub(v2, hi_g) && fn_pos >= 0 && tok_kind(toks, fn_pos + 1) == TOK_LBRACKET {
+        let gb_rp: i64 = fc2_fn_hdr_lparen(v2, hi_g);
+        if !fc2_fn_hdr_is_unnamed_sub(v2, hi_g) && fn_pos >= 0 && gb_rp > fn_pos + 1 {
             let gb_lp: i64 = fn_pos + 1;
-            let gb_rp: i64 = fc2_fn_hdr_lparen(v2, hi_g);
 
             // Consume generic type parameter names (skip `comptime N: usize`)
             // and inline interface bounds `[T: Iface1 + Iface2, ...]` from the
