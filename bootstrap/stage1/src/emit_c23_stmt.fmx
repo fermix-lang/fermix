@@ -5475,11 +5475,13 @@ fn emit_stmt_ir(inout bm: FcoreV2Module, sid: i64,
         }
         var ret_eid: i64 = -1;
         var ret_op: i64 = -1;
+        var ret_flags: i64 = 0;
         let _rnp: i64 = fc2_parse_expr_bin(inout bm, stream, src, st_p0, st_p1, -1, inout ret_eid, 0, 0);
         if ret_eid >= 0 {
             ret_op = fc2_expr_op(bm, expr_id_new(ret_eid));
+            ret_flags = fc2_expr_flags(bm, expr_id_new(ret_eid));
         }
-        if ret_op == FC2_EXPR_MATCH_EXPR {
+        if ret_op == FC2_EXPR_MATCH_EXPR && (ret_flags & FC2_EXPR_FLAG_AT_MATCHES) == 0 {
             ret_p = emit_match_stmt(stream, src, out, ret_p, ctx, fc, locals_head, cur_top, scope_depth, depth, true, -1);
             return consume_opt_semi_tv(stream, ret_p);
         }
@@ -5929,12 +5931,14 @@ fn emit_block_body_tv(stream: i64, src: i64,
             var rhs_eid: i64 = -1;
             var rhs_op: i64 = -1;
             var rhs_aux: i64 = -1;
+            var rhs_flags: i64 = 0;
             var rhs_np: i64 = rhs_s_l;
             if has_init && rhs_s_l >= 0 && rhs_e_l > rhs_s_l {
                 rhs_np = fc2_parse_expr_bin(inout bm, stream, src, rhs_s_l, rhs_e_l, -1, inout rhs_eid, 0, 0);
                 if rhs_eid >= 0 {
                     rhs_op = fc2_expr_op(bm, expr_id_new(rhs_eid));
                     rhs_aux = fc2_expr_aux(bm, expr_id_new(rhs_eid));
+                    rhs_flags = fc2_expr_flags(bm, expr_id_new(rhs_eid));
                 }
             }
             var type_pos: i64 = -1;
@@ -6081,7 +6085,7 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     if has_init && rhs_op == FC2_EXPR_IF_EXPR {
                         p = emit_if_value_stmt(stream, src, body_buf, rhs_s_l, ctx, fc, locals_head, cur_top, scope_depth, depth, false, name_pos);
                         p = consume_opt_semi_tv(stream, p);
-                    } else if has_init && rhs_op == FC2_EXPR_MATCH_EXPR {
+                    } else if has_init && rhs_op == FC2_EXPR_MATCH_EXPR && (rhs_flags & FC2_EXPR_FLAG_AT_MATCHES) == 0 {
                         p = emit_match_stmt(stream, src, body_buf, rhs_s_l, ctx, fc, locals_head, cur_top, scope_depth, depth, false, name_pos);
                         p = consume_opt_semi_tv(stream, p);
                     } else if has_init {
