@@ -2762,8 +2762,13 @@ fn fc2_lower_mod_block(inout m: FcoreV2Module, toks: i64, src: i64, start: i64, 
         }
         if tok_is_kw(toks, src, sp, "break") {
             sp += 1;
+            var lbl_tok: i64 = -1;
+            if sp + 1 < end && tok_kind(toks, sp) == TOK_COLON && tok_kind(toks, sp + 1) == TOK_IDENT {
+                lbl_tok = sp + 1;
+                sp += 2;
+            }
             if sp < end && tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
-            let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_BREAK, 0, 0, 0, 0, 0, 0);
+            let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_BREAK, lbl_tok, 0, 0, 0, 0, 0);
             fmx_ast_push(tmp_items, sid, 0, 0, 0);
             n_items += 1;
             continue;
