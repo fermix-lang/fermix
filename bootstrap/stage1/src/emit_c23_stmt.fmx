@@ -362,10 +362,9 @@ fn match_has_unlabeled_break(stream: i64, src: i64, lbrace_pos: i64) -> bool usi
     if tok_kind(stream, lbrace_pos) != TOK_LBRACE {
         return false;
     }
-    let m_end: i64 = skip_balanced(stream, lbrace_pos, TOK_LBRACE, TOK_RBRACE);
     var mm: FcoreV2Module = fc2_module_new();
     var _np: i64 = lbrace_pos;
-    let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, lbrace_pos - 1, m_end, inout _np);
+    let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, lbrace_pos - 1, lbrace_pos + 1048576, inout _np);
     var found: bool = false;
     if msid >= 0 {
         let arm_start: i64 = fc2_mod_stmt_p2(mm, msid);
@@ -544,7 +543,7 @@ fn catch_mod_stmt_diverges(st: FcoreV2Module, sid: i64, stream: i64, src: i64, i
         if is_catch_direct_jump_kw(stream, src, p0) {
             return true;
         }
-        if tok_is_kw(stream, src, p0, "raw") || tok_is_kw(stream, src, p0, "with") || is_labeled_block_or_loop(stream, src, p0) {
+        if tok_is_kw(stream, src, p0, "with") || is_labeled_block_or_loop(stream, src, p0) {
             return catch_arm_diverges(stream, src, p0, in_switch);
         }
     }
@@ -792,21 +791,28 @@ fn emit_assign_block_body(stream: i64, src: i64,
                 fmx_str_push_cstr(out, "_Tag_Some)) {\n");
                 if tok_kind(stream, cp) == TOK_LBRACE {
                     cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                } else if tok_is_kw(stream, src, cp, "match") {
-                    cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                } else if is_catch_direct_jump_kw(stream, src, cp) {
-                    cp = emit_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2);
-                } else if is_return {
-                    cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
                 } else {
-                    let fb_buf: i64 = fmx_str_new();
-                    cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
-                    emit_indent(out, depth + 2);
-                    emit_assign_target_name(stream, src, out, assign_target);
-                    fmx_str_push_cstr(out, " = (");
-                    fmx_str_push_handle(out, fb_buf);
-                    fmx_str_push_cstr(out, ");\n");
-                    fmx_str_free(fb_buf);
+                    var _oe_eid: i64 = -1;
+                    let _oe_np: i64 = fc2_parse_expr_bin(inout bm, stream, src, cp, cp + 4096, -1, inout _oe_eid, 0, 0);
+                    let _oe_is_match: bool = _oe_eid >= 0
+                        && fc2_expr_op(bm, expr_id_new(_oe_eid)) == FC2_EXPR_MATCH_EXPR
+                        && (fc2_expr_flags(bm, expr_id_new(_oe_eid)) & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+                    if _oe_is_match {
+                        cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                    } else if is_catch_direct_jump_kw(stream, src, cp) {
+                        cp = emit_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2);
+                    } else if is_return {
+                        cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                    } else {
+                        let fb_buf: i64 = fmx_str_new();
+                        cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                        emit_indent(out, depth + 2);
+                        emit_assign_target_name(stream, src, out, assign_target);
+                        fmx_str_push_cstr(out, " = (");
+                        fmx_str_push_handle(out, fb_buf);
+                        fmx_str_push_cstr(out, ");\n");
+                        fmx_str_free(fb_buf);
+                    }
                 }
                 emit_indent(out, depth + 1);
                 fmx_str_push_cstr(out, "} else {\n");
@@ -876,19 +882,26 @@ fn emit_assign_block_body(stream: i64, src: i64,
                 } else {
                     if tok_kind(stream, cp) == TOK_LBRACE {
                         cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                    } else if tok_is_kw(stream, src, cp, "match") {
-                        cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-                    } else if is_return {
-                        cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
                     } else {
-                        let fb_buf: i64 = fmx_str_new();
-                        cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
-                        emit_indent(out, depth + 2);
-                        emit_assign_target_name(stream, src, out, assign_target);
-                        fmx_str_push_cstr(out, " = (");
-                        fmx_str_push_handle(out, fb_buf);
-                        fmx_str_push_cstr(out, ");\n");
-                        fmx_str_free(fb_buf);
+                        var _ce_eid: i64 = -1;
+                        let _ce_np: i64 = fc2_parse_expr_bin(inout bm, stream, src, cp, cp + 4096, -1, inout _ce_eid, 0, 0);
+                        let _ce_is_match: bool = _ce_eid >= 0
+                            && fc2_expr_op(bm, expr_id_new(_ce_eid)) == FC2_EXPR_MATCH_EXPR
+                            && (fc2_expr_flags(bm, expr_id_new(_ce_eid)) & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+                        if _ce_is_match {
+                            cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                        } else if is_return {
+                            cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                        } else {
+                            let fb_buf: i64 = fmx_str_new();
+                            cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                            emit_indent(out, depth + 2);
+                            emit_assign_target_name(stream, src, out, assign_target);
+                            fmx_str_push_cstr(out, " = (");
+                            fmx_str_push_handle(out, fb_buf);
+                            fmx_str_push_cstr(out, ");\n");
+                            fmx_str_free(fb_buf);
+                        }
                     }
                     emit_indent(out, depth + 1);
                     fmx_str_push_cstr(out, "} else {\n");
@@ -970,12 +983,12 @@ fn match_needs_chain(stream: i64, src: i64, lbrace_pos: i64) -> bool using (FFI)
     if tok_kind(stream, lbrace_pos) != TOK_LBRACE {
         return false;
     }
-    let m_end: i64 = skip_balanced(stream, lbrace_pos, TOK_LBRACE, TOK_RBRACE);
     var mm: FcoreV2Module = fc2_module_new();
     var _np: i64 = lbrace_pos;
-    let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, lbrace_pos - 1, m_end, inout _np);
+    let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, lbrace_pos - 1, lbrace_pos + 1048576, inout _np);
     var needs: bool = false;
     if msid >= 0 {
+        let m_end: i64 = fc2_mod_stmt_end(mm, msid);
         let arm_start: i64 = fc2_mod_stmt_p2(mm, msid);
         let arm_cnt: i64 = fc2_mod_stmt_a0(mm, msid);
         var ai: i64 = 0;
@@ -1166,19 +1179,28 @@ fn emit_match_arm_expr(stream: i64, src: i64,
         } else {
             if tok_kind(stream, cp) == TOK_LBRACE {
                 cp = emit_assign_block_body(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-            } else if tok_is_kw(stream, src, cp, "match") {
-                cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
-            } else if is_return {
-                cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
             } else {
-                let fb_buf: i64 = fmx_str_new();
-                cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
-                emit_indent(out, depth + 2);
-                emit_assign_target_name(stream, src, out, assign_target);
-                fmx_str_push_cstr(out, " = (");
-                fmx_str_push_handle(out, fb_buf);
-                fmx_str_push_cstr(out, ");\n");
-                fmx_str_free(fb_buf);
+                var _me_m: FcoreV2Module = fc2_module_new();
+                var _me_eid: i64 = -1;
+                let _me_np: i64 = fc2_parse_expr_bin(inout _me_m, stream, src, cp, cp + 4096, -1, inout _me_eid, 0, 0);
+                let _me_is_match: bool = _me_eid >= 0
+                    && fc2_expr_op(_me_m, expr_id_new(_me_eid)) == FC2_EXPR_MATCH_EXPR
+                    && (fc2_expr_flags(_me_m, expr_id_new(_me_eid)) & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+                fc2_module_free(_me_m);
+                if _me_is_match {
+                    cp = emit_match_stmt(stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                } else if is_return {
+                    cp = emit_return_value_expr(stream, src, out, cp, ctx, fc, locals_head, cur_top, depth + 2, false);
+                } else {
+                    let fb_buf: i64 = fmx_str_new();
+                    cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
+                    emit_indent(out, depth + 2);
+                    emit_assign_target_name(stream, src, out, assign_target);
+                    fmx_str_push_cstr(out, " = (");
+                    fmx_str_push_handle(out, fb_buf);
+                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_free(fb_buf);
+                }
             }
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "} else {\n");
@@ -1440,12 +1462,18 @@ fn emit_match_chain_stmt(stream: i64, src: i64,
             let eff_target: i64 = if is_return { -1 } else { assign_target };
             if is_catch_direct_jump_kw(stream, src, p) {
                 p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth);
-            } else if tok_is_kw(stream, src, p, "if") {
-                p = emit_if_value_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth, is_return, eff_target);
-            } else if tok_is_kw(stream, src, p, "match") {
-                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth, is_return, eff_target);
             } else {
-                p = emit_match_arm_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, body_depth, is_return, eff_target);
+                var _mc_eid: i64 = -1;
+                let _mc_np: i64 = fc2_parse_expr_bin(inout pm, stream, src, p, p + 4096, -1, inout _mc_eid, 0, 0);
+                let _mc_op: i64 = if _mc_eid >= 0 { fc2_expr_op(pm, expr_id_new(_mc_eid)) } else { -1 };
+                let _mc_fl: i64 = if _mc_eid >= 0 { fc2_expr_flags(pm, expr_id_new(_mc_eid)) } else { 0 };
+                if _mc_op == FC2_EXPR_IF_EXPR {
+                    p = emit_if_value_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth, is_return, eff_target);
+                } else if _mc_op == FC2_EXPR_MATCH_EXPR && (_mc_fl & FC2_EXPR_FLAG_AT_MATCHES) == 0 {
+                    p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth, is_return, eff_target);
+                } else {
+                    p = emit_match_arm_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, body_depth, is_return, eff_target);
+                }
             }
         } else {
             p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, body_depth);
@@ -1648,12 +1676,18 @@ fn emit_match_stmt(stream: i64, src: i64,
             let eff_target: i64 = if is_return { -1 } else { assign_target };
             if is_catch_direct_jump_kw(stream, src, p) {
                 p = emit_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, sw_depth + 2);
-            } else if tok_is_kw(stream, src, p, "if") {
-                p = emit_if_value_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, sw_depth + 2, is_return, eff_target);
-            } else if tok_is_kw(stream, src, p, "match") {
-                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, sw_depth + 2, is_return, eff_target);
             } else {
-                p = emit_match_arm_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, sw_depth + 2, is_return, eff_target);
+                var _ms_eid: i64 = -1;
+                let _ms_np: i64 = fc2_parse_expr_bin(inout pm, stream, src, p, p + 4096, -1, inout _ms_eid, 0, 0);
+                let _ms_op: i64 = if _ms_eid >= 0 { fc2_expr_op(pm, expr_id_new(_ms_eid)) } else { -1 };
+                let _ms_fl: i64 = if _ms_eid >= 0 { fc2_expr_flags(pm, expr_id_new(_ms_eid)) } else { 0 };
+                if _ms_op == FC2_EXPR_IF_EXPR {
+                    p = emit_if_value_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, sw_depth + 2, is_return, eff_target);
+                } else if _ms_op == FC2_EXPR_MATCH_EXPR && (_ms_fl & FC2_EXPR_FLAG_AT_MATCHES) == 0 {
+                    p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, sw_depth + 2, is_return, eff_target);
+                } else {
+                    p = emit_match_arm_expr(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth, sw_depth + 2, is_return, eff_target);
+                }
             }
             if !is_return {
                 emit_indent(out, sw_depth + 2);
@@ -1893,8 +1927,10 @@ fn emit_for_stmt_ir(inout bm: FcoreV2Module, fsid: i64,
                 bind_idx_pos = idx_var_pos;
                 bind_item_pos = item_var_pos;
             }
-            let use_user_idx: bool = bind_idx_pos >= 0 && tok_kind(stream, bind_idx_pos) == TOK_IDENT && !tok_is_kw(stream, src, bind_idx_pos, "_");
-            let use_item: bool = bind_item_pos >= 0 && tok_kind(stream, bind_item_pos) == TOK_IDENT && !tok_is_kw(stream, src, bind_item_pos, "_");
+            let idx_pid: i64 = if bind_idx_pos >= 0 { fc2_parse_pattern(inout bm, stream, src, bind_idx_pos, bind_idx_pos + 1, false) } else { -1 };
+            let item_pid: i64 = if bind_item_pos >= 0 { fc2_parse_pattern(inout bm, stream, src, bind_item_pos, bind_item_pos + 1, false) } else { -1 };
+            let use_user_idx: bool = idx_pid >= 0 && fc2_pat_kind(bm, idx_pid) == FC2_PAT_BIND;
+            let use_item: bool = item_pid >= 0 && fc2_pat_kind(bm, item_pid) == FC2_PAT_BIND;
 
             var is_slice_iter: bool = false;
             var fixed_arr_len: i64 = -1;
@@ -2136,7 +2172,9 @@ fn emit_for_stmt_ir(inout bm: FcoreV2Module, fsid: i64,
 
             var incl_locals: i64 = locals_head;
             let var_infer_ty: i64 = for_int_kind_to_infer_ty(var_kind);
-            if fc >= 0 && tok_kind(stream, loop_var) == TOK_IDENT {
+            var _ilv_eid: i64 = -1;
+            let _ilv_np: i64 = if fc >= 0 { fc2_parse_expr_bin(inout bm, stream, src, loop_var, loop_var + 1, -1, inout _ilv_eid, 0, 0) } else { loop_var };
+            if fc >= 0 && _ilv_eid >= 0 && fc2_expr_op(bm, expr_id_new(_ilv_eid)) == FC2_EXPR_IDENT {
                 if var_infer_ty >= 0 {
                     incl_locals = fmx_ast_push(fc_locals(fc), encode_local_tag(var_infer_ty, PARAM_VAL), fmx_ast_a(stream, loop_var), fmx_ast_b(stream, loop_var), incl_locals);
                 } else if var_kind == 5 {
@@ -2234,7 +2272,9 @@ fn emit_for_stmt_ir(inout bm: FcoreV2Module, fsid: i64,
         }
         let hi_pos: i64 = p;
         var for_locals: i64 = locals_head;
-        if fc >= 0 && hi_is_usize && tok_kind(stream, loop_var) == TOK_IDENT {
+        var _ulv_eid: i64 = -1;
+        let _ulv_np: i64 = if fc >= 0 && hi_is_usize { fc2_parse_expr_bin(inout bm, stream, src, loop_var, loop_var + 1, -1, inout _ulv_eid, 0, 0) } else { loop_var };
+        if fc >= 0 && hi_is_usize && _ulv_eid >= 0 && fc2_expr_op(bm, expr_id_new(_ulv_eid)) == FC2_EXPR_IDENT {
             for_locals = fmx_ast_push(fc_locals(fc), encode_local_tag(INFER_TY_USIZE, PARAM_VAL), fmx_ast_a(stream, loop_var), fmx_ast_b(stream, loop_var), for_locals);
         }
         let hi_is_slice_len: bool = pre_hi_is_slice_len;
@@ -2549,7 +2589,14 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
     var p: i64 = eq_pos;
     let init_buf: i64 = fmx_str_new();
     var coerced_dyn: bool = false;
-    if decl_dyn_iface_pos >= 0 && tok_kind(stream, p + 1) == TOK_IDENT && tok_kind(stream, p + 2) == TOK_SEMI {
+    var sm: FcoreV2Module = fc2_module_new();
+    var _dyn_is_ident: bool = false;
+    if decl_dyn_iface_pos >= 0 && tok_kind(stream, p + 2) == TOK_SEMI {
+        var _di_eid: i64 = -1;
+        let _di_np: i64 = fc2_parse_expr_bin(inout sm, stream, src, p + 1, p + 2, -1, inout _di_eid, 0, 0);
+        _dyn_is_ident = _di_eid >= 0 && fc2_expr_op(sm, expr_id_new(_di_eid)) == FC2_EXPR_IDENT;
+    }
+    if _dyn_is_ident {
         let rhs_ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p + 1), fmx_ast_b(stream, p + 1));
         let rhs_tp: i64 = local_tag_type(rhs_ltag);
         if rhs_tp >= 0 && !is_dyn_iface_type(stream, src, rhs_tp) && !tok_eq_tok(stream, src, rhs_tp, decl_dyn_iface_pos) {
@@ -2653,17 +2700,24 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             }
             if tok_kind(stream, p) == TOK_LBRACE {
                 p = emit_assign_block_body(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
-            } else if tok_is_kw(stream, src, p, "match") {
-                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
             } else {
-                let fb_buf: i64 = fmx_str_new();
-                p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
-                emit_indent(out, depth + 2);
-                emit_tok_text(stream, src, out, name_pos);
-                fmx_str_push_cstr(out, " = (");
-                fmx_str_push_handle(out, fb_buf);
-                fmx_str_push_cstr(out, ");\n");
-                fmx_str_free(fb_buf);
+                var _sc_eid: i64 = -1;
+                let _sc_np: i64 = fc2_parse_expr_bin(inout sm, stream, src, p, p + 4096, -1, inout _sc_eid, 0, 0);
+                let _sc_is_match: bool = _sc_eid >= 0
+                    && fc2_expr_op(sm, expr_id_new(_sc_eid)) == FC2_EXPR_MATCH_EXPR
+                    && (fc2_expr_flags(sm, expr_id_new(_sc_eid)) & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+                if _sc_is_match {
+                    p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+                } else {
+                    let fb_buf: i64 = fmx_str_new();
+                    p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
+                    emit_indent(out, depth + 2);
+                    emit_tok_text(stream, src, out, name_pos);
+                    fmx_str_push_cstr(out, " = (");
+                    fmx_str_push_handle(out, fb_buf);
+                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_free(fb_buf);
+                }
             }
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "} else {\n");
@@ -2735,17 +2789,24 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             fmx_str_push_cstr(out, "_Tag_Some)) {\n");
             if tok_kind(stream, p) == TOK_LBRACE {
                 p = emit_assign_block_body(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
-            } else if tok_is_kw(stream, src, p, "match") {
-                p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
             } else {
-                let fb_buf: i64 = fmx_str_new();
-                p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
-                emit_indent(out, depth + 2);
-                emit_c_ident(stream, src, out, name_pos);
-                fmx_str_push_cstr(out, " = (");
-                fmx_str_push_handle(out, fb_buf);
-                fmx_str_push_cstr(out, ");\n");
-                fmx_str_free(fb_buf);
+                var _so_eid: i64 = -1;
+                let _so_np: i64 = fc2_parse_expr_bin(inout sm, stream, src, p, p + 4096, -1, inout _so_eid, 0, 0);
+                let _so_is_match: bool = _so_eid >= 0
+                    && fc2_expr_op(sm, expr_id_new(_so_eid)) == FC2_EXPR_MATCH_EXPR
+                    && (fc2_expr_flags(sm, expr_id_new(_so_eid)) & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+                if _so_is_match {
+                    p = emit_match_stmt(stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+                } else {
+                    let fb_buf: i64 = fmx_str_new();
+                    p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
+                    emit_indent(out, depth + 2);
+                    emit_c_ident(stream, src, out, name_pos);
+                    fmx_str_push_cstr(out, " = (");
+                    fmx_str_push_handle(out, fb_buf);
+                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_free(fb_buf);
+                }
             }
             emit_indent(out, depth + 1);
             fmx_str_push_cstr(out, "} else {\n");
@@ -2784,8 +2845,76 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
         fmx_str_push_handle(out, init_buf);
         fmx_str_push_cstr(out, ";\n");
     }
+    fc2_module_free(sm);
     fmx_str_free(init_buf);
     return p;
+}
+
+fn find_mod_labeled_break_type(
+    st: FcoreV2Module,
+    sid: i64,
+    stream: i64, src: i64,
+    label_pos: i64,
+    ctx: i64, fc: i64, locals_head: i64
+) -> i64 using (FFI) {
+    if sid < 0 { return -1; }
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p1: i64 = fc2_mod_stmt_p1(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    if sk == FC2_STMT_BREAK {
+        if p0 >= 0 && tok_eq_tok(stream, src, p0, label_pos) && p1 >= 0 && p2 > p1 {
+            return infer_expr_type_range(stream, src, p1, p2, ctx, fc, locals_head);
+        }
+        return -1;
+    }
+    if sk == FC2_STMT_IF {
+        let t0: i64 = find_mod_block_labeled_break_type(st, p2, stream, src, label_pos, ctx, fc, locals_head);
+        if t0 != -1 { return t0; }
+        if a1 >= 0 {
+            let t1: i64 = find_mod_labeled_break_type(st, a1, stream, src, label_pos, ctx, fc, locals_head);
+            if t1 != -1 { return t1; }
+        }
+        if a0 >= 0 {
+            return find_mod_block_labeled_break_type(st, a0, stream, src, label_pos, ctx, fc, locals_head);
+        }
+        return -1;
+    }
+    if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+        return find_mod_block_labeled_break_type(st, p0, stream, src, label_pos, ctx, fc, locals_head);
+    }
+    if sk == FC2_STMT_UNSAFE_SCOPED || sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE {
+        return find_mod_block_labeled_break_type(st, p2, stream, src, label_pos, ctx, fc, locals_head);
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var ai: i64 = 0;
+        while ai < a0 {
+            let ta: i64 = find_mod_block_labeled_break_type(st, fc2_match_arm_body(st, p2 + ai), stream, src, label_pos, ctx, fc, locals_head);
+            if ta != -1 { return ta; }
+            ai += 1;
+        }
+    }
+    return -1;
+}
+
+fn find_mod_block_labeled_break_type(
+    st: FcoreV2Module,
+    blk_id: i64,
+    stream: i64, src: i64,
+    label_pos: i64,
+    ctx: i64, fc: i64, locals_head: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return -1; }
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let t: i64 = find_mod_labeled_break_type(st, fc2_mod_block_item(st, blk_id, bi), stream, src, label_pos, ctx, fc, locals_head);
+        if t != -1 { return t; }
+        bi += 1;
+    }
+    return -1;
 }
 
 fn infer_labeled_break_type(stream: i64, src: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
@@ -2795,19 +2924,11 @@ fn infer_labeled_break_type(stream: i64, src: i64, pos: i64, ctx: i64, fc: i64, 
         return -1;
     }
     let body_end: i64 = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-    var q: i64 = p + 1;
-    while q < body_end - 1 && tok_kind(stream, q) != TOK_EOF {
-        if tok_is_kw(stream, src, q, "break") && tok_kind(stream, q + 1) == TOK_COLON && tok_kind(stream, q + 2) == TOK_IDENT && tok_eq_tok(stream, src, q + 2, label_pos) {
-            let vp: i64 = q + 3;
-            let vk: i64 = tok_kind(stream, vp);
-            if vk != TOK_SEMI && vk != TOK_RBRACE && vk != TOK_EOF {
-                let ve: i64 = find_infer_expr_end(stream, src, vp);
-                return infer_expr_type_range(stream, src, vp, ve, ctx, fc, locals_head);
-            }
-        }
-        q += 1;
-    }
-    return -1;
+    var st: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout st, stream, src, p + 1, body_end - 1);
+    let res: i64 = find_mod_block_labeled_break_type(st, root_blk, stream, src, label_pos, ctx, fc, locals_head);
+    fc2_module_free(st);
+    return res;
 }
 
 fn emit_labeled_construct(
@@ -3752,10 +3873,23 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
         && anf_lhs_has_index(stream, lhs_start_pos, lhs_end_pos)
         && !anf_lhs_is_packed_member(stream, src, ctx, fc, locals_head, lhs_start_pos, lhs_end_pos);
     if is_assign_op {
-        let is_if_rhs: bool = tok_is_kw(stream, src, lhs_end_pos + 1, "if");
-        if is_if_rhs || tok_is_kw(stream, src, lhs_end_pos + 1, "match") {
+        var am: FcoreV2Module = fc2_module_new();
+        var _rhs_eid: i64 = -1;
+        let _rhs_np: i64 = fc2_parse_expr_bin(inout am, stream, src, lhs_end_pos + 1, lhs_end_pos + 4096, -1, inout _rhs_eid, 0, 0);
+        let _rhs_op: i64 = if _rhs_eid >= 0 { fc2_expr_op(am, expr_id_new(_rhs_eid)) } else { -1 };
+        let _rhs_fl: i64 = if _rhs_eid >= 0 { fc2_expr_flags(am, expr_id_new(_rhs_eid)) } else { 0 };
+        let is_if_rhs: bool = _rhs_op == FC2_EXPR_IF_EXPR;
+        let is_match_rhs: bool = _rhs_op == FC2_EXPR_MATCH_EXPR && (_rhs_fl & FC2_EXPR_FLAG_AT_MATCHES) == 0;
+        var lhs_is_ident: bool = false;
+        if (is_if_rhs || is_match_rhs) && fc >= 0 && lhs_end_pos == lhs_start_pos + 1 {
+            var _lhs_eid: i64 = -1;
+            let _lhs_np: i64 = fc2_parse_expr_bin(inout am, stream, src, lhs_start_pos, lhs_end_pos, -1, inout _lhs_eid, 0, 0);
+            lhs_is_ident = _lhs_eid >= 0 && fc2_expr_op(am, expr_id_new(_lhs_eid)) == FC2_EXPR_IDENT;
+        }
+        fc2_module_free(am);
+        if is_if_rhs || is_match_rhs {
             var rhs_tp: i64 = -1;
-            if fc >= 0 && lhs_end_pos == lhs_start_pos + 1 && tok_kind(stream, lhs_start_pos) == TOK_IDENT {
+            if lhs_is_ident {
                 let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, lhs_start_pos), fmx_ast_b(stream, lhs_start_pos));
                 rhs_tp = local_tag_type(ltag);
             }
@@ -5377,7 +5511,9 @@ fn emit_stmt_ir(inout bm: FcoreV2Module, sid: i64,
             wh_base_locals = invalidate_mutated_vars_in_block(stream, src, res_p, wh_rb, fc_locals(fc), locals_head);
             var cq: i64 = cond_pos;
             while cq < cond_end {
-                if tok_kind(stream, cq) == TOK_IDENT && bounds_is_nonneg(fc_locals(fc), src, locals_head, fmx_ast_a(stream, cq), fmx_ast_b(stream, cq)) {
+                var _cq_eid: i64 = -1;
+                let _cq_np: i64 = fc2_parse_expr_bin(inout bm, stream, src, cq, cq + 1, -1, inout _cq_eid, 0, 0);
+                if _cq_eid >= 0 && fc2_expr_op(bm, expr_id_new(_cq_eid)) == FC2_EXPR_IDENT && bounds_is_nonneg(fc_locals(fc), src, locals_head, fmx_ast_a(stream, cq), fmx_ast_b(stream, cq)) {
                     if !bounds_is_nonneg(fc_locals(fc), src, wh_base_locals, fmx_ast_a(stream, cq), fmx_ast_b(stream, cq))
                         && is_var_monotonic_nonneg_in_block(stream, src, res_p, wh_rb, cq) {
                         wh_base_locals = push_bound_nonneg(fc_locals(fc), wh_base_locals, fmx_ast_a(stream, cq), fmx_ast_b(stream, cq));
@@ -5884,7 +6020,8 @@ fn emit_block_body_tv(stream: i64, src: i64,
                 if bpk == TOK_EOF {
                     break;
                 }
-                if bpk == TOK_IDENT && !tok_is_kw(stream, src, bp, "_") {
+                let bp_pid: i64 = fc2_parse_pattern(inout bm, stream, src, bp, bp + 1, false);
+                if bp_pid >= 0 && fc2_pat_kind(bm, bp_pid) == FC2_PAT_BIND {
                     locals_head = fmx_ast_push(locals, -2, fmx_ast_a(stream, bp), fmx_ast_b(stream, bp), locals_head);
                 }
                 bp += 1;
