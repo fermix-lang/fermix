@@ -1295,7 +1295,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             cap_head = fmx_ast_push(cap_env, fn_count + 1, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), cap_head);
             fmx_ast_push(fn_meta, flags, name_pos, using_pos, q);
-            fmx_ast_push(fn_end, body_end, 0, 0, 0);
+            fmx_ast_push(fn_end, body_end, fc2_fn_hdr_lparen(v2, hi), rp, 0);
             fn_count += 1;
         }
         hi += 1;
@@ -1321,9 +1321,9 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             }
             sig_q += 1;
         }
-        let ulp: i64 = cap_skip_opt_group(toks, name_pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-        if tok_kind(toks, ulp) == TOK_LPAREN {
-            let urp: i64 = core_skip_balanced(toks, ulp, TOK_LPAREN, TOK_RPAREN);
+        let ulp: i64 = fmx_ast_a(fn_end, fi);
+        let urp: i64 = fmx_ast_b(fn_end, fi);
+        if ulp >= 0 && urp > ulp {
             var upp: i64 = ulp + 1;
             while upp < urp - 1 {
                 var usink: bool = false;
