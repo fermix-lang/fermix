@@ -2175,35 +2175,80 @@ fn lean_range_uses_ident(stream: i64, src: i64, s: i64, e: i64, name_pos: i64) -
     return false;
 }
 
-fn lean_find_loop_step_var(stream: i64, src: i64, lb: i64, rb: i64, inv_s: i64, inv_e: i64, inits: i64, n_inits: i64) -> i64 using (FFI) {
-    var step_var: i64 = -1;
-    var p: i64 = lb + 1;
-    while p < rb - 1 {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_IDENT {
-            let nk: i64 = tok_kind(stream, p + 1);
-            let is_assign: bool = nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ || nk == TOK_CARET_EQ || nk == TOK_SHL_EQ || nk == TOK_SHR_EQ;
-            if is_assign && lean_range_uses_ident(stream, src, inv_s, inv_e, p) {
+fn lean_find_loop_step_var_ir(
+    v2mod: FcoreV2Module,
+    blk_id: i64,
+    stream: i64,
+    src: i64,
+    inv_s: i64,
+    inv_e: i64,
+    inits: i64,
+    n_inits: i64,
+    inout step_var: i64
+) -> bool using (FFI) {
+    if blk_id < 0 { return true; }
+    let cnt: i64 = fc2_mod_block_count(v2mod, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(v2mod, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(v2mod, sid);
+        if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            let lhs: i64 = fc2_mod_stmt_p0(v2mod, sid);
+            if lean_range_uses_ident(stream, src, inv_s, inv_e, lhs) {
+                let es: i64 = fc2_mod_stmt_p1(v2mod, sid);
+                let ee: i64 = fc2_mod_stmt_p2(v2mod, sid);
                 var is_inc1: bool = false;
-                let k2: i64 = tok_kind(stream, p + 2);
-                if nk == TOK_PLUS_EQ && k2 == TOK_INT && fmx_ast_c(stream, p + 2) == 1 && tok_kind(stream, p + 3) == TOK_SEMI {
-                    is_inc1 = true;
-                } else if nk == TOK_EQ && k2 == TOK_IDENT && tok_eq_tok(stream, src, p + 2, p) && tok_kind(stream, p + 3) == TOK_PLUS && tok_kind(stream, p + 4) == TOK_INT && fmx_ast_c(stream, p + 4) == 1 && tok_kind(stream, p + 5) == TOK_SEMI {
+                if sk == FC2_STMT_ASSIGN_OP {
+                    if fc2_mod_stmt_a1(v2mod, sid) == TOK_PLUS_EQ && ee == es + 1 && tok_kind(stream, es) == TOK_INT && fmx_ast_c(stream, es) == 1 {
+                        is_inc1 = true;
+                    }
+                } else if ee == es + 3 && tok_kind(stream, es) == TOK_IDENT && tok_eq_tok(stream, src, es, lhs) && tok_kind(stream, es + 1) == TOK_PLUS && tok_kind(stream, es + 2) == TOK_INT && fmx_ast_c(stream, es + 2) == 1 {
                     is_inc1 = true;
                 }
-                if !is_inc1 || step_var >= 0 { return -1; }
+                if !is_inc1 || step_var >= 0 { return false; }
                 var found: bool = false;
                 var ii: i64 = 0;
                 while ii < n_inits {
-                    if tok_eq_tok(stream, src, fmx_ast_a(inits, ii), p) { found = true; break; }
+                    if tok_eq_tok(stream, src, fmx_ast_a(inits, ii), lhs) { found = true; break; }
                     ii += 1;
                 }
-                if !found { return -1; }
-                step_var = p;
+                if !found { return false; }
+                step_var = lhs;
+            }
+        } else if sk == FC2_STMT_IF {
+            var cur_if: i64 = sid;
+            while cur_if >= 0 {
+                if !lean_find_loop_step_var_ir(v2mod, fc2_mod_stmt_p2(v2mod, cur_if), stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+                    return false;
+                }
+                let eblk: i64 = fc2_mod_stmt_a0(v2mod, cur_if);
+                if eblk >= 0 && !lean_find_loop_step_var_ir(v2mod, eblk, stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+                    return false;
+                }
+                cur_if = fc2_mod_stmt_a1(v2mod, cur_if);
+            }
+        } else if sk == FC2_STMT_WHILE || sk == FC2_STMT_UNSAFE_SCOPED {
+            if !lean_find_loop_step_var_ir(v2mod, fc2_mod_stmt_p2(v2mod, sid), stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+                return false;
+            }
+        } else if sk == FC2_STMT_FOR_RANGE {
+            if !lean_find_loop_step_var_ir(v2mod, fc2_mod_stmt_a1(v2mod, sid), stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+                return false;
+            }
+        } else if sk == FC2_STMT_LOOP_LABELED {
+            if !lean_find_loop_step_var_ir(v2mod, fc2_mod_stmt_p0(v2mod, sid), stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+                return false;
             }
         }
-        p += 1;
+        bi += 1;
+    }
+    return true;
+}
+
+fn lean_find_loop_step_var(v2mod: FcoreV2Module, blk_id: i64, stream: i64, src: i64, inv_s: i64, inv_e: i64, inits: i64, n_inits: i64) -> i64 using (FFI) {
+    var step_var: i64 = -1;
+    if !lean_find_loop_step_var_ir(v2mod, blk_id, stream, src, inv_s, inv_e, inits, n_inits, inout step_var) {
+        return -1;
     }
     return step_var;
 }
@@ -2286,6 +2331,7 @@ fn lean_emit_mod_block_loop_obligations(
             let loop_lb: i64 = fc2_mod_stmt_p1(v2mod, sid);
             let bblk: i64 = fc2_mod_stmt_p2(v2mod, sid);
             let loop_rb: i64 = fc2_mod_stmt_a0(v2mod, sid);
+            let _unused_rb: i64 = loop_rb;
             var cond_e: i64 = -1;
             var ip_scan: i64 = cond_s;
             while ip_scan < loop_lb {
@@ -2324,7 +2370,7 @@ fn lean_emit_mod_block_loop_obligations(
                             fmx_str_push_cstr(out, "\n\n");
                             ob_id += 1;
 
-                            let step_v: i64 = lean_find_loop_step_var(stream, src, loop_lb, loop_rb, inv_s, inv_e, inits, n_inits);
+                            let step_v: i64 = lean_find_loop_step_var(v2mod, bblk, stream, src, inv_s, inv_e, inits, n_inits);
                             if step_v >= 0 {
                                 let cond_buf: i64 = fmx_str_new();
                                 let inv_step_buf: i64 = fmx_str_new();
@@ -2533,18 +2579,17 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             let hi_l: i64 = fc2_find_fn_hdr(v2mod, fn_name_pos);
             let lparen: i64 = if hi_l >= 0 { fc2_fn_hdr_lparen(v2mod, hi_l) } else { -1 };
             var cur: i64 = if hi_l >= 0 { fc2_fn_hdr_after_params(v2mod, hi_l) } else { -1 };
-            let is_generic: bool = tok_kind(stream, fn_name_pos + 1) == TOK_LBRACKET;
-            if lparen < 0 || cur < 0 || tok_kind(stream, lparen) != TOK_LPAREN {
+            let is_generic: bool = fc2_decl_gen_param_count(v2mod, di_l) > 0;
+            if lparen < 0 || cur < 0 {
                 di_l += 1;
                 continue;
             }
-            var ck: i64 = tok_kind(stream, cur);
 
             // Parse return type
             var ret_kind: i64 = 0;
             var ret_meta: i64 = 0;
             var ret_icode: i64 = 0;
-            if ck == TOK_ARROW {
+            if fc2_fn_hdr_has_ret(v2mod, hi_l) {
                 let rtp: i64 = cur + 1;
                 let ric: i64 = lean_int_type_code(stream, src, rtp);
                 if ric > 0 {
@@ -2566,24 +2611,21 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 } else {
                     cur = skip_fn_ret(stream, src, cur);
                 }
-                ck = tok_kind(stream, cur);
-                if ck == TOK_BANG {
+                if fc2_fn_hdr_res_err(v2mod, hi_l) >= 0 {
                     ret_kind = 0;
                     ret_icode = 0;
-                    cur += 2;
-                    ck = tok_kind(stream, cur);
                 }
+                cur = skip_fn_ret(stream, src, fc2_fn_hdr_after_params(v2mod, hi_l));
             }
 
             // Parse optional `using (...)`
             let using_s: i64 = cur;
             var using_e: i64 = cur;
-            if ck == TOK_IDENT && lean_ident_eq(stream, src, cur, "using") && tok_kind(stream, cur + 1) == TOK_LPAREN {
-                cur = core_skip_balanced(stream, cur + 1, TOK_LPAREN, TOK_RPAREN);
+            if fc2_fn_hdr_has_using(v2mod, hi_l) {
+                cur = skip_using_clause(stream, src, cur);
                 using_e = cur;
-                ck = tok_kind(stream, cur);
             }
-            let has_where: bool = ck == TOK_IDENT && lean_ident_eq(stream, src, cur, "where");
+            var has_where: bool = false;
 
             // Parse parameter table (`ptab`) and track whether all params are pure value-extractable
             let ptab: i64 = fmx_ast_new();
@@ -2677,6 +2719,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 let lean_fid: FnId = fn_id_new(lean_fsi);
                 let wf: i64 = fc2_fn_where_first(v2mod, lean_fid);
                 let wc: i64 = fc2_fn_where_count(v2mod, lean_fid);
+                has_where = wc > 0;
                 var wi: i64 = 0;
                 while wi < wc {
                     let widx: i64 = wf + wi;
@@ -2701,7 +2744,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 }
             }
             cur = fc2_fn_hdr_body_pos(v2mod, hi_l);
-            ck = tok_kind(stream, cur);
+            let ck: i64 = tok_kind(stream, cur);
 
             let is_main_fn: bool = lean_ident_eq(stream, src, fn_name_pos, "main");
             if is_extern_fn && ck == TOK_SEMI {
