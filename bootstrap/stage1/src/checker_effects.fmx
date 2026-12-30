@@ -2843,6 +2843,7 @@ fn is_fail_stmt_end(k: i64) -> bool {
 
 fn check_fail_expr_compat(
     v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2850,9 +2851,10 @@ fn check_fail_expr_compat(
     fn_pos: i64,
     fail_pos: i64,
     expr_pos: i64,
+    end_p: i64,
     err_type_pos: i64
 ) -> i64 using (FFI) {
-    if ctx < 0 || err_type_pos < 0 || tok_kind(toks, err_type_pos) != TOK_IDENT {
+    if ctx < 0 || err_type_pos < 0 || expr_pos >= end_p || tok_kind(toks, err_type_pos) != TOK_IDENT {
         return 0;
     }
     if tok_kind(toks, err_type_pos + 1) == TOK_LBRACKET {
@@ -2865,66 +2867,87 @@ fn check_fail_expr_compat(
         return 0;
     }
 
-    let ep: i64 = expr_pos;
-    let ek: i64 = tok_kind(toks, ep);
-    let ek1: i64 = tok_kind(toks, ep + 1);
-    var ek2: i64 = TOK_EOF;
-    if ek == TOK_IDENT && ek1 == TOK_DOT {
-        ek2 = tok_kind(toks, ep + 2);
-        // Case 1: Enum variant `OtherErr.Variant` (unit, payload, or struct-payload)
-        if ek2 == TOK_IDENT
-            && ctx_is_enum(ctx, toks, src, ep)
-            && (enum_has_variant_tok(v2, toks, src, ep, ep + 2) || tok_kind(toks, ep + 3) != TOK_LPAREN) {
-            if !tok_eq_tok(toks, src, ep, err_type_pos) {
-                emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
-                return 1;
-            }
-            return 0;
-        }
-        // Case 2: Struct literal `OtherErr.{ ... }`
-        if ek2 == TOK_LBRACE && ctx_find_struct_lbrace(ctx, toks, src, ep) >= 0 {
-            if !tok_eq_tok(toks, src, ep, err_type_pos) {
-                emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, ep, err_type_pos);
-                return 1;
-            }
-            return 0;
-        }
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, toks, src, expr_pos, end_p, 0, inout root_id, 0, 0);
+    if root_id < 0 {
+        return 0;
     }
-    // Case 3: Direct call `helper(...)` returning a known concrete non-fallible type
-    if ek == TOK_IDENT && !is_non_call_kw(toks, src, ep) {
-        var call_lp: i64 = ep + 1;
-        if ek1 == TOK_DOT && ek2 == TOK_LBRACKET {
-            call_lp = skip_balanced(toks, call_lp + 1, TOK_LBRACKET, TOK_RBRACKET);
+    let reid: ExprId = expr_id_new(root_id);
+    let op: i64 = fc2_expr_op(em, reid);
+    let aux: i64 = fc2_expr_aux(em, reid);
+
+    // Case 1: Enum variant `OtherErr.Variant`, `OtherErr.Variant(args)`, or `OtherErr.Variant.{ ... }`
+    if op == FC2_EXPR_LOAD_REF {
+        let base_id: ExprId = fc2_load_base(em, load_id_new(aux));
+        if expr_id_is_valid(base_id) && fc2_expr_op(em, base_id) == FC2_EXPR_IDENT {
+            let enum_tok: i64 = fc2_expr_aux(em, base_id);
+            if ctx_is_enum(ctx, toks, src, enum_tok) {
+                if !tok_eq_tok(toks, src, enum_tok, err_type_pos) {
+                    emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, enum_tok, err_type_pos);
+                    return 1;
+                }
+                return 0;
+            }
         }
-        if tok_kind(toks, call_lp) == TOK_LPAREN {
-            let call_rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
-            if is_fail_stmt_end(tok_kind(toks, call_rp)) {
-                let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, ep);
-                if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) != TOK_BANG {
-                    let ret_is_enum: bool = ctx_is_enum(ctx, toks, src, rtp);
-                    let ret_is_struct: bool = ctx_find_struct_lbrace(ctx, toks, src, rtp) >= 0;
-                    let ret_is_prim: bool = is_prim_err_type_tok(toks, src, rtp);
-                    if (ret_is_enum || ret_is_struct) && !tok_eq_tok(toks, src, rtp, err_type_pos) {
-                        emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
-                        return 1;
-                    }
-                    if ret_is_prim && (decl_is_enum || decl_is_struct) {
-                        emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
-                        return 1;
-                    }
+        return 0;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        let base_id: ExprId = fc2_expr_lhs(em, reid);
+        if expr_id_is_valid(base_id) && fc2_expr_op(em, base_id) == FC2_EXPR_IDENT {
+            let enum_tok: i64 = fc2_expr_aux(em, base_id);
+            if ctx_is_enum(ctx, toks, src, enum_tok) && enum_has_variant_tok(v2, toks, src, enum_tok, aux) {
+                if !tok_eq_tok(toks, src, enum_tok, err_type_pos) {
+                    emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, enum_tok, err_type_pos);
+                    return 1;
+                }
+                return 0;
+            }
+        }
+        return 0;
+    }
+    // Case 2: Struct literal `OtherErr.{ ... }`
+    if op == FC2_EXPR_STRUCT_LIT {
+        if ctx_find_struct_lbrace(ctx, toks, src, aux) >= 0 {
+            if !tok_eq_tok(toks, src, aux, err_type_pos) {
+                emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, aux, err_type_pos);
+                return 1;
+            }
+            return 0;
+        }
+        return 0;
+    }
+    // Case 3: Direct call `helper(...)` or `helper.[T](...)` returning a known concrete non-fallible type
+    if op == FC2_EXPR_CALL {
+        if is_fail_stmt_end(tok_kind(toks, np)) {
+            let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
+            if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) != TOK_BANG {
+                let ret_is_enum: bool = ctx_is_enum(ctx, toks, src, rtp);
+                let ret_is_struct: bool = ctx_find_struct_lbrace(ctx, toks, src, rtp) >= 0;
+                let ret_is_prim: bool = is_prim_err_type_tok(toks, src, rtp);
+                if (ret_is_enum || ret_is_struct) && !tok_eq_tok(toks, src, rtp, err_type_pos) {
+                    emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
+                    return 1;
+                }
+                if ret_is_prim && (decl_is_enum || decl_is_struct) {
+                    emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, rtp, err_type_pos);
+                    return 1;
                 }
             }
         }
         return 0;
     }
-    // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`) against enum/struct error type
-    if decl_is_enum || decl_is_struct {
-        let is_lit: bool = (ek == TOK_INT || ek == TOK_FLOAT || ek == TOK_STR || ek == TOK_BYTE_STR
-            || (ek == TOK_IDENT && ce_is_bool_lit_kw(toks, src, ep)))
-            && is_fail_stmt_end(ek1);
-        let is_neg_lit: bool = ek == TOK_MINUS
-            && (ek1 == TOK_INT || ek1 == TOK_FLOAT)
-            && is_fail_stmt_end(tok_kind(toks, ep + 2));
+    // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`, `b"..."`) against enum/struct error type
+    if (decl_is_enum || decl_is_struct) && is_fail_stmt_end(tok_kind(toks, np)) {
+        let is_lit: bool = op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_FLOAT
+            || op == FC2_EXPR_CONST_STR || op == FC2_EXPR_CONST_BOOL;
+        var is_neg_lit: bool = false;
+        if op == FC2_EXPR_UNOP && aux == TOK_MINUS {
+            let lhs_id: ExprId = fc2_expr_lhs(em, reid);
+            if expr_id_is_valid(lhs_id) {
+                let lop: i64 = fc2_expr_op(em, lhs_id);
+                is_neg_lit = lop == FC2_EXPR_CONST_INT || lop == FC2_EXPR_CONST_FLOAT;
+            }
+        }
         if is_lit || is_neg_lit {
             emit_fail_type_mismatch_diag(diag_out, src, toks, fail_pos, fn_pos, -1, err_type_pos);
             return 1;
@@ -2956,6 +2979,7 @@ fn find_arrow_closure_expr_end(toks: i64, start_p: i64, limit_p: i64) -> i64 usi
 
 fn check_fail_in_range(
     v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2998,13 +3022,13 @@ fn check_fail_in_range(
             let ak: i64 = tok_kind(toks, cl_after);
             if cl_after < end_p && ak == TOK_LBRACE {
                 let cl_end: i64 = skip_fn_body(toks, cl_after);
-                errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
+                errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
             }
             if cl_after < end_p && ak == TOK_EQ && tok_kind(toks, cl_after + 1) == TOK_GT {
                 let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, end_p);
-                errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
+                errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
                 q = cl_end;
                 continue;
             }
@@ -3049,7 +3073,7 @@ fn check_fail_in_range(
                     }
                     errs += 1;
                 } else {
-                    errs += check_fail_expr_compat(v2, toks, src, diag_out, ctx, fn_pos, q, q + 1, err_type_pos);
+                    errs += check_fail_expr_compat(v2, inout em, toks, src, diag_out, ctx, fn_pos, q, q + 1, end_p, err_type_pos);
                 }
             }
         }
@@ -3060,6 +3084,9 @@ fn check_fail_in_range(
 
 fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let fn_pos: i64 = fc2_fn_hdr_name(v2, hi);
@@ -3069,10 +3096,11 @@ fn check_fail_effect_signature(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
             let err_tp: i64 = fc2_fn_hdr_res_err(v2, hi);
             let is_fallible: bool = err_tp >= 0;
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-            errs += check_fail_in_range(v2, toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
+            errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cur + 1, body_end - 1, is_fallible, err_tp, false);
         }
         hi += 1;
     }
+    fc2_module_free(em);
     return errs;
 }
 
