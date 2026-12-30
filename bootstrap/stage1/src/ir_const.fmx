@@ -518,7 +518,11 @@ fn core_fc2_eval_const_expr(
     let op: i64 = fc2_expr_op(m, eid);
     let aux: i64 = fc2_expr_aux(m, eid);
     if op == FC2_EXPR_CONST_INT {
-        if fc2_expr_tid(m, eid).idx != m.default_i64_tid.idx {
+        let tid: TypeId = fc2_expr_tid(m, eid);
+        let is_i64_prim: bool = tid.idx >= 0 && tid.idx < m.n_types
+            && fmx_ast_tag(m.types, tid.idx) == FC2_TY_PRIM
+            && fmx_ast_a(m.types, tid.idx) == ABI_PRIM_I64;
+        if tid.idx != m.default_i64_tid.idx && !is_i64_prim {
             return 0;
         }
         ok = true;
