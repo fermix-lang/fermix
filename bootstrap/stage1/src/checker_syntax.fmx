@@ -709,11 +709,16 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_name >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
-            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-            var bm: FcoreV2Module = fc2_module_new();
-            let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
-            errs += cs_mu_walk_block(bm, toks, src, diag_out, ctx, fn_name, mu_fns, muf_n, mu_types, mut_n, root_blk);
-            fc2_module_free(bm);
+            let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name);
+            if existing_blk >= 0 {
+                errs += cs_mu_walk_block(v2, toks, src, diag_out, ctx, fn_name, mu_fns, muf_n, mu_types, mut_n, existing_blk);
+            } else {
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
+                var bm: FcoreV2Module = fc2_module_new();
+                let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
+                errs += cs_mu_walk_block(bm, toks, src, diag_out, ctx, fn_name, mu_fns, muf_n, mu_types, mut_n, root_blk);
+                fc2_module_free(bm);
+            }
         }
         hi += 1;
     }
@@ -2435,12 +2440,17 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
             }
             cur = body_pos;
 
-            if n_gv > 0 && tok_kind(toks, cur) == TOK_LBRACE {
-                let body_rb: i64 = skip_fn_body(toks, cur);
-                var st: FcoreV2Module = fc2_module_new();
-                let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_rb - 1);
-                errs += gds_walk_block(v2, st, root_blk, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
-                fc2_module_free(st);
+            if n_gv > 0 && fc2_fn_hdr_has_block_body(v2, hi_g) {
+                let existing_gblk: i64 = fc2_find_fn_body_blk(v2, fn_pos);
+                if existing_gblk >= 0 {
+                    errs += gds_walk_block(v2, v2, existing_gblk, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+                } else {
+                    let body_rb: i64 = fc2_fn_hdr_body_end(v2, hi_g);
+                    var st: FcoreV2Module = fc2_module_new();
+                    let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_rb - 1);
+                    errs += gds_walk_block(v2, st, root_blk, toks, src, diag_out, fn_pos, gvars, n_gv, bounds, n_bounds);
+                    fc2_module_free(st);
+                }
             }
             fmx_ast_free(bounds);
             fmx_ast_free(gvars);
@@ -2452,57 +2462,6 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
 }
 
 // ---- Native `let ... else` divergence check (sunk from loader.fmx, #605) ----
-
-fn chk_pb_skip_if_chain(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    var bm: FcoreV2Module = fc2_module_new();
-    var np: i64 = pos;
-    let sid: i64 = fc2_lower_mod_if(inout bm, toks, src, pos, pos + 1048576, inout np);
-    fc2_module_free(bm);
-    if sid < 0 { return pos; }
-    return np;
-}
-
-fn chk_pb_parse_pat_eq(toks: i64, src: i64, pat_start: i64) -> i64 using (FFI) {
-    var pm: FcoreV2Module = fc2_module_new();
-    let pid: i64 = fc2_parse_pattern(inout pm, toks, src, pat_start, pat_start + 4096, true);
-    let pk_ir: i64 = fc2_pat_kind(pm, pid);
-    let end_p: i64 = fc2_mod_pat_end(pm, pid);
-    let val_b: i64 = fc2_pat_val_b(pm, pid);
-    fc2_module_free(pm);
-    if pid < 0 {
-        return -1;
-    }
-    if pk_ir == FC2_PAT_RANGE || (pk_ir == FC2_PAT_LIT && val_b != 1) {
-        return -1;
-    }
-    if tok_kind(toks, end_p) == TOK_EQ {
-        return end_p;
-    }
-    return -1;
-}
-
-fn chk_pb_find_let_else_expr_end(toks: i64, src: i64, start: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    while true {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_EOF || tk == TOK_SEMI || tk == TOK_RBRACE {
-            return p;
-        }
-        if tok_is_kw(toks, src, p, "if") {
-            p = chk_pb_skip_if_chain(toks, src, p);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "match") {
-            p = syn_skip_opt_block(toks, syn_skip_to_lbrace(toks, p + 1, -1, false));
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "else") {
-            return p;
-        }
-        p = syn_skip_group_step(toks, p, tk);
-    }
-    return p;
-}
 
 fn chk_pb_mod_stmt_diverges(st: FcoreV2Module, sid: i64, toks: i64, src: i64) -> bool using (FFI) {
     if sid < 0 { return false; }
@@ -2569,38 +2528,252 @@ fn chk_pb_mod_block_diverges(st: FcoreV2Module, blk_id: i64, toks: i64, src: i64
     return false;
 }
 
-fn chk_pb_block_diverges(toks: i64, src: i64, start: i64, end: i64) -> bool using (FFI) {
-    var st: FcoreV2Module = fc2_module_new();
-    let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, start, end);
-    let res: bool = chk_pb_mod_block_diverges(st, root_blk, toks, src);
-    fc2_module_free(st);
-    return res;
+fn chk_pb_check_let_else_rhs(
+    inout st: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    expr_start: i64,
+    expr_limit: i64
+) -> i64 using (FFI) {
+    if expr_start < 0 || expr_limit <= expr_start {
+        return 0;
+    }
+    var eid: i64 = -1;
+    let expr_end: i64 = fc2_parse_expr_bin(inout st, toks, src, expr_start, expr_limit, 0, inout eid, 0, 0);
+    if expr_end > expr_start && expr_end < expr_limit
+        && tok_is_kw(toks, src, expr_end, "else")
+        && tok_kind(toks, expr_end + 1) == TOK_LBRACE {
+        let else_lb: i64 = expr_end + 1;
+        let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
+        let else_blk: i64 = fc2_lower_mod_block(inout st, toks, src, else_lb + 1, else_rb - 1);
+        if !chk_pb_mod_block_diverges(st, else_blk, toks, src) {
+            fmx_str_push_cstr(diag_out, "error: let-else branch must diverge (expected return, fail, break, continue, or @panic)\n");
+            return 1;
+        }
+    }
+    return 0;
 }
 
-fn check_let_else_divergence(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+fn chk_pb_check_let_else_expr(
+    inout st: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    p0: i64,
+    p1: i64
+) -> i64 using (FFI) {
+    if p0 < 0 || p1 <= p0 || !tok_is_kw(toks, src, p0, "let") {
+        return 0;
+    }
+    let pid: i64 = fc2_parse_pattern(inout st, toks, src, p0 + 1, p1, true);
+    if pid < 0 {
+        return 0;
+    }
+    let pk_ir: i64 = fc2_pat_kind(st, pid);
+    let end_p: i64 = fc2_mod_pat_end(st, pid);
+    let val_b: i64 = fc2_pat_val_b(st, pid);
+    if pk_ir == FC2_PAT_RANGE || (pk_ir == FC2_PAT_LIT && val_b != 1) {
+        return 0;
+    }
+    if end_p < p1 && tok_kind(toks, end_p) == TOK_EQ {
+        return chk_pb_check_let_else_rhs(inout st, toks, src, diag_out, end_p + 1, p1);
+    }
+    return 0;
+}
+
+fn chk_pb_walk_v2_stmt(
+    v2: FcoreV2Module,
+    sid: i64,
+    inout st: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    blk_end: i64
+) -> i64 using (FFI) {
+    if sid < 0 { return 0; }
     var errs: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        if tok_kind(toks, p) == TOK_EOF { break; }
-        if tok_is_kw(toks, src, p, "let") && (p == 0 || !syn_is_if_while_kw(toks, src, p - 1)) {
-            let eq_p: i64 = chk_pb_parse_pat_eq(toks, src, p + 1);
-            if eq_p >= 0 {
-                let expr_start: i64 = eq_p + 1;
-                let expr_end: i64 = chk_pb_find_let_else_expr_end(toks, src, expr_start);
-                if expr_end > expr_start && tok_is_kw(toks, src, expr_end, "else") && tok_kind(toks, expr_end + 1) == TOK_LBRACE {
-                    let else_lb: i64 = expr_end + 1;
-                    let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
-                    if !chk_pb_block_diverges(toks, src, else_lb + 1, else_rb - 1) {
-                        fmx_str_push_cstr(diag_out, "error: let-else branch must diverge (expected return, fail, break, continue, or @panic)\n");
-                        errs += 1;
-                    }
-                    p = else_rb;
-                    continue;
-                }
+    let sk: i64 = fc2_mod_stmt_kind(v2, sid);
+    let p0: i64 = fc2_mod_stmt_p0(v2, sid);
+    let p1: i64 = fc2_mod_stmt_p1(v2, sid);
+    let p2: i64 = fc2_mod_stmt_p2(v2, sid);
+    let a0: i64 = fc2_mod_stmt_a0(v2, sid);
+    let a1: i64 = fc2_mod_stmt_a1(v2, sid);
+    let a2: i64 = fc2_mod_stmt_a2(v2, sid);
+    if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+        return chk_pb_walk_v2_block(v2, p0, inout st, toks, src, diag_out, blk_end);
+    }
+    if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_UNSAFE_SCOPED {
+        return chk_pb_walk_v2_block(v2, p2, inout st, toks, src, diag_out, blk_end);
+    }
+    if sk == FC2_STMT_IF {
+        errs += chk_pb_walk_v2_block(v2, p2, inout st, toks, src, diag_out, blk_end);
+        if a1 >= 0 {
+            errs += chk_pb_walk_v2_stmt(v2, a1, inout st, toks, src, diag_out, blk_end);
+        } else if a0 >= 0 {
+            errs += chk_pb_walk_v2_block(v2, a0, inout st, toks, src, diag_out, blk_end);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var ai: i64 = 0;
+        while ai < a0 {
+            errs += chk_pb_walk_v2_block(v2, fc2_match_arm_body(v2, p2 + ai), inout st, toks, src, diag_out, blk_end);
+            ai += 1;
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET || sk == FC2_STMT_LET_TUPLE {
+        if a2 == 0 && a1 != 0 {
+            return chk_pb_check_let_else_rhs(inout st, toks, src, diag_out, p2, a0);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_LET_STRUCT {
+        if a2 == 0 && a0 >= 0 {
+            let rhs_e: i64 = fc2_scan_mod_semi_ext(toks, src, a0, blk_end);
+            return chk_pb_check_let_else_rhs(inout st, toks, src, diag_out, a0, rhs_e);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_EXPR {
+        return chk_pb_check_let_else_expr(inout st, toks, src, diag_out, p0, p1);
+    }
+    return 0;
+}
+
+fn chk_pb_walk_v2_block(
+    v2: FcoreV2Module,
+    blk_id: i64,
+    inout st: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    blk_end: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(v2, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        errs += chk_pb_walk_v2_stmt(v2, fc2_mod_block_item(v2, blk_id, bi), inout st, toks, src, diag_out, blk_end);
+        bi += 1;
+    }
+    return errs;
+}
+
+fn chk_pb_walk_st_stmt(
+    inout st: FcoreV2Module,
+    sid: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    blk_end: i64
+) -> i64 using (FFI) {
+    if sid < 0 { return 0; }
+    var errs: i64 = 0;
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p1: i64 = fc2_mod_stmt_p1(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    let a2: i64 = fc2_mod_stmt_a2(st, sid);
+    if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+        return chk_pb_walk_st_block(inout st, p0, toks, src, diag_out, blk_end);
+    }
+    if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_UNSAFE_SCOPED {
+        return chk_pb_walk_st_block(inout st, p2, toks, src, diag_out, blk_end);
+    }
+    if sk == FC2_STMT_IF {
+        errs += chk_pb_walk_st_block(inout st, p2, toks, src, diag_out, blk_end);
+        if a1 >= 0 {
+            errs += chk_pb_walk_st_stmt(inout st, a1, toks, src, diag_out, blk_end);
+        } else if a0 >= 0 {
+            errs += chk_pb_walk_st_block(inout st, a0, toks, src, diag_out, blk_end);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var ai: i64 = 0;
+        while ai < a0 {
+            let arm_blk: i64 = fc2_match_arm_body(st, p2 + ai);
+            errs += chk_pb_walk_st_block(inout st, arm_blk, toks, src, diag_out, blk_end);
+            ai += 1;
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET || sk == FC2_STMT_LET_TUPLE {
+        if a2 == 0 && a1 != 0 {
+            return chk_pb_check_let_else_rhs(inout st, toks, src, diag_out, p2, a0);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_LET_STRUCT {
+        if a2 == 0 && a0 >= 0 {
+            let rhs_e: i64 = fc2_scan_mod_semi_ext(toks, src, a0, blk_end);
+            return chk_pb_check_let_else_rhs(inout st, toks, src, diag_out, a0, rhs_e);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_EXPR {
+        return chk_pb_check_let_else_expr(inout st, toks, src, diag_out, p0, p1);
+    }
+    return 0;
+}
+
+fn chk_pb_walk_st_block(
+    inout st: FcoreV2Module,
+    blk_id: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    blk_end: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(st, blk_id, bi);
+        errs += chk_pb_walk_st_stmt(inout st, sid, toks, src, diag_out, blk_end);
+        bi += 1;
+    }
+    return errs;
+}
+
+fn check_let_else_divergence(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var st: FcoreV2Module = fc2_module_new();
+    st.default_i64_tid = type_id_new(0);
+    st.default_bool_tid = type_id_new(1);
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if fc2_fn_hdr_has_block_body(v2, hi) {
+            let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
+            let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
+            let be: i64 = fc2_fn_hdr_body_end(v2, hi);
+            let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name);
+            if existing_blk >= 0 {
+                errs += chk_pb_walk_v2_block(v2, existing_blk, inout st, toks, src, diag_out, be - 1);
+            } else {
+                let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, bp + 1, be - 1);
+                errs += chk_pb_walk_st_block(inout st, root_blk, toks, src, diag_out, be - 1);
             }
         }
-        p += 1;
+        hi += 1;
     }
+    var wi: i64 = 0;
+    while wi < v2.n_with_nodes {
+        let wlb: i64 = fc2_with_node_body_lb(v2, wi);
+        let wend: i64 = fc2_with_node_body_end(v2, wi);
+        if wlb >= 0 && wend > wlb + 1 {
+            let wblk: i64 = fc2_lower_mod_block(inout st, toks, src, wlb + 1, wend - 1);
+            errs += chk_pb_walk_st_block(inout st, wblk, toks, src, diag_out, wend - 1);
+        }
+        wi += 1;
+    }
+    fc2_module_free(st);
     return errs;
 }
 
