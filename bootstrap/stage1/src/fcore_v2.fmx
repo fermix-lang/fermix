@@ -2794,7 +2794,33 @@ fn fc2_lower_mod_block(inout m: FcoreV2Module, toks: i64, src: i64, start: i64, 
             continue;
         }
         let is_var_kw: bool = tok_is_kw(toks, src, sp, "var");
-        if (is_var_kw || tok_is_kw(toks, src, sp, "let")) && tok_kind(toks, sp + 1) == TOK_IDENT {
+        let is_let_or_var: bool = is_var_kw || tok_is_kw(toks, src, sp, "let");
+        if is_let_or_var && tok_kind(toks, sp + 1) == TOK_LPAREN {
+            let is_var: i64 = if is_var_kw { 1 } else { 0 };
+            let lp: i64 = sp + 1;
+            let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            var cur: i64 = rp;
+            if cur < end && tok_kind(toks, cur) == TOK_COLON {
+                cur = skip_c_type_tokens(toks, src, cur + 1);
+            }
+            if cur < end && tok_kind(toks, cur) == TOK_EQ {
+                let es: i64 = cur + 1;
+                let ee: i64 = fc2_scan_mod_semi(toks, es, end);
+                let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_LET_TUPLE, lp, rp, es, ee, 1, is_var);
+                fmx_ast_push(tmp_items, sid, 0, 0, 0);
+                n_items += 1;
+                sp = ee;
+                if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+                continue;
+            }
+            let sid: i64 = fc2_push_mod_stmt(inout m, FC2_STMT_LET_TUPLE, lp, rp, -1, -1, 0, is_var);
+            fmx_ast_push(tmp_items, sid, 0, 0, 0);
+            n_items += 1;
+            sp = cur;
+            if tok_kind(toks, sp) == TOK_SEMI { sp += 1; }
+            continue;
+        }
+        if is_let_or_var && tok_kind(toks, sp + 1) == TOK_IDENT {
             let is_var: i64 = if is_var_kw { 1 } else { 0 };
             let tident: i64 = sp + 1;
             var cur: i64 = sp + 2;
