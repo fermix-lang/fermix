@@ -2364,12 +2364,9 @@ fn fc2_push_mod_stmt(inout m: FcoreV2Module, kind: i64, p0: i64, p1: i64, p2: i6
 
 fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
     let cs: i64 = if_pos + 1;
-    var lb: i64 = cs;
-    while lb < limit && tok_kind(toks, lb) != TOK_LBRACE {
-        lb += 1;
-    }
-    if lb >= limit {
-        next_p = limit;
+    let lb: i64 = core_find_expr_end(toks, cs, true);
+    if lb >= limit || tok_kind(toks, lb) != TOK_LBRACE {
+        next_p = if lb > limit { limit } else { lb };
         return -1;
     }
     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
@@ -2392,12 +2389,9 @@ fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, li
 
 fn fc2_lower_mod_match(inout m: FcoreV2Module, toks: i64, src: i64, match_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
     let ss: i64 = match_pos + 1;
-    var lb: i64 = ss;
-    while lb < limit && tok_kind(toks, lb) != TOK_LBRACE {
-        lb += 1;
-    }
-    if lb >= limit {
-        next_p = limit;
+    let lb: i64 = core_find_expr_end(toks, ss, true);
+    if lb >= limit || tok_kind(toks, lb) != TOK_LBRACE {
+        next_p = if lb > limit { limit } else { lb };
         return -1;
     }
     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
