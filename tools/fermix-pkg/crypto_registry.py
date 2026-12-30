@@ -1057,7 +1057,7 @@ def validate_signing_envelope_dict(
 
     raw_sig = envelope["sig_bytes"]
     if isinstance(raw_sig, str):
-        if not raw_sig or len(raw_sig) % 2 != 0 or not re.match(r"^[0-9a-f]+$", raw_sig):
+        if not raw_sig or len(raw_sig) % 2 != 0 or not re.fullmatch(r"[0-9a-f]+", raw_sig):
             raise CryptoPolicyError(
                 "envelope field 'sig_bytes' must be non-empty even-length lowercase hex",
                 code="ENVELOPE_MALFORMED",
