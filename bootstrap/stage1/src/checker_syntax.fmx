@@ -262,18 +262,28 @@ fn expr_block_tail_kind(toks: i64, src: i64, lb: i64, rb_end: i64) -> i64 using 
     return kind;
 }
 
-fn check_if_expr_chain_k(toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos: i64, prev_kind: i64) -> i64 using (FFI) {
-    let cur: i64 = syn_skip_to_lbrace(toks, if_pos + 1, -1, true);
-    if tok_kind(toks, cur) != TOK_LBRACE || cur == if_pos + 1 {
+fn check_if_expr_chain_ir(
+    bm: FcoreV2Module,
+    sid: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    if_pos: i64,
+    fn_pos: i64,
+    prev_kind: i64,
+    after_np: i64
+) -> i64 using (FFI) {
+    let cur: i64 = if sid >= 0 { fc2_mod_stmt_p1(bm, sid) } else { -1 };
+    if sid < 0 || cur == if_pos + 1 {
         emit_diag_with_hint(diag_out, src, toks, if_pos, "E1006", fn_pos, "malformed expression-position `if`: expected `if cond { a } else { b }`", "provide condition, `{ then_expr }`, and `else { else_expr }`");
         return 1;
     }
-    let then_end: i64 = skip_balanced(toks, cur, TOK_LBRACE, TOK_RBRACE);
-    if then_end <= cur + 2 {
+    let then_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+    if fc2_mod_block_count(bm, then_blk) == 0 {
         emit_diag_with_hint(diag_out, src, toks, cur, "E1006", fn_pos, "empty `then` branch in expression-position `if`", "provide a value expression inside `{ ... }`");
         return 1;
     }
-    let tk: i64 = expr_block_tail_kind(toks, src, cur, then_end);
+    let tk: i64 = cs_mod_block_tail_kind(bm, toks, src, then_blk);
     var cur_kind: i64 = prev_kind;
     if tk > 0 {
         if cur_kind > 0 && cur_kind != tk {
@@ -282,29 +292,39 @@ fn check_if_expr_chain_k(toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos
         }
         cur_kind = tk;
     }
-    if !tok_is_kw(toks, src, then_end, "else") {
-        emit_diag_with_hint(diag_out, src, toks, if_pos, "E1006", fn_pos, "expression-position `if` requires an `else` branch", "add `else { ... }` so both branches produce a value");
+    let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+    if else_if_sid >= 0 {
+        let next_if_pos: i64 = fc2_mod_stmt_p0(bm, else_if_sid) - 1;
+        return check_if_expr_chain_ir(bm, else_if_sid, toks, src, diag_out, next_if_pos, fn_pos, cur_kind, after_np);
+    }
+    let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
+    if else_blk < 0 {
+        if !tok_is_kw(toks, src, after_np, "else") {
+            emit_diag_with_hint(diag_out, src, toks, if_pos, "E1006", fn_pos, "expression-position `if` requires an `else` branch", "add `else { ... }` so both branches produce a value");
+        } else {
+            emit_diag_with_hint(diag_out, src, toks, after_np, "E1006", fn_pos, "malformed `else` branch in expression-position `if`", "expected `else { ... }` or `else if ...`");
+        }
         return 1;
     }
-    let after_else: i64 = then_end + 1;
-    if tok_is_kw(toks, src, after_else, "if") {
-        return check_if_expr_chain_k(toks, src, diag_out, after_else, fn_pos, cur_kind);
-    }
-    if tok_kind(toks, after_else) != TOK_LBRACE {
-        emit_diag_with_hint(diag_out, src, toks, then_end, "E1006", fn_pos, "malformed `else` branch in expression-position `if`", "expected `else { ... }` or `else if ...`");
+    if fc2_mod_block_count(bm, else_blk) == 0 {
+        emit_diag_with_hint(diag_out, src, toks, if_pos, "E1006", fn_pos, "empty `else` branch in expression-position `if`", "provide a value expression inside `else { ... }`");
         return 1;
     }
-    let else_end: i64 = skip_balanced(toks, after_else, TOK_LBRACE, TOK_RBRACE);
-    if else_end <= after_else + 2 {
-        emit_diag_with_hint(diag_out, src, toks, after_else, "E1006", fn_pos, "empty `else` branch in expression-position `if`", "provide a value expression inside `else { ... }`");
-        return 1;
-    }
-    let ek: i64 = expr_block_tail_kind(toks, src, after_else, else_end);
+    let ek: i64 = cs_mod_block_tail_kind(bm, toks, src, else_blk);
     if ek > 0 && cur_kind > 0 && ek != cur_kind {
-        emit_diag_with_hint(diag_out, src, toks, after_else, "E1006", fn_pos, "incompatible branch types in expression-position `if`", "ensure `then` and `else` branches produce compatible types");
+        emit_diag_with_hint(diag_out, src, toks, if_pos, "E1006", fn_pos, "incompatible branch types in expression-position `if`", "ensure `then` and `else` branches produce compatible types");
         return 1;
     }
     return 0;
+}
+
+fn check_if_expr_chain_k(toks: i64, src: i64, diag_out: i64, if_pos: i64, fn_pos: i64, prev_kind: i64) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
+    var np: i64 = if_pos;
+    let sid: i64 = fc2_lower_mod_if(inout bm, toks, src, if_pos, if_pos + 1048576, inout np);
+    let errs: i64 = check_if_expr_chain_ir(bm, sid, toks, src, diag_out, if_pos, fn_pos, prev_kind, np);
+    fc2_module_free(bm);
+    return errs;
 }
 
 fn check_match_expr_arms(toks: i64, src: i64, diag_out: i64, match_pos: i64, fn_pos: i64) -> i64 using (FFI) {
@@ -470,17 +490,11 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
             }
         } else if dk == FC2_DECL_ENUM {
             let ename: i64 = fmx_ast_b(v2.decls, di);
-            let q: i64 = syn_skip_to_lbrace_plain(toks, ename + 1);
-            if ename >= 0 && tok_kind(toks, q) == TOK_LBRACE {
-                let erb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                var vp: i64 = q + 1;
-                while vp < erb - 1 {
-                    let vk: i64 = tok_kind(toks, vp);
-                    if vk == TOK_AT {
-                        vp = skip_decorator(toks, vp);
-                        continue;
-                    }
-                    if vk == TOK_IDENT && tok_kind(toks, vp + 1) == TOK_LPAREN {
+            var vi: i64 = 0;
+            while vi < v2.n_enum_variants {
+                if fc2_enum_var_def_idx(v2, vi) == di && fc2_enum_var_is_payload(v2, vi) {
+                    let vp: i64 = fc2_enum_var_name_pos(v2, vi);
+                    if vp >= 0 && tok_kind(toks, vp + 1) == TOK_LPAREN {
                         let vrp: i64 = skip_balanced(toks, vp + 1, TOK_LPAREN, TOK_RPAREN);
                         let ref_pos: i64 = scan_type_for_bare_ref(toks, src, vp + 2, vrp - 1);
                         if ref_pos >= 0 {
@@ -491,11 +505,9 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                             );
                             errs += 1;
                         }
-                        vp = vrp;
-                        continue;
                     }
-                    vp += 1;
                 }
+                vi += 1;
             }
         }
         di += 1;
@@ -2442,18 +2454,12 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
 // ---- Native `let ... else` divergence check (sunk from loader.fmx, #605) ----
 
 fn chk_pb_skip_if_chain(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if !tok_is_kw(toks, src, pos, "if") {
-        return pos;
-    }
-    var p: i64 = syn_skip_opt_block(toks, syn_skip_to_lbrace(toks, pos + 1, -1, false));
-    if tok_is_kw(toks, src, p, "else") {
-        p += 1;
-        if tok_is_kw(toks, src, p, "if") {
-            return chk_pb_skip_if_chain(toks, src, p);
-        }
-        p = syn_skip_opt_block(toks, p);
-    }
-    return p;
+    var bm: FcoreV2Module = fc2_module_new();
+    var np: i64 = pos;
+    let sid: i64 = fc2_lower_mod_if(inout bm, toks, src, pos, pos + 1048576, inout np);
+    fc2_module_free(bm);
+    if sid < 0 { return pos; }
+    return np;
 }
 
 fn chk_pb_parse_pat_eq(toks: i64, src: i64, pat_start: i64) -> i64 using (FFI) {
