@@ -1582,6 +1582,171 @@ fn ct_eval_expr(
     return true;
 }
 
+fn ct_eval_mod_if(
+    bm: FcoreV2Module,
+    sid: i64,
+    toks: i64, src: i64,
+    ct_fns: i64, n_ct_fns: i64,
+    env: i64, inout env_head: i64,
+    depth: i64,
+    inout fuel_used: i64, fuel_limit: i64,
+    inout err_kind: i64, inout err_pos: i64,
+    inout ret_val: i64, inout has_ret: bool
+) -> bool using (FFI) {
+    var cur_sid: i64 = sid;
+    while cur_sid >= 0 && err_kind == 0 && !has_ret {
+        let cs: i64 = fc2_mod_stmt_p0(bm, cur_sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, cur_sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, cur_sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, cur_sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, cur_sid);
+        var cond_val: i64 = 0;
+        var cp: i64 = cs;
+        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, ce, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
+            return false;
+        }
+        if cond_val != 0 {
+            return ct_eval_mod_block(bm, then_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+        }
+        if else_if_sid >= 0 {
+            cur_sid = else_if_sid;
+            continue;
+        }
+        if else_blk >= 0 {
+            return ct_eval_mod_block(bm, else_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+        }
+        return true;
+    }
+    return err_kind == 0;
+}
+
+fn ct_eval_mod_block(
+    bm: FcoreV2Module,
+    blk_id: i64,
+    toks: i64, src: i64,
+    ct_fns: i64, n_ct_fns: i64,
+    env: i64, inout env_head: i64,
+    depth: i64,
+    inout fuel_used: i64, fuel_limit: i64,
+    inout err_kind: i64, inout err_pos: i64,
+    inout ret_val: i64, inout has_ret: bool
+) -> bool using (FFI) {
+    if blk_id < 0 { return false; }
+    let n_items: i64 = fc2_mod_block_count(bm, blk_id);
+    var bi: i64 = 0;
+    while bi < n_items && err_kind == 0 && !has_ret {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+        let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+        let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let a1: i64 = fc2_mod_stmt_a1(bm, sid);
+        bi += 1;
+        if sk == FC2_STMT_ERASED {
+            continue;
+        }
+        if sk == FC2_STMT_LET {
+            if a1 == 0 { return false; }
+            var val: i64 = 0;
+            var ec: i64 = p2;
+            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, a0, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
+                return false;
+            }
+            env_head = fmx_ast_push(env, p0, val, env_head, 0);
+            continue;
+        }
+        if sk == FC2_STMT_RETURN {
+            if p2 != 0 { return false; }
+            var val: i64 = 0;
+            var ec: i64 = p0;
+            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
+                return false;
+            }
+            ret_val = val;
+            has_ret = true;
+            return true;
+        }
+        if sk == FC2_STMT_IF {
+            if !ct_eval_mod_if(bm, sid, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                return false;
+            }
+            continue;
+        }
+        if sk == FC2_STMT_WHILE {
+            while err_kind == 0 && !has_ret {
+                if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+                    err_pos = if p0 > 0 { p0 - 1 } else { p0 };
+                    return false;
+                }
+                var cond_val: i64 = 0;
+                var cp: i64 = p0;
+                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
+                    return false;
+                }
+                if cond_val == 0 {
+                    break;
+                }
+                if !ct_eval_mod_block(bm, p2, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            let op_k: i64 = if sk == FC2_STMT_ASSIGN { TOK_EQ } else { a1 };
+            if sk == FC2_STMT_ASSIGN_OP && p1 != p0 + 2 {
+                return false;
+            }
+            if op_k != TOK_EQ && op_k != TOK_PLUS_EQ && op_k != TOK_MINUS_EQ
+                && op_k != TOK_STAR_EQ && op_k != TOK_SLASH_EQ && op_k != TOK_PERCENT_EQ {
+                return false;
+            }
+            var rhs: i64 = 0;
+            var ec: i64 = p1;
+            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p2, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
+                return false;
+            }
+            var cur_v: i64 = 0;
+            if op_k == TOK_PLUS_EQ {
+                if ct_env_lookup(env, env_head, toks, src, p0, inout cur_v) { rhs = cur_v + rhs; }
+            } else if op_k == TOK_MINUS_EQ {
+                if ct_env_lookup(env, env_head, toks, src, p0, inout cur_v) { rhs = cur_v - rhs; }
+            } else if op_k == TOK_STAR_EQ {
+                if ct_env_lookup(env, env_head, toks, src, p0, inout cur_v) { rhs = cur_v * rhs; }
+            } else if op_k == TOK_SLASH_EQ {
+                if rhs == 0 { return false; }
+                if ct_env_lookup(env, env_head, toks, src, p0, inout cur_v) {
+                    if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = cur_v; } else { rhs = cur_v / rhs; }
+                }
+            } else if op_k == TOK_PERCENT_EQ {
+                if rhs == 0 { return false; }
+                if ct_env_lookup(env, env_head, toks, src, p0, inout cur_v) {
+                    if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = 0; } else { rhs = cur_v % rhs; }
+                }
+            }
+            env_head = fmx_ast_push(env, p0, rhs, env_head, 0);
+            continue;
+        }
+        if sk == FC2_STMT_BLOCK {
+            if !ct_eval_mod_block(bm, p0, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                return false;
+            }
+            continue;
+        }
+        if sk == FC2_STMT_EXPR {
+            var dummy: i64 = 0;
+            var ec: i64 = p0;
+            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout dummy) {
+                return false;
+            }
+            continue;
+        }
+        return false;
+    }
+    return err_kind == 0;
+}
+
 fn ct_eval_block(
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
@@ -1592,151 +1757,11 @@ fn ct_eval_block(
     inout err_kind: i64, inout err_pos: i64,
     inout ret_val: i64, inout has_ret: bool
 ) -> bool using (FFI) {
-    var p: i64 = lb + 1;
-    while p < rb - 1 && err_kind == 0 && !has_ret {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_IDENT {
-            let ps: i64 = fmx_ast_a(toks, p);
-            let plen: i64 = fmx_ast_b(toks, p) - ps;
-            let p1k: i64 = tok_kind(toks, p + 1);
-            if ce_tok_slice_is(src, ps, plen, "let") || ce_tok_slice_is(src, ps, plen, "var") {
-                if p1k == TOK_IDENT {
-                    let vname: i64 = p + 1;
-                    var q: i64 = p + 2;
-                    var qk: i64 = TOK_EOF;
-                    while q < rb - 1 {
-                        qk = tok_kind(toks, q);
-                        if qk == TOK_EQ || qk == TOK_SEMI { break; }
-                        q += 1;
-                    }
-                    if qk == TOK_EQ {
-                        let es: i64 = q + 1;
-                        let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
-                        var val: i64 = 0;
-                        var ec: i64 = es;
-                        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
-                            return false;
-                        }
-                        env_head = fmx_ast_push(env, vname, val, env_head, 0);
-                        p = ee + 1;
-                        continue;
-                    }
-                }
-                return false;
-            }
-            if ce_tok_slice_is(src, ps, plen, "return") {
-                let es: i64 = p + 1;
-                let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
-                var val: i64 = 0;
-                var ec: i64 = es;
-                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
-                    return false;
-                }
-                ret_val = val;
-                has_ret = true;
-                return true;
-            }
-            if ce_tok_slice_is(src, ps, plen, "if") {
-                var cond_end: i64 = p + 1;
-                while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
-                if cond_end >= rb - 1 { return false; }
-                var cond_val: i64 = 0;
-                var cp: i64 = p + 1;
-                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, cond_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
-                    return false;
-                }
-                let then_lb: i64 = cond_end;
-                let then_rb: i64 = skip_balanced(toks, then_lb, TOK_LBRACE, TOK_RBRACE);
-                var after_if: i64 = then_rb;
-                if tok_is_kw(toks, src, then_rb, "else") && tok_kind(toks, then_rb + 1) == TOK_LBRACE {
-                    let else_lb: i64 = then_rb + 1;
-                    let else_rb: i64 = skip_balanced(toks, else_lb, TOK_LBRACE, TOK_RBRACE);
-                    after_if = else_rb;
-                    if cond_val != 0 {
-                        if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                            return false;
-                        }
-                    } else {
-                        if !ct_eval_block(toks, src, ct_fns, n_ct_fns, else_lb, else_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                            return false;
-                        }
-                    }
-                } else if cond_val != 0 {
-                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, then_lb, then_rb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                        return false;
-                    }
-                }
-                p = after_if;
-                continue;
-            }
-            if ce_tok_slice_is(src, ps, plen, "while") {
-                var cond_end: i64 = p + 1;
-                while cond_end < rb - 1 && tok_kind(toks, cond_end) != TOK_LBRACE { cond_end += 1; }
-                if cond_end >= rb - 1 { return false; }
-                let wlb: i64 = cond_end;
-                let wrb: i64 = skip_balanced(toks, wlb, TOK_LBRACE, TOK_RBRACE);
-                while err_kind == 0 && !has_ret {
-                    if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-                    var cond_val: i64 = 0;
-                    var cp: i64 = p + 1;
-                    if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, cond_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
-                        return false;
-                    }
-                    if cond_val == 0 {
-                        break;
-                    }
-                    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, wlb, wrb, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
-                        return false;
-                    }
-                }
-                p = wrb;
-                continue;
-            }
-            let op_k: i64 = p1k;
-            if op_k == TOK_EQ || op_k == TOK_PLUS_EQ || op_k == TOK_MINUS_EQ
-                || op_k == TOK_STAR_EQ || op_k == TOK_SLASH_EQ || op_k == TOK_PERCENT_EQ {
-                let vname: i64 = p;
-                let es: i64 = p + 2;
-                let ee: i64 = ce_skip_to_semi(toks, es, rb - 1);
-                var rhs: i64 = 0;
-                var ec: i64 = es;
-                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
-                    return false;
-                }
-                var cur_v: i64 = 0;
-                if op_k == TOK_PLUS_EQ {
-                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v + rhs; }
-                } else if op_k == TOK_MINUS_EQ {
-                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v - rhs; }
-                } else if op_k == TOK_STAR_EQ {
-                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) { rhs = cur_v * rhs; }
-                } else if op_k == TOK_SLASH_EQ {
-                    if rhs == 0 { return false; }
-                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) {
-                        if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = cur_v; } else { rhs = cur_v / rhs; }
-                    }
-                } else if op_k == TOK_PERCENT_EQ {
-                    if rhs == 0 { return false; }
-                    if ct_env_lookup(env, env_head, toks, src, vname, inout cur_v) {
-                        if cur_v == (-9223372036854775807 - 1) && rhs == -1 { rhs = 0; } else { rhs = cur_v % rhs; }
-                    }
-                }
-                env_head = fmx_ast_push(env, vname, rhs, env_head, 0);
-                p = ee + 1;
-                continue;
-            }
-        }
-        // Expression statement terminated by `;`
-        let ee: i64 = ce_skip_to_semi(toks, p, rb - 1);
-        var dummy: i64 = 0;
-        var ec: i64 = p;
-        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout dummy) {
-            return false;
-        }
-        p = ee + 1;
-    }
-    return err_kind == 0;
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, rb - 1);
+    let ok: bool = ct_eval_mod_block(bm, root_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+    fc2_module_free(bm);
+    return ok;
 }
 
 fn ct_body_has_comptime_for(toks: i64, src: i64, start_p: i64, end_p: i64) -> bool using (FFI) {
