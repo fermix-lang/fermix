@@ -2427,12 +2427,21 @@ fn fc2_collect_impl_binding(inout m: FcoreV2Module, toks: i64, src: i64, impl_de
     fc2_push_impl_binding(inout m, impl_decl_idx, trait_pos, type_pos, impl_lb, rb, iflags, first_m, mcount);
 }
 
-fn fc2_push_mod_stmt(inout m: FcoreV2Module, kind: i64, p0: i64, p1: i64, p2: i64, a0: i64, a1: i64, a2: i64) -> i64 using (FFI) {
+fn fc2_push_mod_stmt_end(inout m: FcoreV2Module, kind: i64, p0: i64, p1: i64, p2: i64, a0: i64, a1: i64, a2: i64, end_pos: i64) -> i64 using (FFI) {
     let sid: i64 = m.n_mod_stmts;
     fmx_ast_push(m.mod_stmts, kind, p0, p1, p2);
-    fmx_ast_push(m.mod_stmt_aux, a0, a1, a2, 0);
+    fmx_ast_push(m.mod_stmt_aux, a0, a1, a2, end_pos);
     m.n_mod_stmts += 1;
     return sid;
+}
+
+fn fc2_push_mod_stmt(inout m: FcoreV2Module, kind: i64, p0: i64, p1: i64, p2: i64, a0: i64, a1: i64, a2: i64) -> i64 using (FFI) {
+    return fc2_push_mod_stmt_end(inout m, kind, p0, p1, p2, a0, a1, a2, -1);
+}
+
+fn fc2_mod_stmt_end(m: FcoreV2Module, sid: i64) -> i64 using (FFI) {
+    if sid < 0 || sid >= m.n_mod_stmts { return -1; }
+    return fmx_ast_c(m.mod_stmt_aux, sid);
 }
 
 fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
@@ -2577,7 +2586,7 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
     let body_blk: i64 = fc2_lower_mod_block(inout m, toks, src, lb + 1, rb - 1);
     next_p = rb;
     if is_indexed {
-        return fc2_push_mod_stmt(inout m, FC2_STMT_FOR_RANGE, idx_tok, item_tok, body_blk, iter_pos, lb, 1);
+        return fc2_push_mod_stmt_end(inout m, FC2_STMT_FOR_RANGE, idx_tok, item_tok, body_blk, iter_pos, lb, 1, rb);
     }
     if dd_pos >= 0 {
         var hi_pos: i64 = dd_pos + 2;
@@ -2586,9 +2595,9 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
             hi_pos += 1;
             mode = 3;
         }
-        return fc2_push_mod_stmt(inout m, FC2_STMT_FOR_RANGE, idx_tok, iter_pos, body_blk, dd_pos, hi_pos, mode);
+        return fc2_push_mod_stmt_end(inout m, FC2_STMT_FOR_RANGE, idx_tok, iter_pos, body_blk, dd_pos, hi_pos, mode, rb);
     }
-    return fc2_push_mod_stmt(inout m, FC2_STMT_FOR_RANGE, idx_tok, -1, body_blk, iter_pos, lb, 0);
+    return fc2_push_mod_stmt_end(inout m, FC2_STMT_FOR_RANGE, idx_tok, -1, body_blk, iter_pos, lb, 0, rb);
 }
 
 fn fc2_lower_mod_raw(inout m: FcoreV2Module, toks: i64, src: i64, raw_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
