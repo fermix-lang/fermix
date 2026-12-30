@@ -6067,10 +6067,11 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     }
                 } else if tp_end_is_eq && tok_is_kw(stream, src, tp_end + 1, "raw") {
                     fmx_str_push_cstr(decl_buf, ";\n");
-                    p = tp_end + 2;
-                    if tok_kind(stream, p) == TOK_LPAREN {
-                        p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-                    }
+                    var rm: FcoreV2Module = fc2_module_new();
+                    var _rnp: i64 = tp_end + 1;
+                    let rsid: i64 = fc2_lower_mod_raw(inout rm, stream, src, tp_end + 1, blk_rb, inout _rnp);
+                    p = if rsid >= 0 { fc2_mod_stmt_p0(rm, rsid) } else { tp_end + 2 };
+                    fc2_module_free(rm);
                     emit_indent(body_buf, depth);
                     fmx_str_push_cstr(body_buf, "{\n");
                     p = emit_raw_assign_block(stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth, name_pos, TOK_EQ, -1);
@@ -6078,28 +6079,19 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     fmx_str_push_cstr(decl_buf, ";\n");
                     if tp_end_is_eq && tok_is_kw(stream, src, tp_end + 1, "if") {
                         p = emit_if_value_stmt(stream, src, body_buf, tp_end + 1, ctx, fc, locals_head, cur_top, scope_depth, depth, false, name_pos);
-                        if tok_kind(stream, p) == TOK_SEMI {
-                            p += 1;
-                        }
+                        p = consume_opt_semi_tv(stream, p);
                     } else if tp_end_is_eq && tok_is_kw(stream, src, tp_end + 1, "match") {
                         p = emit_match_stmt(stream, src, body_buf, tp_end + 1, ctx, fc, locals_head, cur_top, scope_depth, depth, false, name_pos);
-                        if tok_kind(stream, p) == TOK_SEMI {
-                            p += 1;
-                        }
+                        p = consume_opt_semi_tv(stream, p);
                     } else if tp_end_is_eq {
                         emit_indent(body_buf, depth);
                         emit_tok_text(stream, src, body_buf, name_pos);
                         fmx_str_push_cstr(body_buf, " = ");
                         p = emit_expr_ctx(stream, src, body_buf, tp_end + 1, ctx, fc, locals_head, cur_top);
                         fmx_str_push_cstr(body_buf, ";\n");
-                        if tok_kind(stream, p) == TOK_SEMI {
-                            p += 1;
-                        }
+                        p = consume_opt_semi_tv(stream, p);
                     } else {
-                        p = tp_end;
-                        if tok_kind(stream, p) == TOK_SEMI {
-                            p += 1;
-                        }
+                        p = consume_opt_semi_tv(stream, tp_end);
                     }
                 }
             } else if c89_hoist {
@@ -6219,14 +6211,35 @@ fn emit_block_body_tv(stream: i64, src: i64,
             p = emit_stmt(stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
         }
         if is_var_reassign {
-            let s_k3: i64 = tok_kind(stream, stmt_ident + 3);
-            let s_k5: i64 = tok_kind(stream, stmt_ident + 5);
-            if op_k == TOK_PLUS_EQ && k2 == TOK_INT && s_k3 == TOK_SEMI && fmx_ast_c(stream, stmt_ident + 2) > 0 {
-                locals_head = advance_cursor_window_bounds(locals, stream, src, locals_head, stmt_ident, fmx_ast_c(stream, stmt_ident + 2));
-            } else if op_k == TOK_EQ && k2 == TOK_IDENT && tok_eq_tok(stream, src, stmt_ident + 2, stmt_ident) && s_k3 == TOK_PLUS && tok_kind(stream, stmt_ident + 4) == TOK_INT && s_k5 == TOK_SEMI && fmx_ast_c(stream, stmt_ident + 4) > 0 {
-                locals_head = advance_cursor_window_bounds(locals, stream, src, locals_head, stmt_ident, fmx_ast_c(stream, stmt_ident + 4));
-            } else if op_k == TOK_EQ && k2 == TOK_INT && s_k3 == TOK_PLUS && tok_kind(stream, stmt_ident + 4) == TOK_IDENT && tok_eq_tok(stream, src, stmt_ident + 4, stmt_ident) && s_k5 == TOK_SEMI && fmx_ast_c(stream, stmt_ident + 2) > 0 {
-                locals_head = advance_cursor_window_bounds(locals, stream, src, locals_head, stmt_ident, fmx_ast_c(stream, stmt_ident + 2));
+            var delta: i64 = 0;
+            var am: FcoreV2Module = fc2_module_new();
+            let ablk: i64 = fc2_lower_mod_block(inout am, stream, src, stmt_ident, p);
+            if fc2_mod_block_count(am, ablk) == 1 {
+                let asid: i64 = fc2_mod_block_item(am, ablk, 0);
+                let ask: i64 = fc2_mod_stmt_kind(am, asid);
+                let es: i64 = fc2_mod_stmt_p1(am, asid);
+                let ee: i64 = fc2_mod_stmt_p2(am, asid);
+                if (ask == FC2_STMT_ASSIGN_OP && fc2_mod_stmt_a1(am, asid) == TOK_PLUS_EQ) || (ask == FC2_STMT_ASSIGN && op_k == TOK_EQ) {
+                    var reid: i64 = -1;
+                    let rnp: i64 = fc2_parse_expr_bin(inout am, stream, src, es, ee, -1, inout reid, 0, 0);
+                    if rnp == ee && reid >= 0 {
+                        if ask == FC2_STMT_ASSIGN_OP {
+                            if fc2_expr_op(am, expr_id_new(reid)) == FC2_EXPR_CONST_INT {
+                                let av: i64 = fc2_expr_aux(am, expr_id_new(reid));
+                                if av > 0 { delta = av; }
+                            }
+                        } else {
+                            var dc: i64 = 0;
+                            if fc2_expr_var_plus_const(am, expr_id_new(reid), stream, src, stmt_ident, inout dc) && dc > 0 {
+                                delta = dc;
+                            }
+                        }
+                    }
+                }
+            }
+            fc2_module_free(am);
+            if delta > 0 {
+                locals_head = advance_cursor_window_bounds(locals, stream, src, locals_head, stmt_ident, delta);
             } else {
                 locals_head = push_bound_invalidate(locals, locals_head, fmx_ast_a(stream, stmt_ident), fmx_ast_b(stream, stmt_ident));
             }
