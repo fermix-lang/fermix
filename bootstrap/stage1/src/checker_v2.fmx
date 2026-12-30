@@ -46,12 +46,6 @@ fn cv2_skip_to_stop(toks: i64, src: i64, start_p: i64, limit: i64, s1: i64, s2: 
     return p;
 }
 
-fn cv2_find_decl_lparen(toks: i64, src: i64, lp_start: i64) -> i64 using (FFI) {
-    let lp: i64 = cv2_skip_if_kind(toks, src, lp_start, TOK_LBRACKET);
-    if tok_kind(toks, lp) == TOK_LPAREN { return lp; }
-    return -1;
-}
-
 // Returns 0 = neither, 1 = `fn`, 2 = `subscript`.
 fn cv2_fn_or_sub_kind(toks: i64, src: i64, p: i64, allow_anon_sub: bool) -> i64 using (FFI) {
     let nk: i64 = tok_kind(toks, p + 1);
@@ -71,13 +65,6 @@ fn cv2_is_standalone_ident(toks: i64, p: i64, start_p: i64) -> bool using (FFI) 
     if p == start_p { return true; }
     let prev_k: i64 = tok_kind(toks, p - 1);
     return prev_k != TOK_DOT && prev_k != TOK_AT && prev_k != TOK_COLON;
-}
-
-fn cv2_skip_opt_sub_generics(toks: i64, src: i64, cp: i64) -> i64 using (FFI) {
-    if tok_kind(toks, cp) == TOK_DOT && tok_kind(toks, cp + 1) == TOK_LBRACKET {
-        return cv2_skip_any_balanced(toks, src, cp + 1, TOK_LBRACKET);
-    }
-    return cp;
 }
 
 fn check_v2_tok_in_list(arr: i64, n: i64, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -145,6 +132,7 @@ fn check_v2_lookup_local_struct(locals: i64, loc_n: i64, toks: i64, src: i64, na
 
 fn check_v2_resolve_arg_struct(
     v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     concrete_structs: i64,
@@ -158,29 +146,32 @@ fn check_v2_resolve_arg_struct(
     if s < arg_e && (prescan_is_kw_str(toks, src, s, "inout") || prescan_is_kw_str(toks, src, s, "sink") || prescan_is_kw_str(toks, src, s, "in")) {
         s += 1;
     }
-    if s >= arg_e || tok_kind(toks, s) != TOK_IDENT {
+    if s >= arg_e {
         return -1;
     }
-    if s + 1 == arg_e {
-        return check_v2_lookup_local_struct(locals, loc_n, toks, src, s);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_primary(inout em, toks, src, s, arg_e, 0, inout root_id, 0);
+    if np != arg_e || root_id < 0 {
+        return -1;
     }
-    let next_k: i64 = tok_kind(toks, s + 1);
-    if next_k == TOK_DOT && s + 2 < arg_e && prescan_is_lbrace_tok(toks, s + 2) {
-        let lit_end: i64 = cv2_skip_any_balanced(toks, src, s + 2, TOK_LBRACE);
-        if lit_end == arg_e && check_v2_tok_in_list(concrete_structs, cs_n, toks, src, s) {
-            return s;
+    let eid: ExprId = expr_id_new(root_id);
+    let op: i64 = fc2_expr_op(em, eid);
+    if op == FC2_EXPR_IDENT {
+        return check_v2_lookup_local_struct(locals, loc_n, toks, src, fc2_expr_aux(em, eid));
+    }
+    if op == FC2_EXPR_STRUCT_LIT {
+        let sname_pos: i64 = fc2_expr_aux(em, eid);
+        if check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
+            return sname_pos;
         }
         return -1;
     }
-    if next_k == TOK_LPAREN {
-        let rp_end: i64 = cv2_skip_any_balanced(toks, src, s + 1, TOK_LPAREN);
-        if rp_end == arg_e {
-            let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, s);
-            if helper_fi >= 0 {
-                let hfid: FnId = fn_id_new(helper_fi);
-                let rtid: TypeId = fc2_fn_ret_type(v2, hfid);
-                return check_v2_concrete_struct_for_tid(v2, rtid, concrete_structs, cs_n, toks, src);
-            }
+    if op == FC2_EXPR_CALL {
+        let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, fc2_expr_aux(em, eid));
+        if helper_fi >= 0 {
+            let hfid: FnId = fn_id_new(helper_fi);
+            let rtid: TypeId = fc2_fn_ret_type(v2, hfid);
+            return check_v2_concrete_struct_for_tid(v2, rtid, concrete_structs, cs_n, toks, src);
         }
     }
     return -1;
@@ -200,7 +191,7 @@ fn check_v2_collect_nominal_struct_mismatches(
     while di < v2.n_decls {
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
             let sname_pos: i64 = fmx_ast_b(v2.decls, di);
-            if sname_pos >= 0 && tok_kind(toks, sname_pos) == TOK_IDENT {
+            if sname_pos >= 0 {
                 if !check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
                     fmx_ast_push(concrete_structs, 1, sname_pos, 0, 0);
                     cs_n += 1;
@@ -214,6 +205,9 @@ fn check_v2_collect_nominal_struct_mismatches(
         return 0;
     }
 
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
     var n_mismatches: i64 = 0;
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
@@ -294,7 +288,7 @@ fn check_v2_collect_nominal_struct_mismatches(
                         let rp_end: i64 = cv2_skip_any_balanced(toks, src, q + 1, TOK_LPAREN);
                         var ai: i64 = 0;
                         var ap: i64 = q + 2;
-                        while ap < rp_end - 1 && tok_kind(toks, ap) != TOK_EOF {
+                        while ap < rp_end - 1 {
                             let arg_s: i64 = ap;
                             ap = cv2_skip_to_stop(toks, src, ap, rp_end - 1, TOK_COMMA, TOK_EOF, TOK_EOF, true);
                             let arg_e: i64 = ap;
@@ -302,7 +296,7 @@ fn check_v2_collect_nominal_struct_mismatches(
                                 let exp_tid: TypeId = fc2_fn_param_type(v2, cfid, ai);
                                 let exp_sname: i64 = check_v2_concrete_struct_for_tid(v2, exp_tid, concrete_structs, cs_n, toks, src);
                                 if exp_sname >= 0 {
-                                    let act_sname: i64 = check_v2_resolve_arg_struct(v2, toks, src, concrete_structs, cs_n, locals, loc_n, arg_s, arg_e);
+                                    let act_sname: i64 = check_v2_resolve_arg_struct(v2, inout em, toks, src, concrete_structs, cs_n, locals, loc_n, arg_s, arg_e);
                                     if act_sname >= 0 && !tok_eq_tok(toks, src, exp_sname, act_sname) {
                                         fmx_ast_push(out_mismatches, arg_s, q, exp_sname, act_sname);
                                         n_mismatches += 1;
@@ -323,6 +317,7 @@ fn check_v2_collect_nominal_struct_mismatches(
         fi += 1;
     }
 
+    fc2_module_free(em);
     fmx_ast_free(concrete_structs);
     return n_mismatches;
 }
@@ -406,7 +401,7 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
                         if tok_kind(toks, vp) == TOK_LPAREN {
                             let rp_end: i64 = cv2_skip_any_balanced(toks, src, vp, TOK_LPAREN);
                             var pp: i64 = vp + 1;
-                            while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+                            while pp < rp_end - 1 {
                                 if hir_type_expr_is_non_send(toks, src, pp, ns_arr, ns_count, 0) {
                                     bad_member = true;
                                 }
@@ -479,64 +474,31 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
 // ============================================================================
 
 fn check_v2_rhs_calls_mut_subscript(
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     pos: i64,
+    lim: i64,
     mut_subs: i64,
     ms_n: i64
 ) -> bool using (FFI) {
-    if ms_n <= 0 || tok_kind(toks, pos) != TOK_IDENT {
+    if ms_n <= 0 || pos >= lim {
         return false;
     }
-    let cp: i64 = cv2_skip_opt_sub_generics(toks, src, pos + 1);
-    if tok_kind(toks, cp) == TOK_LPAREN && check_v2_tok_in_list(mut_subs, ms_n, toks, src, pos) {
-        return true;
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_primary(inout em, toks, src, pos, lim, 0, inout root_id, 0);
+    if root_id < 0 {
+        return false;
     }
-    if tok_kind(toks, pos + 1) == TOK_DOT && tok_kind(toks, pos + 2) == TOK_IDENT {
-        let mcp: i64 = cv2_skip_opt_sub_generics(toks, src, pos + 3);
-        if tok_kind(toks, mcp) == TOK_LPAREN && check_v2_tok_in_list(mut_subs, ms_n, toks, src, pos + 2) {
+    let eid: ExprId = expr_id_new(root_id);
+    let op: i64 = fc2_expr_op(em, eid);
+    if op == FC2_EXPR_CALL || op == FC2_EXPR_METHOD_CALL {
+        let name_tok: i64 = fc2_expr_aux(em, eid);
+        if name_tok >= pos && check_v2_tok_in_list(mut_subs, ms_n, toks, src, name_tok) {
             return true;
         }
     }
     return false;
-}
-
-fn check_v2_record_mut_sub_decl(
-    toks: i64,
-    src: i64,
-    decl_kw_pos: i64,
-    mut_subs: i64,
-    inout ms_n: i64
-) using (FFI) {
-    if tok_kind(toks, decl_kw_pos + 1) != TOK_IDENT {
-        return;
-    }
-    let sname: i64 = decl_kw_pos + 1;
-    let lp: i64 = cv2_find_decl_lparen(toks, src, sname + 1);
-    if lp >= 0 {
-        let rp: i64 = cv2_skip_any_balanced(toks, src, lp, TOK_LPAREN);
-        if tok_kind(toks, rp) == TOK_ARROW && prescan_is_kw_str(toks, src, rp + 1, "inout") {
-            fmx_ast_push(mut_subs, 1, sname, 0, 0);
-            ms_n += 1;
-        }
-    }
-}
-
-fn check_v2_collect_mut_subs_in_range(
-    toks: i64,
-    src: i64,
-    start_p: i64,
-    end_p: i64,
-    mut_subs: i64,
-    inout ms_n: i64
-) using (FFI) {
-    var p: i64 = start_p;
-    while p < end_p && tok_kind(toks, p) != TOK_EOF {
-        if prescan_is_kw_str(toks, src, p, "subscript") {
-            check_v2_record_mut_sub_decl(toks, src, p, mut_subs, inout ms_n);
-        }
-        p += 1;
-    }
 }
 
 // Structured `HirCfg` check for `sink` escapes of `inout` parameters.
@@ -626,7 +588,7 @@ fn check_v2_hir_cfg_inout_sink_escape(
 
             if scan_s >= 0 && scan_e > scan_s {
                 var q: i64 = scan_s;
-                while q < scan_e && tok_kind(toks, q) != TOK_EOF {
+                while q < scan_e {
                     if prescan_is_kw_str(toks, src, q, "sink") && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) != TOK_COLON {
                         let target_sym: i64 = hir_scope_lookup_tok(g, scope_h, q + 1);
                         if target_sym >= 0 {
@@ -696,10 +658,13 @@ fn check_v2_hir_cfg_inout_sink_escape(
 }
 
 fn check_v2_single_fn_or_sub_projection(
+    v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
     decl_kw_pos: i64,
+    hi: i64,
     mut_subs: i64,
     ms_n: i64,
     sink_handled_by_hir_cfg: bool
@@ -711,17 +676,16 @@ fn check_v2_single_fn_or_sub_projection(
     let is_fn: bool = dk == 1;
     let is_sub: bool = dk == 2;
     let fn_name: i64 = decl_kw_pos + 1;
-    let lp: i64 = if tok_kind(toks, fn_name) == TOK_LPAREN {
-        fn_name
-    } else {
-        cv2_find_decl_lparen(toks, src, fn_name + 1)
-    };
+    if hi < 0 {
+        return 0;
+    }
+    let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
     if lp < 0 {
         return 0;
     }
-    let rp_end: i64 = cv2_skip_any_balanced(toks, src, lp, TOK_LPAREN);
-    let rp_has_arrow: bool = tok_kind(toks, rp_end) == TOK_ARROW;
-    let expects_inout: bool = is_sub && rp_has_arrow && prescan_is_kw_str(toks, src, rp_end + 1, "inout");
+    let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
+    let rp_has_arrow: bool = fc2_fn_hdr_has_ret(v2, hi);
+    let expects_inout: bool = is_sub && fc2_fn_hdr_is_inout_ret(v2, hi);
 
     var errs: i64 = 0;
     var ret_is_slice: bool = false;
@@ -760,11 +724,9 @@ fn check_v2_single_fn_or_sub_projection(
         }
     }
 
-    var cur: i64 = skip_fn_ret(toks, src, rp_end);
-    cur = skip_using_clause(toks, src, cur);
-    cur = skip_where_clause(toks, src, cur);
-    if prescan_is_lbrace_tok(toks, cur) {
-        let body_end: i64 = cv2_skip_any_balanced(toks, src, cur, TOK_LBRACE);
+    let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+    if fc2_fn_hdr_has_block_body(v2, hi) {
+        let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
         var saw_yield: bool = false;
         var q: i64 = cur + 1;
         while q < body_end - 1 {
@@ -839,7 +801,7 @@ fn check_v2_single_fn_or_sub_projection(
                                 "pass `inout` directly at the call site instead of binding it"
                             );
                             errs += 1;
-                        } else if check_v2_rhs_calls_mut_subscript(toks, src, rhs_p, mut_subs, ms_n) {
+                        } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, rhs_p, body_end - 1, mut_subs, ms_n) {
                             emit_diag_with_hint(
                                 diag_out, src, toks, rhs_p, "E1004", fn_name,
                                 "cannot store non-escaping `-> inout` subscript projection in local binding",
@@ -860,7 +822,7 @@ fn check_v2_single_fn_or_sub_projection(
                         "return an owned value instead of borrowing `inout`"
                     );
                     errs += 1;
-                } else if check_v2_rhs_calls_mut_subscript(toks, src, q + 1, mut_subs, ms_n) {
+                } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, q + 1, body_end - 1, mut_subs, ms_n) {
                     emit_diag_with_hint(
                         diag_out, src, toks, q + 1, "E1004", fn_name,
                         "cannot return non-escaping `-> inout` subscript projection from function",
@@ -868,17 +830,9 @@ fn check_v2_single_fn_or_sub_projection(
                     );
                     errs += 1;
                 } else if !ret_is_slice && q1k == TOK_IDENT && q2k == TOK_LBRACKET {
-                    let ret_rb: i64 = cv2_skip_any_balanced(toks, src, q + 2, TOK_LBRACKET);
-                    var rscan: i64 = q + 3;
-                    var has_dd: bool = false;
-                    while rscan + 1 < ret_rb - 1 {
-                        if tok_kind(toks, rscan) == TOK_DOT && tok_kind(toks, rscan + 1) == TOK_DOT {
-                            has_dd = true;
-                            break;
-                        }
-                        rscan += 1;
-                    }
-                    if has_dd {
+                    var slice_eid: i64 = -1;
+                    let _sp: i64 = fc2_parse_expr_primary(inout em, toks, src, q + 1, body_end - 1, 0, inout slice_eid, 0);
+                    if slice_eid >= 0 && fc2_expr_op(em, expr_id_new(slice_eid)) == FC2_EXPR_SLICE {
                         emit_diag_with_hint(
                             diag_out, src, toks, q + 1, "E1004", fn_name,
                             "non-escaping slice view cannot escape function scope via `return`",
@@ -1335,23 +1289,17 @@ fn check_v2_scoped_inout_block(
     return errs;
 }
 
-fn check_v2_scoped_inout_for_decl(toks: i64, src: i64, diag_out: i64, decl_kw_pos: i64) -> i64 using (FFI) {
-    if cv2_fn_or_sub_kind(toks, src, decl_kw_pos, false) == 0 {
+fn check_v2_scoped_inout_for_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, decl_kw_pos: i64, hi: i64) -> i64 using (FFI) {
+    if hi < 0 || cv2_fn_or_sub_kind(toks, src, decl_kw_pos, false) == 0 {
         return 0;
     }
     let fn_name: i64 = decl_kw_pos + 1;
-    let lp: i64 = cv2_find_decl_lparen(toks, src, fn_name + 1);
-    if lp < 0 {
+    let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
+    if lp < 0 || !fc2_fn_hdr_has_block_body(v2, hi) {
         return 0;
     }
-    let rp_end: i64 = cv2_skip_any_balanced(toks, src, lp, TOK_LPAREN);
-    var cur: i64 = skip_fn_ret(toks, src, rp_end);
-    cur = skip_using_clause(toks, src, cur);
-    cur = skip_where_clause(toks, src, cur);
-    if !prescan_is_lbrace_tok(toks, cur) {
-        return 0;
-    }
-    let body_end: i64 = cv2_skip_any_balanced(toks, src, cur, TOK_LBRACE);
+    let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
+    let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
     let mut_pool: i64 = fmx_ast_new();
     let borrow_pool: i64 = fmx_ast_new();
     let mut_head: i64 = si_bind_fn_params_mut(toks, src, lp, mut_pool);
@@ -1371,24 +1319,18 @@ fn check_v2_inout_and_projection_safety(
     var errs: i64 = 0;
     let mut_subs: i64 = fmx_ast_new();
     var ms_n: i64 = 0;
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
 
-    // 1. Collect all `-> inout` subscripts from structured `FcoreV2Module.decls`.
-    var di: i64 = 0;
-    while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        if dk == FC2_DECL_FN {
-            let dflags: i64 = fmx_ast_c(v2.decls, di);
-            if (dflags & FC2_DFLAG_SUBSCRIPT) != 0 {
-                check_v2_record_mut_sub_decl(toks, src, fmx_ast_b(v2.decls, di), mut_subs, inout ms_n);
-            }
-        } else if dk == FC2_DECL_IMPL {
-            let ip: i64 = cv2_find_lbrace(toks, fmx_ast_a(v2.decls, di));
-            if prescan_is_lbrace_tok(toks, ip) {
-                let impl_end: i64 = cv2_skip_any_balanced(toks, src, ip, TOK_LBRACE);
-                check_v2_collect_mut_subs_in_range(toks, src, ip + 1, impl_end - 1, mut_subs, inout ms_n);
-            }
+    // 1. Collect all `-> inout` subscripts from structured `FcoreV2Module.fn_hdrs`.
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if fc2_fn_hdr_is_subscript(v2, hi) && fc2_fn_hdr_is_inout_ret(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
+            fmx_ast_push(mut_subs, 1, fc2_fn_hdr_name(v2, hi), 0, 0);
+            ms_n += 1;
         }
-        di += 1;
+        hi += 1;
     }
 
     // 2. Run structured `HirCfg`-backed `inout` parameter `sink`-escape analysis
@@ -1407,45 +1349,37 @@ fn check_v2_inout_and_projection_safety(
     fmx_ast_free(empty_ns);
 
     // 3. Check projection, escape, and `yield` invariants for every `fn`/`subscript`
-    //    in `v2.decls` and inside `FC2_DECL_IMPL` bodies.
-    di = 0;
+    //    in `v2.decls` and inside `FC2_DECL_IMPL` bodies via `v2.fn_hdrs`.
+    var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
         if dk == FC2_DECL_FN {
             let decl_kw_pos: i64 = fmx_ast_b(v2.decls, di);
             let dflags: i64 = fmx_ast_c(v2.decls, di);
+            let fn_hi: i64 = fc2_find_fn_hdr(v2, decl_kw_pos + 1);
             let is_non_generic_fn: bool = (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_GENERIC) == 0;
-            errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, decl_kw_pos, mut_subs, ms_n, is_non_generic_fn);
-            errs += check_v2_scoped_inout_for_decl(toks, src, diag_out, decl_kw_pos);
+            errs += check_v2_single_fn_or_sub_projection(v2, inout em, toks, src, diag_out, decl_kw_pos, fn_hi, mut_subs, ms_n, is_non_generic_fn);
+            errs += check_v2_scoped_inout_for_decl(v2, toks, src, diag_out, decl_kw_pos, fn_hi);
         } else if dk == FC2_DECL_IMPL {
             let ip: i64 = cv2_find_lbrace(toks, fmx_ast_a(v2.decls, di));
             if prescan_is_lbrace_tok(toks, ip) {
                 let impl_end: i64 = cv2_skip_any_balanced(toks, src, ip, TOK_LBRACE);
-                var mp: i64 = ip + 1;
-                while mp < impl_end - 1 && tok_kind(toks, mp) != TOK_EOF {
-                    if cv2_fn_or_sub_kind(toks, src, mp, true) > 0 {
-                        errs += check_v2_single_fn_or_sub_projection(toks, src, diag_out, mp, mut_subs, ms_n, false);
-                        errs += check_v2_scoped_inout_for_decl(toks, src, diag_out, mp);
-                        let lp_start: i64 = if tok_kind(toks, mp + 1) == TOK_LPAREN { mp + 1 } else { mp + 2 };
-                        let lp: i64 = cv2_find_decl_lparen(toks, src, lp_start);
-                        if lp >= 0 {
-                            var bp: i64 = cv2_skip_any_balanced(toks, src, lp, TOK_LPAREN);
-                            bp = skip_fn_ret(toks, src, bp);
-                            bp = skip_using_clause(toks, src, bp);
-                            bp = skip_where_clause(toks, src, bp);
-                            if prescan_is_lbrace_tok(toks, bp) {
-                                mp = cv2_skip_any_balanced(toks, src, bp, TOK_LBRACE);
-                                continue;
-                            }
-                        }
+                var mhi: i64 = 0;
+                while mhi < v2.n_fn_hdrs {
+                    let hname: i64 = fc2_fn_hdr_name(v2, mhi);
+                    if hname > ip && hname < impl_end {
+                        let decl_kw_pos: i64 = hname - 1;
+                        errs += check_v2_single_fn_or_sub_projection(v2, inout em, toks, src, diag_out, decl_kw_pos, mhi, mut_subs, ms_n, false);
+                        errs += check_v2_scoped_inout_for_decl(v2, toks, src, diag_out, decl_kw_pos, mhi);
                     }
-                    mp += 1;
+                    mhi += 1;
                 }
             }
         }
         di += 1;
     }
 
+    fc2_module_free(em);
     fmx_ast_free(mut_subs);
     return errs;
 }
