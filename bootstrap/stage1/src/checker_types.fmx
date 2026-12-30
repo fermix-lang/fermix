@@ -2624,66 +2624,12 @@ fn check_match_range(
 }
 
 fn struct_pat_is_irrefutable(toks: i64, src: i64, lb_pos: i64, rb_pos: i64) -> bool using (FFI) {
-    var p: i64 = lb_pos + 1;
-    while p < rb_pos - 1 {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        // `..` rest pattern ignores remaining fields
-        if pk == TOK_DOT && tok_kind(toks, p + 1) == TOK_DOT {
-            p += 2;
-            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
-                p += 1;
-            }
-            continue;
-        }
-        if pk == TOK_IDENT {
-            p += 1;
-            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COLON {
-                p += 1;
-                // Sub-pattern after `field:`
-                if cty_is_kw(toks, src, p, "_") {
-                    p += 1;
-                } else {
-                    let sk: i64 = tok_kind(toks, p);
-                    let sk1: i64 = tok_kind(toks, p + 1);
-                    if sk == TOK_IDENT && sk1 == TOK_DOT && tok_kind(toks, p + 2) == TOK_LBRACE {
-                        let nlb: i64 = p + 2;
-                        let nrb: i64 = ct_group_end_brace(toks, nlb);
-                        if !struct_pat_is_irrefutable(toks, src, nlb, nrb) {
-                            return false;
-                        }
-                        p = nrb;
-                    } else if sk == TOK_DOT && sk1 == TOK_LBRACE {
-                        let nlb: i64 = p + 1;
-                        let nrb: i64 = ct_group_end_brace(toks, nlb);
-                        if !struct_pat_is_irrefutable(toks, src, nlb, nrb) {
-                            return false;
-                        }
-                        p = nrb;
-                    } else if sk == TOK_IDENT
-                        && !cty_is_kw(toks, src, p, "true")
-                        && !cty_is_kw(toks, src, p, "false")
-                        && sk1 != TOK_DOT
-                        && sk1 != TOK_COLON {
-                        // Bare variable binding `field: local`
-                        p += 1;
-                    } else {
-                        // Literal or enum variant sub-pattern -> refutable
-                        return false;
-                    }
-                }
-            }
-            // Shorthand `field` binding is irrefutable
-        } else {
-            return false;
-        }
-        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
-        }
-    }
-    return true;
+    var pm: FcoreV2Module = fc2_module_new();
+    var pflags: i64 = 0;
+    var sub_count: i64 = 0;
+    let _ss: i64 = fc2_parse_struct_pat_fields(inout pm, toks, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
+    fc2_module_free(pm);
+    return (pflags & 2) == 0;
 }
 
 fn check_struct_pat_fields(
@@ -3118,7 +3064,7 @@ fn register_struct_pat_locals_ir(
             thead = register_struct_pat_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), toks, src, ctx, tenv, thead, nested_tp);
         } else if ffl == -2 {
             thead = register_struct_pat_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), toks, src, ctx, tenv, thead, field_tp);
-        } else {
+        } else if ffl == 1 {
             thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, sub_val), fmx_ast_b(toks, sub_val), thead);
         }
         fi += 1;

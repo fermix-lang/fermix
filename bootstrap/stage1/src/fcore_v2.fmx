@@ -1173,6 +1173,7 @@ fn fc2_parse_struct_pat_fields(
                 fmx_ast_free(tmp_fields);
                 return -1;
             }
+            pflags = pflags | 2;
             bp += 1;
             continue;
         }
@@ -1238,8 +1239,12 @@ fn fc2_parse_struct_pat_fields(
                 bp += 1;
             }
         }
-        if !handled_nested && bind_k == TOK_IDENT && !tok_is_kw(toks, src, bind_p, "_") {
-            fmx_ast_push(tmp_fields, field_p, bind_p, 1, 0);
+        if !handled_nested && bind_k == TOK_IDENT {
+            if !tok_is_kw(toks, src, bind_p, "_") {
+                fmx_ast_push(tmp_fields, field_p, bind_p, 1, 0);
+            } else {
+                fmx_ast_push(tmp_fields, field_p, bind_p, 15, 0);
+            }
             n_tmp += 1;
         }
         if bp < rb - 1 && tok_kind(toks, bp) == TOK_COMMA {
