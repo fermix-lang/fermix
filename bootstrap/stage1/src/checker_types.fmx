@@ -3895,86 +3895,23 @@ fn de_scan_expr(
         return 0;
     }
 
-    // 1. Handle `if cond { then } else { else }` expression
+    // 1. Handle `if cond { then } [else if ...] [else { else }]` expression via FcoreV2
     let sk: i64 = tok_kind(toks, s);
     if cty_kw_at(toks, src, s, sk, "if") {
-        let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
-        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
-        if q < e && tok_kind(toks, q) == TOK_LBRACE {
-            let then_end: i64 = ct_group_end_brace(toks, q);
-            let then_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, q + 1, then_end - 1);
-            errs += de_scan_mod_block(inout bm, then_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
-            if then_end < e && cty_is_kw(toks, src, then_end, "else") {
-                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, then_end + 1, e, expected_enum, rewrites, inout rw_n);
-            }
+        var _if_np: i64 = s;
+        let if_sid: i64 = fc2_lower_mod_if(inout bm, toks, src, s, e, inout _if_np);
+        if if_sid >= 0 {
+            return de_scan_mod_if(inout bm, if_sid, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
         }
         return errs;
     }
 
-    // 2. Handle `match scrut { pat => body, ... }` expression
+    // 2. Handle `match scrut { pat => body, ... }` expression via FcoreV2
     if cty_kw_at(toks, src, s, sk, "match") {
-        let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
-        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
-        if q < e && tok_kind(toks, q) == TOK_LBRACE {
-            let m_end: i64 = ct_group_end_brace(toks, q);
-            let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, s + 1, q);
-            var pat_enum: i64 = -1;
-            if scrut_tp >= 0 && ctx_is_enum(ctx, toks, src, scrut_tp) {
-                pat_enum = scrut_tp;
-            }
-            var ap: i64 = q + 1;
-            while ap < m_end - 1 {
-                var apk: i64 = tok_kind(toks, ap);
-                if apk == TOK_EOF {
-                    break;
-                }
-                while ap < m_end - 1 && (apk == TOK_COMMA || apk == TOK_SEMI) {
-                    ap += 1;
-                    apk = tok_kind(toks, ap);
-                }
-                if ap >= m_end - 1 { break; }
-                // Scan pattern(s) up to `=>`
-                while ap < m_end - 1 {
-                    let pk: i64 = tok_kind(toks, ap);
-                    if pk == TOK_EOF {
-                        break;
-                    }
-                    if pk == TOK_EQ && tok_kind(toks, ap + 1) == TOK_GT {
-                        ap += 2;
-                        break;
-                    }
-                    if is_dot_enum_lead_pos(toks, src, ap) {
-                        errs += de_record_rewrite(ctx, rewrites, inout rw_n, toks, src, diag_out, fn_pos, ap, pat_enum);
-                        ap += 2;
-                        let ek: i64 = tok_kind(toks, ap);
-                        if ek == TOK_LPAREN {
-                            ap = ct_group_end_paren(toks, ap);
-                        } else if ek == TOK_LBRACE {
-                            ap = ct_group_end_brace(toks, ap);
-                        }
-                    } else if pk == TOK_LPAREN {
-                        ap = ct_group_end_paren(toks, ap);
-                    } else if pk == TOK_LBRACE {
-                        ap = ct_group_end_brace(toks, ap);
-                    } else {
-                        ap += 1;
-                    }
-                }
-                // Scan arm body
-                if ap < m_end - 1 && tok_kind(toks, ap) == TOK_LBRACE {
-                    let arm_end: i64 = ct_group_end_brace(toks, ap);
-                    let arm_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, ap + 1, arm_end - 1);
-                    errs += de_scan_mod_block(inout bm, arm_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
-                    ap = arm_end;
-                } else {
-                    let body_s: i64 = ap;
-                    ap = ct_skip_to_comma_any(toks, ap, m_end - 1);
-                    errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, body_s, ap, expected_enum, rewrites, inout rw_n);
-                }
-                if ap < m_end - 1 && tok_kind(toks, ap) == TOK_COMMA {
-                    ap += 1;
-                }
-            }
+        var _m_np: i64 = s;
+        let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, s, e, inout _m_np);
+        if msid >= 0 {
+            return de_scan_mod_match(inout bm, msid, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
         }
         return errs;
     }
@@ -4150,6 +4087,55 @@ fn de_scan_expr(
     return errs;
 }
 
+fn de_scan_mod_match(
+    inout bm: FcoreV2Module,
+    sid: i64,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    tenv: i64,
+    thead: i64,
+    fn_pos: i64,
+    fn_ret_tp: i64,
+    fn_err_tp: i64,
+    expected_enum: i64,
+    rewrites: i64,
+    inout rw_n: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let scrut_s: i64 = fc2_mod_stmt_p0(bm, sid);
+    let scrut_e: i64 = fc2_mod_stmt_p1(bm, sid);
+    let arm_start: i64 = fc2_mod_stmt_p2(bm, sid);
+    let arm_cnt: i64 = fc2_mod_stmt_a0(bm, sid);
+    errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, scrut_s, scrut_e, -1, rewrites, inout rw_n);
+    let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, scrut_s, scrut_e);
+    var pat_enum: i64 = -1;
+    if scrut_tp >= 0 && ctx_is_enum(ctx, toks, src, scrut_tp) {
+        pat_enum = scrut_tp;
+    }
+    var ai: i64 = 0;
+    while ai < arm_cnt {
+        let arm_idx: i64 = arm_start + ai;
+        let pid: i64 = fc2_match_arm_pat(bm, arm_idx);
+        let body_blk: i64 = fc2_match_arm_body(bm, arm_idx);
+        let pat_s: i64 = fc2_pat_sym(bm, pid);
+        let pat_e: i64 = fc2_mod_pat_end(bm, pid);
+        var ap: i64 = pat_s;
+        while ap >= 0 && ap < pat_e {
+            if is_dot_enum_lead_pos(toks, src, ap) {
+                errs += de_record_rewrite(ctx, rewrites, inout rw_n, toks, src, diag_out, fn_pos, ap, pat_enum);
+                ap += 2;
+            } else {
+                ap = ct_step_balanced_any(toks, ap);
+            }
+        }
+        errs += de_scan_mod_block(inout bm, body_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
+        ai += 1;
+    }
+    return errs;
+}
+
 fn de_scan_mod_if(
     inout bm: FcoreV2Module,
     sid: i64,
@@ -4217,7 +4203,6 @@ fn de_scan_mod_block(
         let p2: i64 = fc2_mod_stmt_p2(bm, sid);
         let a0: i64 = fc2_mod_stmt_a0(bm, sid);
         let a1: i64 = fc2_mod_stmt_a1(bm, sid);
-        let st_end: i64 = fc2_mod_stmt_end(bm, sid);
         let is_last: bool = bi == n_items - 1;
         bi += 1;
         if sk == FC2_STMT_ERASED {
@@ -4273,11 +4258,8 @@ fn de_scan_mod_block(
             continue;
         }
         if sk == FC2_STMT_MATCH_STMT {
-            let m_start: i64 = p0 - 1;
             let m_exp: i64 = if is_last { tail_expected_enum } else { -1 };
-            if st_end > m_start {
-                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, m_start, st_end, m_exp, rewrites, inout rw_n);
-            }
+            errs += de_scan_mod_match(inout bm, sid, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, m_exp, rewrites, inout rw_n);
             continue;
         }
         if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
