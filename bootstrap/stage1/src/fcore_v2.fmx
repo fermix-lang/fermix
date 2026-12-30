@@ -1154,8 +1154,8 @@ fn fc2_parse_struct_pat_fields(
     inout out_flags: i64,
     inout out_count: i64
 ) -> i64 using (FFI) {
-    let sub_start: i64 = m.n_pat_fields;
-    var sub_count: i64 = 0;
+    let tmp_fields: i64 = fmx_ast_new();
+    var n_tmp: i64 = 0;
     var pflags: i64 = init_flags;
     var bp: i64 = lb + 1;
     while bp < rb - 1 {
@@ -1168,34 +1168,64 @@ fn fc2_parse_struct_pat_fields(
             continue;
         }
         if bpk != TOK_IDENT {
-            if strict_pb { return -1; }
+            if strict_pb {
+                fmx_ast_free(tmp_fields);
+                return -1;
+            }
             bp += 1;
             continue;
         }
         let field_p: i64 = bp;
         var bind_p: i64 = bp;
         var bind_k: i64 = bpk;
+        var handled_nested: bool = false;
         bp += 1;
         if bp < rb - 1 && tok_kind(toks, bp) == TOK_COLON {
             bp += 1;
             bind_p = bp;
             bind_k = tok_kind(toks, bp);
-            if bind_k != TOK_IDENT {
-                if strict_pb { return -1; }
+            let n1k: i64 = tok_kind(toks, bp + 1);
+            let is_named_nested: bool = !strict_pb && bind_k == TOK_IDENT && bp + 2 < rb - 1 && n1k == TOK_DOT && tok_kind(toks, bp + 2) == TOK_LBRACE;
+            let is_dot_nested: bool = !strict_pb && bind_k == TOK_DOT && bp + 1 < rb - 1 && n1k == TOK_LBRACE;
+            if is_named_nested || is_dot_nested {
+                let nlb: i64 = if is_named_nested { bp + 2 } else { bp + 1 };
+                let nrb: i64 = skip_balanced(toks, nlb, TOK_LBRACE, TOK_RBRACE);
+                var npf: i64 = 0;
+                var nsc: i64 = 0;
+                let nss: i64 = fc2_parse_struct_pat_fields(inout m, toks, src, nlb, nrb, false, 0, inout npf, inout nsc);
+                let sym_pos: i64 = if is_named_nested { bind_p } else { -1 };
+                let flg: i64 = if is_named_nested { -1 } else { -2 };
+                let sub_pid: i64 = fc2_push_pattern(inout m, FC2_PAT_STRUCT, sym_pos, nss, nsc, nrb, npf, nlb, 2);
+                fmx_ast_push(tmp_fields, field_p, sub_pid, flg, 0);
+                n_tmp += 1;
+                bp = nrb;
+                handled_nested = true;
+            } else if bind_k != TOK_IDENT {
+                if strict_pb {
+                    fmx_ast_free(tmp_fields);
+                    return -1;
+                }
             } else {
                 bp += 1;
             }
         }
-        if bind_k == TOK_IDENT && !tok_is_kw(toks, src, bind_p, "_") {
-            let _pf: i64 = fc2_push_pat_field(inout m, field_p, bind_p, 1);
-            sub_count += 1;
+        if !handled_nested && bind_k == TOK_IDENT && !tok_is_kw(toks, src, bind_p, "_") {
+            fmx_ast_push(tmp_fields, field_p, bind_p, 1, 0);
+            n_tmp += 1;
         }
         if bp < rb - 1 && tok_kind(toks, bp) == TOK_COMMA {
             bp += 1;
         }
     }
+    let sub_start: i64 = m.n_pat_fields;
+    var ti: i64 = 0;
+    while ti < n_tmp {
+        let _pf: i64 = fc2_push_pat_field(inout m, fmx_ast_tag(tmp_fields, ti), fmx_ast_a(tmp_fields, ti), fmx_ast_b(tmp_fields, ti));
+        ti += 1;
+    }
+    fmx_ast_free(tmp_fields);
     out_flags = pflags;
-    out_count = sub_count;
+    out_count = n_tmp;
     return sub_start;
 }
 

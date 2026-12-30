@@ -1892,7 +1892,7 @@ fn emit_for_stmt(stream: i64, src: i64,
         let is_c89_for: bool = ctx_is_c89(ctx);
         var fm: FcoreV2Module = fc2_module_new();
         var _fnp: i64 = pos;
-        let fsid: i64 = fc2_lower_mod_for(inout fm, stream, src, pos, pos + 1024, inout _fnp);
+        let fsid: i64 = fc2_lower_mod_for(inout fm, stream, src, pos, pos + 1048576, inout _fnp);
         if fsid < 0 {
             fc2_module_free(fm);
             return pos + 1;
@@ -2877,6 +2877,44 @@ fn emit_labeled_construct(
     return next_p;
 }
 
+fn emit_struct_destructure_bindings_ir(
+    pm: FcoreV2Module,
+    sub_start: i64,
+    sub_count: i64,
+    stream: i64, src: i64,
+    out: i64,
+    base_buf: i64,
+    depth: i64
+) using (FFI) {
+    var fi: i64 = 0;
+    while fi < sub_count {
+        let field_pos: i64 = fc2_pat_field_name(pm, sub_start + fi);
+        let sub_val: i64 = fc2_pat_field_sub_pat(pm, sub_start + fi);
+        let ffl: i64 = fc2_pat_field_flags(pm, sub_start + fi);
+        if ffl == -1 || ffl == -2 {
+            let sub_base: i64 = fmx_str_new();
+            fmx_str_push_handle(sub_base, base_buf);
+            fmx_str_push_cstr(sub_base, ".");
+            emit_tok_text(stream, src, sub_base, field_pos);
+            emit_struct_destructure_bindings_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, out, sub_base, depth);
+            fmx_str_free(sub_base);
+        } else {
+            emit_indent(out, depth);
+            if tok_starts_with_underscore_raw(stream, src, sub_val) {
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            }
+            fmx_str_push_cstr(out, "auto ");
+            emit_tok_text(stream, src, out, sub_val);
+            fmx_str_push_cstr(out, " = ");
+            fmx_str_push_handle(out, base_buf);
+            fmx_str_push_cstr(out, ".");
+            emit_tok_text(stream, src, out, field_pos);
+            fmx_str_push_cstr(out, ";\n");
+        }
+        fi += 1;
+    }
+}
+
 fn emit_struct_destructure_bindings(
     stream: i64, src: i64,
     out: i64,
@@ -2885,86 +2923,12 @@ fn emit_struct_destructure_bindings(
     rb_pos: i64,
     depth: i64
 ) using (FFI) {
-    var p: i64 = lb_pos + 1;
-    while p < rb_pos - 1 {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
-            p += 2;
-            if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-                p += 1;
-            }
-            continue;
-        }
-        if pk != TOK_IDENT {
-            p += 1;
-            continue;
-        }
-        let field_pos: i64 = p;
-        p += 1;
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COLON {
-            p += 1;
-            let vk: i64 = tok_kind(stream, p);
-            let vk1: i64 = tok_kind(stream, p + 1);
-            if tok_is_kw(stream, src, p, "_") {
-                p += 1;
-            } else if vk == TOK_IDENT
-                && vk1 == TOK_DOT
-                && tok_kind(stream, p + 2) == TOK_LBRACE {
-                let nlb: i64 = p + 2;
-                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
-                let sub_base: i64 = fmx_str_new();
-                fmx_str_push_handle(sub_base, base_buf);
-                fmx_str_push_cstr(sub_base, ".");
-                emit_tok_text(stream, src, sub_base, field_pos);
-                emit_struct_destructure_bindings(stream, src, out, sub_base, nlb, nrb, depth);
-                fmx_str_free(sub_base);
-                p = nrb;
-            } else if vk == TOK_DOT && vk1 == TOK_LBRACE {
-                let nlb: i64 = p + 1;
-                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
-                let sub_base: i64 = fmx_str_new();
-                fmx_str_push_handle(sub_base, base_buf);
-                fmx_str_push_cstr(sub_base, ".");
-                emit_tok_text(stream, src, sub_base, field_pos);
-                emit_struct_destructure_bindings(stream, src, out, sub_base, nlb, nrb, depth);
-                fmx_str_free(sub_base);
-                p = nrb;
-            } else if vk == TOK_IDENT {
-                emit_indent(out, depth);
-                if tok_starts_with_underscore_raw(stream, src, p) {
-                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-                }
-                fmx_str_push_cstr(out, "auto ");
-                emit_tok_text(stream, src, out, p);
-                fmx_str_push_cstr(out, " = ");
-                fmx_str_push_handle(out, base_buf);
-                fmx_str_push_cstr(out, ".");
-                emit_tok_text(stream, src, out, field_pos);
-                fmx_str_push_cstr(out, ";\n");
-                p += 1;
-            } else {
-                p += 1;
-            }
-        } else {
-            emit_indent(out, depth);
-            if tok_starts_with_underscore_raw(stream, src, field_pos) {
-                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-            }
-            fmx_str_push_cstr(out, "auto ");
-            emit_tok_text(stream, src, out, field_pos);
-            fmx_str_push_cstr(out, " = ");
-            fmx_str_push_handle(out, base_buf);
-            fmx_str_push_cstr(out, ".");
-            emit_tok_text(stream, src, out, field_pos);
-            fmx_str_push_cstr(out, ";\n");
-        }
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-            p += 1;
-        }
-    }
+    var pm: FcoreV2Module = fc2_module_new();
+    var pflags: i64 = 0;
+    var sub_count: i64 = 0;
+    let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, stream, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
+    emit_struct_destructure_bindings_ir(pm, sub_start, sub_count, stream, src, out, base_buf, depth);
+    fc2_module_free(pm);
 }
 
 fn emit_struct_destructure_stmt(
@@ -2998,6 +2962,40 @@ fn emit_struct_destructure_stmt(
     return consume_opt_semi_tv(stream, p);
 }
 
+fn register_struct_destructure_locals_ir(
+    pm: FcoreV2Module,
+    sub_start: i64,
+    sub_count: i64,
+    stream: i64, src: i64,
+    locals: i64,
+    init_head: i64,
+    ctx: i64,
+    struct_tp: i64
+) -> i64 using (FFI) {
+    var head: i64 = init_head;
+    var fi: i64 = 0;
+    while fi < sub_count {
+        let field_pos: i64 = fc2_pat_field_name(pm, sub_start + fi);
+        let sub_val: i64 = fc2_pat_field_sub_pat(pm, sub_start + fi);
+        let ffl: i64 = fc2_pat_field_flags(pm, sub_start + fi);
+        var field_tp: i64 = -1;
+        if struct_tp >= 0 {
+            field_tp = ctx_find_struct_field_type_pos(ctx, stream, src, struct_tp, field_pos);
+        }
+        if ffl == -1 {
+            let nested_tp: i64 = fc2_pat_sym(pm, sub_val);
+            head = register_struct_destructure_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, locals, head, ctx, nested_tp);
+        } else if ffl == -2 {
+            head = register_struct_destructure_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, locals, head, ctx, field_tp);
+        } else {
+            let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
+            head = fmx_ast_push(locals, tag, fmx_ast_a(stream, sub_val), fmx_ast_b(stream, sub_val), head);
+        }
+        fi += 1;
+    }
+    return head;
+}
+
 fn register_struct_destructure_locals_tv(
     stream: i64, src: i64,
     locals: i64,
@@ -3007,61 +3005,12 @@ fn register_struct_destructure_locals_tv(
     lb_pos: i64,
     rb_pos: i64
 ) -> i64 using (FFI) {
-    var head: i64 = init_head;
-    var p: i64 = lb_pos + 1;
-    while p < rb_pos - 1 {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
-            p += 2;
-            if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-                p += 1;
-            }
-            continue;
-        }
-        if pk != TOK_IDENT {
-            p += 1;
-            continue;
-        }
-        let field_pos: i64 = p;
-        var field_tp: i64 = -1;
-        if struct_tp >= 0 {
-            field_tp = ctx_find_struct_field_type_pos(ctx, stream, src, struct_tp, field_pos);
-        }
-        p += 1;
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COLON {
-            p += 1;
-            let vk: i64 = tok_kind(stream, p);
-            let vk1: i64 = tok_kind(stream, p + 1);
-            if tok_is_kw(stream, src, p, "_") {
-                p += 1;
-            } else if vk == TOK_IDENT && vk1 == TOK_DOT && tok_kind(stream, p + 2) == TOK_LBRACE {
-                let nlb: i64 = p + 2;
-                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
-                head = register_struct_destructure_locals_tv(stream, src, locals, head, ctx, p, nlb, nrb);
-                p = nrb;
-            } else if vk == TOK_DOT && vk1 == TOK_LBRACE {
-                let nlb: i64 = p + 1;
-                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
-                head = register_struct_destructure_locals_tv(stream, src, locals, head, ctx, field_tp, nlb, nrb);
-                p = nrb;
-            } else if vk == TOK_IDENT {
-                let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
-                head = fmx_ast_push(locals, tag, fmx_ast_a(stream, p), fmx_ast_b(stream, p), head);
-                p += 1;
-            } else {
-                p += 1;
-            }
-        } else {
-            let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
-            head = fmx_ast_push(locals, tag, fmx_ast_a(stream, field_pos), fmx_ast_b(stream, field_pos), head);
-        }
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-            p += 1;
-        }
-    }
+    var pm: FcoreV2Module = fc2_module_new();
+    var pflags: i64 = 0;
+    var sub_count: i64 = 0;
+    let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, stream, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
+    let head: i64 = register_struct_destructure_locals_ir(pm, sub_start, sub_count, stream, src, locals, init_head, ctx, struct_tp);
+    fc2_module_free(pm);
     return head;
 }
 
@@ -5355,7 +5304,7 @@ fn emit_stmt(stream: i64, src: i64,
     if tok_is_kw(stream, src, p, "raw") {
         var rm: FcoreV2Module = fc2_module_new();
         var _rnp: i64 = p;
-        let rsid: i64 = fc2_lower_mod_raw(inout rm, stream, src, p, p + 4096, inout _rnp);
+        let rsid: i64 = fc2_lower_mod_raw(inout rm, stream, src, p, p + 1048576, inout _rnp);
         emit_indent(out, depth);
         var rp: i64 = p + 1;
         if rsid >= 0 {
