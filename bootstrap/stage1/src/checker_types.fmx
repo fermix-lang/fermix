@@ -3872,6 +3872,7 @@ fn de_infer_expr_enum(
 }
 
 fn de_scan_expr(
+    inout bm: FcoreV2Module,
     toks: i64,
     src: i64,
     ctx: i64,
@@ -3898,12 +3899,13 @@ fn de_scan_expr(
     let sk: i64 = tok_kind(toks, s);
     if cty_kw_at(toks, src, s, sk, "if") {
         let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
-        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
+        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
         if q < e && tok_kind(toks, q) == TOK_LBRACE {
             let then_end: i64 = ct_group_end_brace(toks, q);
-            errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, then_end, expected_enum, rewrites, inout rw_n);
+            let then_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, q + 1, then_end - 1);
+            errs += de_scan_mod_block(inout bm, then_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
             if then_end < e && cty_is_kw(toks, src, then_end, "else") {
-                errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, then_end + 1, e, expected_enum, rewrites, inout rw_n);
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, then_end + 1, e, expected_enum, rewrites, inout rw_n);
             }
         }
         return errs;
@@ -3912,7 +3914,7 @@ fn de_scan_expr(
     // 2. Handle `match scrut { pat => body, ... }` expression
     if cty_kw_at(toks, src, s, sk, "match") {
         let q: i64 = ct_skip_to_lbrace(toks, s + 1, e);
-        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
+        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, q, -1, rewrites, inout rw_n);
         if q < e && tok_kind(toks, q) == TOK_LBRACE {
             let m_end: i64 = ct_group_end_brace(toks, q);
             let scrut_tp: i64 = resolve_match_scrutinee_tp(ctx, toks, src, tenv, thead, s + 1, q);
@@ -3961,12 +3963,13 @@ fn de_scan_expr(
                 // Scan arm body
                 if ap < m_end - 1 && tok_kind(toks, ap) == TOK_LBRACE {
                     let arm_end: i64 = ct_group_end_brace(toks, ap);
-                    errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, ap, arm_end, expected_enum, rewrites, inout rw_n);
+                    let arm_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, ap + 1, arm_end - 1);
+                    errs += de_scan_mod_block(inout bm, arm_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
                     ap = arm_end;
                 } else {
                     let body_s: i64 = ap;
                     ap = ct_skip_to_comma_any(toks, ap, m_end - 1);
-                    errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, body_s, ap, expected_enum, rewrites, inout rw_n);
+                    errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, body_s, ap, expected_enum, rewrites, inout rw_n);
                 }
                 if ap < m_end - 1 && tok_kind(toks, ap) == TOK_COMMA {
                     ap += 1;
@@ -3978,7 +3981,8 @@ fn de_scan_expr(
 
     // 3. Single block `{ ... }`
     if sk == TOK_LBRACE && ct_group_end_brace(toks, s) == e {
-        return de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, e, expected_enum, rewrites, inout rw_n);
+        let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, s + 1, e - 1);
+        return de_scan_mod_block(inout bm, sub_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, expected_enum, rewrites, inout rw_n);
     }
 
     // 3b. Closure expression: `fn(...) [-> T [! E]] { ... }` or `=> expr` (and `sink [caps] fn(...) ...`)
@@ -3993,13 +3997,14 @@ fn de_scan_expr(
         let cl_thead: i64 = bind_narrow_fn_params(toks, src, cl_lp, tenv, thead);
         if prescan_is_lbrace_tok(toks, cl_after) {
             let cl_end: i64 = prescan_skip_lbrace_tok(toks, cl_after);
-            errs += de_scan_block(toks, src, ctx, diag_out, tenv, cl_thead, fn_pos, cl_ret_enum, cl_err_enum, cl_after, cl_end, -1, rewrites, inout rw_n);
+            let cl_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cl_after + 1, cl_end - 1);
+            errs += de_scan_mod_block(inout bm, cl_blk, toks, src, ctx, diag_out, tenv, cl_thead, fn_pos, cl_ret_enum, cl_err_enum, -1, rewrites, inout rw_n);
             return errs;
         }
         if prescan_is_fat_arrow_tok(toks, cl_after) {
             let body_s: i64 = cl_after + 2;
             let body_exp: i64 = prescan_fallible_expr_expected_enum(ctx, toks, src, body_s, cl_ret_enum, cl_err_enum);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, cl_thead, fn_pos, cl_ret_enum, cl_err_enum, body_s, e, body_exp, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, cl_thead, fn_pos, cl_ret_enum, cl_err_enum, body_s, e, body_exp, rewrites, inout rw_n);
             return errs;
         }
         return errs;
@@ -4007,7 +4012,7 @@ fn de_scan_expr(
 
     // 3c. Error-return expression: `fail <expr>`
     if prescan_is_kw_str(toks, src, s, "fail") {
-        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, e, fn_err_tp, rewrites, inout rw_n);
+        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s + 1, e, fn_err_tp, rewrites, inout rw_n);
         return errs;
     }
 
@@ -4016,8 +4021,8 @@ fn de_scan_expr(
     while q < e {
         let qk: i64 = tok_kind(toks, q);
         if qk == TOK_OROR || qk == TOK_ANDAND {
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, -1, rewrites, inout rw_n);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, -1, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, -1, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, -1, rewrites, inout rw_n);
             return errs;
         }
         q = ct_step_balanced_any(toks, q);
@@ -4030,8 +4035,8 @@ fn de_scan_expr(
         if qk == TOK_EQEQ || qk == TOK_NE {
             let lhs_enum: i64 = de_infer_expr_enum(ctx, toks, src, tenv, thead, s, q);
             let rhs_enum: i64 = de_infer_expr_enum(ctx, toks, src, tenv, thead, q + 1, e);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, rhs_enum, rewrites, inout rw_n);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, lhs_enum, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, q, rhs_enum, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, e, lhs_enum, rewrites, inout rw_n);
             return errs;
         }
         q = ct_step_balanced_any(toks, q);
@@ -4048,7 +4053,7 @@ fn de_scan_expr(
                 var ap: i64 = np + 1;
                 while ap < rp_end - 1 {
                     let ae: i64 = ct_skip_to_comma_any(toks, ap, rp_end - 1);
-                    errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, ap, ae, -1, rewrites, inout rw_n);
+                    errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, ap, ae, -1, rewrites, inout rw_n);
                     ap = ae;
                     if ap < rp_end - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
                 }
@@ -4059,9 +4064,9 @@ fn de_scan_expr(
                 while fp < rb_end - 1 {
                     let fe: i64 = ct_skip_to_comma_any(toks, fp, rb_end - 1);
                     if fp + 1 < fe && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
-                        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, fp + 2, fe, -1, rewrites, inout rw_n);
+                        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, fp + 2, fe, -1, rewrites, inout rw_n);
                     } else {
-                        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, fp, fe, -1, rewrites, inout rw_n);
+                        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, fp, fe, -1, rewrites, inout rw_n);
                     }
                     fp = fe;
                     if fp < rb_end - 1 && tok_kind(toks, fp) == TOK_COMMA { fp += 1; }
@@ -4092,7 +4097,7 @@ fn de_scan_expr(
             if as_start < ae && ct_is_param_mode_kw(toks, src, as_start) {
                 as_start += 1;
             }
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, as_start, ae, arg_enum, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, as_start, ae, arg_enum, rewrites, inout rw_n);
             ap = ae;
             if ap < e - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
             arg_idx += 1;
@@ -4111,31 +4116,32 @@ fn de_scan_expr(
         }
         if prescan_dot_enum_closure_fn_pos(toks, src, q, e) >= 0 {
             let cl_end: i64 = prescan_dot_enum_closure_end(toks, src, q, e);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, cl_end, -1, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, cl_end, -1, rewrites, inout rw_n);
             q = cl_end;
             continue;
         }
         if prescan_is_kw_str(toks, src, q, "fail") {
             let fe: i64 = prescan_dot_enum_fail_expr_end(toks, q + 1, e);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, fe, fn_err_tp, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, fe, fn_err_tp, rewrites, inout rw_n);
             q = fe;
             continue;
         }
         if qk == TOK_IDENT && q + 1 < e && tok_kind(toks, q + 1) == TOK_LPAREN {
             let call_end: i64 = ct_group_end_paren(toks, q + 1);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, call_end, -1, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, call_end, -1, rewrites, inout rw_n);
             q = call_end;
             continue;
         }
         if qk == TOK_LPAREN {
             let pe: i64 = ct_group_end_paren(toks, q);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, pe - 1, -1, rewrites, inout rw_n);
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, pe - 1, -1, rewrites, inout rw_n);
             q = pe;
             continue;
         }
         if qk == TOK_LBRACE {
             let be: i64 = ct_group_end_brace(toks, q);
-            errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, be, -1, rewrites, inout rw_n);
+            let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, q + 1, be - 1);
+            errs += de_scan_mod_block(inout bm, sub_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, -1, rewrites, inout rw_n);
             q = be;
             continue;
         }
@@ -4144,7 +4150,47 @@ fn de_scan_expr(
     return errs;
 }
 
-fn de_scan_block(
+fn de_scan_mod_if(
+    inout bm: FcoreV2Module,
+    sid: i64,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    diag_out: i64,
+    tenv: i64,
+    thead: i64,
+    fn_pos: i64,
+    fn_ret_tp: i64,
+    fn_err_tp: i64,
+    br_exp: i64,
+    rewrites: i64,
+    inout rw_n: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var cur_sid: i64 = sid;
+    while cur_sid >= 0 {
+        let cs: i64 = fc2_mod_stmt_p0(bm, cur_sid);
+        let lb: i64 = fc2_mod_stmt_p1(bm, cur_sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, cur_sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, cur_sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, cur_sid);
+        errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, cs, lb, -1, rewrites, inout rw_n);
+        errs += de_scan_mod_block(inout bm, then_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, br_exp, rewrites, inout rw_n);
+        if else_if_sid >= 0 {
+            cur_sid = else_if_sid;
+            continue;
+        }
+        if else_blk >= 0 {
+            errs += de_scan_mod_block(inout bm, else_blk, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, br_exp, rewrites, inout rw_n);
+        }
+        break;
+    }
+    return errs;
+}
+
+fn de_scan_mod_block(
+    inout bm: FcoreV2Module,
+    blk_id: i64,
     toks: i64,
     src: i64,
     ctx: i64,
@@ -4154,166 +4200,133 @@ fn de_scan_block(
     fn_pos: i64,
     fn_ret_tp: i64,
     fn_err_tp: i64,
-    block_start: i64,
-    block_end: i64,
     tail_expected_enum: i64,
     rewrites: i64,
     inout rw_n: i64
 ) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
     var errs: i64 = 0;
     var thead: i64 = init_head;
-    var p: i64 = block_start + 1;
-    while p < block_end - 1 {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_SEMI {
-            p += 1;
+    let n_items: i64 = fc2_mod_block_count(bm, blk_id);
+    var bi: i64 = 0;
+    while bi < n_items {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+        let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+        let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let a1: i64 = fc2_mod_stmt_a1(bm, sid);
+        let st_end: i64 = fc2_mod_stmt_end(bm, sid);
+        let is_last: bool = bi == n_items - 1;
+        bi += 1;
+        if sk == FC2_STMT_ERASED {
             continue;
         }
-        if ct_is_let_or_var(toks, src, p) {
-            let name_pos: i64 = p + 1;
-            let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
-            var q: i64 = name_pos + 1;
-            var type_pos: i64 = -1;
+        if sk == FC2_STMT_LET {
+            var type_pos: i64 = p1;
             var decl_enum: i64 = -1;
-            if q < stmt_end && tok_kind(toks, q) == TOK_COLON {
-                type_pos = q + 1;
-                if ctx_is_enum(ctx, toks, src, type_pos) {
-                    decl_enum = type_pos;
-                }
-                q = ct_skip_to_eq_or_semi(toks, q + 1, stmt_end);
+            if type_pos >= 0 && ctx_is_enum(ctx, toks, src, type_pos) {
+                decl_enum = type_pos;
             }
-            var expr_end: i64 = stmt_end;
-            if expr_end > p && tok_kind(toks, expr_end - 1) == TOK_SEMI {
-                expr_end -= 1;
-            }
-            if q < expr_end && tok_kind(toks, q) == TOK_EQ {
-                errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q + 1, expr_end, decl_enum, rewrites, inout rw_n);
+            if a1 != 0 && a0 > p2 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p2, a0, decl_enum, rewrites, inout rw_n);
                 if type_pos < 0 {
-                    type_pos = de_infer_expr_enum(ctx, toks, src, tenv, thead, q + 1, expr_end);
+                    type_pos = de_infer_expr_enum(ctx, toks, src, tenv, thead, p2, a0);
                 }
             }
-            if tok_kind(toks, name_pos) == TOK_IDENT {
-                thead = fmx_ast_push(tenv, type_pos, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), thead);
+            if p0 >= 0 && tok_kind(toks, p0) == TOK_IDENT {
+                thead = fmx_ast_push(tenv, type_pos, fmx_ast_a(toks, p0), fmx_ast_b(toks, p0), thead);
             }
-            p = stmt_end;
             continue;
         }
-        if cty_kw_at(toks, src, p, pk, "return") {
-            let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
-            var expr_end: i64 = stmt_end;
-            if expr_end > p && tok_kind(toks, expr_end - 1) == TOK_SEMI {
-                expr_end -= 1;
+        if sk == FC2_STMT_LET_TUPLE {
+            if a1 != 0 && a0 > p2 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p2, a0, -1, rewrites, inout rw_n);
             }
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, expr_end, fn_ret_tp, rewrites, inout rw_n);
-            p = stmt_end;
             continue;
         }
-        if cty_kw_at(toks, src, p, pk, "fail") {
-            let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
-            let expr_end: i64 = prescan_trim_semi_end(toks, p, stmt_end);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, expr_end, fn_err_tp, rewrites, inout rw_n);
-            p = stmt_end;
-            continue;
-        }
-        if cty_kw_at(toks, src, p, pk, "if") {
-            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, q, -1, rewrites, inout rw_n);
-            if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
-                let then_end: i64 = ct_group_end_brace(toks, q);
-                var is_tail: bool = then_end >= block_end - 1;
-                if then_end < block_end - 1 && cty_is_kw(toks, src, then_end, "else") {
-                    is_tail = true;
+        if sk == FC2_STMT_LET_STRUCT {
+            if a0 >= 0 {
+                let re: i64 = fc2_scan_mod_semi_ext(toks, src, a0, 100000000);
+                if re > a0 {
+                    errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, a0, re, -1, rewrites, inout rw_n);
                 }
-                var br_exp: i64 = -1;
-                if is_tail { br_exp = tail_expected_enum; }
-                errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, then_end, br_exp, rewrites, inout rw_n);
-                p = then_end;
-                while p < block_end - 1 && cty_is_kw(toks, src, p, "else") {
-                    p += 1;
-                    let ek: i64 = tok_kind(toks, p);
-                    if cty_kw_at(toks, src, p, ek, "if") {
-                        let eq: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
-                        errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, eq, -1, rewrites, inout rw_n);
-                        if eq < block_end - 1 && tok_kind(toks, eq) == TOK_LBRACE {
-                            let e_end: i64 = ct_group_end_brace(toks, eq);
-                            errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, eq, e_end, br_exp, rewrites, inout rw_n);
-                            p = e_end;
-                        } else {
-                            p = eq;
-                            break;
-                        }
-                    } else if ek == TOK_LBRACE {
-                        let e_end: i64 = ct_group_end_brace(toks, p);
-                        errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p, e_end, br_exp, rewrites, inout rw_n);
-                        p = e_end;
-                        break;
-                    } else {
-                        break;
-                    }
-                }
-                continue;
             }
-        }
-        if cty_kw_at(toks, src, p, pk, "while") {
-            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p + 1, q, -1, rewrites, inout rw_n);
-            if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
-                let w_end: i64 = ct_group_end_brace(toks, q);
-                errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, q, w_end, -1, rewrites, inout rw_n);
-                p = w_end;
-                continue;
-            }
-        }
-        if cty_kw_at(toks, src, p, pk, "match") {
-            let q: i64 = ct_skip_to_lbrace(toks, p + 1, block_end - 1);
-            if q < block_end - 1 && tok_kind(toks, q) == TOK_LBRACE {
-                let m_end: i64 = ct_group_end_brace(toks, q);
-                errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p, m_end, tail_expected_enum, rewrites, inout rw_n);
-                p = m_end;
-                continue;
-            }
-        }
-        if pk == TOK_LBRACE {
-            let sub_end: i64 = ct_group_end_brace(toks, p);
-            errs += de_scan_block(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p, sub_end, -1, rewrites, inout rw_n);
-            p = sub_end;
             continue;
         }
-        // Statement: either assignment `lhs = rhs;` or expression statement / tail expression
-        let stmt_end: i64 = find_stmt_end(toks, p, block_end - 1);
-        var has_semi: bool = false;
-        var expr_end: i64 = stmt_end;
-        if expr_end > p && tok_kind(toks, expr_end - 1) == TOK_SEMI {
-            has_semi = true;
-            expr_end -= 1;
-        }
-        var eq_pos: i64 = -1;
-        var q: i64 = p;
-        while q < expr_end {
-            if tok_kind(toks, q) == TOK_EQ {
-                eq_pos = q;
-                break;
+        if sk == FC2_STMT_RETURN {
+            let exp: i64 = if p2 != 0 { fn_err_tp } else { fn_ret_tp };
+            if p1 > p0 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p0, p1, exp, rewrites, inout rw_n);
             }
-            q = ct_step_balanced_any(toks, q);
+            continue;
         }
-        if eq_pos >= 0 {
-            let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p, eq_pos);
+        if sk == FC2_STMT_IF {
+            let br_exp: i64 = if is_last { tail_expected_enum } else { -1 };
+            errs += de_scan_mod_if(inout bm, sid, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, br_exp, rewrites, inout rw_n);
+            continue;
+        }
+        if sk == FC2_STMT_WHILE {
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p0, p1, -1, rewrites, inout rw_n);
+            errs += de_scan_mod_block(inout bm, p2, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, -1, rewrites, inout rw_n);
+            continue;
+        }
+        if sk == FC2_STMT_MATCH_STMT {
+            let m_start: i64 = p0 - 1;
+            let m_exp: i64 = if is_last { tail_expected_enum } else { -1 };
+            if st_end > m_start {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, m_start, st_end, m_exp, rewrites, inout rw_n);
+            }
+            continue;
+        }
+        if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            errs += de_scan_mod_block(inout bm, p0, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, -1, rewrites, inout rw_n);
+            continue;
+        }
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            errs += de_scan_mod_block(inout bm, p2, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, -1, rewrites, inout rw_n);
+            continue;
+        }
+        if sk == FC2_STMT_FOR_RANGE {
+            errs += de_scan_mod_block(inout bm, p2, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, -1, rewrites, inout rw_n);
+            continue;
+        }
+        if sk == FC2_STMT_ASSIGN {
+            let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, p1 - 1);
             var lhs_enum: i64 = -1;
             if lhs_tp >= 0 && ctx_is_enum(ctx, toks, src, lhs_tp) {
                 lhs_enum = lhs_tp;
             }
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, eq_pos + 1, expr_end, lhs_enum, rewrites, inout rw_n);
-        } else {
-            var stmt_exp: i64 = -1;
-            if !has_semi && stmt_end >= block_end - 1 {
-                stmt_exp = tail_expected_enum;
+            if p2 > p1 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p1, p2, lhs_enum, rewrites, inout rw_n);
             }
-            errs += de_scan_expr(toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p, expr_end, stmt_exp, rewrites, inout rw_n);
+            continue;
         }
-        p = stmt_end;
+        if sk == FC2_STMT_ASSIGN_OP {
+            var lhs_enum: i64 = -1;
+            if a1 == TOK_EQ && p1 > p0 + 1 {
+                let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, p1 - 1);
+                if lhs_tp >= 0 && ctx_is_enum(ctx, toks, src, lhs_tp) {
+                    lhs_enum = lhs_tp;
+                }
+            }
+            if p2 > p1 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p1, p2, lhs_enum, rewrites, inout rw_n);
+            }
+            continue;
+        }
+        if sk == FC2_STMT_DEFER {
+            if p1 > p0 {
+                errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p0, p1, -1, rewrites, inout rw_n);
+            }
+            continue;
+        }
+        if sk == FC2_STMT_EXPR && p1 > p0 {
+            let stmt_exp: i64 = if is_last && tok_kind(toks, p1) != TOK_SEMI { tail_expected_enum } else { -1 };
+            errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, p0, p1, stmt_exp, rewrites, inout rw_n);
+            continue;
+        }
     }
     return errs;
 }
@@ -4322,82 +4335,73 @@ fn rewrite_dot_enum_selectors(toks: i64, src: i64, ctx: i64, diag_out: i64, inou
     if !has_leading_dot_enum(toks, src) {
         return src;
     }
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    var bm: FcoreV2Module = fc2_module_new();
     let rewrites: i64 = fmx_ast_new();
     var rw_n: i64 = 0;
     let base_tenv: i64 = fmx_ast_new();
     var base_head: i64 = -1;
 
-    // Collect top-level const / static var types and scan their initializers
-    var cp: i64 = 0;
-    while tok_kind(toks, cp) != TOK_EOF {
-        if cty_is_kw(toks, src, cp, "const") && tok_kind(toks, cp + 1) == TOK_IDENT && tok_kind(toks, cp + 2) == TOK_COLON {
-            let cname: i64 = cp + 1;
-            let ctype: i64 = cp + 3;
-            base_head = fmx_ast_push(base_tenv, ctype, fmx_ast_a(toks, cname), fmx_ast_b(toks, cname), base_head);
-            var ce: i64 = ctype;
-            while true {
-                let cek: i64 = tok_kind(toks, ce);
-                if cek == TOK_EOF || cek == TOK_EQ || cek == TOK_SEMI {
-                    break;
+    // 1. Collect top-level const / static var types via `v2.decls` and scan const initializers
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fmx_ast_tag(v2.decls, di) == FC2_DECL_GLOBAL {
+            let gp: i64 = fmx_ast_b(v2.decls, di);
+            let df: i64 = fmx_ast_c(v2.decls, di);
+            if (df & FC2_DFLAG_CONST) != 0 {
+                let cname: i64 = gp + 1;
+                if tok_kind(toks, cname) == TOK_IDENT && tok_kind(toks, cname + 1) == TOK_COLON {
+                    let ctype: i64 = cname + 2;
+                    base_head = fmx_ast_push(base_tenv, ctype, fmx_ast_a(toks, cname), fmx_ast_b(toks, cname), base_head);
+                    var ce: i64 = ctype;
+                    while true {
+                        let cek: i64 = tok_kind(toks, ce);
+                        if cek == TOK_EOF || cek == TOK_EQ || cek == TOK_SEMI {
+                            break;
+                        }
+                        ce += 1;
+                    }
+                    if tok_kind(toks, ce) == TOK_EQ {
+                        let expr_end: i64 = fc2_scan_mod_semi_ext(toks, src, ce + 1, 100000000);
+                        var cenum: i64 = -1;
+                        if ctx_is_enum(ctx, toks, src, ctype) { cenum = ctype; }
+                        out_errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, base_tenv, base_head, -1, -1, -1, ce + 1, expr_end, cenum, rewrites, inout rw_n);
+                    }
                 }
-                ce += 1;
+            } else if cty_is_kw(toks, src, gp, "static") {
+                let sname: i64 = gp + 2;
+                if tok_kind(toks, sname) == TOK_IDENT && tok_kind(toks, sname + 1) == TOK_COLON {
+                    let stype: i64 = sname + 2;
+                    base_head = fmx_ast_push(base_tenv, stype, fmx_ast_a(toks, sname), fmx_ast_b(toks, sname), base_head);
+                }
             }
-            if tok_kind(toks, ce) == TOK_EQ {
-                let stmt_end: i64 = find_stmt_end(toks, cp, 100000000);
-                var expr_end: i64 = stmt_end;
-                if expr_end > ce + 1 && tok_kind(toks, expr_end - 1) == TOK_SEMI { expr_end -= 1; }
-                var cenum: i64 = -1;
-                if ctx_is_enum(ctx, toks, src, ctype) { cenum = ctype; }
-                out_errs += de_scan_expr(toks, src, ctx, diag_out, base_tenv, base_head, -1, -1, -1, ce + 1, expr_end, cenum, rewrites, inout rw_n);
-                cp = stmt_end;
-                continue;
-            }
-        } else if cty_is_kw(toks, src, cp, "static") && cty_is_kw(toks, src, cp + 1, "var") && tok_kind(toks, cp + 2) == TOK_IDENT && tok_kind(toks, cp + 3) == TOK_COLON {
-            let sname: i64 = cp + 2;
-            let stype: i64 = cp + 4;
-            base_head = fmx_ast_push(base_tenv, stype, fmx_ast_a(toks, sname), fmx_ast_b(toks, sname), base_head);
         }
-        if tok_kind(toks, cp) == TOK_LBRACE {
-            cp = ct_group_end_brace(toks, cp);
-            continue;
-        }
-        cp += 1;
+        di += 1;
     }
 
-    // Walk every fn / impl method body
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if cty_is_kw(toks, src, p, "extern") {
-            p = skip_extern_decl(toks, p + 1);
-            continue;
-        }
-        if cty_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let name_pos: i64 = p + 1;
-            var lp: i64 = name_pos + 1;
-            if tok_kind(toks, lp) == TOK_LBRACKET {
-                lp = ct_group_end_bracket(toks, lp);
-            }
-            if tok_kind(toks, lp) != TOK_LPAREN {
-                p += 1;
-                continue;
-            }
-            let rp_end: i64 = ct_group_end_paren(toks, lp);
-            var cur: i64 = skip_fn_ret(toks, src, rp_end);
-            let ret_enum: i64 = prescan_dot_enum_sig_ret_enum(ctx, toks, src, rp_end, cur);
-            let err_enum: i64 = prescan_dot_enum_sig_err_enum(ctx, toks, src, rp_end, cur);
-            cur = skip_using_clause(toks, src, cur);
-            cur = skip_where_clause(toks, src, cur);
-            if tok_kind(toks, cur) == TOK_LBRACE {
-                let body_end: i64 = ct_group_end_brace(toks, cur);
+    // 2. Walk every fn / impl method body via `v2.n_fn_hdrs`
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+        let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
+        let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
+        if name_pos >= 0 && lp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && fc2_fn_hdr_expr_kind(v2, hi) == 0 {
+            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
+            if body_end > bp + 1 {
+                let rp_end: i64 = ct_group_end_paren(toks, lp);
+                let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+                let ret_enum: i64 = prescan_dot_enum_sig_ret_enum(ctx, toks, src, rp_end, ret_end);
+                let err_enum: i64 = prescan_dot_enum_sig_err_enum(ctx, toks, src, rp_end, ret_end);
                 let thead: i64 = bind_narrow_fn_params(toks, src, lp, base_tenv, base_head);
-                out_errs += de_scan_block(toks, src, ctx, diag_out, base_tenv, thead, name_pos, ret_enum, err_enum, cur, body_end, -1, rewrites, inout rw_n);
-                p = body_end;
-                continue;
+                let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, bp + 1, body_end - 1);
+                out_errs += de_scan_mod_block(inout bm, root_blk, toks, src, ctx, diag_out, base_tenv, thead, name_pos, ret_enum, err_enum, -1, rewrites, inout rw_n);
             }
         }
-        p += 1;
+        hi += 1;
     }
 
+    fc2_module_free(bm);
+    fc2_module_free(v2);
     fmx_ast_free(base_tenv);
     if rw_n == 0 {
         fmx_ast_free(rewrites);

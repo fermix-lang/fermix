@@ -2542,7 +2542,7 @@ fn fc2_lower_mod_match(inout m: FcoreV2Module, toks: i64, src: i64, match_pos: i
     fmx_ast_free(tmp_meta);
     fmx_ast_free(tmp_arms);
     next_p = rb;
-    return fc2_push_mod_stmt(inout m, FC2_STMT_MATCH_STMT, ss, lb, arm_start, n_tmp, 0, 0);
+    return fc2_push_mod_stmt_end(inout m, FC2_STMT_MATCH_STMT, ss, lb, arm_start, n_tmp, 0, 0, rb);
 }
 
 fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
