@@ -30,6 +30,9 @@ fn c23_param_mod_kind(stream: i64, src: i64, inout pos: i64) -> i64 using (FFI) 
         pos += 2;
         return 1;
     }
+    if !et_is_param_mod(stream, src, pos, true) {
+        return 0;
+    }
     if tok_is_kw(stream, src, pos, "inout") { pos += 1; return 2; }
     if tok_is_kw(stream, src, pos, "in") { pos += 1; return 3; }
     if tok_is_kw(stream, src, pos, "sink") { pos += 1; return 4; }
@@ -409,14 +412,12 @@ fn register_global_slices(stream: i64, ctx: i64, locals: i64, init_head: i64) ->
 }
 
 fn register_param_locals_self(stream: i64, src: i64, params_lparen: i64, ctx: i64, fc: i64, allow_const_ptr: bool, self_type_pos: i64) -> i64 using (FFI) {
-    var p: i64 = params_lparen;
+    let rp_after: i64 = core_skip_balanced(stream, params_lparen, TOK_LPAREN, TOK_RPAREN);
+    let end_p: i64 = if rp_after > params_lparen { rp_after - 1 } else { params_lparen };
+    var p: i64 = if rp_after > params_lparen { params_lparen + 1 } else { params_lparen };
     let locals: i64 = fc_locals(fc);
     var head: i64 = register_global_slices(stream, ctx, locals, -1);
-    if tok_kind(stream, p) == TOK_LPAREN {
-        p += 1;
-    }
-    var cur_k: i64 = tok_kind(stream, p);
-    while cur_k != TOK_RPAREN && cur_k != TOK_EOF {
+    while p < end_p {
         let pm: i64 = c23_param_mod_kind(stream, src, inout p);
         let is_inout: bool = pm == 2;
         let is_in: bool = pm == 1 || pm == 3;
@@ -479,28 +480,9 @@ fn register_param_locals_self(stream: i64, src: i64, params_lparen: i64, ctx: i6
         } else if eff_tp >= 0 || pkind == PARAM_INOUT || pkind == PARAM_CONST_PTR || pkind == PARAM_SLICE {
             head = fmx_ast_push(locals, encode_local_tag(eff_tp, pkind), fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), head);
         }
-        var sk: i64 = tok_kind(stream, p);
-        while sk != TOK_COMMA && sk != TOK_RPAREN && sk != TOK_EOF {
-            if sk == TOK_LPAREN {
-                p = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-            } else if sk == TOK_LBRACKET {
-                p = core_skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else {
-                p += 1;
-            }
-            sk = tok_kind(stream, p);
-        }
-        if sk == TOK_COMMA {
-            p += 1;
-            cur_k = tok_kind(stream, p);
-        } else {
-            cur_k = sk;
-        }
+        p = nu_skip_item_to_comma(stream, p, end_p);
     }
-    if cur_k == TOK_RPAREN {
-        p += 1;
-    }
-    let using_p: i64 = skip_fn_ret(stream, src, p);
+    let using_p: i64 = skip_fn_ret(stream, src, rp_after);
     head = register_named_using_locals(stream, src, using_p, locals, head, fc);
     return head;
 }
@@ -652,17 +634,18 @@ fn emit_fn_sig_full_2_lib(
     fc: i64,
     lib_export: bool
 ) -> i64 using (FFI) {
-    while true {
-    var lparen_pos: i64 = name_pos;
+    var v2_sig: FcoreV2Module = fc2_module_new();
+    let hdr_id: i64 = fc2_record_fn_hdr(inout v2_sig, stream, src, name_pos);
+    let lparen_pos: i64 = if hdr_id >= 0 { fc2_fn_hdr_lparen(v2_sig, hdr_id) } else { name_pos };
+    let after_params: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_params(v2_sig, hdr_id) } else { lparen_pos };
+    let ret_is_arrow: bool = hdr_id >= 0 && fc2_fn_hdr_has_ret(v2_sig, hdr_id);
+    let ret_is_inout: bool = hdr_id >= 0 && fc2_fn_hdr_is_inout_ret(v2_sig, hdr_id);
+    let res_ok: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_ok(v2_sig, hdr_id) } else { -1 };
+    let res_err: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_err(v2_sig, hdr_id) } else { -1 };
+    fc2_module_free(v2_sig);
     let name_k: i64 = tok_kind(stream, name_pos);
-    if name_k != TOK_LPAREN {
-        lparen_pos = name_pos + 1;
-        if tok_kind(stream, lparen_pos) == TOK_LBRACKET {
-            lparen_pos = core_skip_balanced(stream, lparen_pos, TOK_LBRACKET, TOK_RBRACKET);
-        }
-    }
-    let after_params: i64 = core_skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
 
+    while true {
     if linkage == LINK_EXTERN && tok_is_kw(stream, src, name_pos, "strlen") {
         fmx_str_push_cstr(out, "extern size_t strlen(const char *s)");
         var p: i64 = skip_fn_ret(stream, src, after_params);
@@ -693,15 +676,12 @@ fn emit_fn_sig_full_2_lib(
         emit_decl_attrs(stream, src, out, name_pos - 1, false);
     }
 
-    let ret_is_arrow: bool = tok_kind(stream, after_params) == TOK_ARROW;
-    let ret_is_inout: bool = ret_is_arrow && tok_is_kw(stream, src, after_params + 1, "inout");
     if ret_is_arrow {
-        let after_ok: i64 = skip_type_simple(stream, after_params + 1);
         if ret_is_inout {
             emit_c_type_subst(stream, src, out, after_params + 2, fc);
             fmx_str_push_cstr(out, " *");
-        } else if tok_kind(stream, after_ok) == TOK_BANG {
-            emit_res_type_name_subst(stream, src, out, after_params + 1, after_ok + 1, fc);
+        } else if res_ok >= 0 && res_err >= 0 {
+            emit_res_type_name_subst(stream, src, out, res_ok, res_err, fc);
         } else {
             emit_c_type_subst_lib_export(stream, src, out, after_params + 1, fc, lib_export);
         }
@@ -808,13 +788,18 @@ fn emit_unchecked_fn_sig(
     name_pos: i64,
     fc: i64
 ) -> i64 using (FFI) {
-    let lparen_pos: i64 = name_pos + 1;
-    let after_params: i64 = core_skip_balanced(stream, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    var v2_sig: FcoreV2Module = fc2_module_new();
+    let hdr_id: i64 = fc2_record_fn_hdr(inout v2_sig, stream, src, name_pos);
+    let lparen_pos: i64 = if hdr_id >= 0 { fc2_fn_hdr_lparen(v2_sig, hdr_id) } else { name_pos + 1 };
+    let after_params: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_params(v2_sig, hdr_id) } else { lparen_pos };
+    let has_ret: bool = hdr_id >= 0 && fc2_fn_hdr_has_ret(v2_sig, hdr_id);
+    let res_ok: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_ok(v2_sig, hdr_id) } else { -1 };
+    let res_err: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_err(v2_sig, hdr_id) } else { -1 };
+    fc2_module_free(v2_sig);
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_ALWAYS_INLINE ");
-    if tok_kind(stream, after_params) == TOK_ARROW {
-        let after_ok: i64 = skip_type_simple(stream, after_params + 1);
-        if tok_kind(stream, after_ok) == TOK_BANG {
-            emit_res_type_name_subst(stream, src, out, after_params + 1, after_ok + 1, fc);
+    if has_ret {
+        if res_ok >= 0 && res_err >= 0 {
+            emit_res_type_name_subst(stream, src, out, res_ok, res_err, fc);
         } else {
             emit_c_type_subst(stream, src, out, after_params + 1, fc);
         }
@@ -1294,9 +1279,10 @@ fn emit_iface_method_trampoline(
     }
     let recv_mut: bool = abi_pwt_recv_is_mut(stream, src, lp);
     let recv_inout: bool = abi_pwt_recv_is_inout(stream, src, lp);
-    let lp_is_lparen: bool = tok_kind(stream, lp) == TOK_LPAREN;
-    let recv_in: bool = lp_is_lparen && tok_is_kw(stream, src, lp + 1, "in");
-    let recv_var: bool = lp_is_lparen && tok_is_kw(stream, src, lp + 1, "var");
+    var recv_mp: i64 = lp + 1;
+    let recv_pm: i64 = if lp >= 0 { c23_param_mod_kind(stream, src, inout recv_mp) } else { 0 };
+    let recv_in: bool = recv_pm == 3;
+    let recv_var: bool = recv_pm == 5;
     let ret_is_arrow: bool = fc2_fn_hdr_has_ret(v2, mhi);
     let ret_is_inout: bool = fc2_fn_hdr_is_inout_ret(v2, mhi);
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static ");
@@ -1324,7 +1310,7 @@ fn emit_iface_method_trampoline(
 
     var pp: i64 = lp + 1;
     var pidx: i64 = 0;
-    while pp < rp - 1 && tok_kind(stream, pp) != TOK_EOF {
+    while pp < rp - 1 {
         pp = skip_trampoline_param_mods(stream, src, pp);
         let pname: i64 = pp;
         pp = c23_skip_colon(stream, pp + 1);
@@ -1373,7 +1359,7 @@ fn emit_iface_method_trampoline(
 
     pp = lp + 1;
     pidx = 0;
-    while pp < rp - 1 && tok_kind(stream, pp) != TOK_EOF {
+    while pp < rp - 1 {
         let pm: i64 = c23_param_mod_kind(stream, src, inout pp);
         let p_is_in: bool = pm == 3;
         let p_is_mut_or_sink: bool = pm == 2 || pm == 4 || pm == 5;
