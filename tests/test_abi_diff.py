@@ -1027,6 +1027,76 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3
 
 
 
+    def test_top_level_abi_minor_removal_is_breaking(self) -> None:
+        base_with_minor = self.BASE_FMXI.replace(
+            "abi_major = 1;\n",
+            "abi_major = 1;\nabi_minor = 2;\n",
+        )
+        dropped = base_with_minor.replace("abi_minor = 2;\n", "")
+        res = abi_diff.compare_fmxi_semantic(base_with_minor, dropped)
+        self.assertFalse(res.is_compatible)
+        self.assertEqual(res.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("abi_minor removed: 2 -> None" in r for r in res.breaking_reasons),
+            res.breaking_reasons,
+        )
+
+    def test_pwt_abi_minor_and_declared_slots_removal_are_breaking(self) -> None:
+        dropped_minor = self.BASE_FMXI.replace(" abi_minor=0", "")
+        res_minor = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, dropped_minor)
+        self.assertFalse(res_minor.is_compatible)
+        self.assertEqual(res_minor.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("abi_minor removed: 0 -> None" in r for r in res_minor.breaking_reasons),
+            res_minor.breaking_reasons,
+        )
+
+        dropped_slots = self.BASE_FMXI.replace(" slots=2", "")
+        res_slots = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, dropped_slots)
+        self.assertFalse(res_slots.is_compatible)
+        self.assertEqual(res_slots.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("declared slots removed: 2 -> None" in r for r in res_slots.breaking_reasons),
+            res_slots.breaking_reasons,
+        )
+
+    def test_vwt_extra_field_mutation_and_removal_are_breaking(self) -> None:
+        base_with_extra = self.BASE_FMXI.replace(
+            '    symbol = "fmx_vwt_demo_Account";\n}',
+            '    symbol = "fmx_vwt_demo_Account";\n    size = 16;\n    align = 8;\n}',
+        )
+        mutated = base_with_extra.replace("    size = 16;\n", "    size = 24;\n")
+        res_mut = abi_diff.compare_fmxi_semantic(base_with_extra, mutated)
+        self.assertFalse(res_mut.is_compatible)
+        self.assertEqual(res_mut.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("field `size` changed" in r for r in res_mut.breaking_reasons),
+            res_mut.breaking_reasons,
+        )
+
+        removed = base_with_extra.replace("    align = 8;\n", "")
+        res_rm = abi_diff.compare_fmxi_semantic(base_with_extra, removed)
+        self.assertFalse(res_rm.is_compatible)
+        self.assertEqual(res_rm.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("field `align` removed" in r for r in res_rm.breaking_reasons),
+            res_rm.breaking_reasons,
+        )
+
+    def test_vwt_extra_field_addition_is_additive(self) -> None:
+        added = self.BASE_FMXI.replace(
+            '    symbol = "fmx_vwt_demo_Account";\n}',
+            '    symbol = "fmx_vwt_demo_Account";\n    layout = "resilient";\n}',
+        )
+        res = abi_diff.compare_fmxi_semantic(self.BASE_FMXI, added)
+        self.assertTrue(res.is_compatible, res.breaking_reasons)
+        self.assertEqual(res.classification, abi_diff.ABI_CLASS_ADDITIVE)
+        self.assertEqual(res.breaking_reasons, ())
+        self.assertTrue(
+            any("field `layout` added" in r for r in res.additive_reasons),
+            res.additive_reasons,
+        )
+
     def test_docs_abi_banner_only_exempt_from_breaking_deep(self) -> None:
         banner_diff = """diff --git a/docs/abi.md b/docs/abi.md
 --- a/docs/abi.md

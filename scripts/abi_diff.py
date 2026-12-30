@@ -1704,10 +1704,10 @@ def compare_fmxi_semantic(
       - Duplicate `slot[i]` overrides inside a PWT block or `slots=<K>` mismatch vs parsed slots
       - `@frozen` <-> `@resilient` switches in either direction or `@packed` changes on frozen structs
       - `@frozen` struct field changes, removals, or reorderings
-      - `abi_version` / `abi_magic` / `abi_major` / `endian` changes or `abi_minor` regressions
+      - `abi_version` / `abi_magic` / `abi_major` / `endian` changes or `abi_minor` drops/regressions
       - ANY `interface_hash` change (top-level or per-PWT), even alongside additive trailing growth
       - Exported function removals or signature changes
-      - VWT removals or `magic` / `abi_major` / `type` / `symbol` changes
+      - VWT removals or changes/removals of required or existing VWT fields
     """
     old_doc = parse_fmxi(old_text, ignore_provenance=ignore_provenance)
     new_doc = parse_fmxi(new_text, ignore_provenance=ignore_provenance)
@@ -1730,7 +1730,9 @@ def compare_fmxi_semantic(
         )
     if old_doc.endian != new_doc.endian:
         breaking.append(f"endian changed: {old_doc.endian!r} -> {new_doc.endian!r}")
-    if (
+    if old_doc.abi_minor is not None and new_doc.abi_minor is None:
+        breaking.append(f"abi_minor removed: {old_doc.abi_minor} -> None")
+    elif (
         old_doc.abi_minor is not None
         and new_doc.abi_minor is not None
         and new_doc.abi_minor < old_doc.abi_minor
@@ -1803,17 +1805,34 @@ def compare_fmxi_semantic(
             additive.append(f"exported function `{fname}` added")
 
     # 5. Value Witness Tables (VWT)
+    vwt_core_keys = ("magic", "abi_magic", "abi_major", "type", "symbol")
     for vsym, old_v in sorted(old_doc.vwts.items()):
         if vsym not in new_doc.vwts:
             breaking.append(f"VWT `{vsym}` removed")
             continue
         new_v = new_doc.vwts[vsym]
-        for key in ("magic", "abi_magic", "abi_major", "type", "symbol"):
+        for key in vwt_core_keys:
             if old_v.get(key) != new_v.get(key):
                 breaking.append(
                     f"VWT `{vsym}` field `{key}` changed: "
                     f"{old_v.get(key)!r} -> {new_v.get(key)!r}"
                 )
+        for key in sorted(old_v):
+            if key in vwt_core_keys:
+                continue
+            if key not in new_v:
+                breaking.append(
+                    f"VWT `{vsym}` field `{key}` removed (was {old_v[key]!r})"
+                )
+            elif new_v[key] != old_v[key]:
+                breaking.append(
+                    f"VWT `{vsym}` field `{key}` changed: "
+                    f"{old_v[key]!r} -> {new_v[key]!r}"
+                )
+        for key in sorted(new_v):
+            if key in vwt_core_keys or key in old_v:
+                continue
+            additive.append(f"VWT `{vsym}` field `{key}` added: {new_v[key]!r}")
     for vsym in sorted(new_doc.vwts):
         if vsym not in old_doc.vwts:
             additive.append(f"VWT `{vsym}` added")
@@ -1832,7 +1851,9 @@ def compare_fmxi_semantic(
             breaking.append(
                 f"PWT `{psym}` abi_major changed: {old_p.abi_major!r} -> {new_p.abi_major!r}"
             )
-        if (
+        if old_p.abi_minor is not None and new_p.abi_minor is None:
+            breaking.append(f"PWT `{psym}` abi_minor removed: {old_p.abi_minor} -> None")
+        elif (
             old_p.abi_minor is not None
             and new_p.abi_minor is not None
             and new_p.abi_minor < old_p.abi_minor
@@ -1860,7 +1881,11 @@ def compare_fmxi_semantic(
                 f"slots={new_p.declared_slots} != parsed {len(new_p.slots)}"
             )
 
-        if (
+        if old_p.declared_slots is not None and new_p.declared_slots is None:
+            breaking.append(
+                f"PWT `{psym}` declared slots removed: {old_p.declared_slots} -> None"
+            )
+        elif (
             old_p.declared_slots is not None
             and new_p.declared_slots is not None
             and new_p.declared_slots < old_p.declared_slots
