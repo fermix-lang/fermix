@@ -133,21 +133,18 @@ fn cl_skip_stmt_in_body(toks: i64, p: i64, limit: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn cl_raw_info(toks: i64, src: i64, q: i64, limit: i64, inout rp_end: i64, inout rb_end: i64, inout flags: i64) -> bool using (FFI) {
+fn cl_raw_info(inout bm: FcoreV2Module, toks: i64, src: i64, q: i64, limit: i64, inout rp_end: i64, inout rb_end: i64, inout flags: i64) -> bool using (FFI) {
     if !tok_is_kw(toks, src, q, "raw") {
         return false;
     }
-    var rm: FcoreV2Module = fc2_module_new();
     var _rnp: i64 = q;
-    let sid: i64 = fc2_lower_mod_raw(inout rm, toks, src, q, limit, inout _rnp);
+    let sid: i64 = fc2_lower_mod_raw(inout bm, toks, src, q, limit, inout _rnp);
     if sid < 0 {
-        fc2_module_free(rm);
         return false;
     }
-    rp_end = fc2_mod_stmt_p0(rm, sid);
-    rb_end = fc2_mod_stmt_p1(rm, sid);
-    flags = fc2_mod_stmt_a0(rm, sid);
-    fc2_module_free(rm);
+    rp_end = fc2_mod_stmt_p0(bm, sid);
+    rb_end = fc2_mod_stmt_p1(bm, sid);
+    flags = fc2_mod_stmt_a0(bm, sid);
     return true;
 }
 
@@ -180,68 +177,64 @@ fn cl_is_param_mod_kw(toks: i64, src: i64, p: i64) -> bool using (FFI) {
         || tok_is_kw(toks, src, p, "var");
 }
 
-fn check_global_asm_call(toks: i64, src: i64, diag_out: i64, q: i64) -> i64 using (FFI) {
-    var _once: bool = true;
-    while _once {
-        _once = false;
-        let lp: i64 = q + 2;
-        if tok_kind(toks, lp) != TOK_LPAREN {
-            emit_diag(diag_out, src, toks, q, "E1006", -1, "`@global_asm` requires parenthesized assembly template string literal");
-            return 1;
-        }
-        let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-        let lim: i64 = rp_end - 1;
-        let a0_s: i64 = lp + 1;
-        let a0_e: i64 = find_expr_arg_end(toks, a0_s, lim);
-        if !is_asm_template_span(toks, a0_s, a0_e) {
-            emit_diag(diag_out, src, toks, q, "E1006", -1, "`@global_asm` template argument must be a string literal or multiline `\\\\` assembly literal");
-            return 1;
-        }
-        if a0_e < lim {
-            emit_diag(diag_out, src, toks, a0_e, "E1006", -1, "`@global_asm` takes only a single template argument without operand clauses");
-            return 1;
-        }
-        return 0;
+fn check_global_asm_call(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q: i64, end_p: i64) -> i64 using (FFI) {
+    var raw_eid: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, end_p, 0, inout raw_eid, 0, 0);
+    if raw_eid < 0 || fc2_expr_op(bm, expr_id_new(raw_eid)) != FC2_EXPR_AT_INTRINSIC {
+        emit_diag(diag_out, src, toks, q, "E1006", -1, "`@global_asm` requires parenthesized assembly template string literal");
+        return 1;
+    }
+    let ex: ExprId = expr_id_new(raw_eid);
+    let g_as: i64 = fc2_expr_arg_start(bm, ex);
+    let g_ac: i64 = fc2_expr_rhs(bm, ex).idx;
+    if g_ac <= 0 {
+        emit_diag(diag_out, src, toks, q, "E1006", -1, "`@global_asm` template argument must be a string literal or multiline `\\\\` assembly literal");
+        return 1;
+    }
+    let a0_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, g_as));
+    if fc2_expr_op(bm, a0_id) != FC2_EXPR_CONST_STR {
+        emit_diag(diag_out, src, toks, q, "E1006", -1, "`@global_asm` template argument must be a string literal or multiline `\\\\` assembly literal");
+        return 1;
+    }
+    if g_ac > 1 {
+        let a1_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, g_as + 1));
+        let err_pos: i64 = if fc2_expr_op_pos(bm, a1_id) > q { fc2_expr_op_pos(bm, a1_id) } else { q };
+        emit_diag(diag_out, src, toks, err_pos, "E1006", -1, "`@global_asm` takes only a single template argument without operand clauses");
+        return 1;
     }
     return 0;
 }
 
-fn check_top_level_asm_block(toks: i64, src: i64, diag_out: i64, lb: i64) -> i64 using (FFI) {
-    var _once: bool = true;
-    while _once {
-        _once = false;
-        var errs: i64 = 0;
-        let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-        var q: i64 = lb + 1;
-        while q < rb - 1 {
-            let k: i64 = tok_kind(toks, q);
-            if k == TOK_EOF {
-                break;
-            }
-            if k == TOK_AT && tok_is_kw(toks, src, q + 1, "global_asm") {
-                errs += check_global_asm_call(toks, src, diag_out, q);
-                q = skip_decorator(toks, q);
-                q = skip_using_clause(toks, src, q);
-                if tok_kind(toks, q) == TOK_SEMI { q += 1; }
-                continue;
-            }
-            var rp_end: i64 = -1;
-            var rb_end: i64 = -1;
-            var rflags: i64 = 0;
-            if cl_raw_info(toks, src, q, q + 2048, inout rp_end, inout rb_end, inout rflags) {
-                if (rflags & 2) == 0 {
-                    emit_diag(diag_out, src, toks, q, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
-                    errs += 1;
-                }
-                errs += check_top_level_asm_block(toks, src, diag_out, rp_end);
-                q = rb_end;
-                continue;
-            }
-            q += 1;
+fn check_top_level_asm_block(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, lb: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+    var q: i64 = lb + 1;
+    while q < rb - 1 {
+        let k: i64 = tok_kind(toks, q);
+        if k == TOK_EOF {
+            break;
         }
-        return errs;
+        if k == TOK_AT && tok_is_kw(toks, src, q + 1, "global_asm") {
+            errs += check_global_asm_call(inout bm, toks, src, diag_out, q, rb - 1);
+            q = skip_decorator(toks, q);
+            q = skip_using_clause(toks, src, q);
+            continue;
+        }
+        var rp_end: i64 = -1;
+        var rb_end: i64 = -1;
+        var rflags: i64 = 0;
+        if cl_raw_info(inout bm, toks, src, q, rb - 1, inout rp_end, inout rb_end, inout rflags) {
+            if (rflags & 2) == 0 {
+                emit_diag(diag_out, src, toks, q, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
+                errs += 1;
+            }
+            errs += check_top_level_asm_block(inout bm, toks, src, diag_out, rp_end);
+            q = rb_end;
+            continue;
+        }
+        q += 1;
     }
-    return 0;
+    return errs;
 }
 
 fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, naked_at: i64, fn_kw_pos: i64) -> i64 using (FFI) {
@@ -512,11 +505,11 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
         if dk == FC2_DECL_RAW_ASM {
             let da: i64 = fmx_ast_a(v2.decls, di);
             if fmx_ast_b(v2.decls, di) == 1 {
-                errs += check_global_asm_call(toks, src, diag_out, da);
+                errs += check_global_asm_call(inout bm, toks, src, diag_out, da, da + 256);
             } else {
                 var rp: i64 = da - 1;
                 if rp >= 0 && tok_is_kw(toks, src, rp, "comptime") {
-                    errs += check_top_level_asm_block(toks, src, diag_out, da);
+                    errs += check_top_level_asm_block(inout bm, toks, src, diag_out, da);
                 } else {
                     var scan_p: i64 = rp;
                     while scan_p > 0 && scan_p > da - 16 {
@@ -524,7 +517,7 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                             var raw_rp_end: i64 = -1;
                             var raw_rb_end: i64 = -1;
                             var rflags: i64 = 0;
-                            if cl_raw_info(toks, src, scan_p, da + 2048, inout raw_rp_end, inout raw_rb_end, inout rflags) {
+                            if cl_raw_info(inout bm, toks, src, scan_p, da + 2048, inout raw_rp_end, inout raw_rb_end, inout rflags) {
                                 if raw_rp_end == da && (rflags & 2) == 0 {
                                     emit_diag(diag_out, src, toks, scan_p, "E2007", -1, "top-level `raw(...)` block around `@global_asm` must specify `Asm`");
                                     errs += 1;
@@ -534,7 +527,7 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                         }
                         scan_p -= 1;
                     }
-                    errs += check_top_level_asm_block(toks, src, diag_out, da);
+                    errs += check_top_level_asm_block(inout bm, toks, src, diag_out, da);
                 }
             }
         } else if dk == FC2_DECL_FN {
@@ -557,8 +550,8 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                 errs += 1;
             }
             let lb: i64 = cl_skip_to_brace(toks, sname + 1);
-            if tok_kind(toks, lb) == TOK_LBRACE {
-                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            if rb > lb {
                 var eff_bits: i64 = bf_bits;
                 if eff_bits == 0 { eff_bits = 32; }
                 let ranges: i64 = fmx_ast_new();
@@ -630,21 +623,18 @@ fn is_atomic_order_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return false;
 }
 
-fn check_asm_args(toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64) -> i64 using (FFI) {
-    var _once: bool = true;
-    while _once {
-        _once = false;
+fn check_asm_args(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64, end_p: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
-    let lp: i64 = q + 2;
-    if tok_kind(toks, lp) != TOK_LPAREN {
+    var raw_eid: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, end_p, 0, inout raw_eid, 0, 0);
+    if raw_eid < 0 || fc2_expr_op(bm, expr_id_new(raw_eid)) != FC2_EXPR_AT_INTRINSIC {
         emit_diag(diag_out, src, toks, q, "E1006", fn_pos, "`@asm` requires parenthesized arguments starting with a template string literal");
         return 1;
     }
-    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-    let lim: i64 = rp_end - 1;
-    let a0_s: i64 = lp + 1;
-    let a0_e: i64 = find_expr_arg_end(toks, a0_s, lim);
-    if !is_asm_template_span(toks, a0_s, a0_e) {
+    let ex: ExprId = expr_id_new(raw_eid);
+    let asm_as: i64 = fc2_expr_arg_start(bm, ex);
+    let asm_ac: i64 = fc2_expr_rhs(bm, ex).idx;
+    if asm_ac <= 0 || fc2_expr_op(bm, expr_id_new(fc2_expr_arg_expr_id(bm, asm_as))) != FC2_EXPR_CONST_STR {
         emit_diag(diag_out, src, toks, q, "E1006", fn_pos, "`@asm` template argument must be a string literal or multiline `\\\\` assembly literal");
         errs += 1;
     }
@@ -655,28 +645,43 @@ fn check_asm_args(toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64) -> i6
             fn_lb = fp;
         }
     }
-    var cur: i64 = a0_e;
-    while cur < lim {
-        let cs: i64 = cur + 1;
-        let ce: i64 = find_expr_arg_end(toks, cs, lim);
+    var ci: i64 = 1;
+    while ci < asm_ac {
+        let cl_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, asm_as + ci));
+        if fc2_expr_op(bm, cl_id) != FC2_EXPR_CALL {
+            let cs_err: i64 = if fc2_expr_op_pos(bm, cl_id) > q { fc2_expr_op_pos(bm, cl_id) } else { q };
+            emit_diag(diag_out, src, toks, cs_err, "E1006", fn_pos, "invalid `@asm` clause; expected `out`, `in`, `inout`, or `clobber`");
+            errs += 1;
+            ci += 1;
+            continue;
+        }
+        let cs: i64 = fc2_expr_aux(bm, cl_id);
+        let c_argc: i64 = fc2_expr_rhs(bm, cl_id).idx;
+        let c_as: i64 = fc2_expr_arg_start(bm, cl_id);
         let is_in: bool = tok_is_kw(toks, src, cs, "in");
         let is_op: bool = tok_is_kw(toks, src, cs, "out") || is_in || tok_is_kw(toks, src, cs, "inout");
         let is_cl: bool = tok_is_kw(toks, src, cs, "clobber");
-        if (!is_op && !is_cl) || tok_kind(toks, cs + 1) != TOK_LPAREN {
+        if !is_op && !is_cl {
             emit_diag(diag_out, src, toks, cs, "E1006", fn_pos, "invalid `@asm` clause; expected `out`, `in`, `inout`, or `clobber`");
             errs += 1;
         } else {
-            let cl_rp: i64 = skip_balanced(toks, cs + 1, TOK_LPAREN, TOK_RPAREN);
-            let c0_s: i64 = cs + 2;
-            let c0_e: i64 = find_expr_arg_end(toks, c0_s, cl_rp - 1);
-            if c0_e != c0_s + 1 || tok_kind(toks, c0_s) != TOK_STR {
+            var c0_s: i64 = cs + 2;
+            var c0_is_str: bool = false;
+            if c_argc >= 1 {
+                let c0_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, c_as));
+                if fc2_expr_op(bm, c0_id) == FC2_EXPR_CONST_STR {
+                    c0_is_str = true;
+                    c0_s = fc2_expr_aux(bm, c0_id);
+                }
+            }
+            if !c0_is_str {
                 emit_diag(diag_out, src, toks, c0_s, "E1006", fn_pos, "`@asm` constraint/clobber argument must be a string literal");
                 errs += 1;
             }
-            if is_op && c0_e + 1 >= cl_rp - 1 {
+            if is_op && c_argc < 2 {
                 emit_diag(diag_out, src, toks, cs, "E1007", fn_pos, "`@asm` operand clause requires a constraint string and operand expression");
                 errs += 1;
-            } else if is_op {
+            } else if is_op && c0_is_str {
                 let is_imm_i: bool = tok_str_content_eq(toks, src, c0_s, "i");
                 let is_imm_n: bool = tok_str_content_eq(toks, src, c0_s, "N");
                 if is_imm_i || is_imm_n {
@@ -684,34 +689,47 @@ fn check_asm_args(toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64) -> i6
                         emit_diag(diag_out, src, toks, cs, "E1006", fn_pos, "`@asm` immediate constraint `\"i\"` / `\"N\"` is only valid in `in(...)` clauses");
                         errs += 1;
                     } else {
-                        let sc: i64 = fmx_ast_new();
-                        let ev: i64 = core_eval_module_const_int(toks, src, c0_e + 1, cl_rp - 1, fn_lb, sc);
-                        if fmx_ast_tag(sc, ev) == 0 {
-                            emit_diag(diag_out, src, toks, c0_e + 1, "E1006", fn_pos, "`@asm` immediate constraint `\"i\"` / `\"N\"` requires a compile-time integer constant");
-                            errs += 1;
-                        } else if is_imm_n {
-                            let iv: i64 = fmx_ast_a(sc, ev);
-                            if iv < 0 || iv > 255 {
-                                emit_diag(diag_out, src, toks, c0_e + 1, "E3003", fn_pos, "`@asm` `\"N\"` immediate constraint requires an 8-bit unsigned constant in `0..=255`");
-                                errs += 1;
+                        let c1_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, c_as + 1));
+                        let c1_op: i64 = fc2_expr_op(bm, c1_id);
+                        var ok_imm: bool = false;
+                        var iv: i64 = 0;
+                        if c1_op == FC2_EXPR_CONST_INT {
+                            ok_imm = true;
+                            iv = fc2_expr_aux(bm, c1_id);
+                        } else if c1_op == FC2_EXPR_UNOP && fc2_expr_aux(bm, c1_id) == TOK_MINUS {
+                            let sub_id: ExprId = fc2_expr_lhs(bm, c1_id);
+                            if fc2_expr_op(bm, sub_id) == FC2_EXPR_CONST_INT {
+                                ok_imm = true;
+                                iv = -fc2_expr_aux(bm, sub_id);
                             }
+                        } else {
+                            let sc: i64 = fmx_ast_new();
+                            let cl_rp: i64 = fc2_expr_op_pos(bm, cl_id);
+                            let ev_end: i64 = if cl_rp > c0_s + 2 { cl_rp - 1 } else { end_p };
+                            let ev: i64 = core_eval_module_const_int(toks, src, c0_s + 2, ev_end, fn_lb, sc);
+                            if fmx_ast_tag(sc, ev) != 0 {
+                                ok_imm = true;
+                                iv = fmx_ast_a(sc, ev);
+                            }
+                            fmx_ast_free(sc);
                         }
-                        fmx_ast_free(sc);
+                        if !ok_imm {
+                            emit_diag(diag_out, src, toks, c0_s + 2, "E1006", fn_pos, "`@asm` immediate constraint `\"i\"` / `\"N\"` requires a compile-time integer constant");
+                            errs += 1;
+                        } else if is_imm_n && (iv < 0 || iv > 255) {
+                            emit_diag(diag_out, src, toks, c0_s + 2, "E3003", fn_pos, "`@asm` `\"N\"` immediate constraint requires an 8-bit unsigned constant in `0..=255`");
+                            errs += 1;
+                        }
                     }
                 }
             }
         }
-        cur = ce;
+        ci += 1;
     }
     return errs;
-    }
-    return 0;
 }
 
-fn check_atomic_args(toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64) -> i64 using (FFI) {
-    var _once: bool = true;
-    while _once {
-        _once = false;
+fn check_atomic_args(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64, end_p: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     let name_pos: i64 = q + 1;
     var exp_args: i64 = 3;
@@ -720,49 +738,32 @@ fn check_atomic_args(toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64) ->
     } else if tok_is_kw(toks, src, name_pos, "atomic_load") {
         exp_args = 2;
     }
-    let lp: i64 = cl_skip_turbofish_opt(toks, q + 2);
-    if tok_kind(toks, lp) != TOK_LPAREN {
+    var at_as: i64 = -1;
+    var at_ac: i64 = 0;
+    if !cl_p32_parse_at_intrinsic(inout bm, toks, src, q, end_p, inout at_as, inout at_ac) {
         emit_diag_ident(diag_out, src, toks, q, "E1007", fn_pos, "missing argument list in `@", name_pos, "`");
         return 1;
     }
-    let rp_end: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-    let lim: i64 = rp_end - 1;
-    var acount: i64 = 0;
-    var last_s: i64 = -1;
-    var last_e: i64 = -1;
-    var cur: i64 = lp + 1;
-    while cur < lim {
-        let ae: i64 = find_expr_arg_end(toks, cur, lim);
-        if ae > cur {
-            acount += 1;
-            last_s = cur;
-            last_e = ae;
-        }
-        if ae < lim {
-            cur = ae + 1;
-        } else {
-            break;
-        }
-    }
-    if acount != exp_args {
+    if at_ac != exp_args {
         emit_diag_ident(diag_out, src, toks, q, "E1007", fn_pos, "argument count mismatch in `@", name_pos, "`");
         errs += 1;
-    } else if last_s < 0 || last_e != last_s + 1 || !is_atomic_order_kw(toks, src, last_s) {
-        emit_diag_with_hint(
-            diag_out,
-            src,
-            toks,
-            q,
-            "E1006",
-            fn_pos,
-            "invalid atomic memory ordering",
-            "use one of `Relaxed`, `Acquire`, `Release`, `AcqRel`, or `SeqCst`"
-        );
-        errs += 1;
+    } else {
+        let last_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, at_as + at_ac - 1));
+        if fc2_expr_op(bm, last_id) != FC2_EXPR_IDENT || !is_atomic_order_kw(toks, src, fc2_expr_aux(bm, last_id)) {
+            emit_diag_with_hint(
+                diag_out,
+                src,
+                toks,
+                q,
+                "E1006",
+                fn_pos,
+                "invalid atomic memory ordering",
+                "use one of `Relaxed`, `Acquire`, `Release`, `AcqRel`, or `SeqCst`"
+            );
+            errs += 1;
+        }
     }
     return errs;
-    }
-    return 0;
 }
 
 fn raw_ptr_type_starts_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -787,10 +788,10 @@ fn ptr_env_push_tok(toks: i64, env: i64, head: i64, name_tok: i64, is_ptr: bool)
 
 fn collect_param_ptr_env(toks: i64, src: i64, lparen_pos: i64, env: i64) -> i64 using (FFI) {
     var head: i64 = -1;
-    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
+    let end_p: i64 = cl_skip_balanced_opt(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
+    if end_p <= lparen_pos {
         return head;
     }
-    let end_p: i64 = skip_balanced(toks, lparen_pos, TOK_LPAREN, TOK_RPAREN);
     var p: i64 = lparen_pos + 1;
     while p < end_p - 1 && tok_kind(toks, p) != TOK_EOF {
         while p < end_p - 1 && cl_is_param_mod_kw(toks, src, p) {
@@ -955,7 +956,7 @@ fn cl_p32_scan_span(
         var raw_rp_end: i64 = -1;
         var sub_end: i64 = -1;
         var rflags: i64 = 0;
-        if cl_raw_info(toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
+        if cl_raw_info(inout bm, toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
             var next_depth: i64 = raw_mem_depth;
             var next_asm: i64 = raw_asm_depth;
             if (rflags & 1) != 0 { next_depth += 1; }
@@ -982,7 +983,6 @@ fn cl_p32_scan_span(
         }
         if k == TOK_AT {
             let q1: i64 = q + 1;
-            let k2: i64 = tok_kind(toks, q + 2);
             // `@bf_get` / `@bf_set` validation (#43 P3.2)
             let is_bf_set: bool = tok_is_kw(toks, src, q1, "bf_set");
             if is_bf_set || tok_is_kw(toks, src, q1, "bf_get") {
@@ -1082,11 +1082,11 @@ fn cl_p32_scan_span(
                     );
                     errs += 1;
                 }
-                errs += check_asm_args(toks, src, diag_out, q, fn_pos);
+                errs += check_asm_args(inout bm, toks, src, diag_out, q, fn_pos, end_p);
             }
             // `@atomic_*` explicit memory ordering validation (#32)
             if tok_is_kw(toks, src, q1, "atomic_fence") || tok_is_kw(toks, src, q1, "atomic_load") || tok_is_kw(toks, src, q1, "atomic_store") || tok_is_kw(toks, src, q1, "atomic_fetch_add") {
-                errs += check_atomic_args(toks, src, diag_out, q, fn_pos);
+                errs += check_atomic_args(inout bm, toks, src, diag_out, q, fn_pos, end_p);
             }
             // `@heap_*` / raw pointer & volatile intrinsics require enclosing `raw(Mem)`
             let is_vol: bool = tok_is_kw(toks, src, q1, "volatile_read") || tok_is_kw(toks, src, q1, "volatile_write");
@@ -1099,7 +1099,7 @@ fn cl_p32_scan_span(
                     errs += 1;
                 }
             }
-            let has_tb: bool = k2 == TOK_DOT && tok_kind(toks, q + 3) == TOK_LBRACKET;
+            let has_tb: bool = cl_skip_turbofish_opt(toks, q + 2) > q + 2;
             if is_vol && has_tb && !cl_is_single_scalar_turbofish(toks, src, q) {
                 emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "`@", q1, "` requires a non-tearing scalar width (1, 2, 4, or 8 bytes)");
                 errs += 1;
@@ -1539,6 +1539,7 @@ fn check_no_recursion_cycles(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
 }
 
 fn cl_sv_scan_span(
+    inout bm: FcoreV2Module,
     toks: i64, src: i64, diag_out: i64,
     start_p: i64, end_p: i64, fn_pos: i64,
     raw_mem_depth: i64, static_vars: i64, sv_count: i64,
@@ -1555,17 +1556,18 @@ fn cl_sv_scan_span(
         var raw_rp_end: i64 = -1;
         var sub_end: i64 = -1;
         var rflags: i64 = 0;
-        if cl_raw_info(toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
+        if cl_raw_info(inout bm, toks, src, q, end_p, inout raw_rp_end, inout sub_end, inout rflags) {
             if (rflags & 1) == 0 {
-                errs += cl_sv_scan_span(toks, src, diag_out, raw_rp_end + 1, sub_end - 1, fn_pos, 0, static_vars, sv_count, local_env, cur_head);
+                errs += cl_sv_scan_span(inout bm, toks, src, diag_out, raw_rp_end + 1, sub_end - 1, fn_pos, 0, static_vars, sv_count, local_env, cur_head);
             }
             q = sub_end;
             continue;
         }
         if k == TOK_AT && (tok_is_kw(toks, src, q + 1, "atomic_load") || tok_is_kw(toks, src, q + 1, "atomic_store") || tok_is_kw(toks, src, q + 1, "atomic_fetch_add")) {
-            let lp: i64 = cl_skip_turbofish_opt(toks, q + 2);
-            if tok_kind(toks, lp) == TOK_LPAREN {
-                q = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+            var a_eid: i64 = -1;
+            let next_q: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, end_p, 0, inout a_eid, 0, 0);
+            if a_eid >= 0 && fc2_expr_op(bm, expr_id_new(a_eid)) == FC2_EXPR_AT_INTRINSIC && next_q > q {
+                q = next_q;
                 continue;
             }
         }
@@ -1592,7 +1594,7 @@ fn cl_sv_scan_span(
 }
 
 fn cl_sv_walk_mod_block(
-    bm: FcoreV2Module, blk_id: i64,
+    inout bm: FcoreV2Module, blk_id: i64,
     toks: i64, src: i64, diag_out: i64, fn_pos: i64,
     raw_mem_depth: i64, static_vars: i64, sv_count: i64,
     local_env: i64, lhead: i64
@@ -1607,38 +1609,59 @@ fn cl_sv_walk_mod_block(
         let sk: i64 = fc2_mod_stmt_kind(bm, sid);
         if sk == FC2_STMT_UNSAFE_SCOPED {
             let add_mem: i64 = if (fc2_mod_stmt_a0(bm, sid) & 1) != 0 { 1 } else { 0 };
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
+            let sub_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+            errs += cl_sv_walk_mod_block(inout bm, sub_blk, toks, src, diag_out, fn_pos, raw_mem_depth + add_mem, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_BLOCK {
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let sub_blk: i64 = fc2_mod_stmt_p0(bm, sid);
+            errs += cl_sv_walk_mod_block(inout bm, sub_blk, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_LET {
             let tident: i64 = fc2_mod_stmt_p0(bm, sid);
             if fc2_mod_stmt_a1(bm, sid) != 0 {
-                errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p2(bm, sid), fc2_mod_stmt_a0(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                let sp_s: i64 = fc2_mod_stmt_p2(bm, sid);
+                let sp_e: i64 = fc2_mod_stmt_a0(bm, sid);
+                errs += cl_sv_scan_span(inout bm, toks, src, diag_out, sp_s, sp_e, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
             }
             if tident >= 0 {
                 cur_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, tident), fmx_ast_b(toks, tident), cur_head);
             }
         } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p0(bm, sid) + 1, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p1(bm, sid), fc2_mod_stmt_p2(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let lp_s: i64 = fc2_mod_stmt_p0(bm, sid);
+            let rp_s: i64 = fc2_mod_stmt_p1(bm, sid);
+            let rp_e: i64 = fc2_mod_stmt_p2(bm, sid);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, lp_s, lp_s + 1, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, rp_s, rp_e, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR {
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let sp_s: i64 = fc2_mod_stmt_p0(bm, sid);
+            let sp_e: i64 = fc2_mod_stmt_p1(bm, sid);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, sp_s, sp_e, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_IF {
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_a0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+            let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+            let tb: i64 = fc2_mod_stmt_p2(bm, sid);
+            let eb: i64 = fc2_mod_stmt_a0(bm, sid);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, cs, ce, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(inout bm, tb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(inout bm, eb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
             var ei_sid: i64 = fc2_mod_stmt_a1(bm, sid);
             while ei_sid >= 0 {
-                errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, ei_sid), fc2_mod_stmt_p1(bm, ei_sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-                errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-                errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_a0(bm, ei_sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                let ei_cs: i64 = fc2_mod_stmt_p0(bm, ei_sid);
+                let ei_ce: i64 = fc2_mod_stmt_p1(bm, ei_sid);
+                let ei_tb: i64 = fc2_mod_stmt_p2(bm, ei_sid);
+                let ei_eb: i64 = fc2_mod_stmt_a0(bm, ei_sid);
+                errs += cl_sv_scan_span(inout bm, toks, src, diag_out, ei_cs, ei_ce, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                errs += cl_sv_walk_mod_block(inout bm, ei_tb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                errs += cl_sv_walk_mod_block(inout bm, ei_eb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
                 ei_sid = fc2_mod_stmt_a1(bm, ei_sid);
             }
         } else if sk == FC2_STMT_WHILE {
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+            let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+            let wb: i64 = fc2_mod_stmt_p2(bm, sid);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, cs, ce, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            errs += cl_sv_walk_mod_block(inout bm, wb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_LOOP_LABELED {
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let lb: i64 = fc2_mod_stmt_p0(bm, sid);
+            errs += cl_sv_walk_mod_block(inout bm, lb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
         } else if sk == FC2_STMT_FOR_RANGE {
             var loop_head: i64 = cur_head;
             let idx_t: i64 = fc2_mod_stmt_p0(bm, sid);
@@ -1649,14 +1672,18 @@ fn cl_sv_walk_mod_block(
                 let it_t: i64 = fc2_mod_stmt_p1(bm, sid);
                 loop_head = fmx_ast_push(local_env, 1, fmx_ast_a(toks, it_t), fmx_ast_b(toks, it_t), loop_head);
             }
-            errs += cl_sv_walk_mod_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, loop_head);
+            let fb: i64 = fc2_mod_stmt_p2(bm, sid);
+            errs += cl_sv_walk_mod_block(inout bm, fb, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, loop_head);
         } else if sk == FC2_STMT_MATCH_STMT {
-            errs += cl_sv_scan_span(toks, src, diag_out, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid), fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+            let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+            let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+            errs += cl_sv_scan_span(inout bm, toks, src, diag_out, cs, ce, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
             let arm_s: i64 = fc2_mod_stmt_p2(bm, sid);
             let arm_c: i64 = fc2_mod_stmt_a0(bm, sid);
             var ai: i64 = 0;
             while ai < arm_c {
-                errs += cl_sv_walk_mod_block(bm, fc2_match_arm_body(bm, arm_s + ai), toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
+                let arm_b: i64 = fc2_match_arm_body(bm, arm_s + ai);
+                errs += cl_sv_walk_mod_block(inout bm, arm_b, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, cur_head);
                 ai += 1;
             }
         }
@@ -1680,7 +1707,7 @@ fn check_static_var_block(
 ) -> i64 using (FFI) {
     var bm: FcoreV2Module = fc2_module_new();
     let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, block_start + 1, block_end - 1);
-    let errs: i64 = cl_sv_walk_mod_block(bm, root_blk, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, lhead);
+    let errs: i64 = cl_sv_walk_mod_block(inout bm, root_blk, toks, src, diag_out, fn_pos, raw_mem_depth, static_vars, sv_count, local_env, lhead);
     fc2_module_free(bm);
     return errs;
 }
@@ -1863,19 +1890,19 @@ fn check_extern_variadic_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
         fmx_ast_free(var_fns);
         return 0;
     }
+    var bm: FcoreV2Module = fc2_module_new();
     var hi2: i64 = 0;
     while hi2 < v2.n_fn_hdrs {
         let fn_name_pos: i64 = fc2_fn_hdr_name(v2, hi2);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi2);
         if fn_name_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi2) {
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi2);
-            var bm: FcoreV2Module = fc2_module_new();
             let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
             errs += cl_ev_walk_block(bm, toks, src, diag_out, fn_name_pos, var_fns, vf_count, root_blk);
-            fc2_module_free(bm);
         }
         hi2 += 1;
     }
+    fc2_module_free(bm);
     fmx_ast_free(var_fns);
     return errs;
 }
@@ -1932,9 +1959,10 @@ fn cc_chk_is_left_boundary(toks: i64, src: i64, q: i64) -> bool using (FFI) {
 
 fn cc_chk_scan_operand_fwd(toks: i64, src: i64, start: i64) -> i64 using (FFI) {
     var q: i64 = start;
-    while tok_kind(toks, q) != TOK_EOF {
-        if cc_chk_rel_dir(toks, q) != 0 { return q; }
+    while true {
         let k: i64 = tok_kind(toks, q);
+        if k == TOK_EOF { break; }
+        if cc_chk_rel_dir(toks, q) != 0 { return q; }
         if k == TOK_LPAREN { q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN); continue; }
         if k == TOK_LBRACKET { q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET); continue; }
         if k == TOK_LBRACE && q > 0 && tok_kind(toks, q - 1) == TOK_DOT {
@@ -2037,8 +2065,9 @@ fn check_chained_cmp_syntax(toks: i64, src: i64, diag_out: i64) -> i64 using (FF
     var p: i64 = 0;
     var stmt_start: i64 = 0;
     var brace_depth: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
+    while true {
         let tk: i64 = tok_kind(toks, p);
+        if tk == TOK_EOF { break; }
         if tk == TOK_LBRACE {
             brace_depth += 1;
             if !(p > 0 && tok_kind(toks, p - 1) == TOK_DOT) { stmt_start = p + 1; }
@@ -2428,8 +2457,9 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                     gen_scope_end = fc2_fn_hdr_body_end(v2, g_hi);
                 } else {
                     let sb: i64 = cl_skip_to_brace_or_semi(toks, fmx_ast_b(v2.decls, di_s) + 1);
-                    if tok_kind(toks, sb) == TOK_LBRACE {
-                        gen_scope_end = skip_balanced(toks, sb, TOK_LBRACE, TOK_RBRACE);
+                    let sb_end: i64 = cl_skip_balanced_opt(toks, sb, TOK_LBRACE, TOK_RBRACE);
+                    if sb_end > sb {
+                        gen_scope_end = sb_end;
                     } else {
                         gen_scope_end = sb + 1;
                     }
@@ -2535,8 +2565,8 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             let is_res: bool = is_explicit_resilient || (mod_resilient && is_pub && !is_explicit_frozen);
             if is_res && sname_pos >= 0 && tok_kind(toks, sname_pos) == TOK_IDENT {
                 let lb: i64 = cl_skip_to_brace(toks, sname_pos + 1);
-                if tok_kind(toks, lb) == TOK_LBRACE {
-                    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                let rb: i64 = cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                if rb > lb {
                     var fp: i64 = lb + 1;
                     while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
                         while tok_kind(toks, fp) == TOK_AT {
@@ -2677,8 +2707,8 @@ fn cl_check_vla_layout_query(
         }
         qp = qrb;
     }
-    if tok_kind(toks, qp) == TOK_LPAREN {
-        let qrp: i64 = skip_balanced(toks, qp, TOK_LPAREN, TOK_RPAREN);
+    let qrp: i64 = cl_skip_balanced_opt(toks, qp, TOK_LPAREN, TOK_RPAREN);
+    if qrp > qp {
         let direct_vla: i64 = vla_span_contains_type(toks, src, qp + 1, qrp - 1);
         let var_vla: bool = n_vla_vars > 0 && tok_kind(toks, qp + 1) == TOK_IDENT && vla_vars_contains(vla_vars, n_vla_vars, toks, src, qp + 1);
         if direct_vla >= 0 || var_vla {
@@ -2819,6 +2849,7 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
 
     // Pass 2: Extended `E6002` — forbid `Vla[T]` in `sizeof`/`alignof`/`offset_of`,
     //         in `struct` fields, and across C/FMX1 ABI using v2.decls.
+    var bm: FcoreV2Module = fc2_module_new();
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fmx_ast_tag(v2.decls, di);
@@ -2826,8 +2857,8 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         if dk == FC2_DECL_STRUCT {
             let sname_pos: i64 = fmx_ast_b(v2.decls, di);
             let lb: i64 = cl_skip_to_brace(toks, sname_pos + 1);
-            if sname_pos >= 0 && tok_kind(toks, lb) == TOK_LBRACE {
-                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = if sname_pos >= 0 { cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE) } else { lb };
+            if rb > lb {
                 var fp: i64 = lb + 1;
                 while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
                     while tok_kind(toks, fp) == TOK_AT {
@@ -2918,10 +2949,8 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             }
             if hi >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-                var bm: FcoreV2Module = fc2_module_new();
                 let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cur + 1, body_end - 1);
                 cl_vla_walk_mod_block(bm, root_blk, toks, src, diag_out, fn_pos, vla_vars, inout n_vla_vars, inout errs);
-                fc2_module_free(bm);
             }
             fmx_ast_free(vla_vars);
         } else if dk == FC2_DECL_GLOBAL {
@@ -2932,6 +2961,7 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         di += 1;
     }
 
+    fc2_module_free(bm);
     return errs;
 }
 
