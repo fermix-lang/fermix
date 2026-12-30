@@ -31,9 +31,12 @@ const FC2_STMT_ASSERT: i64 = 15;
 const FC2_STMT_UNSAFE_SCOPED: i64 = 16;
 const FC2_STMT_COMPTIME_BLOCK: i64 = 17;
 const FC2_STMT_LET_TUPLE: i64 = 18;
+const FC2_STMT_ERASED: i64 = 19;
+const FC2_STMT_INOUT_BIND: i64 = 20;
+const FC2_STMT_LET_STRUCT: i64 = 21;
 
 const FC2_STMT_KIND_MIN: i64 = 1;
-const FC2_STMT_KIND_MAX: i64 = 18;
+const FC2_STMT_KIND_MAX: i64 = 21;
 
 // ---- Binding Mutability Flags (FC2_STMT_LET aux word) ----
 const FC2_LET_IMMUT: i64 = 0;
