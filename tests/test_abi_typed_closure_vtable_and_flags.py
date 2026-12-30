@@ -415,6 +415,87 @@ int main(int argc, char **argv) {
         bad_res = _run([str(harness_bin), "incompat"])
         self.assertNotEqual(bad_res.returncode, 0, "Unknown INCOMPAT bit must trap in fmx_thread_spawn_owned")
 
+    def test_runtime_spawn_owned_null_env_executes_callback(self) -> None:
+        harness = self.work / "spawn_owned_null_env.c"
+        harness_bin = _exe(self.work / "spawn_owned_null_env")
+        runtime_c = ROOT / "runtime" / "fermix_std.c"
+        harness.write_text(
+            """#include <stdint.h>
+#include <stddef.h>
+#include <stdatomic.h>
+
+#define FERMIX_ABI_MAGIC UINT32_C(0x464D5831)
+#define FERMIX_ABI_MAJOR 1U
+
+typedef struct FmxAbiHeader {
+    uint32_t abi_magic;
+    uint16_t abi_major;
+    uint16_t abi_minor;
+    uint32_t struct_bytes;
+    uint32_t flags;
+} FmxAbiHeader;
+
+typedef struct FmxClosureVTable {
+    FmxAbiHeader header;
+    void (*drop)(void *env);
+} FmxClosureVTable;
+
+typedef struct FmxClosureVTable_i64_unit {
+    FmxAbiHeader header;
+    void (*drop)(void *env);
+    void (*call)(void *env, int64_t arg);
+} FmxClosureVTable_i64_unit;
+
+typedef struct FmxOwnedClosure {
+    void *env;
+    const FmxClosureVTable *vtable;
+} FmxOwnedClosure;
+
+extern int64_t fmx_thread_spawn_owned(FmxOwnedClosure closure, int64_t arg);
+extern int64_t fmx_thread_join(int64_t tid);
+
+static _Atomic int64_t g_called = 0;
+static _Atomic int64_t g_arg = 0;
+
+static void worker_call_null_env(void *env, int64_t arg) {
+    if (env == NULL) {
+        atomic_store(&g_arg, arg);
+        atomic_fetch_add(&g_called, 1);
+    }
+}
+
+int main(void) {
+    FmxClosureVTable_i64_unit vt = {
+        {
+            FERMIX_ABI_MAGIC,
+            FERMIX_ABI_MAJOR,
+            0U,
+            (uint32_t)sizeof(FmxClosureVTable_i64_unit),
+            0U
+        },
+        NULL,
+        worker_call_null_env
+    };
+    FmxOwnedClosure cl = { NULL, (const FmxClosureVTable *)&vt };
+    int64_t tid = fmx_thread_spawn_owned(cl, 77);
+    if (fmx_thread_join(tid) != 0) return 2;
+    if (atomic_load(&g_called) != 1) return 3;
+    if (atomic_load(&g_arg) != 77) return 4;
+    return 0;
+}
+""",
+            encoding="utf-8",
+        )
+        cflags = [self.cc, "-std=c23", "-O2", "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wextra", "-Werror"]
+        if _supports_flag(self.cc, "-Wcast-function-type-strict", self.work):
+            cflags.append("-Wcast-function-type-strict")
+        link_libs = ["-lpthread"] if sys.platform != "win32" else []
+        cc_res = _run([*cflags, str(harness), str(runtime_c), *link_libs, "-o", str(harness_bin)])
+        self.assertEqual(cc_res.returncode, 0, f"{cc_res.stdout}\n{cc_res.stderr}")
+
+        run_res = _run([str(harness_bin)])
+        self.assertEqual(run_res.returncode, 0, f"{run_res.stdout}\n{run_res.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()
