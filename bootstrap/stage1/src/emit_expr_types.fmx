@@ -2087,6 +2087,49 @@ fn emit_volatile_type_tag(stream: i64, src: i64, out: i64, tp: i64) -> bool usin
 }
 
 // --- Left-to-right ANF call argument sequencing (fermix#432) ---
+fn anf_expr_has_side_effect_ir(em: FcoreV2Module, eid: ExprId, depth: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 24 {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(em, eid);
+    if op == FC2_EXPR_CALL
+        || op == FC2_EXPR_METHOD_CALL
+        || op == FC2_EXPR_AWAIT
+        || op == FC2_EXPR_VSETVL
+        || op == FC2_EXPR_AT_INTRINSIC
+        || op == FC2_EXPR_TRY
+        || op == FC2_EXPR_CATCH {
+        return true;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = fc2_expr_aux(em, eid);
+        let base: ExprId = fc2_load_base(em, load_id_new(lid));
+        let off: ExprId = fc2_load_offset(em, lid);
+        return anf_expr_has_side_effect_ir(em, base, depth + 1)
+            || anf_expr_has_side_effect_ir(em, off, depth + 1);
+    }
+    if op == FC2_EXPR_FIELD {
+        return anf_expr_has_side_effect_ir(em, fc2_expr_lhs(em, eid), depth + 1);
+    }
+    if op == FC2_EXPR_INDEX {
+        return anf_expr_has_side_effect_ir(em, fc2_expr_lhs(em, eid), depth + 1)
+            || anf_expr_has_side_effect_ir(em, fc2_expr_rhs(em, eid), depth + 1);
+    }
+    if op == FC2_EXPR_SLICE {
+        return anf_expr_has_side_effect_ir(em, fc2_expr_lhs(em, eid), depth + 1)
+            || anf_expr_has_side_effect_ir(em, fc2_expr_rhs(em, eid), depth + 1)
+            || anf_expr_has_side_effect_ir(em, expr_id_new(fc2_expr_aux(em, eid)), depth + 1);
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST {
+        return anf_expr_has_side_effect_ir(em, fc2_expr_lhs(em, eid), depth + 1);
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE {
+        return anf_expr_has_side_effect_ir(em, fc2_expr_lhs(em, eid), depth + 1)
+            || anf_expr_has_side_effect_ir(em, fc2_expr_rhs(em, eid), depth + 1);
+    }
+    return false;
+}
+
 fn anf_arg_has_side_effect_ir(inout em: FcoreV2Module, stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
     if s >= e {
         return false;
@@ -2094,7 +2137,7 @@ fn anf_arg_has_side_effect_ir(inout em: FcoreV2Module, stream: i64, src: i64, s:
     var eid: i64 = -1;
     let np: i64 = fc2_parse_expr_bin_strict(inout em, stream, src, s, e, 0, inout eid, 0, 0);
     if np == e && eid >= 0 {
-        return fc2_expr_has_side_effect(em, expr_id_new(eid), 0);
+        return anf_expr_has_side_effect_ir(em, expr_id_new(eid), 0);
     }
     return true;
 }
