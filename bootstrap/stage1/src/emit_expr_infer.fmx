@@ -161,6 +161,9 @@ fn ei_is_pure_int_lit(stream: i64, src: i64, s: i64, e: i64, allow_plus: bool) -
     if n == 2 && allow_plus && tok_kind(stream, s) == TOK_PLUS {
         parse_s = s + 1;
     }
+    if parse_s + 1 < e && tok_num_suffix_pos(stream, src, parse_s) >= 0 {
+        return false;
+    }
     var em: FcoreV2Module = fc2_module_new();
     var eid: i64 = -1;
     let np: i64 = fc2_parse_expr_bin_strict(inout em, stream, src, parse_s, e, -1, inout eid, 0, 0);
