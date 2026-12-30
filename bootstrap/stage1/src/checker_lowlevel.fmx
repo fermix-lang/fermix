@@ -273,58 +273,53 @@ fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, na
             return errs;
         }
         let rb: i64 = fc2_fn_hdr_body_end(v2, hi);
-        var bp: i64 = lb + 1;
+        var bm: FcoreV2Module = fc2_module_new();
+        let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, rb - 1);
         var asm_count: i64 = 0;
         var body_errs: i64 = 0;
-        while bp < rb - 1 {
-            let bpk: i64 = tok_kind(toks, bp);
-            if bpk == TOK_EOF {
-                break;
-            }
-            if bpk == TOK_SEMI {
-                bp += 1;
+        let top_cnt: i64 = fc2_mod_block_count(bm, root_blk);
+        var ti: i64 = 0;
+        while ti < top_cnt {
+            let sid: i64 = fc2_mod_block_item(bm, root_blk, ti);
+            let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+            if sk == FC2_STMT_EXPR && fc2_mod_stmt_p1(bm, sid) <= fc2_mod_stmt_p0(bm, sid) {
+                ti += 1;
                 continue;
             }
-            var rp_end: i64 = -1;
-            var irb: i64 = -1;
-            var rflags: i64 = 0;
-            if cl_raw_info(toks, src, bp, rb, inout rp_end, inout irb, inout rflags) {
-                if (rflags & 2) == 0 {
-                    emit_diag(diag_out, src, toks, bp, "E2007", fn_pos, "`@naked` function `raw(...)` block must specify `Asm`");
+            if sk == FC2_STMT_UNSAFE_SCOPED {
+                if (fc2_mod_stmt_a0(bm, sid) & 2) == 0 {
+                    emit_diag(diag_out, src, toks, fc2_mod_stmt_p0(bm, sid), "E2007", fn_pos, "`@naked` function `raw(...)` block must specify `Asm`");
                     errs += 1;
                     body_errs += 1;
                 }
-                if tok_kind(toks, rp_end) == TOK_LBRACE {
-                    var ip: i64 = rp_end + 1;
-                    while ip < irb - 1 {
-                        let ipk: i64 = tok_kind(toks, ip);
-                        if ipk == TOK_EOF {
-                            break;
-                        }
-                        if ipk == TOK_SEMI {
-                            ip += 1;
-                            continue;
-                        }
-                        if ipk == TOK_AT && tok_is_kw(toks, src, ip + 1, "asm") && tok_kind(toks, ip + 2) == TOK_LPAREN {
-                            asm_count += 1;
-                            ip = skip_balanced(toks, ip + 2, TOK_LPAREN, TOK_RPAREN);
-                            if tok_kind(toks, ip) == TOK_SEMI { ip += 1; }
-                            continue;
-                        }
-                        emit_diag(diag_out, src, toks, ip, "E1006", fn_pos, "`@naked` function body may only contain `raw(Asm) { @asm(...); }` statements");
+                let iblk: i64 = fc2_mod_stmt_p2(bm, sid);
+                let icnt: i64 = fc2_mod_block_count(bm, iblk);
+                var ii: i64 = 0;
+                while ii < icnt {
+                    let isid: i64 = fc2_mod_block_item(bm, iblk, ii);
+                    let isk: i64 = fc2_mod_stmt_kind(bm, isid);
+                    let ip0: i64 = fc2_mod_stmt_p0(bm, isid);
+                    if isk == FC2_STMT_EXPR && fc2_mod_stmt_p1(bm, isid) <= ip0 {
+                        ii += 1;
+                        continue;
+                    }
+                    if isk == FC2_STMT_EXPR && tok_kind(toks, ip0) == TOK_AT && tok_is_kw(toks, src, ip0 + 1, "asm") && tok_kind(toks, ip0 + 2) == TOK_LPAREN {
+                        asm_count += 1;
+                    } else {
+                        emit_diag(diag_out, src, toks, ip0, "E1006", fn_pos, "`@naked` function body may only contain `raw(Asm) { @asm(...); }` statements");
                         errs += 1;
                         body_errs += 1;
-                        ip = cl_skip_stmt_in_body(toks, ip, irb - 1);
                     }
-                    bp = irb;
-                    continue;
+                    ii += 1;
                 }
+            } else {
+                emit_diag(diag_out, src, toks, fc2_mod_stmt_p0(bm, sid), "E1006", fn_pos, "`@naked` function body may only contain `raw(Asm) { @asm(...); }` statements");
+                errs += 1;
+                body_errs += 1;
             }
-            emit_diag(diag_out, src, toks, bp, "E1006", fn_pos, "`@naked` function body may only contain `raw(Asm) { @asm(...); }` statements");
-            errs += 1;
-            body_errs += 1;
-            bp = cl_skip_stmt_in_body(toks, bp, rb - 1);
+            ti += 1;
         }
+        fc2_module_free(bm);
         if asm_count == 0 && body_errs == 0 {
             emit_diag(diag_out, src, toks, lb, "E1006", fn_pos, "`@naked` function body must contain at least one `raw(Asm) { @asm(...); }` statement");
             errs += 1;
@@ -335,6 +330,7 @@ fn check_naked_fn_decl(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, na
 }
 
 fn cl_errdefer_walk_block(bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, fn_name: i64, bid: i64) -> i64 using (FFI) {
+    if bid < 0 { return 0; }
     var errs: i64 = 0;
     let count: i64 = fc2_mod_block_count(bm, bid);
     var i: i64 = 0;
@@ -350,12 +346,12 @@ fn cl_errdefer_walk_block(bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_p0(bm, sid));
         } else if kind == FC2_STMT_IF {
             errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_p2(bm, sid));
-            let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
-            let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
-            if else_if_sid >= 0 {
-                errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_p2(bm, else_if_sid));
-            } else if else_blk >= 0 {
-                errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, else_blk);
+            errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_a0(bm, sid));
+            var ei_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+            while ei_sid >= 0 {
+                errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_p2(bm, ei_sid));
+                errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_a0(bm, ei_sid));
+                ei_sid = fc2_mod_stmt_a1(bm, ei_sid);
             }
         } else if kind == FC2_STMT_WHILE {
             errs += cl_errdefer_walk_block(bm, toks, src, diag_out, fn_name, fc2_mod_stmt_p2(bm, sid));
