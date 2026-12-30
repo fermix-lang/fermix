@@ -600,52 +600,6 @@ fn catch_arm_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool 
     if is_catch_direct_jump_kw(stream, src, pos) {
         return true;
     }
-    if tok_kind(stream, pos) == TOK_LBRACE {
-        let rb: i64 = skip_fn_body(stream, pos);
-        return catch_block_diverges(stream, src, pos, rb, in_switch);
-    }
-    if tok_is_kw(stream, src, pos, "if") {
-        var st: FcoreV2Module = fc2_module_new();
-        var _np: i64 = pos;
-        let sid: i64 = fc2_lower_mod_if(inout st, stream, src, pos, pos + 1048576, inout _np);
-        let res: bool = sid >= 0 && catch_mod_stmt_diverges(st, sid, stream, src, in_switch);
-        fc2_module_free(st);
-        return res;
-    }
-    if tok_is_kw(stream, src, pos, "match") {
-        var st: FcoreV2Module = fc2_module_new();
-        var _np: i64 = pos;
-        let sid: i64 = fc2_lower_mod_match(inout st, stream, src, pos, pos + 1048576, inout _np);
-        let res: bool = sid >= 0 && catch_mod_stmt_diverges(st, sid, stream, src, in_switch);
-        fc2_module_free(st);
-        return res;
-    }
-    let is_loop_kw: bool = tok_is_kw(stream, src, pos, "loop");
-    if is_loop_kw || tok_is_kw(stream, src, pos, "break") {
-        var st: FcoreV2Module = fc2_module_new();
-        let lim: i64 = if is_loop_kw {
-            if tok_kind(stream, pos + 1) == TOK_LBRACE { skip_fn_body(stream, pos + 1) } else { pos }
-        } else {
-            pos + 4
-        };
-        let root_blk: i64 = fc2_lower_mod_block(inout st, stream, src, pos, lim);
-        let res: bool = fc2_mod_block_count(st, root_blk) > 0
-            && catch_mod_stmt_diverges(st, fc2_mod_block_item(st, root_blk, 0), stream, src, in_switch);
-        fc2_module_free(st);
-        return res;
-    }
-    if tok_is_kw(stream, src, pos, "raw") {
-        if tok_kind(stream, pos + 1) == TOK_LBRACE {
-            let rrb: i64 = skip_fn_body(stream, pos + 1);
-            return catch_block_diverges(stream, src, pos + 1, rrb, in_switch);
-        }
-        var rm: FcoreV2Module = fc2_module_new();
-        var _rnp: i64 = pos;
-        let rsid: i64 = fc2_lower_mod_raw(inout rm, stream, src, pos, pos + 1048576, inout _rnp);
-        let res: bool = rsid >= 0 && catch_mod_block_diverges(rm, fc2_mod_stmt_p2(rm, rsid), stream, src, in_switch);
-        fc2_module_free(rm);
-        return res;
-    }
     if tok_is_kw(stream, src, pos, "with") && tok_kind(stream, pos + 1) == TOK_LPAREN {
         let wp: i64 = ecs_skip_paren_or_bracket(stream, pos + 1, TOK_LPAREN);
         if tok_kind(stream, wp) == TOK_LBRACE {
@@ -672,7 +626,21 @@ fn catch_arm_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool 
         }
         return false;
     }
-    return false;
+    var st: FcoreV2Module = fc2_module_new();
+    var res: bool = false;
+    if tok_is_kw(stream, src, pos, "raw") && tok_kind(stream, pos + 1) == TOK_LBRACE {
+        let rrb: i64 = skip_fn_body(stream, pos + 1);
+        let rblk: i64 = fc2_lower_mod_block(inout st, stream, src, pos + 2, rrb - 1);
+        res = catch_mod_block_diverges(st, rblk, stream, src, in_switch);
+    } else {
+        var _np: i64 = pos;
+        let sid: i64 = fc2_lower_mod_one_stmt(inout st, stream, src, pos, pos + 1048576, inout _np);
+        if sid >= 0 && fc2_mod_stmt_kind(st, sid) != FC2_STMT_EXPR {
+            res = catch_mod_stmt_diverges(st, sid, stream, src, in_switch);
+        }
+    }
+    fc2_module_free(st);
+    return res;
 }
 
 fn emit_catch_diverging_arm(
@@ -2699,10 +2667,7 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
     } else if tok_is_kw(stream, src, p, "orelse") {
         let try_id: i64 = fc_next_try_id(fc);
         let opt_tp: i64 = infer_expr_type_range(stream, src, eq_pos + 1, p, ctx, fc, locals_head);
-        let is_div: bool = tok_is_kw(stream, src, p + 1, "return")
-            || tok_is_kw(stream, src, p + 1, "break")
-            || tok_is_kw(stream, src, p + 1, "continue")
-            || tok_is_kw(stream, src, p + 1, "fail");
+        let is_div: bool = is_catch_direct_jump_kw(stream, src, p + 1);
         p += 1;
         if is_div {
             emit_indent(out, depth);
