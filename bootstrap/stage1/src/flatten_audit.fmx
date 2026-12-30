@@ -372,6 +372,30 @@ fn flatten_fixed_array_len(toks: i64, src: i64, arr_type_tok: i64) -> i64 using 
 }
 
 
+fn flatten_expr_proves_var_le_int(em: FcoreV2Module, eid: ExprId, toks: i64, src: i64, var_tok: i64, k_max: i64, depth: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 { return false; }
+    if fc2_expr_op(em, eid) != FC2_EXPR_BINOP { return false; }
+    let op: i64 = fc2_expr_aux(em, eid);
+    let le: ExprId = fc2_expr_lhs(em, eid);
+    let ri: ExprId = fc2_expr_rhs(em, eid);
+    if op == TOK_ANDAND || op == TOK_OROR {
+        return flatten_expr_proves_var_le_int(em, le, toks, src, var_tok, k_max, depth + 1)
+            || flatten_expr_proves_var_le_int(em, ri, toks, src, var_tok, k_max, depth + 1);
+    }
+    if fc2_expr_op(em, le) == FC2_EXPR_IDENT && fc2_expr_op(em, ri) == FC2_EXPR_CONST_INT
+        && tok_eq_tok(toks, src, fc2_expr_aux(em, le), var_tok) {
+        let cv: i64 = fc2_expr_aux(em, ri);
+        if (op == TOK_GT || op == TOK_LE) && cv <= k_max { return true; }
+        if (op == TOK_GE || op == TOK_LT) && cv - 1 <= k_max { return true; }
+    } else if fc2_expr_op(em, le) == FC2_EXPR_CONST_INT && fc2_expr_op(em, ri) == FC2_EXPR_IDENT
+        && tok_eq_tok(toks, src, fc2_expr_aux(em, ri), var_tok) {
+        let cv: i64 = fc2_expr_aux(em, le);
+        if (op == TOK_LT || op == TOK_GE) && cv <= k_max { return true; }
+        if (op == TOK_LE || op == TOK_GT) && cv - 1 <= k_max { return true; }
+    }
+    return false;
+}
+
 fn flatten_guards_prove_var_le_int(toks: i64, src: i64, pos_tok: i64, var_tok: i64, k_max: i64, guards: i64, n_guards: i64) -> bool using (FFI) {
     var em: FcoreV2Module = fc2_module_new();
     em.default_i64_tid = type_id_new(0);
@@ -382,34 +406,13 @@ fn flatten_guards_prove_var_le_int(toks: i64, src: i64, pos_tok: i64, var_tok: i
         if pos_tok > fmx_ast_b(guards, gi) && pos_tok < fmx_ast_c(guards, gi) {
             let gs: i64 = fmx_ast_tag(guards, gi);
             let ge: i64 = fmx_ast_a(guards, gi);
-            var seg: i64 = gs;
-            while seg < ge && !found {
-                let se: i64 = flatten_find_top_sep(toks, src, seg, ge, TOK_ANDAND);
-                let sp: FlattenSpan = flatten_strip_parens(toks, seg, se);
-                if sp.s < sp.e {
-                    var root: i64 = -1;
-                    let np: i64 = fc2_parse_expr_bin_strict(inout em, toks, src, sp.s, sp.e, -1, inout root, 0, 0);
-                    if np == sp.e && root >= 0 {
-                        let re: ExprId = expr_id_new(root);
-                        if fc2_expr_op(em, re) == FC2_EXPR_BINOP {
-                            let op: i64 = fc2_expr_aux(em, re);
-                            let le: ExprId = fc2_expr_lhs(em, re);
-                            let ri: ExprId = fc2_expr_rhs(em, re);
-                            if fc2_expr_op(em, le) == FC2_EXPR_IDENT && fc2_expr_op(em, ri) == FC2_EXPR_CONST_INT
-                                && tok_eq_tok(toks, src, fc2_expr_aux(em, le), var_tok) {
-                                let cv: i64 = fc2_expr_aux(em, ri);
-                                if (op == TOK_GT || op == TOK_LE) && cv <= k_max { found = true; }
-                                else if (op == TOK_GE || op == TOK_LT) && cv - 1 <= k_max { found = true; }
-                            } else if fc2_expr_op(em, le) == FC2_EXPR_CONST_INT && fc2_expr_op(em, ri) == FC2_EXPR_IDENT
-                                && tok_eq_tok(toks, src, fc2_expr_aux(em, ri), var_tok) {
-                                let cv: i64 = fc2_expr_aux(em, le);
-                                if (op == TOK_LT || op == TOK_GE) && cv <= k_max { found = true; }
-                                else if (op == TOK_LE || op == TOK_GT) && cv - 1 <= k_max { found = true; }
-                            }
-                        }
-                    }
+            let sp: FlattenSpan = flatten_strip_parens(toks, gs, ge);
+            if sp.s < sp.e {
+                var root: i64 = -1;
+                let np: i64 = fc2_parse_expr_bin_strict(inout em, toks, src, sp.s, sp.e, -1, inout root, 0, 0);
+                if np == sp.e && root >= 0 {
+                    found = flatten_expr_proves_var_le_int(em, expr_id_new(root), toks, src, var_tok, k_max, 0);
                 }
-                seg = se + 1;
             }
         }
         gi += 1;
