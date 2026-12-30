@@ -1222,11 +1222,20 @@ fn fc2_parse_struct_pat_fields(
                 n_tmp += 1;
                 bp += 1;
                 handled_nested = true;
-            } else if !strict_pb && bind_k == TOK_IDENT && n1k == TOK_DOT && n2k == TOK_IDENT {
+            } else if !strict_pb && ((bind_k == TOK_IDENT && n1k == TOK_DOT && n2k == TOK_IDENT) || (bind_k == TOK_DOT && bp + 1 < rb - 1 && n1k == TOK_IDENT)) {
+                let is_enum_var: bool = bind_k == TOK_IDENT;
                 pflags = pflags | 2;
-                fmx_ast_push(tmp_fields, field_p, bp, 13, 0);
+                fmx_ast_push(tmp_fields, field_p, bp, if is_enum_var { 13 } else { 14 }, 0);
                 n_tmp += 1;
-                bp += 3;
+                bp += if is_enum_var { 3 } else { 2 };
+                if bp < rb - 1 {
+                    let tail_k: i64 = tok_kind(toks, bp);
+                    if tail_k == TOK_LPAREN {
+                        bp = skip_balanced(toks, bp, TOK_LPAREN, TOK_RPAREN);
+                    } else if tail_k == TOK_LBRACE {
+                        bp = skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE);
+                    }
+                }
                 handled_nested = true;
             } else if bind_k != TOK_IDENT {
                 if strict_pb {
