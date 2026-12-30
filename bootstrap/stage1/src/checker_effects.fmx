@@ -2994,15 +2994,44 @@ fn find_arrow_closure_expr_end(toks: i64, start_p: i64, limit_p: i64) -> i64 usi
     return p;
 }
 
+fn cfir_check_closure_at(
+    v2: FcoreV2Module,
+    inout em: FcoreV2Module,
+    cl_fn: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    fn_pos: i64,
+    limit_p: i64,
+    inout errs: i64
+) using (FFI) {
+    let cl_rp: i64 = ce_skip_paren_or_bracket(toks, cl_fn + 1, TOK_LPAREN);
+    let cl_ret_end: i64 = skip_closure_ret(toks, src, cl_rp);
+    let cl_is_fallible: bool = tok_kind(toks, cl_rp) == TOK_ARROW && fn_ret_has_bang(toks, cl_rp + 1, cl_ret_end);
+    let cl_err_tp: i64 = if cl_is_fallible { fn_ret_err_type_pos(toks, cl_rp + 1, cl_ret_end) } else { -1 };
+    var cl_after: i64 = skip_using_clause(toks, src, cl_ret_end);
+    cl_after = skip_where_clause(toks, src, cl_after);
+    let ak: i64 = tok_kind(toks, cl_after);
+    if ak == TOK_LBRACE {
+        let cl_end: i64 = skip_fn_body(toks, cl_after);
+        errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
+    } else if ak == TOK_EQ && limit_p > cl_after + 2 {
+        let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, limit_p);
+        errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
+    }
+}
+
 fn cfir_check_expr_id(
     v2: FcoreV2Module,
-    em: FcoreV2Module,
+    inout em: FcoreV2Module,
     eid: ExprId,
     toks: i64,
     src: i64,
     diag_out: i64,
     ctx: i64,
     fn_pos: i64,
+    span_end: i64,
     is_fallible: bool,
     err_type_pos: i64,
     is_closure: bool,
@@ -3031,32 +3060,62 @@ fn cfir_check_expr_id(
             }
             errs += 1;
         }
-        cfir_check_expr_id(v2, em, fc2_expr_lhs(em, eid), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+        let sub_id: ExprId = fc2_expr_lhs(em, eid);
+        cfir_check_expr_id(v2, inout em, sub_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
         return;
     }
     if op == FC2_EXPR_CLOSURE {
-        // Nested closures carry their own `! E` signature; do not charge outer scope.
+        if tok_kind(toks, aux) == TOK_PIPE {
+            let body_id: ExprId = fc2_expr_lhs(em, eid);
+            cfir_check_expr_id(v2, inout em, body_id, toks, src, diag_out, ctx, fn_pos, span_end, false, -1, true, depth + 1, inout errs);
+        } else {
+            cfir_check_closure_at(v2, inout em, aux, toks, src, diag_out, ctx, fn_pos, span_end, inout errs);
+        }
+        return;
+    }
+    if op == FC2_EXPR_IDENT {
+        let cl_fn: i64 = owned_closure_fn_pos(toks, src, aux);
+        if cl_fn >= 0 {
+            cfir_check_closure_at(v2, inout em, cl_fn, toks, src, diag_out, ctx, fn_pos, span_end, inout errs);
+        }
+        return;
+    }
+    if op == FC2_EXPR_CATCH {
+        let lhs_id: ExprId = fc2_expr_lhs(em, eid);
+        let rhs_id: ExprId = fc2_expr_rhs(em, eid);
+        cfir_check_expr_id(v2, inout em, lhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+        if aux >= 0 && tok_kind(toks, aux + 3) == TOK_LBRACE {
+            let hb_end: i64 = skip_fn_body(toks, aux + 3);
+            errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, aux + 4, hb_end - 1, is_fallible, err_type_pos, is_closure);
+        } else {
+            cfir_check_expr_id(v2, inout em, rhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+        }
         return;
     }
     if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST || op == FC2_EXPR_AWAIT || op == FC2_EXPR_FIELD {
-        cfir_check_expr_id(v2, em, fc2_expr_lhs(em, eid), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+        let lhs_id: ExprId = fc2_expr_lhs(em, eid);
+        cfir_check_expr_id(v2, inout em, lhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
         return;
     }
-    if op == FC2_EXPR_BINOP || op == FC2_EXPR_INDEX || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE || op == FC2_EXPR_CATCH {
-        cfir_check_expr_id(v2, em, fc2_expr_lhs(em, eid), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
-        cfir_check_expr_id(v2, em, fc2_expr_rhs(em, eid), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_INDEX || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE {
+        let lhs_id: ExprId = fc2_expr_lhs(em, eid);
+        let rhs_id: ExprId = fc2_expr_rhs(em, eid);
+        cfir_check_expr_id(v2, inout em, lhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+        cfir_check_expr_id(v2, inout em, rhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
         return;
     }
     if op == FC2_EXPR_CALL || op == FC2_EXPR_METHOD_CALL {
         if op == FC2_EXPR_METHOD_CALL {
-            cfir_check_expr_id(v2, em, fc2_expr_lhs(em, eid), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+            let recv_id: ExprId = fc2_expr_lhs(em, eid);
+            cfir_check_expr_id(v2, inout em, recv_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
         }
         let argc: i64 = fc2_expr_rhs(em, eid).idx;
         let arg_start: i64 = fc2_expr_arg_start(em, eid);
         if argc > 0 && arg_start >= 0 {
             var ai: i64 = 0;
             while ai < argc {
-                cfir_check_expr_id(v2, em, expr_id_new(fc2_expr_arg_expr_id(em, arg_start + ai)), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
+                let arg_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(em, arg_start + ai));
+                cfir_check_expr_id(v2, inout em, arg_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
                 ai += 1;
             }
         }
@@ -3083,7 +3142,7 @@ fn cfir_check_expr_span(
     var eroot: i64 = -1;
     let _np: i64 = fc2_parse_expr_bin(inout em, toks, src, es, ee, 0, inout eroot, 0, 0);
     if eroot >= 0 {
-        cfir_check_expr_id(v2, em, expr_id_new(eroot), toks, src, diag_out, ctx, fn_pos, is_fallible, err_type_pos, is_closure, 0, inout errs);
+        cfir_check_expr_id(v2, inout em, expr_id_new(eroot), toks, src, diag_out, ctx, fn_pos, ee, is_fallible, err_type_pos, is_closure, 0, inout errs);
     }
 }
 
@@ -3111,8 +3170,10 @@ fn cfir_walk_block(
             let es: i64 = fc2_mod_stmt_p0(em, sid);
             let ee: i64 = fc2_mod_stmt_p1(em, sid);
             let is_fail: i64 = fc2_mod_stmt_p2(em, sid);
-            if is_fail != 0 {
-                let fail_pos: i64 = if es > 0 { es - 1 } else { es };
+            let is_ret_fail: bool = is_fail == 0 && es < ee && tok_is_kw(toks, src, es, "fail");
+            if is_fail != 0 || is_ret_fail {
+                let fail_pos: i64 = if is_fail != 0 { if es > 0 { es - 1 } else { es } } else { es };
+                let val_es: i64 = if is_fail != 0 { es } else { es + 1 };
                 if !is_fallible {
                     if is_closure {
                         emit_diag_with_hint(
@@ -3129,10 +3190,12 @@ fn cfir_walk_block(
                     }
                     errs += 1;
                 } else {
-                    errs += check_fail_expr_compat(v2, inout em, toks, src, diag_out, ctx, fn_pos, fail_pos, es, ee, err_type_pos);
+                    errs += check_fail_expr_compat(v2, inout em, toks, src, diag_out, ctx, fn_pos, fail_pos, val_es, ee, err_type_pos);
                 }
+                cfir_check_expr_span(v2, inout em, toks, src, diag_out, ctx, fn_pos, val_es, ee, is_fallible, err_type_pos, is_closure, inout errs);
+            } else {
+                cfir_check_expr_span(v2, inout em, toks, src, diag_out, ctx, fn_pos, es, ee, is_fallible, err_type_pos, is_closure, inout errs);
             }
-            cfir_check_expr_span(v2, inout em, toks, src, diag_out, ctx, fn_pos, es, ee, is_fallible, err_type_pos, is_closure, inout errs);
         } else if sk == FC2_STMT_IF {
             var cur_if: i64 = sid;
             while cur_if >= 0 {
