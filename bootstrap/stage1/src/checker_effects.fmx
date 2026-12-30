@@ -1857,20 +1857,38 @@ fn ct_check_comptime_for(
     var err_kind: i64 = 0;
     var err_pos: i64 = -1;
 
-    // Case A: Array literal `[c0, c1, ...]`
-    if tok_kind(toks, iter_s) == TOK_LBRACKET {
-        let rb_end: i64 = ce_skip_paren_or_bracket(toks, iter_s, TOK_LBRACKET);
-        if tok_kind(toks, rb_end) != TOK_LBRACE {
+    var fm: FcoreV2Module = fc2_module_new();
+    var for_end: i64 = pos + 2;
+    let fsid: i64 = fc2_lower_mod_for(inout fm, toks, src, pos + 1, pos + 1048576, inout for_end);
+    if fsid < 0 {
+        fc2_module_free(fm);
+        if tok_kind(toks, iter_s) == TOK_LBRACKET {
             emit_diag_with_hint(
-                diag_out, src, toks, rb_end, "E0401", cur_fn_pos,
+                diag_out, src, toks, for_end, "E0401", cur_fn_pos,
                 "expected `{` body after `comptime for` array literal",
                 "enclose the `comptime for` body in `{ ... }`"
             );
-            out_next_p = rb_end;
-            return 1;
+        } else {
+            emit_diag_with_hint(
+                diag_out, src, toks, for_end, "E0401", cur_fn_pos,
+                "expected `{` body after `comptime for` range",
+                "enclose the `comptime for` body in `{ ... }`"
+            );
         }
-        let body_lb: i64 = rb_end;
-        let body_rb: i64 = skip_fn_body(toks, body_lb);
+        out_next_p = for_end;
+        return 1;
+    }
+    let fmode: i64 = fc2_mod_stmt_a2(fm, fsid);
+    let f_a0: i64 = fc2_mod_stmt_a0(fm, fsid);
+    let f_a1: i64 = fc2_mod_stmt_a1(fm, fsid);
+    let f_rb: i64 = fc2_mod_stmt_end(fm, fsid);
+    fc2_module_free(fm);
+
+    // Case A: Array literal `[c0, c1, ...]`
+    if fmode == 0 && tok_kind(toks, iter_s) == TOK_LBRACKET {
+        let rb_end: i64 = ce_skip_paren_or_bracket(toks, iter_s, TOK_LBRACKET);
+        let body_lb: i64 = f_a1;
+        let body_rb: i64 = f_rb;
         out_next_p = body_rb;
 
         let elems: i64 = fmx_ast_new();
@@ -1946,37 +1964,21 @@ fn ct_check_comptime_for(
     }
 
     // Case B: Range `lo..hi` or `lo..=hi`
-    var dot_pos: i64 = iter_s;
-    var dot_next_dot: bool = false;
-    while true {
-        let dk: i64 = tok_kind(toks, dot_pos);
-        if dk == TOK_EOF || dk == TOK_LBRACE { break; }
-        if dk == TOK_LPAREN || dk == TOK_LBRACKET {
-            dot_pos = ce_skip_paren_or_bracket(toks, dot_pos, dk);
-            continue;
-        }
-        if dk == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_DOT { dot_next_dot = true; break; }
-        dot_pos += 1;
-    }
-    if !dot_next_dot {
+    if fmode != 2 && fmode != 3 {
         emit_diag_with_hint(
             diag_out, src, toks, iter_s, "E0401", cur_fn_pos,
             "`comptime for` requires a compile-time constant range (`A..B` / `A..=B`) or array literal (`[a, b, c]`)",
             "use a constant range or constant array literal in `comptime for`"
         );
-        out_next_p = ce_skip_if_lbrace(toks, dot_pos);
+        out_next_p = f_rb;
         return 1;
     }
-    var is_incl: bool = false;
-    var hi_s: i64 = dot_pos + 2;
-    if tok_kind(toks, hi_s) == TOK_EQ {
-        is_incl = true;
-        hi_s += 1;
-    }
+    let dot_pos: i64 = f_a0;
+    let is_incl: bool = fmode == 3;
+    let hi_s: i64 = f_a1;
     var hi_e: i64 = hi_s;
-    var hk: i64 = TOK_EOF;
-    while true {
-        hk = tok_kind(toks, hi_e);
+    while hi_e < f_rb {
+        let hk: i64 = tok_kind(toks, hi_e);
         if hk == TOK_EOF || hk == TOK_LBRACE { break; }
         if hk == TOK_LPAREN || hk == TOK_LBRACKET {
             hi_e = ce_skip_paren_or_bracket(toks, hi_e, hk);
@@ -1984,17 +1986,8 @@ fn ct_check_comptime_for(
         }
         hi_e += 1;
     }
-    if hk != TOK_LBRACE {
-        emit_diag_with_hint(
-            diag_out, src, toks, hi_e, "E0401", cur_fn_pos,
-            "expected `{` body after `comptime for` range",
-            "enclose the `comptime for` body in `{ ... }`"
-        );
-        out_next_p = hi_e;
-        return 1;
-    }
     let body_lb: i64 = hi_e;
-    let body_rb: i64 = skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+    let body_rb: i64 = f_rb;
     out_next_p = body_rb;
 
     var lo_c: i64 = iter_s;
