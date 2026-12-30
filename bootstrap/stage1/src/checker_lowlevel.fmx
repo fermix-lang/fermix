@@ -704,7 +704,7 @@ fn check_asm_args(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q
                             }
                         } else {
                             let sc: i64 = fmx_ast_new();
-                            let cl_rp: i64 = fc2_expr_op_pos(bm, cl_id);
+                            let cl_rp: i64 = cl_skip_balanced_opt(toks, cs + 1, TOK_LPAREN, TOK_RPAREN);
                             let ev_end: i64 = if cl_rp > c0_s + 2 { cl_rp - 1 } else { end_p };
                             let ev: i64 = core_eval_module_const_int(toks, src, c0_s + 2, ev_end, fn_lb, sc);
                             if fmx_ast_tag(sc, ev) != 0 {
