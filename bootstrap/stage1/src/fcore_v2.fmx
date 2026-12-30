@@ -1135,7 +1135,8 @@ fn fc2_pat_has_lit_payload(m: FcoreV2Module, pid: i64) -> bool using (FFI) {
     let sc: i64 = fc2_pat_sub_count(m, pid);
     var i: i64 = 0;
     while i < sc {
-        if fc2_pat_field_flags(m, s0 + i) >= 2 {
+        let fl: i64 = fc2_pat_field_flags(m, s0 + i);
+        if fl >= 2 && fl <= 4 {
             return true;
         }
         i += 1;
@@ -1185,7 +1186,8 @@ fn fc2_parse_struct_pat_fields(
             bind_p = bp;
             bind_k = tok_kind(toks, bp);
             let n1k: i64 = tok_kind(toks, bp + 1);
-            let is_named_nested: bool = !strict_pb && bind_k == TOK_IDENT && bp + 2 < rb - 1 && n1k == TOK_DOT && tok_kind(toks, bp + 2) == TOK_LBRACE;
+            let n2k: i64 = if bp + 2 < rb - 1 { tok_kind(toks, bp + 2) } else { TOK_EOF };
+            let is_named_nested: bool = !strict_pb && bind_k == TOK_IDENT && n1k == TOK_DOT && n2k == TOK_LBRACE;
             let is_dot_nested: bool = !strict_pb && bind_k == TOK_DOT && bp + 1 < rb - 1 && n1k == TOK_LBRACE;
             if is_named_nested || is_dot_nested {
                 let nlb: i64 = if is_named_nested { bp + 2 } else { bp + 1 };
@@ -1195,17 +1197,44 @@ fn fc2_parse_struct_pat_fields(
                 let nss: i64 = fc2_parse_struct_pat_fields(inout m, toks, src, nlb, nrb, false, 0, inout npf, inout nsc);
                 let sym_pos: i64 = if is_named_nested { bind_p } else { -1 };
                 let flg: i64 = if is_named_nested { -1 } else { -2 };
+                if (npf & 2) != 0 { pflags = pflags | 2; }
                 let sub_pid: i64 = fc2_push_pattern(inout m, FC2_PAT_STRUCT, sym_pos, nss, nsc, nrb, npf, nlb, 2);
                 fmx_ast_push(tmp_fields, field_p, sub_pid, flg, 0);
                 n_tmp += 1;
                 bp = nrb;
+                handled_nested = true;
+            } else if !strict_pb && bind_k == TOK_MINUS && n1k == TOK_INT {
+                pflags = pflags | 2;
+                fmx_ast_push(tmp_fields, field_p, bp + 1, 11, 0);
+                n_tmp += 1;
+                bp += 2;
+                handled_nested = true;
+            } else if !strict_pb && bind_k == TOK_INT {
+                pflags = pflags | 2;
+                fmx_ast_push(tmp_fields, field_p, bp, 10, 0);
+                n_tmp += 1;
+                bp += 1;
+                handled_nested = true;
+            } else if !strict_pb && bind_k == TOK_IDENT && (tok_is_kw(toks, src, bp, "true") || tok_is_kw(toks, src, bp, "false")) {
+                pflags = pflags | 2;
+                fmx_ast_push(tmp_fields, field_p, bp, 12, 0);
+                n_tmp += 1;
+                bp += 1;
+                handled_nested = true;
+            } else if !strict_pb && bind_k == TOK_IDENT && n1k == TOK_DOT && n2k == TOK_IDENT {
+                pflags = pflags | 2;
+                fmx_ast_push(tmp_fields, field_p, bp, 13, 0);
+                n_tmp += 1;
+                bp += 3;
                 handled_nested = true;
             } else if bind_k != TOK_IDENT {
                 if strict_pb {
                     fmx_ast_free(tmp_fields);
                     return -1;
                 }
+                pflags = pflags | 2;
             } else {
+                if n1k == TOK_DOT || n1k == TOK_COLON { pflags = pflags | 2; }
                 bp += 1;
             }
         }

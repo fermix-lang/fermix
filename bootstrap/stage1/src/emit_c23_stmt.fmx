@@ -1017,6 +1017,69 @@ fn match_needs_chain(stream: i64, src: i64, lbrace_pos: i64) -> bool using (FFI)
     return needs;
 }
 
+fn emit_struct_pat_checks_ir(
+    pm: FcoreV2Module,
+    sub_start: i64,
+    sub_count: i64,
+    stream: i64,
+    src: i64,
+    cond_out: i64,
+    bind_out: i64,
+    base_buf: i64,
+    depth: i64
+) using (FFI) {
+    var fi: i64 = 0;
+    while fi < sub_count {
+        let field_pos: i64 = fc2_pat_field_name(pm, sub_start + fi);
+        let sub_val: i64 = fc2_pat_field_sub_pat(pm, sub_start + fi);
+        let ffl: i64 = fc2_pat_field_flags(pm, sub_start + fi);
+        if ffl == -1 {
+            let sub_base: i64 = fmx_str_new();
+            fmx_str_push_handle(sub_base, base_buf);
+            fmx_str_push_cstr(sub_base, ".");
+            emit_tok_text(stream, src, sub_base, field_pos);
+            emit_struct_pat_checks_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, cond_out, bind_out, sub_base, depth);
+            fmx_str_free(sub_base);
+        } else if ffl == 10 || ffl == 11 {
+            fmx_str_push_cstr(cond_out, " && ((");
+            fmx_str_push_handle(cond_out, base_buf);
+            fmx_str_push_cstr(cond_out, ".");
+            emit_tok_text(stream, src, cond_out, field_pos);
+            fmx_str_push_cstr(cond_out, if ffl == 11 { ") == (-" } else { ") == (" });
+            fmx_str_push_i64(cond_out, fmx_ast_c(stream, sub_val));
+            fmx_str_push_cstr(cond_out, "))");
+        } else if ffl == 12 {
+            fmx_str_push_cstr(cond_out, " && ((");
+            fmx_str_push_handle(cond_out, base_buf);
+            fmx_str_push_cstr(cond_out, ".");
+            emit_tok_text(stream, src, cond_out, field_pos);
+            fmx_str_push_cstr(cond_out, ") == ");
+            emit_tok_text(stream, src, cond_out, sub_val);
+            fmx_str_push_cstr(cond_out, ")");
+        } else if ffl == 13 {
+            fmx_str_push_cstr(cond_out, " && ((");
+            fmx_str_push_handle(cond_out, base_buf);
+            fmx_str_push_cstr(cond_out, ".");
+            emit_tok_text(stream, src, cond_out, field_pos);
+            fmx_str_push_cstr(cond_out, ") == ");
+            emit_tok_text(stream, src, cond_out, sub_val);
+            fmx_str_push_cstr(cond_out, "_");
+            emit_tok_text(stream, src, cond_out, sub_val + 2);
+            fmx_str_push_cstr(cond_out, ")");
+        } else if ffl == 1 {
+            emit_indent(bind_out, depth);
+            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED auto ");
+            emit_tok_text(stream, src, bind_out, sub_val);
+            fmx_str_push_cstr(bind_out, " = ");
+            fmx_str_push_handle(bind_out, base_buf);
+            fmx_str_push_cstr(bind_out, ".");
+            emit_tok_text(stream, src, bind_out, field_pos);
+            fmx_str_push_cstr(bind_out, ";\n");
+        }
+        fi += 1;
+    }
+}
+
 fn emit_struct_pat_checks(
     stream: i64,
     src: i64,
@@ -1027,109 +1090,12 @@ fn emit_struct_pat_checks(
     rb_pos: i64,
     depth: i64
 ) using (FFI) {
-    var p: i64 = lb_pos + 1;
-    while p < rb_pos - 1 {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        // `..` rest pattern: ignore remaining fields
-        if pk == TOK_DOT && tok_kind(stream, p + 1) == TOK_DOT {
-            p += 2;
-            if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-                p += 1;
-            }
-            continue;
-        }
-        if pk != TOK_IDENT {
-            p += 1;
-            continue;
-        }
-        let field_pos: i64 = p;
-        p += 1;
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COLON {
-            p += 1;
-            let vk: i64 = tok_kind(stream, p);
-            let vk1: i64 = tok_kind(stream, p + 1);
-            let vk2: i64 = tok_kind(stream, p + 2);
-            if tok_is_kw(stream, src, p, "_") {
-                p += 1;
-            } else if vk == TOK_MINUS && vk1 == TOK_INT {
-                fmx_str_push_cstr(cond_out, " && ((");
-                fmx_str_push_handle(cond_out, base_buf);
-                fmx_str_push_cstr(cond_out, ".");
-                emit_tok_text(stream, src, cond_out, field_pos);
-                fmx_str_push_cstr(cond_out, ") == (-");
-                fmx_str_push_i64(cond_out, fmx_ast_c(stream, p + 1));
-                fmx_str_push_cstr(cond_out, "))");
-                p += 2;
-            } else if vk == TOK_INT {
-                fmx_str_push_cstr(cond_out, " && ((");
-                fmx_str_push_handle(cond_out, base_buf);
-                fmx_str_push_cstr(cond_out, ".");
-                emit_tok_text(stream, src, cond_out, field_pos);
-                fmx_str_push_cstr(cond_out, ") == (");
-                fmx_str_push_i64(cond_out, fmx_ast_c(stream, p));
-                fmx_str_push_cstr(cond_out, "))");
-                p += 1;
-            } else if tok_is_kw(stream, src, p, "true") || tok_is_kw(stream, src, p, "false") {
-                fmx_str_push_cstr(cond_out, " && ((");
-                fmx_str_push_handle(cond_out, base_buf);
-                fmx_str_push_cstr(cond_out, ".");
-                emit_tok_text(stream, src, cond_out, field_pos);
-                fmx_str_push_cstr(cond_out, ") == ");
-                emit_tok_text(stream, src, cond_out, p);
-                fmx_str_push_cstr(cond_out, ")");
-                p += 1;
-            } else if vk == TOK_IDENT && vk1 == TOK_DOT && vk2 == TOK_LBRACE {
-                let nlb: i64 = p + 2;
-                let nrb: i64 = skip_balanced(stream, nlb, TOK_LBRACE, TOK_RBRACE);
-                let sub_base: i64 = fmx_str_new();
-                fmx_str_push_handle(sub_base, base_buf);
-                fmx_str_push_cstr(sub_base, ".");
-                emit_tok_text(stream, src, sub_base, field_pos);
-                emit_struct_pat_checks(stream, src, cond_out, bind_out, sub_base, nlb, nrb, depth);
-                fmx_str_free(sub_base);
-                p = nrb;
-            } else if vk == TOK_IDENT && vk1 == TOK_DOT && vk2 == TOK_IDENT {
-                fmx_str_push_cstr(cond_out, " && ((");
-                fmx_str_push_handle(cond_out, base_buf);
-                fmx_str_push_cstr(cond_out, ".");
-                emit_tok_text(stream, src, cond_out, field_pos);
-                fmx_str_push_cstr(cond_out, ") == ");
-                emit_tok_text(stream, src, cond_out, p);
-                fmx_str_push_cstr(cond_out, "_");
-                emit_tok_text(stream, src, cond_out, p + 2);
-                fmx_str_push_cstr(cond_out, ")");
-                p += 3;
-            } else if vk == TOK_IDENT {
-                emit_indent(bind_out, depth);
-                fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED auto ");
-                emit_tok_text(stream, src, bind_out, p);
-                fmx_str_push_cstr(bind_out, " = ");
-                fmx_str_push_handle(bind_out, base_buf);
-                fmx_str_push_cstr(bind_out, ".");
-                emit_tok_text(stream, src, bind_out, field_pos);
-                fmx_str_push_cstr(bind_out, ";\n");
-                p += 1;
-            } else {
-                p += 1;
-            }
-        } else {
-            // Shorthand field binding `field`
-            emit_indent(bind_out, depth);
-            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED auto ");
-            emit_tok_text(stream, src, bind_out, field_pos);
-            fmx_str_push_cstr(bind_out, " = ");
-            fmx_str_push_handle(bind_out, base_buf);
-            fmx_str_push_cstr(bind_out, ".");
-            emit_tok_text(stream, src, bind_out, field_pos);
-            fmx_str_push_cstr(bind_out, ";\n");
-        }
-        if p < rb_pos - 1 && tok_kind(stream, p) == TOK_COMMA {
-            p += 1;
-        }
-    }
+    var pm: FcoreV2Module = fc2_module_new();
+    var pflags: i64 = 0;
+    var sub_count: i64 = 0;
+    let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, stream, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
+    emit_struct_pat_checks_ir(pm, sub_start, sub_count, stream, src, cond_out, bind_out, base_buf, depth);
+    fc2_module_free(pm);
 }
 
 fn emit_match_arm_expr(stream: i64, src: i64,
@@ -2898,7 +2864,7 @@ fn emit_struct_destructure_bindings_ir(
             emit_tok_text(stream, src, sub_base, field_pos);
             emit_struct_destructure_bindings_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, out, sub_base, depth);
             fmx_str_free(sub_base);
-        } else {
+        } else if ffl == 1 {
             emit_indent(out, depth);
             if tok_starts_with_underscore_raw(stream, src, sub_val) {
                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
@@ -2987,7 +2953,7 @@ fn register_struct_destructure_locals_ir(
             head = register_struct_destructure_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, locals, head, ctx, nested_tp);
         } else if ffl == -2 {
             head = register_struct_destructure_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), stream, src, locals, head, ctx, field_tp);
-        } else {
+        } else if ffl == 1 {
             let tag: i64 = encode_local_tag(field_tp, PARAM_VAL);
             head = fmx_ast_push(locals, tag, fmx_ast_a(stream, sub_val), fmx_ast_b(stream, sub_val), head);
         }
