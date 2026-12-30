@@ -293,7 +293,7 @@ fn emit_if_value_stmt(stream: i64, src: i64,
 ) -> i64 using (FFI) {
     var bm: FcoreV2Module = fc2_module_new();
     var _inp: i64 = pos;
-    var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, pos, pos + 4096, inout _inp);
+    var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, pos, pos + 1048576, inout _inp);
     var p: i64 = pos;
     var first_branch: bool = true;
     while cur_sid >= 0 {
@@ -3328,7 +3328,7 @@ fn emit_slice_if_expr_assign(
 ) -> i64 using (FFI) {
     var bm: FcoreV2Module = fc2_module_new();
     var _inp: i64 = pos;
-    var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, pos, pos + 4096, inout _inp);
+    var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, pos, pos + 1048576, inout _inp);
     var p: i64 = pos;
     var first_branch: bool = true;
     while cur_sid >= 0 {
@@ -4794,7 +4794,7 @@ fn ternary_parse_if_else_assign(
     }
     var st: FcoreV2Module = fc2_module_new();
     var np: i64 = if_pos;
-    let sid: i64 = fc2_lower_mod_if(inout st, stream, src, if_pos, if_pos + 4096, inout np);
+    let sid: i64 = fc2_lower_mod_if(inout st, stream, src, if_pos, if_pos + 1048576, inout np);
     if sid < 0 {
         fc2_module_free(st);
         return false;
@@ -5392,7 +5392,7 @@ fn emit_stmt(stream: i64, src: i64,
         }
         var bm: FcoreV2Module = fc2_module_new();
         var _inp: i64 = p;
-        var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, p, p + 4096, inout _inp);
+        var cur_sid: i64 = fc2_lower_mod_if(inout bm, stream, src, p, p + 1048576, inout _inp);
         var ip: i64 = p;
         var first_if: bool = true;
         while cur_sid >= 0 {
