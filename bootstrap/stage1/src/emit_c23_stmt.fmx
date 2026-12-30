@@ -5936,6 +5936,12 @@ fn emit_block_body_tv(stream: i64, src: i64,
                         locals_head = push_bound_invalidate(locals, locals_head, fmx_ast_a(stream, sat_lhs_tok), fmx_ast_b(stream, sat_lhs_tok));
                     }
                     p = sat_p;
+                    if bi < n_items {
+                        let sat_nsid: i64 = fc2_mod_block_item(bm, root_blk, bi);
+                        if fc2_mod_stmt_kind(bm, sat_nsid) == FC2_STMT_IF && fc2_mod_stmt_a2(bm, sat_nsid) <= sat_p {
+                            bi += 1;
+                        }
+                    }
                     continue;
                 }
             }
@@ -6184,10 +6190,19 @@ fn emit_block_body_tv(stream: i64, src: i64,
         let if_no_else: bool = is_if_stmt && st_a0 < 0 && st_a1 < 0 && if_lb >= 0 && if_rb > if_lb;
         let is_var_reassign: bool = (sk == FC2_STMT_ASSIGN)
             || (sk == FC2_STMT_ASSIGN_OP && st_p1 == stmt_ident + 2 && fc2_body_is_assign_op(st_a1) >= 0);
+        var prev_stmt_p: i64 = p;
         if c89_hoist {
             p = emit_stmt_ir(inout bm, sid, stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
         } else {
             p = emit_stmt_ir(inout bm, sid, stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+        }
+        while sk == FC2_STMT_EXPR && p > prev_stmt_p && p < st_p1 {
+            prev_stmt_p = p;
+            if c89_hoist {
+                p = emit_stmt_ir(inout bm, sid, stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+            } else {
+                p = emit_stmt_ir(inout bm, sid, stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+            }
         }
         if is_var_reassign {
             var delta: i64 = 0;

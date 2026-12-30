@@ -3255,6 +3255,10 @@ fn check_match_mod_stmt(
         }
         return errs;
     }
+    if sk == FC2_STMT_LET_STRUCT {
+        let s_end: i64 = if a0 >= 0 { fc2_scan_mod_semi_ext(toks, src, a0, 100000000) } else { p1 };
+        return check_match_struct_pat_let(inout v2, toks, src, diag_out, ctx, a1, s_end, fn_pos, tenv, inout thead);
+    }
     if sk == FC2_STMT_EXPR && p1 > p0 {
         if ct_is_let_or_var(toks, src, p0) {
             return check_match_struct_pat_let(inout v2, toks, src, diag_out, ctx, p0, p1, fn_pos, tenv, inout thead);

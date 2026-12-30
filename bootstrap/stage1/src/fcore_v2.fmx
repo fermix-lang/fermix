@@ -2713,7 +2713,11 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
             var explicit_tp: i64 = -1;
             if k2 == TOK_COLON {
                 explicit_tp = scan_p + 1;
-                scan_p = skip_c_type_tokens(toks, src, explicit_tp);
+                if tok_is_kw(toks, src, explicit_tp, "dyn") {
+                    scan_p = skip_c_type_tokens(toks, src, explicit_tp + 1);
+                } else {
+                    scan_p = skip_c_type_tokens(toks, src, explicit_tp);
+                }
             }
             if scan_p < end && tok_kind(toks, scan_p) == TOK_EQ {
                 let rhs_s: i64 = scan_p + 1;
@@ -2915,7 +2919,11 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
         var ttype: i64 = -1;
         if tok_kind(toks, cur) == TOK_COLON {
             ttype = cur + 1;
-            cur = skip_c_type_tokens(toks, src, ttype);
+            if tok_is_kw(toks, src, ttype, "dyn") {
+                cur = skip_c_type_tokens(toks, src, ttype + 1);
+            } else {
+                cur = skip_c_type_tokens(toks, src, ttype);
+            }
         }
         if tok_kind(toks, cur) == TOK_EQ {
             let es: i64 = cur + 1;
