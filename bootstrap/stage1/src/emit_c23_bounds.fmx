@@ -389,33 +389,17 @@ fn emit_assign_target_name(stream: i64, src: i64, out: i64, assign_target: i64) 
 }
 
 fn skip_if_chain_end(stream: i64, src: i64, if_pos: i64) -> i64 using (FFI) {
-    var cur: i64 = if_pos;
-    while ecb_is_kw(stream, src, cur, "if") {
-        cur += 1;
-        while true {
-            let ck: i64 = tok_kind(stream, cur);
-            if ck == TOK_LBRACE || ck == TOK_EOF {
-                if ck == TOK_LBRACE {
-                    cur = core_skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
-                }
-                break;
-            }
-            if ck == TOK_LPAREN { cur = core_skip_balanced(stream, cur, TOK_LPAREN, TOK_RPAREN); }
-            else if ck == TOK_LBRACKET { cur = core_skip_balanced(stream, cur, TOK_LBRACKET, TOK_RBRACKET); }
-            else { cur += 1; }
-        }
-        if ecb_is_kw(stream, src, cur, "else") {
-            cur += 1;
-            if ecb_is_kw(stream, src, cur, "if") {
-                continue;
-            }
-            if tok_kind(stream, cur) == TOK_LBRACE {
-                cur = core_skip_balanced(stream, cur, TOK_LBRACE, TOK_RBRACE);
-            }
-        }
-        break;
+    if !ecb_is_kw(stream, src, if_pos, "if") {
+        return if_pos;
     }
-    return cur;
+    var m: FcoreV2Module = fc2_module_new();
+    var np: i64 = if_pos;
+    let sid: i64 = fc2_lower_mod_if(inout m, stream, src, if_pos, if_pos + 1048576, inout np);
+    fc2_module_free(m);
+    if sid >= 0 && np > if_pos {
+        return np;
+    }
+    return if_pos + 1;
 }
 
 fn emit_print_stmt(
@@ -559,27 +543,62 @@ fn emit_global_asm_item(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     return ecb_skip_opt_semi(stream, next_p);
 }
 
-fn emit_global_asm_block(stream: i64, src: i64, out: i64, lb_pos: i64) -> i64 using (FFI) {
-    if tok_kind(stream, lb_pos) != TOK_LBRACE {
-        return lb_pos;
-    }
-    let rb: i64 = core_skip_balanced(stream, lb_pos, TOK_LBRACE, TOK_RBRACE);
-    var p: i64 = lb_pos + 1;
-    while p < rb - 1 && tok_kind(stream, p) != TOK_EOF {
-        if ecb_match_at_kw(stream, src, p, "global_asm") {
-            p = emit_global_asm_item(stream, src, out, p);
-            continue;
-        }
-        if ecb_is_kw(stream, src, p, "raw") && tok_kind(stream, p + 1) == TOK_LPAREN {
-            let rp: i64 = core_skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(stream, rp) == TOK_LBRACE {
-                p = emit_global_asm_block(stream, src, out, rp);
-                continue;
+fn ecb_fc2_emit_global_asm_blk(m: FcoreV2Module, stream: i64, src: i64, out: i64, bid: i64) using (FFI) {
+    let cnt: i64 = fc2_mod_block_count(m, bid);
+    var i: i64 = 0;
+    while i < cnt {
+        let sid: i64 = fc2_mod_block_item(m, bid, i);
+        let sk: i64 = fc2_mod_stmt_kind(m, sid);
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            ecb_fc2_emit_global_asm_blk(m, stream, src, out, fc2_mod_stmt_p2(m, sid));
+        } else if sk == FC2_STMT_EXPR {
+            let ss: i64 = fc2_mod_stmt_p0(m, sid);
+            if ecb_match_at_kw(stream, src, ss, "global_asm") {
+                emit_global_asm_item(stream, src, out, ss);
             }
         }
-        p += 1;
+        i += 1;
     }
+}
+
+fn emit_global_asm_block(stream: i64, src: i64, out: i64, lb_pos: i64) -> i64 using (FFI) {
+    var m: FcoreV2Module = fc2_module_new();
+    var rb: i64 = lb_pos;
+    let sid: i64 = fc2_lower_mod_one_stmt(inout m, stream, src, lb_pos, lb_pos + 1048576, inout rb);
+    if sid < 0 || fc2_mod_stmt_kind(m, sid) != FC2_STMT_BLOCK {
+        fc2_module_free(m);
+        return lb_pos;
+    }
+    ecb_fc2_emit_global_asm_blk(m, stream, src, out, fc2_mod_stmt_p0(m, sid));
+    fc2_module_free(m);
     return rb;
+}
+
+fn ecb_fc2_emit_naked_asm_blk(
+    m: FcoreV2Module,
+    stream: i64,
+    src: i64,
+    out: i64,
+    bid: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64
+) using (FFI) {
+    let cnt: i64 = fc2_mod_block_count(m, bid);
+    var i: i64 = 0;
+    while i < cnt {
+        let sid: i64 = fc2_mod_block_item(m, bid, i);
+        let sk: i64 = fc2_mod_stmt_kind(m, sid);
+        if sk == FC2_STMT_UNSAFE_SCOPED {
+            ecb_fc2_emit_naked_asm_blk(m, stream, src, out, fc2_mod_stmt_p2(m, sid), ctx, fc, locals_head);
+        } else if sk == FC2_STMT_EXPR {
+            let ss: i64 = fc2_mod_stmt_p0(m, sid);
+            if ecb_match_at_kw(stream, src, ss, "asm") {
+                emit_asm_stmt(stream, src, out, ss, ctx, fc, locals_head, -1, 1);
+            }
+        }
+        i += 1;
+    }
 }
 
 fn emit_naked_fn_body(
@@ -591,35 +610,15 @@ fn emit_naked_fn_body(
     fc: i64,
     locals_head: i64
 ) -> i64 using (FFI) {
-    var p: i64 = pos;
-    if tok_kind(stream, p) != TOK_LBRACE {
-        return p;
+    var m: FcoreV2Module = fc2_module_new();
+    var rb: i64 = pos;
+    let sid: i64 = fc2_lower_mod_one_stmt(inout m, stream, src, pos, pos + 1048576, inout rb);
+    if sid < 0 || fc2_mod_stmt_kind(m, sid) != FC2_STMT_BLOCK {
+        fc2_module_free(m);
+        return pos;
     }
-    let rb: i64 = core_skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-    p += 1;
-    while p < rb - 1 && tok_kind(stream, p) != TOK_EOF {
-        if ecb_is_kw(stream, src, p, "raw") && tok_kind(stream, p + 1) == TOK_LPAREN {
-            let rp: i64 = core_skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(stream, rp) == TOK_LBRACE {
-                let inner_rb: i64 = core_skip_balanced(stream, rp, TOK_LBRACE, TOK_RBRACE);
-                var ip: i64 = rp + 1;
-                while ip < inner_rb - 1 && tok_kind(stream, ip) != TOK_EOF {
-                    if ecb_match_at_kw(stream, src, ip, "asm") {
-                        ip = emit_asm_stmt(stream, src, out, ip, ctx, fc, locals_head, -1, 1);
-                        continue;
-                    }
-                    ip += 1;
-                }
-                p = inner_rb;
-                continue;
-            }
-        }
-        if ecb_match_at_kw(stream, src, p, "asm") {
-            p = emit_asm_stmt(stream, src, out, p, ctx, fc, locals_head, -1, 1);
-            continue;
-        }
-        p += 1;
-    }
+    ecb_fc2_emit_naked_asm_blk(m, stream, src, out, fc2_mod_stmt_p0(m, sid), ctx, fc, locals_head);
+    fc2_module_free(m);
     return rb;
 }
 
@@ -686,18 +685,20 @@ fn emit_tuple_destructure_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
+    var m: FcoreV2Module = fc2_module_new();
+    var _np: i64 = pos;
+    let sid: i64 = fc2_lower_mod_one_stmt(inout m, stream, src, pos, pos + 1048576, inout _np);
+    if sid < 0 || fc2_mod_stmt_kind(m, sid) != FC2_STMT_LET_TUPLE || fc2_mod_stmt_a1(m, sid) == 0 {
+        fc2_module_free(m);
+        return _np;
+    }
+    let lp: i64 = fc2_mod_stmt_p0(m, sid);
+    let rp: i64 = fc2_mod_stmt_p1(m, sid);
+    let rhs_pos: i64 = fc2_mod_stmt_p2(m, sid);
+    fc2_module_free(m);
+    var p: i64 = rhs_pos;
     while true {
-        let lp: i64 = pos + 1;
-        let rp: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
-        var p: i64 = rp;
-        if tok_kind(stream, p) == TOK_COLON {
-            p = skip_c_type_tokens(stream, src, p + 1);
-        }
-        if tok_kind(stream, p) == TOK_EQ {
-            p += 1;
-        }
-        let rhs_pos: i64 = p;
-        let is_direct_lit: bool = tok_kind(stream, rhs_pos) == TOK_LPAREN && is_tuple_literal_expr(stream, rhs_pos);
+        let is_direct_lit: bool = is_tuple_literal_expr(stream, rhs_pos);
         if is_direct_lit {
             let rhs_rp: i64 = core_skip_balanced(stream, rhs_pos, TOK_LPAREN, TOK_RPAREN);
             // Evaluate all tuple elements into temporaries first (supports swap `let (a, b) = (b, a);`).
@@ -1470,6 +1471,31 @@ fn emit_array_binding_stmt(
     return ecb_skip_opt_semi(stream, p);
 }
 
+fn ecb_fc2_resolve_field_chain_type(
+    m: FcoreV2Module, stream: i64, src: i64, ctx: i64, cur: ExprId, base_tp: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(cur) {
+        return -1;
+    }
+    let op: i64 = fc2_expr_op(m, cur);
+    if op == FC2_EXPR_IDENT {
+        return base_tp;
+    }
+    if op != FC2_EXPR_LOAD_REF {
+        return -1;
+    }
+    let lid: i64 = fc2_expr_aux(m, cur);
+    let fpos: i64 = fc2_load_field_pos(m, lid);
+    if fpos < 0 {
+        return -1;
+    }
+    let parent_tp: i64 = ecb_fc2_resolve_field_chain_type(m, stream, src, ctx, fc2_load_base(m, load_id_new(lid)), base_tp);
+    if parent_tp < 0 {
+        return -1;
+    }
+    return ctx_find_struct_field_type_pos(ctx, stream, src, parent_tp, fpos);
+}
+
 fn emit_drop_assign_stmt(
     stream: i64, src: i64,
     out: i64,
@@ -1480,11 +1506,21 @@ fn emit_drop_assign_stmt(
     cur_top: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    if fc < 0 || tok_kind(stream, pos) != TOK_IDENT {
+    if fc < 0 {
         return -1;
     }
-    let k1: i64 = tok_kind(stream, pos + 1);
-    if k1 == TOK_EQ {
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var _np: i64 = pos;
+    let sid: i64 = fc2_lower_mod_one_stmt(inout m, stream, src, pos, pos + 1048576, inout _np);
+    if sid < 0 {
+        fc2_module_free(m);
+        return -1;
+    }
+    let sk: i64 = fc2_mod_stmt_kind(m, sid);
+    if sk == FC2_STMT_ASSIGN {
+        fc2_module_free(m);
         let drop_tp: i64 = find_drop_local_type(stream, src, fc_cleanups(fc), cur_top, pos);
         if drop_tp >= 0 {
             emit_indent(out, depth);
@@ -1505,18 +1541,23 @@ fn emit_drop_assign_stmt(
         }
         return -1;
     }
-    if k1 == TOK_DOT {
+    if sk == FC2_STMT_ASSIGN_OP && fc2_mod_stmt_a1(m, sid) == TOK_EQ {
+        let fp: i64 = fc2_mod_stmt_p1(m, sid) - 1;
         let base_ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, pos), fmx_ast_b(stream, pos));
-        var cur_tp: i64 = local_tag_type(base_ltag);
-        if cur_tp < 0 {
-            cur_tp = find_drop_local_type(stream, src, fc_cleanups(fc), cur_top, pos);
+        var base_tp: i64 = local_tag_type(base_ltag);
+        if base_tp < 0 {
+            base_tp = find_drop_local_type(stream, src, fc_cleanups(fc), cur_top, pos);
         }
-        var fp: i64 = pos + 1;
-        while cur_tp >= 0 && tok_kind(stream, fp) == TOK_DOT && tok_kind(stream, fp + 1) == TOK_IDENT {
-            cur_tp = ctx_find_struct_field_type_pos(ctx, stream, src, cur_tp, fp + 1);
-            fp += 2;
+        var cur_tp: i64 = -1;
+        if base_tp >= 0 && fp > pos + 1 {
+            var lhs_id: i64 = -1;
+            let lnp: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, fp, 0, inout lhs_id, 0, 0);
+            if lnp == fp && lhs_id >= 0 {
+                cur_tp = ecb_fc2_resolve_field_chain_type(m, stream, src, ctx, expr_id_new(lhs_id), base_tp);
+            }
         }
-        if cur_tp >= 0 && tok_kind(stream, fp) == TOK_EQ && ctx_is_drop_type(ctx, stream, src, cur_tp) {
+        fc2_module_free(m);
+        if cur_tp >= 0 && ctx_is_drop_type(ctx, stream, src, cur_tp) {
             let lhs_buf: i64 = fmx_str_new();
             let lhs_end: i64 = emit_expr_ctx(stream, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
             if lhs_end == fp {
@@ -1535,7 +1576,9 @@ fn emit_drop_assign_stmt(
             }
             fmx_str_free(lhs_buf);
         }
+        return -1;
     }
+    fc2_module_free(m);
     return -1;
 }
 
@@ -1758,24 +1801,27 @@ fn seed_where_requires_bounds(stream: i64, src: i64, where_start: i64, fc: i64, 
 
 // Check whether a `{ ... }` block unconditionally exits via top-level `return` or `fail` (#62).
 fn block_always_exits(stream: i64, src: i64, lb: i64, rb: i64) -> bool using (FFI) {
-    if tok_kind(stream, lb) != TOK_LBRACE || rb <= lb + 1 {
+    if rb <= lb + 1 {
         return false;
     }
-    var p: i64 = lb + 1;
-    while p < rb - 1 {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if ecb_is_kw(stream, src, p, "return") || ecb_is_kw(stream, src, p, "fail")
-            || ecb_is_kw(stream, src, p, "break") || ecb_is_kw(stream, src, p, "continue") {
-            return true;
-        }
-        if pk == TOK_LBRACE {
-            p = core_skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-        } else {
-            p = skip_stmt_tokens(stream, p);
+    var m: FcoreV2Module = fc2_module_new();
+    var _np: i64 = lb;
+    let bsid: i64 = fc2_lower_mod_one_stmt(inout m, stream, src, lb, rb, inout _np);
+    var res: bool = false;
+    if bsid >= 0 && fc2_mod_stmt_kind(m, bsid) == FC2_STMT_BLOCK {
+        let bid: i64 = fc2_mod_stmt_p0(m, bsid);
+        let cnt: i64 = fc2_mod_block_count(m, bid);
+        var i: i64 = 0;
+        while i < cnt {
+            let sid: i64 = fc2_mod_block_item(m, bid, i);
+            let sk: i64 = fc2_mod_stmt_kind(m, sid);
+            if sk == FC2_STMT_RETURN || sk == FC2_STMT_BREAK || sk == FC2_STMT_CONTINUE {
+                res = true;
+                break;
+            }
+            i += 1;
         }
     }
-    return false;
+    fc2_module_free(m);
+    return res;
 }
