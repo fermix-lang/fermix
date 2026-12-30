@@ -3092,6 +3092,40 @@ fn check_one_match(
     return errs;
 }
 
+fn register_struct_pat_locals_ir(
+    pm: FcoreV2Module,
+    sub_start: i64,
+    sub_count: i64,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    tenv: i64,
+    init_head: i64,
+    struct_tp: i64
+) -> i64 using (FFI) {
+    var thead: i64 = init_head;
+    var fi: i64 = 0;
+    while fi < sub_count {
+        let field_pos: i64 = fc2_pat_field_name(pm, sub_start + fi);
+        let sub_val: i64 = fc2_pat_field_sub_pat(pm, sub_start + fi);
+        let ffl: i64 = fc2_pat_field_flags(pm, sub_start + fi);
+        var field_tp: i64 = -1;
+        if struct_tp >= 0 {
+            field_tp = ctx_find_struct_field_type_pos(ctx, toks, src, struct_tp, field_pos);
+        }
+        if ffl == -1 {
+            let nested_tp: i64 = fc2_pat_sym(pm, sub_val);
+            thead = register_struct_pat_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), toks, src, ctx, tenv, thead, nested_tp);
+        } else if ffl == -2 {
+            thead = register_struct_pat_locals_ir(pm, fc2_pat_sub_start(pm, sub_val), fc2_pat_sub_count(pm, sub_val), toks, src, ctx, tenv, thead, field_tp);
+        } else {
+            thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, sub_val), fmx_ast_b(toks, sub_val), thead);
+        }
+        fi += 1;
+    }
+    return thead;
+}
+
 fn register_struct_pat_locals_cty(
     toks: i64,
     src: i64,
@@ -3102,58 +3136,12 @@ fn register_struct_pat_locals_cty(
     lb_pos: i64,
     rb_pos: i64
 ) -> i64 using (FFI) {
-    var thead: i64 = init_head;
-    var p: i64 = lb_pos + 1;
-    while p < rb_pos - 1 {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_DOT && tok_kind(toks, p + 1) == TOK_DOT {
-            p += 2;
-            if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
-                p += 1;
-            }
-            continue;
-        }
-        if pk != TOK_IDENT {
-            p += 1;
-            continue;
-        }
-        let field_pos: i64 = p;
-        var field_tp: i64 = -1;
-        if struct_tp >= 0 {
-            field_tp = ctx_find_struct_field_type_pos(ctx, toks, src, struct_tp, field_pos);
-        }
-        p += 1;
-        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COLON {
-            p += 1;
-            let sk: i64 = tok_kind(toks, p);
-            if cty_kw_at(toks, src, p, sk, "_") {
-                p += 1;
-            } else if sk == TOK_IDENT && tok_kind(toks, p + 1) == TOK_DOT && tok_kind(toks, p + 2) == TOK_LBRACE {
-                let nlb: i64 = p + 2;
-                let nrb: i64 = ct_group_end_brace(toks, nlb);
-                thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, p, nlb, nrb);
-                p = nrb;
-            } else if sk == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACE {
-                let nlb: i64 = p + 1;
-                let nrb: i64 = ct_group_end_brace(toks, nlb);
-                thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, field_tp, nlb, nrb);
-                p = nrb;
-            } else if sk == TOK_IDENT {
-                thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, p), fmx_ast_b(toks, p), thead);
-                p += 1;
-            } else {
-                p += 1;
-            }
-        } else {
-            thead = fmx_ast_push(tenv, field_tp, fmx_ast_a(toks, field_pos), fmx_ast_b(toks, field_pos), thead);
-        }
-        if p < rb_pos - 1 && tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
-        }
-    }
+    var pm: FcoreV2Module = fc2_module_new();
+    var pflags: i64 = 0;
+    var sub_count: i64 = 0;
+    let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, toks, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
+    let thead: i64 = register_struct_pat_locals_ir(pm, sub_start, sub_count, toks, src, ctx, tenv, init_head, struct_tp);
+    fc2_module_free(pm);
     return thead;
 }
 
