@@ -37,7 +37,7 @@ class UnitAndClosureContractTests(unittest.TestCase):
             text,
         )
         self.assertIn('return tok_is_kw(toks, src, pos, "void");', text)
-        self.assertIn("if tok_kind(toks, p) == TOK_LPAREN {", text)
+        self.assertIn("if k == TOK_LPAREN {", text)
         self.assertIn("return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);", text)
 
     def test_abi_and_emitters_use_shared_unit_type_helper(self) -> None:
