@@ -1613,28 +1613,52 @@ fn find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64, fie
     return -1;
 }
 
-fn resolve_place_type_pos(ctx: i64, toks: i64, src: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
-    if start >= end || tok_kind(toks, start) != TOK_IDENT {
+fn resolve_place_type_ir(
+    m: FcoreV2Module,
+    ctx: i64, toks: i64, src: i64,
+    tenv: i64, thead: i64,
+    eid: ExprId, depth: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
         return -1;
     }
-    var cur_tp: i64 = env_lookup(tenv, src, thead, fmx_ast_a(toks, start), fmx_ast_b(toks, start));
-    var q: i64 = start + 1;
-    while q < end && cur_tp >= 0 {
-        if tok_kind(toks, q) == TOK_DOT && q + 1 < end && tok_kind(toks, q + 1) == TOK_IDENT {
-            cur_tp = find_struct_field_type_pos(ctx, toks, src, cur_tp, q + 1);
-            q += 2;
-        } else if tok_kind(toks, q) == TOK_LBRACKET {
-            if tok_kind(toks, cur_tp) == TOK_LBRACKET {
-                cur_tp = cur_tp + 1;
-            } else {
-                cur_tp = -1;
-            }
-            q = ct_group_end_bracket(toks, q);
-        } else {
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    if op == FC2_EXPR_IDENT {
+        return env_lookup(tenv, src, thead, fmx_ast_a(toks, aux), fmx_ast_b(toks, aux));
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let base_tp: i64 = resolve_place_type_ir(m, ctx, toks, src, tenv, thead, fc2_load_base(m, load_id_new(aux)), depth + 1);
+        if base_tp < 0 {
             return -1;
         }
+        let fpos: i64 = fc2_load_field_pos(m, aux);
+        if fpos >= 0 {
+            return find_struct_field_type_pos(ctx, toks, src, base_tp, fpos);
+        }
+        if tok_kind(toks, base_tp) == TOK_LBRACKET {
+            return base_tp + 1;
+        }
+        return -1;
     }
-    return cur_tp;
+    return -1;
+}
+
+fn resolve_place_type_pos(ctx: i64, toks: i64, src: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
+    if start >= end {
+        return -1;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start, end, 0, inout root_id, 0, 0);
+    var res: i64 = -1;
+    if np == end && root_id >= 0 {
+        res = resolve_place_type_ir(m, ctx, toks, src, tenv, thead, expr_id_new(root_id), 0);
+    }
+    fc2_module_free(m);
+    return res;
 }
 
 fn strip_outer_parens_start(toks: i64, start: i64, end: i64) -> i64 using (FFI) {
@@ -1665,93 +1689,78 @@ fn is_cmp_or_logic_binop(k: i64) -> bool {
     return k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_ANDAND || k == TOK_OROR;
 }
 
-fn infer_int_expr_nty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_start: i64, raw_end: i64) -> i64 using (FFI) {
-    let start: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
-    let end: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
-    if start >= end {
+fn infer_int_expr_nty_ir(
+    m: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    tenv: i64,
+    thead: i64,
+    eid: ExprId,
+    end: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
         return NTY_UNKNOWN;
     }
-    if cty_is_kw(toks, src, start, "if") || cty_is_kw(toks, src, start, "match") || cty_is_kw(toks, src, start, "loop") || cty_is_kw(toks, src, start, "while") || cty_is_kw(toks, src, start, "for") {
-        return NTY_UNKNOWN;
+    let op: i64 = fc2_expr_op(m, eid);
+    let aux: i64 = fc2_expr_aux(m, eid);
+    if op == FC2_EXPR_CAST {
+        return if aux >= 0 { classify_int_type(toks, src, aux) } else { NTY_UNKNOWN };
     }
-    var last_as: i64 = -1;
-    var first_binop: i64 = -1;
-    var q: i64 = start;
-    while q < end {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LPAREN {
-            q = ct_group_end_paren(toks, q);
-            continue;
-        }
-        if k == TOK_LBRACKET {
-            q = ct_group_end_bracket(toks, q);
-            continue;
-        }
-        if k == TOK_LBRACE {
+    if op == FC2_EXPR_BINOP {
+        if is_cmp_or_logic_binop(aux) {
             return NTY_UNKNOWN;
         }
-        if is_cmp_or_logic_binop(k) {
-            return NTY_UNKNOWN;
-        }
-        if q > start && is_arith_or_bit_binop(k) {
-            if first_binop < 0 {
-                first_binop = q;
+        if is_arith_or_bit_binop(aux) {
+            let lnty: i64 = infer_int_expr_nty_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), end, depth + 1);
+            let rnty: i64 = infer_int_expr_nty_ir(m, toks, src, ctx, tenv, thead, fc2_expr_rhs(m, eid), end, depth + 1);
+            if lnty != NTY_UNKNOWN && (rnty == NTY_UNKNOWN || rnty == lnty) {
+                return lnty;
+            }
+            if rnty != NTY_UNKNOWN && lnty == NTY_UNKNOWN {
+                return rnty;
             }
         }
-        if cty_is_kw(toks, src, q, "as") {
-            last_as = q;
-        }
-        q += 1;
+        return NTY_UNKNOWN;
     }
-    if first_binop >= 0 {
-        let lnty: i64 = infer_int_expr_nty(toks, src, ctx, tenv, thead, start, first_binop);
-        let rnty: i64 = infer_int_expr_nty(toks, src, ctx, tenv, thead, first_binop + 1, end);
-        if lnty != NTY_UNKNOWN && (rnty == NTY_UNKNOWN || rnty == lnty) {
-            return lnty;
-        }
-        if rnty != NTY_UNKNOWN && lnty == NTY_UNKNOWN {
-            return rnty;
+    if op == FC2_EXPR_UNOP {
+        if aux == TOK_MINUS || aux == TOK_TILDE {
+            return infer_int_expr_nty_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), end, depth + 1);
         }
         return NTY_UNKNOWN;
     }
-    if last_as >= 0 && last_as + 1 < end {
-        return classify_int_type(toks, src, last_as + 1);
-    }
-    let fk: i64 = tok_kind(toks, start);
-    if fk == TOK_AT && start + 1 < end {
-        let lb: i64 = ct_load_le_bits(toks, src, start + 1);
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let lb: i64 = ct_load_le_bits(toks, src, aux);
         if lb == 16 { return NTY_U16; }
         if lb == 32 { return NTY_U32; }
         if lb == 64 { return NTY_U64; }
-        if start + 5 < end && tok_kind(toks, start + 2) == TOK_DOT && tok_kind(toks, start + 3) == TOK_LBRACKET && tok_kind(toks, start + 5) == TOK_RBRACKET {
-            let ak: i64 = arith_intrinsic_kind(toks, src, start + 1);
+        if aux + 4 < end && tok_kind(toks, aux + 1) == TOK_DOT {
+            let ak: i64 = arith_intrinsic_kind(toks, src, aux);
             if (ak >= 1 && ak <= 7)
-                || cty_is_kw(toks, src, start + 1, "bf_get")
-                || cty_is_kw(toks, src, start + 1, "bf_set")
-                || cty_is_kw(toks, src, start + 1, "mmio_read")
-                || cty_is_kw(toks, src, start + 1, "atomic_load")
-                || cty_is_kw(toks, src, start + 1, "atomic_fetch_add") {
-                return classify_int_type(toks, src, start + 4);
+                || cty_is_kw(toks, src, aux, "bf_get")
+                || cty_is_kw(toks, src, aux, "bf_set")
+                || cty_is_kw(toks, src, aux, "mmio_read")
+                || cty_is_kw(toks, src, aux, "atomic_load")
+                || cty_is_kw(toks, src, aux, "atomic_fetch_add") {
+                return classify_int_type(toks, src, aux + 3);
             }
         }
+        return NTY_UNKNOWN;
     }
-    if fk == TOK_MINUS || fk == TOK_TILDE {
-        return infer_int_expr_nty(toks, src, ctx, tenv, thead, start + 1, end);
+    if op == FC2_EXPR_CALL {
+        let ret_tp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
+        if ret_tp >= 0 {
+            return classify_int_type(toks, src, ret_tp);
+        }
+        return NTY_UNKNOWN;
     }
-    if fk == TOK_IDENT {
-        if start + 1 < end && tok_kind(toks, start + 1) == TOK_LPAREN && ct_group_end_paren(toks, start + 1) == end {
-            let ret_tp: i64 = ctx_find_fn_ret(ctx, toks, src, start);
-            if ret_tp >= 0 {
-                return classify_int_type(toks, src, ret_tp);
-            }
-            return NTY_UNKNOWN;
+    if op == FC2_EXPR_IDENT || op == FC2_EXPR_LOAD_REF {
+        let tp: i64 = resolve_place_type_ir(m, ctx, toks, src, tenv, thead, eid, 0);
+        if tp >= 0 {
+            return classify_int_type(toks, src, tp);
         }
-        if parse_place_end(toks, start, end) == end {
-            let tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, start, end);
-            if tp >= 0 {
-                return classify_int_type(toks, src, tp);
-            }
-        }
+        return NTY_UNKNOWN;
     }
     return NTY_UNKNOWN;
 }
@@ -1776,9 +1785,21 @@ fn check_expr_expected_nty(
     if start >= end {
         return 0;
     }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start, end, 0, inout root_id, 0, 0);
+    if np != end || root_id < 0 {
+        fc2_module_free(m);
+        return 0;
+    }
+    let re: ExprId = expr_id_new(root_id);
+    let op: i64 = fc2_expr_op(m, re);
     // Single integer literal
-    if start + 1 == end && tok_kind(toks, start) == TOK_INT {
-        let val: i64 = fmx_ast_c(toks, start);
+    if op == FC2_EXPR_CONST_INT {
+        let val: i64 = fc2_expr_aux(m, re);
+        fc2_module_free(m);
         if !int_lit_fits_nty(val, exp_nty) {
             emit_diag(diag_out, src, toks, start, "E1006", fn_pos, "integer literal out of range for target narrow integer type");
             return 1;
@@ -1786,15 +1807,20 @@ fn check_expr_expected_nty(
         return 0;
     }
     // Negated integer literal
-    if start + 2 == end && tok_kind(toks, start) == TOK_MINUS && tok_kind(toks, start + 1) == TOK_INT {
-        let val: i64 = 0 - fmx_ast_c(toks, start + 1);
-        if !int_lit_fits_nty(val, exp_nty) {
-            emit_diag(diag_out, src, toks, start, "E1006", fn_pos, "integer literal out of range for target narrow integer type");
-            return 1;
+    if op == FC2_EXPR_UNOP && fc2_expr_aux(m, re) == TOK_MINUS {
+        let lhs: ExprId = fc2_expr_lhs(m, re);
+        if expr_id_is_valid(lhs) && fc2_expr_op(m, lhs) == FC2_EXPR_CONST_INT {
+            let val: i64 = 0 - fc2_expr_aux(m, lhs);
+            fc2_module_free(m);
+            if !int_lit_fits_nty(val, exp_nty) {
+                emit_diag(diag_out, src, toks, start, "E1006", fn_pos, "integer literal out of range for target narrow integer type");
+                return 1;
+            }
+            return 0;
         }
-        return 0;
     }
-    let act_nty: i64 = infer_int_expr_nty(toks, src, ctx, tenv, thead, start, end);
+    let act_nty: i64 = infer_int_expr_nty_ir(m, toks, src, ctx, tenv, thead, re, end, 0);
+    fc2_module_free(m);
     if act_nty != NTY_UNKNOWN && act_nty != exp_nty {
         emit_diag(diag_out, src, toks, start, "E1006", fn_pos, "implicit integer narrowing or signedness mismatch; use an explicit `as` cast");
         return 1;
@@ -2573,64 +2599,55 @@ fn scrutinee_is_bool_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> 
     if s >= e {
         return false;
     }
-    if s + 1 == e && (cty_is_kw(toks, src, s, "true") || cty_is_kw(toks, src, s, "false")) {
-        return true;
-    }
-    if tok_kind(toks, s) == TOK_BANG {
-        return true;
-    }
-    var q: i64 = s;
-    while q < e {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LPAREN {
-            q = ct_group_end_paren(toks, q);
-        } else if k == TOK_LBRACKET {
-            q = ct_group_end_bracket(toks, q);
-        } else if k == TOK_LBRACE {
-            q = ct_group_end_brace(toks, q);
-        } else {
-            if is_cmp_or_logic_binop(k) {
-                return true;
-            }
-            q += 1;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, s, e, 0, inout root_id, 0, 0);
+    var res: bool = false;
+    if np == e && root_id >= 0 {
+        let re: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(m, re);
+        let aux: i64 = fc2_expr_aux(m, re);
+        if op == FC2_EXPR_CONST_BOOL {
+            res = true;
+        } else if op == FC2_EXPR_UNOP && aux == TOK_BANG {
+            res = true;
+        } else if op == FC2_EXPR_BINOP && is_cmp_or_logic_binop(aux) {
+            res = true;
         }
     }
-    return false;
+    fc2_module_free(m);
+    return res;
 }
 
-fn scrutinee_is_int_expr(toks: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
+fn scrutinee_is_int_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
     let s: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
     let e: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
     if s >= e {
         return false;
     }
-    if s + 1 == e && tok_kind(toks, s) == TOK_INT {
-        return true;
-    }
-    if s + 2 == e && tok_kind(toks, s) == TOK_MINUS && tok_kind(toks, s + 1) == TOK_INT {
-        return true;
-    }
-    var saw_arith: bool = false;
-    var q: i64 = s;
-    while q < e {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LPAREN {
-            q = ct_group_end_paren(toks, q);
-        } else if k == TOK_LBRACKET {
-            q = ct_group_end_bracket(toks, q);
-        } else if k == TOK_LBRACE {
-            q = ct_group_end_brace(toks, q);
-        } else {
-            if is_cmp_or_logic_binop(k) {
-                return false;
-            }
-            if is_arith_or_bit_binop(k) {
-                saw_arith = true;
-            }
-            q += 1;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, s, e, 0, inout root_id, 0, 0);
+    var res: bool = false;
+    if np == e && root_id >= 0 {
+        let re: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(m, re);
+        let aux: i64 = fc2_expr_aux(m, re);
+        if op == FC2_EXPR_CONST_INT {
+            res = true;
+        } else if op == FC2_EXPR_UNOP && aux == TOK_MINUS {
+            let lhs: ExprId = fc2_expr_lhs(m, re);
+            res = expr_id_is_valid(lhs) && fc2_expr_op(m, lhs) == FC2_EXPR_CONST_INT;
+        } else if op == FC2_EXPR_BINOP && is_arith_or_bit_binop(aux) {
+            res = true;
         }
     }
-    return saw_arith;
+    fc2_module_free(m);
+    return res;
 }
 
 fn check_match_range(
@@ -3014,7 +3031,7 @@ fn check_one_match(
             }
             errs += 1;
         }
-    } else if (scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) != NTY_UNKNOWN) || saw_int_pat || scrutinee_is_int_expr(toks, match_pos + 1, lbrace_pos) {
+    } else if (scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) != NTY_UNKNOWN) || saw_int_pat || scrutinee_is_int_expr(toks, src, match_pos + 1, lbrace_pos) {
         if !has_wildcard {
             emit_diag_with_hint(diag_out, src, toks, match_pos, "E3005", fn_pos, "non-exhaustive match on integer: missing wildcard `_` arm", "add a wildcard arm: _ => ...");
             errs += 1;
@@ -3389,21 +3406,8 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
     if p < end && cty_is_kw(toks, src, p, "inout") {
         p += 1;
     }
-    while p < end {
-        let pk: i64 = tok_kind(toks, p);
-        if pk != TOK_MINUS && pk != TOK_PLUS && pk != TOK_TILDE {
-            break;
-        }
-        p += 1;
-    }
     if p >= end {
         return -1;
-    }
-    if tok_kind(toks, p) == TOK_AT && p + 5 < end && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET && tok_kind(toks, p + 4) == TOK_IDENT && tok_kind(toks, p + 5) == TOK_RBRACKET {
-        let ak2: i64 = arith_intrinsic_kind(toks, src, p + 1);
-        if ak2 > 0 && ak2 < 8 {
-            return p + 4;
-        }
     }
     var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
@@ -3411,8 +3415,20 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, toks, src, p, end, 0, inout root_id, 0, 0);
     var res: i64 = -1;
-    if np == end && root_id >= 0 {
-        res = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, expr_id_new(root_id), 0);
+    if root_id >= 0 {
+        let re: ExprId = expr_id_new(root_id);
+        if fc2_expr_op(m, re) == FC2_EXPR_AT_INTRINSIC {
+            let iname: i64 = fc2_expr_aux(m, re);
+            let ak2: i64 = arith_intrinsic_kind(toks, src, iname);
+            if ak2 > 0 && ak2 < 8 && iname + 4 < end && tok_kind(toks, iname + 1) == TOK_DOT {
+                res = iname + 3;
+                fc2_module_free(m);
+                return res;
+            }
+        }
+        if np == end {
+            res = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, re, 0);
+        }
     }
     fc2_module_free(m);
     return res;
@@ -4469,7 +4485,52 @@ fn tok_in_ast_a_list(arr: i64, count: i64, toks: i64, src: i64, needle_tok: i64)
     return false;
 }
 
+fn is_struct_default_comptime_ir(
+    em: FcoreV2Module,
+    ctx: i64, toks: i64, src: i64,
+    eid: ExprId,
+    consts: i64, consts_n: i64,
+    depth: i64
+) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(em, eid);
+    let aux: i64 = fc2_expr_aux(em, eid);
+    if op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_FLOAT
+        || op == FC2_EXPR_CONST_STR || op == FC2_EXPR_CONST_BOOL
+        || op == FC2_EXPR_CONST_CHAR {
+        return true;
+    }
+    if op == FC2_EXPR_IDENT {
+        return tok_in_ast_a_list(consts, consts_n, toks, src, aux);
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let base: ExprId = fc2_load_base(em, load_id_new(aux));
+        let fpos: i64 = fc2_load_field_pos(em, aux);
+        if fpos >= 0 && expr_id_is_valid(base) && fc2_expr_op(em, base) == FC2_EXPR_IDENT {
+            return ctx_is_enum(ctx, toks, src, fc2_expr_aux(em, base));
+        }
+        return false;
+    }
+    if op == FC2_EXPR_UNOP {
+        return is_struct_default_comptime_op(aux)
+            && is_struct_default_comptime_ir(em, ctx, toks, src, fc2_expr_lhs(em, eid), consts, consts_n, depth + 1);
+    }
+    if op == FC2_EXPR_BINOP {
+        return is_struct_default_comptime_op(aux)
+            && is_struct_default_comptime_ir(em, ctx, toks, src, fc2_expr_lhs(em, eid), consts, consts_n, depth + 1)
+            && is_struct_default_comptime_ir(em, ctx, toks, src, fc2_expr_rhs(em, eid), consts, consts_n, depth + 1);
+    }
+    if op == FC2_EXPR_CAST {
+        return aux >= 0 && is_prim_type_kw_tok(toks, src, aux)
+            && is_struct_default_comptime_ir(em, ctx, toks, src, fc2_expr_lhs(em, eid), consts, consts_n, depth + 1);
+    }
+    return false;
+}
+
 fn is_struct_default_comptime_expr(
+    inout em: FcoreV2Module,
     ctx: i64, toks: i64, src: i64,
     s: i64, e: i64,
     consts: i64, consts_n: i64
@@ -4477,72 +4538,12 @@ fn is_struct_default_comptime_expr(
     if s >= e {
         return false;
     }
-    var has_atom: bool = false;
-    var p: i64 = s;
-    while p < e {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN {
-            let rp: i64 = ct_group_end_paren(toks, p);
-            if rp > e || rp <= p + 2 {
-                return false;
-            }
-            if !is_struct_default_comptime_expr(ctx, toks, src, p + 1, rp - 1, consts, consts_n) {
-                return false;
-            }
-            has_atom = true;
-            p = rp;
-            continue;
-        }
-        if k == TOK_INT || k == TOK_FLOAT {
-            has_atom = true;
-            p += 1;
-            if p < e && tok_kind(toks, p) == TOK_IDENT && is_prim_type_kw_tok(toks, src, p) {
-                p += 1;
-            }
-            continue;
-        }
-        if k == TOK_STR || k == TOK_ML_STR
-            || cty_is_kw(toks, src, p, "true") || cty_is_kw(toks, src, p, "false") {
-            has_atom = true;
-            p += 1;
-            continue;
-        }
-        if cty_is_kw(toks, src, p, "as") {
-            if p + 1 >= e || !is_prim_type_kw_tok(toks, src, p + 1) {
-                return false;
-            }
-            p += 2;
-            continue;
-        }
-        if k == TOK_IDENT {
-            if p + 1 < e && tok_kind(toks, p + 1) == TOK_LPAREN {
-                return false;
-            }
-            if p + 2 < e && tok_kind(toks, p + 1) == TOK_DOT && tok_kind(toks, p + 2) == TOK_IDENT {
-                if !ctx_is_enum(ctx, toks, src, p) {
-                    return false;
-                }
-                if p + 3 < e && tok_kind(toks, p + 3) == TOK_LPAREN {
-                    return false;
-                }
-                has_atom = true;
-                p += 3;
-                continue;
-            }
-            if !tok_in_ast_a_list(consts, consts_n, toks, src, p) {
-                return false;
-            }
-            has_atom = true;
-            p += 1;
-            continue;
-        }
-        if is_struct_default_comptime_op(k) {
-            p += 1;
-            continue;
-        }
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, toks, src, s, e, -1, inout root_id, 0, 0);
+    if np != e || root_id < 0 {
         return false;
     }
-    return has_atom;
+    return is_struct_default_comptime_ir(em, ctx, toks, src, expr_id_new(root_id), consts, consts_n, 0);
 }
 
 fn struct_field_span_is_drop(ctx: i64, toks: i64, src: i64, ts: i64, te: i64) -> bool using (FFI) {
@@ -4711,6 +4712,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
     }
 
     // Pass 2: validate all struct default expressions (`E1008`).
+    var em: FcoreV2Module = fc2_module_new();
     let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
     let sd_n: i64 = fmx_ast_a(ctx, CTX_STRUCT_DEFS);
     var si: i64 = 0;
@@ -4726,7 +4728,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
                 if fmx_ast_tag(fdefs, fi) != 0 {
                     let ds: i64 = fmx_ast_a(fdefs, fi);
                     let de: i64 = fmx_ast_b(fdefs, fi);
-                    if !is_struct_default_comptime_expr(ctx, toks, src, ds, de, consts, consts_n) {
+                    if !is_struct_default_comptime_expr(inout em, ctx, toks, src, ds, de, consts, consts_n) {
                         let fname_tok: i64 = fmx_ast_a(fields, fi);
                         let msg: i64 = fmx_str_new();
                         fmx_str_push_cstr(msg, "default value for struct field `");
@@ -4746,6 +4748,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
         }
         si += 1;
     }
+    fc2_module_free(em);
 
     // Pass 3: validate struct literals inside all function/method bodies via `v2.fn_hdr_*`.
     var hi: i64 = 0;
