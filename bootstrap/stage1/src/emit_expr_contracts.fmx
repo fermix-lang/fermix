@@ -23,28 +23,61 @@ const CONTRACT_PROOF_UNKNOWN: i64 = 0;
 const CONTRACT_PROOF_PROVEN: i64 = 1;
 const CONTRACT_PROOF_VIOLATED: i64 = 2;
 
-fn contract_expr_is_pure(stream: i64, s: i64, e: i64) -> bool using (FFI) {
-    if s >= e {
+fn contract_fc2_expr_is_pure(m: FcoreV2Module, eid: ExprId, depth: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 24 {
         return false;
     }
-    var p: i64 = s;
-    while p < e {
-        let tk: i64 = tok_kind(stream, p);
-        if tk == TOK_EOF || tk == TOK_SEMI || tk == TOK_LBRACE || tk == TOK_RBRACE || tk == TOK_AT || tk == TOK_QUESTION {
-            return false;
-        }
-        if tk == TOK_EQ || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ || tk == TOK_STAR_EQ || tk == TOK_SLASH_EQ || tk == TOK_PERCENT_EQ || tk == TOK_AMP_EQ || tk == TOK_PIPE_EQ || tk == TOK_CARET_EQ || tk == TOK_SHL_EQ || tk == TOK_SHR_EQ {
-            return false;
-        }
-        if tk == TOK_IDENT && p + 1 < e && tok_kind(stream, p + 1) == TOK_LPAREN {
-            return false;
-        }
-        if tk == TOK_SLASH || tk == TOK_PERCENT {
-            return false;
-        }
-        p += 1;
+    let op: i64 = fc2_expr_op(m, eid);
+    if op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_BOOL || op == FC2_EXPR_IDENT {
+        return true;
     }
-    return true;
+    if op == FC2_EXPR_UNOP {
+        return contract_fc2_expr_is_pure(m, fc2_expr_lhs(m, eid), depth + 1);
+    }
+    if op == FC2_EXPR_BINOP {
+        let tk: i64 = fc2_expr_aux(m, eid);
+        if tk == TOK_SLASH || tk == TOK_PERCENT || tk == TOK_EQ || tk == TOK_PLUS_EQ || tk == TOK_MINUS_EQ || tk == TOK_STAR_EQ || tk == TOK_SLASH_EQ || tk == TOK_PERCENT_EQ || tk == TOK_AMP_EQ || tk == TOK_PIPE_EQ || tk == TOK_CARET_EQ || tk == TOK_SHL_EQ || tk == TOK_SHR_EQ {
+            return false;
+        }
+        return contract_fc2_expr_is_pure(m, fc2_expr_lhs(m, eid), depth + 1)
+            && contract_fc2_expr_is_pure(m, fc2_expr_rhs(m, eid), depth + 1);
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = fc2_expr_aux(m, eid);
+        if expr_id_is_valid(fc2_load_offset(m, lid)) {
+            return false;
+        }
+        return contract_fc2_expr_is_pure(m, fc2_load_base(m, load_id_new(lid)), depth + 1);
+    }
+    return false;
+}
+
+fn contract_fc2_span_is_ident_in(inout m: FcoreV2Module, stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
+    if e - s != 1 {
+        return false;
+    }
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin_strict(inout m, stream, src, s, e, 0, inout root_id, 0, 0);
+    return np == e && root_id >= 0 && fc2_expr_op(m, expr_id_new(root_id)) == FC2_EXPR_IDENT;
+}
+
+fn contract_fc2_slice_len_tok(m: FcoreV2Module, stream: i64, src: i64, eid: ExprId) -> i64 using (FFI) {
+    if !expr_id_is_valid(eid) || fc2_expr_op(m, eid) != FC2_EXPR_LOAD_REF {
+        return -1;
+    }
+    let lid: i64 = fc2_expr_aux(m, eid);
+    if expr_id_is_valid(fc2_load_offset(m, lid)) {
+        return -1;
+    }
+    let fpos: i64 = fc2_load_field_pos(m, lid);
+    if fpos < 0 || !fc2_tok_eq_cstr(stream, src, fpos, "len") {
+        return -1;
+    }
+    let base: ExprId = fc2_load_base(m, load_id_new(lid));
+    if !expr_id_is_valid(base) || fc2_expr_op(m, base) != FC2_EXPR_IDENT {
+        return -1;
+    }
+    return fc2_expr_aux(m, base);
 }
 
 fn contract_eval_const_int(stream: i64, src: i64, s: i64, e: i64, inout out_val: i64) -> bool using (FFI) {
@@ -75,7 +108,7 @@ fn contract_var_bounds(
     lo_val = 0;
     has_hi = false;
     hi_val = 0;
-    if fc < 0 || var_pos < 0 || tok_kind(stream, var_pos) != TOK_IDENT {
+    if fc < 0 || var_pos < 0 {
         return;
     }
     let locals: i64 = fc_locals(fc);
@@ -145,14 +178,20 @@ fn contract_var_bounds(
     }
 }
 
-fn contract_is_slice_len_span(stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
-    if e - s == 3 && tok_kind(stream, s) == TOK_IDENT && tok_kind(stream, s + 1) == TOK_DOT && tok_is_kw(stream, src, s + 2, "len") {
-        return s;
+fn contract_is_slice_len_span_in(inout em: FcoreV2Module, stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if e - s != 3 {
+        return -1;
+    }
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin_strict(inout em, stream, src, s, e, 0, inout root_id, 0, 0);
+    if np == e && root_id >= 0 {
+        return contract_fc2_slice_len_tok(em, stream, src, expr_id_new(root_id));
     }
     return -1;
 }
 
 fn contract_prove_cmp_spans(
+    inout em: FcoreV2Module,
     stream: i64, src: i64,
     fc: i64,
     locals_head: i64,
@@ -184,8 +223,8 @@ fn contract_prove_cmp_spans(
     }
     let locals: i64 = fc_locals(fc);
 
-    let l_ident: bool = le - ls == 1 && tok_kind(stream, ls) == TOK_IDENT;
-    let r_ident: bool = re - rs == 1 && tok_kind(stream, rs) == TOK_IDENT;
+    let l_ident: bool = contract_fc2_span_is_ident_in(inout em, stream, src, ls, le);
+    let r_ident: bool = contract_fc2_span_is_ident_in(inout em, stream, src, rs, re);
 
     // 1. `<ident> <op> <const>`
     if l_ident && r_const {
@@ -218,7 +257,7 @@ fn contract_prove_cmp_spans(
     }
 
     // 3. `<slice>.len <op> <const>`
-    let l_sl: i64 = contract_is_slice_len_span(stream, src, ls, le);
+    let l_sl: i64 = contract_is_slice_len_span_in(inout em, stream, src, ls, le);
     if l_sl >= 0 && r_const {
         let min_l: i64 = bounds_lookup_min_len(locals, src, locals_head, fmx_ast_a(stream, l_sl), fmx_ast_b(stream, l_sl));
         if op == TOK_GE && (rval <= 0 || min_l >= rval) { return CONTRACT_PROOF_PROVEN; }
@@ -227,7 +266,7 @@ fn contract_prove_cmp_spans(
     }
 
     // 4. `<ident> <op> <slice>.len`
-    let r_sl: i64 = contract_is_slice_len_span(stream, src, rs, re);
+    let r_sl: i64 = contract_is_slice_len_span_in(inout em, stream, src, rs, re);
     if l_ident && r_sl >= 0 {
         let sl_s: i64 = fmx_ast_a(stream, r_sl);
         let sl_e: i64 = fmx_ast_b(stream, r_sl);
@@ -299,7 +338,7 @@ fn contract_trim_outer_parens(stream: i64, inout s: i64, inout e: i64) using (FF
 }
 
 fn contract_prove_node(
-    em: FcoreV2Module,
+    inout em: FcoreV2Module,
     eid: ExprId,
     stream: i64, src: i64,
     fc: i64,
@@ -326,11 +365,13 @@ fn contract_prove_node(
         return CONTRACT_PROOF_UNKNOWN;
     }
     if op_tk == TOK_ANDAND {
-        let lhs_st: i64 = contract_prove_node(em, fc2_expr_lhs(em, eid), stream, src, fc, locals_head, s, op_pos);
+        let lhs_eid: ExprId = fc2_expr_lhs(em, eid);
+        let rhs_eid: ExprId = fc2_expr_rhs(em, eid);
+        let lhs_st: i64 = contract_prove_node(inout em, lhs_eid, stream, src, fc, locals_head, s, op_pos);
         if lhs_st == CONTRACT_PROOF_VIOLATED {
             return CONTRACT_PROOF_VIOLATED;
         }
-        let rhs_st: i64 = contract_prove_node(em, fc2_expr_rhs(em, eid), stream, src, fc, locals_head, op_pos + 1, e);
+        let rhs_st: i64 = contract_prove_node(inout em, rhs_eid, stream, src, fc, locals_head, op_pos + 1, e);
         if rhs_st == CONTRACT_PROOF_VIOLATED {
             return CONTRACT_PROOF_VIOLATED;
         }
@@ -342,7 +383,7 @@ fn contract_prove_node(
     if !contract_is_cmp_op(op_tk) {
         return CONTRACT_PROOF_UNKNOWN;
     }
-    return contract_prove_cmp_spans(stream, src, fc, locals_head, s, op_pos, op_tk, op_pos + 1, e);
+    return contract_prove_cmp_spans(inout em, stream, src, fc, locals_head, s, op_pos, op_tk, op_pos + 1, e);
 }
 
 fn contract_prove_pred(
@@ -355,7 +396,7 @@ fn contract_prove_pred(
     var s: i64 = raw_s;
     var e: i64 = raw_e;
     contract_trim_outer_parens(stream, inout s, inout e);
-    if s >= e || !contract_expr_is_pure(stream, s, e) {
+    if s >= e {
         return CONTRACT_PROOF_UNKNOWN;
     }
     var em: FcoreV2Module = fc2_module_new();
@@ -363,8 +404,8 @@ fn contract_prove_pred(
     em.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin_strict(inout em, stream, src, s, e, 0, inout root_id, 0, 0);
-    let res: i64 = if np == e && root_id >= 0 {
-        contract_prove_node(em, expr_id_new(root_id), stream, src, fc, locals_head, s, e)
+    let res: i64 = if np == e && root_id >= 0 && contract_fc2_expr_is_pure(em, expr_id_new(root_id), 0) {
+        contract_prove_node(inout em, expr_id_new(root_id), stream, src, fc, locals_head, s, e)
     } else {
         CONTRACT_PROOF_UNKNOWN
     };
@@ -409,7 +450,7 @@ fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i
         if tk == TOK_RPAREN || tk == TOK_EOF {
             break;
         }
-        if tok_is_kw(stream, src, p, "in") || tok_is_kw(stream, src, p, "let") {
+        if fc2_tok_eq_cstr(stream, src, p, "in") || fc2_tok_eq_cstr(stream, src, p, "let") {
             p += 1;
         }
         if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
@@ -469,6 +510,7 @@ fn contract_get_call_arg_span(stream: i64, call_lparen: i64, target_idx: i64, in
 }
 
 fn contract_resolve_subst_span(
+    inout em: FcoreV2Module,
     stream: i64, src: i64,
     callee_name_pos: i64,
     call_lparen: i64,
@@ -480,16 +522,13 @@ fn contract_resolve_subst_span(
 ) -> bool using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(stream, s) == TOK_LPAREN && skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
-    }
+    contract_trim_outer_parens(stream, inout s, inout e);
     out_is_slice_len = false;
     if s >= e {
         return false;
     }
     // Parameter identifier -> substitute actual call argument span
-    if e - s == 1 && tok_kind(stream, s) == TOK_IDENT {
+    if contract_fc2_span_is_ident_in(inout em, stream, src, s, e) {
         let pidx: i64 = contract_find_param_idx(stream, src, callee_name_pos, s);
         if pidx >= 0 {
             return contract_get_call_arg_span(stream, call_lparen, pidx, inout out_s, inout out_e);
@@ -499,14 +538,14 @@ fn contract_resolve_subst_span(
         return true;
     }
     // `<param>.len` -> substitute actual slice argument identifier and mark as slice_len
-    let sl_tok: i64 = contract_is_slice_len_span(stream, src, s, e);
+    let sl_tok: i64 = contract_is_slice_len_span_in(inout em, stream, src, s, e);
     if sl_tok >= 0 {
         let pidx: i64 = contract_find_param_idx(stream, src, callee_name_pos, sl_tok);
         if pidx >= 0 {
             var arg_s: i64 = -1;
             var arg_e: i64 = -1;
             if contract_get_call_arg_span(stream, call_lparen, pidx, inout arg_s, inout arg_e) {
-                if arg_e - arg_s == 1 && tok_kind(stream, arg_s) == TOK_IDENT {
+                if contract_fc2_span_is_ident_in(inout em, stream, src, arg_s, arg_e) {
                     out_s = arg_s;
                     out_e = arg_e;
                     out_is_slice_len = true;
@@ -616,6 +655,7 @@ fn contract_parse_var_plus_const(
 }
 
 fn contract_prove_window_subst(
+    inout em: FcoreV2Module,
     stream: i64, src: i64,
     fc: i64,
     locals_head: i64,
@@ -625,7 +665,7 @@ fn contract_prove_window_subst(
     sl_s_raw: i64, sl_e_raw: i64,
     is_strict_lt: bool
 ) -> bool using (FFI) {
-    let callee_sl_tok: i64 = contract_is_slice_len_span(stream, src, sl_s_raw, sl_e_raw);
+    let callee_sl_tok: i64 = contract_is_slice_len_span_in(inout em, stream, src, sl_s_raw, sl_e_raw);
     if callee_sl_tok < 0 {
         return false;
     }
@@ -638,10 +678,10 @@ fn contract_prove_window_subst(
     if !contract_get_call_arg_span(stream, call_lparen, sl_pidx, inout sl_arg_s, inout sl_arg_e) {
         return false;
     }
-    while sl_arg_s < sl_arg_e && tok_is_kw(stream, src, sl_arg_s, "in") {
+    while sl_arg_s < sl_arg_e && fc2_tok_eq_cstr(stream, src, sl_arg_s, "in") {
         sl_arg_s += 1;
     }
-    if sl_arg_e - sl_arg_s != 1 || tok_kind(stream, sl_arg_s) != TOK_IDENT {
+    if !contract_fc2_span_is_ident_in(inout em, stream, src, sl_arg_s, sl_arg_e) {
         return false;
     }
     let sl_a: i64 = fmx_ast_a(stream, sl_arg_s);
@@ -696,7 +736,7 @@ fn contract_prove_window_subst(
 }
 
 fn contract_prove_subst_node(
-    em: FcoreV2Module,
+    inout em: FcoreV2Module,
     eid: ExprId,
     stream: i64, src: i64,
     fc: i64,
@@ -725,17 +765,19 @@ fn contract_prove_subst_node(
         return false;
     }
     if op_tk == TOK_ANDAND {
-        return contract_prove_subst_node(em, fc2_expr_lhs(em, eid), stream, src, fc, locals_head, callee_name_pos, call_lparen, s, op_pos)
-            && contract_prove_subst_node(em, fc2_expr_rhs(em, eid), stream, src, fc, locals_head, callee_name_pos, call_lparen, op_pos + 1, e);
+        let lhs_eid: ExprId = fc2_expr_lhs(em, eid);
+        let rhs_eid: ExprId = fc2_expr_rhs(em, eid);
+        return contract_prove_subst_node(inout em, lhs_eid, stream, src, fc, locals_head, callee_name_pos, call_lparen, s, op_pos)
+            && contract_prove_subst_node(inout em, rhs_eid, stream, src, fc, locals_head, callee_name_pos, call_lparen, op_pos + 1, e);
     }
     if !contract_is_cmp_op(op_tk) {
         return false;
     }
     // Try linear window precondition matching (`off + K <= buf.len`, `off + K < buf.len`, and flipped forms).
-    if (op_tk == TOK_LE || op_tk == TOK_LT) && contract_prove_window_subst(stream, src, fc, locals_head, callee_name_pos, call_lparen, s, op_pos, op_pos + 1, e, op_tk == TOK_LT) {
+    if (op_tk == TOK_LE || op_tk == TOK_LT) && contract_prove_window_subst(inout em, stream, src, fc, locals_head, callee_name_pos, call_lparen, s, op_pos, op_pos + 1, e, op_tk == TOK_LT) {
         return true;
     }
-    if (op_tk == TOK_GE || op_tk == TOK_GT) && contract_prove_window_subst(stream, src, fc, locals_head, callee_name_pos, call_lparen, op_pos + 1, e, s, op_pos, op_tk == TOK_GT) {
+    if (op_tk == TOK_GE || op_tk == TOK_GT) && contract_prove_window_subst(inout em, stream, src, fc, locals_head, callee_name_pos, call_lparen, op_pos + 1, e, s, op_pos, op_tk == TOK_GT) {
         return true;
     }
     var ls: i64 = -1;
@@ -744,17 +786,17 @@ fn contract_prove_subst_node(
     var rs: i64 = -1;
     var re: i64 = -1;
     var r_is_sl: bool = false;
-    if !contract_resolve_subst_span(stream, src, callee_name_pos, call_lparen, s, op_pos, inout ls, inout le, inout l_is_sl) {
+    if !contract_resolve_subst_span(inout em, stream, src, callee_name_pos, call_lparen, s, op_pos, inout ls, inout le, inout l_is_sl) {
         return false;
     }
-    if !contract_resolve_subst_span(stream, src, callee_name_pos, call_lparen, op_pos + 1, e, inout rs, inout re, inout r_is_sl) {
+    if !contract_resolve_subst_span(inout em, stream, src, callee_name_pos, call_lparen, op_pos + 1, e, inout rs, inout re, inout r_is_sl) {
         return false;
     }
     if !l_is_sl && !r_is_sl {
-        return contract_prove_cmp_spans(stream, src, fc, locals_head, ls, le, op_tk, rs, re) == CONTRACT_PROOF_PROVEN;
+        return contract_prove_cmp_spans(inout em, stream, src, fc, locals_head, ls, le, op_tk, rs, re) == CONTRACT_PROOF_PROVEN;
     }
     let locals: i64 = fc_locals(fc);
-    if !l_is_sl && r_is_sl && le - ls == 1 && tok_kind(stream, ls) == TOK_IDENT {
+    if !l_is_sl && r_is_sl && contract_fc2_span_is_ident_in(inout em, stream, src, ls, le) {
         let sl_s: i64 = fmx_ast_a(stream, rs);
         let sl_e: i64 = fmx_ast_b(stream, rs);
         if op_tk == TOK_LT {
@@ -776,7 +818,7 @@ fn contract_prove_subst_node(
             if op_tk == TOK_GE && (rv <= 0 || min_l >= rv) { return true; }
             if op_tk == TOK_GT && (rv < 0 || min_l > rv) { return true; }
             if op_tk == TOK_NE && (rv < 0 || min_l > rv) { return true; }
-        } else if re - rs == 1 && tok_kind(stream, rs) == TOK_IDENT {
+        } else if contract_fc2_span_is_ident_in(inout em, stream, src, rs, re) {
             if op_tk == TOK_GT {
                 return bounds_is_idx_lt_slice(locals, stream, src, locals_head, rs, sl_s, sl_e)
                     || bounds_lookup_window(locals, stream, src, locals_head, rs, sl_s, sl_e) >= 1;
@@ -803,7 +845,7 @@ fn contract_prove_pred_subst(
     var s: i64 = raw_s;
     var e: i64 = raw_e;
     contract_trim_outer_parens(stream, inout s, inout e);
-    if s >= e || !contract_expr_is_pure(stream, s, e) {
+    if s >= e {
         return false;
     }
     var em: FcoreV2Module = fc2_module_new();
@@ -812,7 +854,8 @@ fn contract_prove_pred_subst(
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin_strict(inout em, stream, src, s, e, 0, inout root_id, 0, 0);
     let ok: bool = np == e && root_id >= 0
-        && contract_prove_subst_node(em, expr_id_new(root_id), stream, src, fc, locals_head, callee_name_pos, call_lparen, s, e);
+        && contract_fc2_expr_is_pure(em, expr_id_new(root_id), 0)
+        && contract_prove_subst_node(inout em, expr_id_new(root_id), stream, src, fc, locals_head, callee_name_pos, call_lparen, s, e);
     fc2_module_free(em);
     return ok;
 }
@@ -1058,7 +1101,14 @@ fn is_slice_range_proven_safe(
     raw_off_e: i64,
     width_n: i64
 ) -> bool using (FFI) {
-    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || raw_off_s >= raw_off_e || tok_kind(stream, sl_s) != TOK_IDENT {
+    if fc < 0 || width_n <= 0 || sl_e != sl_s + 1 || raw_off_s >= raw_off_e {
+        return false;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    if !contract_fc2_span_is_ident_in(inout m, stream, src, sl_s, sl_e) {
+        fc2_module_free(m);
         return false;
     }
     let sl_a: i64 = fmx_ast_a(stream, sl_s);
@@ -1069,9 +1119,6 @@ fn is_slice_range_proven_safe(
     if ltag <= -10 && ltag > BOUND_MIN_LEN_BASE {
         arr_len = -10 - ltag;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, raw_off_s, raw_off_e, 0, inout root_id, 0, 0);
     var safe: bool = false;
