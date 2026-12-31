@@ -24,27 +24,11 @@ const CORE_ERR_MALFORMED_STRUCT_LIT: i64 = 4;
 const CORE_ERR_INVALID_ARRAY_PARAM: i64 = 6;
 
 // ---- 4. Recursive Post-Order F-Core Closure Lifting & Capture Analysis ----
-fn core_skip_closure_using(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    if tok_is_kw(toks, src, p, "using") {
-        p += 1;
-        if tok_kind(toks, p) == TOK_LPAREN {
-            return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-        }
-        if tok_kind(toks, p) == TOK_IDENT {
-            return p + 1;
-        }
-    }
-    return pos;
-}
-
 fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = core_skip_balanced(toks, fn_pos + 1, TOK_LPAREN, TOK_RPAREN);
-        if tok_kind(toks, p) == TOK_ARROW {
-            p = core_skip_ret_type_with_err(toks, src, p + 1);
-        }
-        p = core_skip_closure_using(toks, src, p);
+        p = skip_fn_ret(toks, src, p);
+        p = skip_using_clause(toks, src, p);
         if tok_kind(toks, p) == TOK_LBRACE {
             return core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
         }
@@ -72,13 +56,6 @@ fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
         return p;
     }
     return fn_pos + 1;
-}
-
-fn core_is_slice_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_LBRACKET {
-        return false;
-    }
-    return !core_is_fixed_array_type(toks, src, pos);
 }
 
 // Recursively collects closures in [range_s, range_e) in strict post-order (innermost first).
@@ -141,7 +118,6 @@ fn core_find_fn_param_type(v2: FcoreV2Module, toks: i64, src: i64, callee_pos: i
         if name_pos >= 0 && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi)
             && tok_eq_tok(toks, src, name_pos, callee_pos) {
             let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
-            let rp_end: i64 = fc2_fn_hdr_after_params(v2, hi);
             let si: i64 = core_fc2_sig_for_lparen(v2, lp);
             if si >= 0 {
                 let fid: FnId = fn_id_new(si);
@@ -151,14 +127,8 @@ fn core_find_fn_param_type(v2: FcoreV2Module, toks: i64, src: i64, callee_pos: i
                 }
                 return -1;
             }
-            let params_ir: i64 = fmx_ast_new();
-            let pcount: i64 = core_parse_param_list_ir(toks, src, lp, rp_end, params_ir, true);
-            var found_ty: i64 = -1;
-            if target_idx < pcount && (fmx_ast_tag(params_ir, target_idx) & 2) != 0 {
-                found_ty = fmx_ast_b(params_ir, target_idx);
-            }
-            fmx_ast_free(params_ir);
-            return found_ty;
+            var pf: i64 = 0;
+            return find_impl_param_info(toks, src, lp, target_idx, inout pf);
         }
         hi += 1;
     }
@@ -193,7 +163,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
                 bd -= 1;
             } else if pd == 0 && bd == 0 {
                 if k == TOK_COLON {
-                    if tok_is_kw(toks, src, q + 1, "fn") && tok_kind(toks, q + 2) == TOK_LPAREN {
+                    if prescan_dot_enum_closure_fn_pos(toks, src, q + 1, q + 3) == q + 1 {
                         return q + 1;
                     }
                     break;
@@ -279,7 +249,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
     if pty >= 0 && is_extern_c_fn_ptr_type(toks, src, pty) {
         return pty + 2;
     }
-    if pty >= 0 && tok_is_kw(toks, src, pty, "fn") && tok_kind(toks, pty + 1) == TOK_LPAREN {
+    if pty >= 0 && prescan_dot_enum_closure_fn_pos(toks, src, pty, pty + 2) == pty {
         return pty;
     }
     return -1;
@@ -290,7 +260,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
 
 fn core_fn_type_param_at(toks: i64, src: i64, fn_ty: i64, target_idx: i64) -> i64 using (FFI) {
     while true {
-    if fn_ty < 0 || !tok_is_kw(toks, src, fn_ty, "fn") || tok_kind(toks, fn_ty + 1) != TOK_LPAREN {
+    if fn_ty < 0 || prescan_dot_enum_closure_fn_pos(toks, src, fn_ty, fn_ty + 2) != fn_ty {
         return -1;
     }
     let rp_end: i64 = core_skip_balanced(toks, fn_ty + 1, TOK_LPAREN, TOK_RPAREN);
@@ -308,11 +278,11 @@ fn core_fn_type_param_at(toks: i64, src: i64, fn_ty: i64, target_idx: i64) -> i6
 }
 
 fn core_fn_type_ret(toks: i64, src: i64, fn_ty: i64) -> i64 using (FFI) {
-    if fn_ty < 0 || !tok_is_kw(toks, src, fn_ty, "fn") || tok_kind(toks, fn_ty + 1) != TOK_LPAREN {
+    if fn_ty < 0 || prescan_dot_enum_closure_fn_pos(toks, src, fn_ty, fn_ty + 2) != fn_ty {
         return -1;
     }
     let rp_end: i64 = core_skip_balanced(toks, fn_ty + 1, TOK_LPAREN, TOK_RPAREN);
-    if tok_kind(toks, rp_end) == TOK_ARROW {
+    if skip_fn_ret(toks, src, rp_end) > rp_end {
         return rp_end + 1;
     }
     return -1;
@@ -359,18 +329,14 @@ fn core_collect_closures_in_expr(
                 bp = core_skip_type(toks, src, bp);
                 continue;
             }
-            if tok_is_kw(toks, src, fn_tok, "fn") && tok_kind(toks, fn_tok + 1) == TOK_LPAREN {
+            if prescan_dot_enum_closure_fn_pos(toks, src, fn_tok, fn_tok + 2) == fn_tok {
                 let cl_bp_save: i64 = bp;
                 bp = fn_tok;
                 let lp: i64 = bp + 1;
                 let rp_end: i64 = core_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
-                var after_cl: i64 = rp_end;
-                var ret_pos: i64 = -1;
-                if tok_kind(toks, after_cl) == TOK_ARROW {
-                    ret_pos = after_cl + 1;
-                    after_cl = core_skip_ret_type_with_err(toks, src, ret_pos);
-                }
-                after_cl = core_skip_closure_using(toks, src, after_cl);
+                let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
+                var ret_pos: i64 = if ret_end > rp_end { rp_end + 1 } else { -1 };
+                var after_cl: i64 = skip_using_clause(toks, src, ret_end);
                 var is_block: i64 = 0;
                 var body_s: i64 = -1;
                 var body_e: i64 = -1;
@@ -453,8 +419,10 @@ fn core_collect_closures_in_expr(
                         }
                     }
                     var t: i64 = body_s;
+                    var prev_is_dot: bool = false;
                     while t < body_e {
-                        if tok_kind(toks, t) == TOK_IDENT && (t == body_s || tok_kind(toks, t - 1) != TOK_DOT) {
+                        let tk: i64 = tok_kind(toks, t);
+                        if tk == TOK_IDENT && !prev_is_dot {
                             var is_cl_p: bool = false;
                             var ci: i64 = 0;
                             while ci < lp_n {
@@ -497,6 +465,7 @@ fn core_collect_closures_in_expr(
                                 }
                             }
                         }
+                        prev_is_dot = tk == TOK_DOT;
                         t += 1;
                     }
 
@@ -614,7 +583,7 @@ fn core_collect_closures_in_block(
         if sk == FC2_STMT_LET {
             if p0 >= 0 && p1 >= 0 {
                 var lflag: i64 = 0;
-                if core_is_slice_type_tok(toks, src, p1) || core_is_fixed_array_type(toks, src, p1) {
+                if is_slice_type(toks, src, p1) || core_is_fixed_array_type(toks, src, p1) {
                     lflag = 1;
                 }
                 fmx_ast_push(cur_locals, lflag, p0, p1, 0);
@@ -758,7 +727,7 @@ fn core_collect_module_closures_v2(
                         let pname: i64 = fmx_ast_a(params_ir, pi_ir);
                         let ptype: i64 = fmx_ast_b(params_ir, pi_ir);
                         var pflag: i64 = 0;
-                        if (pf & 1) != 0 || core_is_slice_type_tok(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
+                        if (pf & 1) != 0 || is_slice_type(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
                             pflag = 1;
                         }
                         fmx_ast_push(outer_locals, pflag, pname, ptype, 0);
@@ -839,7 +808,8 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
             if qk == TOK_EOF {
                 break;
             }
-            if qk == TOK_DOT && tok_kind(toks, q + 1) == TOK_DOT {
+            let nk: i64 = tok_kind(toks, q + 1);
+            if qk == TOK_DOT && nk == TOK_DOT {
                 q = find_expr_arg_end(toks, q + 2, rb - 1);
                 if q < rb - 1 {
                     q += 1;
@@ -849,7 +819,6 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
             if qk != TOK_IDENT {
                 return q;
             }
-            let nk: i64 = tok_kind(toks, q + 1);
             if nk == TOK_COMMA {
                 q += 2;
                 continue;
@@ -987,12 +956,14 @@ fn core_validate_expr_span(
     inout err_cnt: i64
 ) using (FFI) {
     var bp: i64 = es;
+    var prev_k: i64 = TOK_EOF;
+    var prev2_k: i64 = TOK_EOF;
+    var prev3_k: i64 = TOK_EOF;
     while bp < ee {
         let k: i64 = tok_kind(toks, bp);
         if k == TOK_EOF {
             break;
         }
-        let prev_k: i64 = if bp > es { tok_kind(toks, bp - 1) } else { TOK_EOF };
         let at_ret_start: bool = is_ret_start && bp == es;
         // 1. Detect Rust-style pipe closures `|x| ...` at expression-start positions
         if k == TOK_PIPE && (at_ret_start || prev_k == TOK_EQ || prev_k == TOK_LPAREN || prev_k == TOK_COMMA) {
@@ -1000,19 +971,15 @@ fn core_validate_expr_span(
             err_cnt += 1;
         }
         // 2. Validate `fn(...)` in expression position (skip type annotations after `:` / `->`)
-        if tok_is_kw(toks, src, bp, "fn") && tok_kind(toks, bp + 1) == TOK_LPAREN {
-            let prev2_k: i64 = if bp >= 2 { tok_kind(toks, bp - 2) } else { TOK_EOF };
+        if prescan_dot_enum_closure_fn_pos(toks, src, bp, bp + 2) == bp {
             let in_owned_ty_pos: bool = bp >= 2 && is_owned_closure_type(toks, src, bp - 1) && (prev2_k == TOK_COLON || prev2_k == TOK_ARROW || prev2_k == TOK_COMMA || prev2_k == TOK_LPAREN);
             let in_extern_cfn_pos: bool = bp >= 2 && is_extern_c_fn_ptr_type(toks, src, bp - 2);
             let in_type_pos: bool = prev_k == TOK_COLON || prev_k == TOK_ARROW || in_owned_ty_pos || in_extern_cfn_pos;
             if !in_type_pos {
                 let cl_lp: i64 = bp + 1;
                 let cl_rp: i64 = core_skip_balanced(toks, cl_lp, TOK_LPAREN, TOK_RPAREN);
-                var after_cl: i64 = cl_rp;
-                if tok_kind(toks, after_cl) == TOK_ARROW {
-                    after_cl = core_skip_ret_type_with_err(toks, src, after_cl + 1);
-                }
-                after_cl = core_skip_closure_using(toks, src, after_cl);
+                let ret_end: i64 = skip_fn_ret(toks, src, cl_rp);
+                let after_cl: i64 = skip_using_clause(toks, src, ret_end);
                 let has_body: bool = tok_kind(toks, after_cl) == TOK_LBRACE || core_is_fat_arrow(toks, after_cl);
                 let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, bp);
                 var params_ok: bool = true;
@@ -1050,7 +1017,7 @@ fn core_validate_expr_span(
         }
         // 4. Validate bare struct literals in expression-start position `= Type { ... }` / `return Type { ... }`
         if k == TOK_IDENT && core_v2_is_declared_struct(v2, toks, src, bp) && tok_kind(toks, bp + 1) == TOK_LBRACE {
-            let is_range_eq: bool = prev_k == TOK_EQ && bp >= es + 2 && tok_kind(toks, bp - 2) == TOK_DOT && tok_kind(toks, bp - 3) == TOK_DOT;
+            let is_range_eq: bool = prev_k == TOK_EQ && bp >= es + 2 && prev2_k == TOK_DOT && prev3_k == TOK_DOT;
             if (!is_range_eq && !is_cond && prev_k == TOK_EQ) || prev_k == TOK_LPAREN || prev_k == TOK_COMMA || at_ret_start {
                 let bad_f: i64 = core_validate_struct_lit_fields(toks, bp + 1);
                 if bad_f >= 0 {
@@ -1059,6 +1026,9 @@ fn core_validate_expr_span(
                 }
             }
         }
+        prev3_k = prev2_k;
+        prev2_k = prev_k;
+        prev_k = k;
         bp += 1;
     }
 }
