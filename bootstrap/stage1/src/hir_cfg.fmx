@@ -437,10 +437,14 @@ fn hir_type_expr_is_non_send(
                 if hir_type_expr_is_non_send(toks, src, q, ns_arr, ns_count, depth + 1) {
                     return true;
                 }
-                while q < rb - 1 && tok_kind(toks, q) != TOK_COMMA && tok_kind(toks, q) != TOK_EOF {
-                    if tok_kind(toks, q) == TOK_LBRACKET {
+                while q < rb - 1 {
+                    let qk: i64 = tok_kind(toks, q);
+                    if qk == TOK_COMMA || qk == TOK_EOF {
+                        break;
+                    }
+                    if qk == TOK_LBRACKET {
                         q = skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
-                    } else if tok_kind(toks, q) == TOK_LPAREN {
+                    } else if qk == TOK_LPAREN {
                         q = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
                     } else {
                         q += 1;
@@ -581,8 +585,15 @@ fn hir_find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64,
                 return p + 2;
             }
         }
-        while p < send - 1 && tok_kind(toks, p) != TOK_COMMA && tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+        while p < send - 1 {
             let k: i64 = tok_kind(toks, p);
+            if k == TOK_COMMA || k == TOK_SEMI {
+                p += 1;
+                break;
+            }
+            if k == TOK_EOF {
+                break;
+            }
             if k == TOK_LBRACKET {
                 p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
             } else if k == TOK_LPAREN {
@@ -590,9 +601,6 @@ fn hir_find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64,
             } else {
                 p += 1;
             }
-        }
-        if p < send - 1 && (tok_kind(toks, p) == TOK_COMMA || tok_kind(toks, p) == TOK_SEMI) {
-            p += 1;
         }
     }
     return -1;
@@ -2767,6 +2775,362 @@ fn hir_cfg_validate_fcore_v2_module(
     let errs: i64 = hir_cfg_lower_module_from_fcore_v2(v2, toks, src, ctx, diag_out, ns_arr, 0);
     fmx_ast_free(ns_arr);
     return errs;
+}
+
+// ============================================================================
+// Zero-Token Structured HIR/CFG Consumer Query Primitives
+//
+// Intended for downstream checkers & emitters (`checker_lowlevel`,
+// `checker_effects`, `emit_c23_stmt`, `flatten_audit`). All queries operate
+// purely on already-recorded `FcoreV2Module` / `HirCfg` fields without new
+// token-scanning helper calls.
+// ============================================================================
+
+pub fn hir_cfg_fn_count(v2: FcoreV2Module) -> i64 {
+    return v2.n_fn_sigs;
+}
+
+pub fn hir_cfg_find_fn_by_decl(v2: FcoreV2Module, decl_tok: i64) -> FnId using (FFI) {
+    if decl_tok < 0 {
+        return fn_id_none();
+    }
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_name_sym(v2, fid).idx == decl_tok {
+            return fid;
+        }
+        fi += 1;
+    }
+    return fn_id_none();
+}
+
+pub fn hir_cfg_find_fn_by_name(v2: FcoreV2Module, toks: i64, src: i64, name_tok: i64) -> FnId using (FFI) {
+    if name_tok < 0 {
+        return fn_id_none();
+    }
+    return fc2_find_fn_sig_id(v2, toks, src, sym_id_new(name_tok));
+}
+
+pub fn hir_cfg_block_count(g: HirCfg) -> i64 {
+    return g.n_blocks;
+}
+
+pub fn hir_cfg_edge_count(g: HirCfg) -> i64 {
+    return g.n_edges;
+}
+
+pub fn hir_cfg_seal_count(g: HirCfg) -> i64 {
+    return g.n_seals;
+}
+
+pub fn hir_cfg_sym_count(g: HirCfg) -> i64 {
+    return g.n_syms;
+}
+
+pub fn hir_cfg_buf_count(g: HirCfg) -> i64 {
+    return g.n_bufs;
+}
+
+pub fn hir_cfg_anf_count(g: HirCfg) -> i64 {
+    return g.anf_seq_len;
+}
+
+pub fn hir_cfg_fn_stmt_count(g: HirCfg) -> i64 {
+    return g.n_stmts;
+}
+
+pub fn hir_cfg_err_count(g: HirCfg) -> i64 {
+    return g.errs;
+}
+
+pub fn hir_cfg_stmt_kind(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_tag(g.stmts, stmt_idx);
+}
+
+pub fn hir_cfg_stmt_a(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_a(g.stmts, stmt_idx);
+}
+
+pub fn hir_cfg_stmt_b(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_b(g.stmts, stmt_idx);
+}
+
+pub fn hir_cfg_stmt_c(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_c(g.stmts, stmt_idx);
+}
+
+pub fn hir_cfg_stmt_extra0(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_tag(g.stmt_extra, stmt_idx);
+}
+
+pub fn hir_cfg_stmt_extra1(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
+    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
+        return -1;
+    }
+    return fmx_ast_a(g.stmt_extra, stmt_idx);
+}
+
+pub fn hir_cfg_seal_bb(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
+    if seal_idx < 0 || seal_idx >= g.n_seals {
+        return -1;
+    }
+    return fmx_ast_tag(g.bb_seals, seal_idx);
+}
+
+pub fn hir_cfg_seal_stmt_start(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
+    if seal_idx < 0 || seal_idx >= g.n_seals {
+        return -1;
+    }
+    return fmx_ast_a(g.bb_seals, seal_idx);
+}
+
+pub fn hir_cfg_seal_stmt_end(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
+    if seal_idx < 0 || seal_idx >= g.n_seals {
+        return -1;
+    }
+    return fmx_ast_b(g.bb_seals, seal_idx);
+}
+
+pub fn hir_cfg_seal_term_kind(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
+    if seal_idx < 0 || seal_idx >= g.n_seals {
+        return -1;
+    }
+    return fmx_ast_c(g.bb_seals, seal_idx);
+}
+
+pub fn hir_cfg_edge_kind(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
+    if edge_idx < 0 || edge_idx >= g.n_edges {
+        return -1;
+    }
+    return fmx_ast_tag(g.edges, edge_idx);
+}
+
+pub fn hir_cfg_edge_from(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
+    if edge_idx < 0 || edge_idx >= g.n_edges {
+        return -1;
+    }
+    return fmx_ast_a(g.edges, edge_idx);
+}
+
+pub fn hir_cfg_edge_to(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
+    if edge_idx < 0 || edge_idx >= g.n_edges {
+        return -1;
+    }
+    return fmx_ast_b(g.edges, edge_idx);
+}
+
+pub fn hir_cfg_sym_name_tok(g: HirCfg, sym_id: i64) -> i64 using (FFI) {
+    if sym_id < 0 || sym_id >= g.n_syms {
+        return -1;
+    }
+    return fmx_ast_tag(g.syms, sym_id);
+}
+
+pub fn hir_cfg_sym_decl_tok(g: HirCfg, sym_id: i64) -> i64 using (FFI) {
+    if sym_id < 0 || sym_id >= g.n_syms {
+        return -1;
+    }
+    return fmx_ast_c(g.sym_meta, sym_id);
+}
+
+pub fn hir_cfg_sym_scope_depth(g: HirCfg, sym_id: i64) -> i64 using (FFI) {
+    if sym_id < 0 || sym_id >= g.n_syms {
+        return -1;
+    }
+    return fmx_ast_tag(g.sym_meta, sym_id);
+}
+
+pub fn hir_cfg_block_term_kind(g: HirCfg, bb_id: i64) -> i64 using (FFI) {
+    if bb_id < 0 || bb_id >= g.n_blocks {
+        return -1;
+    }
+    var i: i64 = 0;
+    while i < g.n_seals {
+        if fmx_ast_tag(g.bb_seals, i) == bb_id {
+            return fmx_ast_c(g.bb_seals, i);
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+pub fn hir_cfg_block_stmt_count(g: HirCfg, bb_id: i64) -> i64 using (FFI) {
+    if bb_id < 0 || bb_id >= g.n_blocks {
+        return 0;
+    }
+    var i: i64 = 0;
+    while i < g.n_seals {
+        if fmx_ast_tag(g.bb_seals, i) == bb_id {
+            let st: i64 = fmx_ast_a(g.bb_seals, i);
+            let en: i64 = fmx_ast_b(g.bb_seals, i);
+            if en > st {
+                return en - st;
+            }
+            return 0;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+pub fn hir_cfg_fn_has_loop(g: HirCfg) -> bool using (FFI) {
+    var ei: i64 = 0;
+    while ei < g.n_edges {
+        let ek: i64 = fmx_ast_tag(g.edges, ei);
+        if ek == CFG_EDGE_BACK || ek == CFG_EDGE_CONTINUE || ek == CFG_EDGE_BREAK {
+            return true;
+        }
+        ei += 1;
+    }
+    var si: i64 = 0;
+    while si < g.n_seals {
+        let tk: i64 = fmx_ast_c(g.bb_seals, si);
+        if tk == CFG_TERM_CONTINUE || tk == CFG_TERM_BREAK {
+            return true;
+        }
+        si += 1;
+    }
+    return false;
+}
+
+pub fn hir_cfg_fn_has_return(g: HirCfg) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < g.n_stmts {
+        if fmx_ast_tag(g.stmts, i) == HIR_STMT_RETURN {
+            return true;
+        }
+        i += 1;
+    }
+    var si: i64 = 0;
+    while si < g.n_seals {
+        if fmx_ast_c(g.bb_seals, si) == CFG_TERM_RETURN {
+            return true;
+        }
+        si += 1;
+    }
+    return false;
+}
+
+pub fn hir_cfg_fn_mutates_sym(g: HirCfg, sym_id: i64) -> bool using (FFI) {
+    if sym_id < 0 || sym_id >= g.n_syms {
+        return false;
+    }
+    var i: i64 = 0;
+    while i < g.n_stmts {
+        let sk: i64 = fmx_ast_tag(g.stmts, i);
+        if (sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL || sk == HIR_STMT_BUF_WRITE)
+            && fmx_ast_a(g.stmts, i) == sym_id
+        {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+pub fn hir_cfg_fn_mutates_sym_name(g: HirCfg, name_tok: i64) -> bool using (FFI) {
+    if name_tok < 0 {
+        return false;
+    }
+    var i: i64 = 0;
+    while i < g.n_stmts {
+        let sk: i64 = fmx_ast_tag(g.stmts, i);
+        if sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL || sk == HIR_STMT_BUF_WRITE {
+            let sid: i64 = fmx_ast_a(g.stmts, i);
+            if sid >= 0 && sid < g.n_syms {
+                let sname: i64 = fmx_ast_tag(g.syms, sid);
+                if sname >= 0 && tok_eq_tok(g.toks, g.src, sname, name_tok) {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+// Conservative structural check over already-lowered `HirCfg` symbols and
+// flags: returns `true` when the function spawns or binds any raw pointer,
+// void pointer, or `UninitBuf` symbol.
+pub fn hir_cfg_fn_has_unsafe(g: HirCfg) -> bool using (FFI) {
+    if g.has_spawn {
+        return true;
+    }
+    var sid: i64 = 0;
+    while sid < g.n_syms {
+        let tk: i64 = fmx_ast_a(g.syms, sid);
+        let fl: i64 = fmx_ast_c(g.syms, sid);
+        if tk == HIR_TY_RAW_PTR || tk == HIR_TY_VOID_PTR
+            || (fl & HIR_SYM_VOID_PTR) != 0
+            || (fl & HIR_SYM_UNINIT_BUF) != 0
+        {
+            return true;
+        }
+        sid += 1;
+    }
+    return false;
+}
+
+// Zero-token call query over lowered `HirCfg` statement spans (via
+// `fc2_expr_span_calls_fn`) and `anf_seq` call entries.
+pub fn hir_cfg_fn_calls_sym(g: HirCfg, name_tok: i64) -> bool using (FFI) {
+    if name_tok < 0 {
+        return false;
+    }
+    if g.anf_seq >= 0 {
+        var ai: i64 = 0;
+        while ai < g.anf_seq_len {
+            let op: i64 = fmx_ast_tag(g.anf_seq, ai);
+            if op == FC2_EXPR_CALL || op == FC2_EXPR_METHOD_CALL {
+                let lhs: i64 = fmx_ast_b(g.anf_seq, ai);
+                let rhs: i64 = fmx_ast_c(g.anf_seq, ai);
+                if lhs >= 0 && tok_eq_tok(g.toks, g.src, lhs, name_tok) {
+                    return true;
+                }
+                if rhs >= 0 && tok_eq_tok(g.toks, g.src, rhs, name_tok) {
+                    return true;
+                }
+            }
+            ai += 1;
+        }
+    }
+    var si: i64 = 0;
+    while si < g.n_stmts {
+        let sk: i64 = fmx_ast_tag(g.stmts, si);
+        var es: i64 = -1;
+        var ee: i64 = -1;
+        if sk == HIR_STMT_EXPR || sk == HIR_STMT_RETURN || sk == HIR_STMT_COND {
+            es = fmx_ast_a(g.stmts, si);
+            ee = fmx_ast_b(g.stmts, si);
+        } else if sk == HIR_STMT_DECL || sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL {
+            es = fmx_ast_b(g.stmts, si);
+            ee = fmx_ast_c(g.stmts, si);
+        } else if sk == HIR_STMT_BUF_WRITE {
+            es = fmx_ast_c(g.stmts, si);
+            ee = fmx_ast_tag(g.stmt_extra, si);
+        }
+        if es >= 0 && ee > es && fc2_expr_span_calls_fn(g.toks, g.src, es, ee, name_tok) {
+            return true;
+        }
+        si += 1;
+    }
+    return false;
 }
 
 // ============================================================================
