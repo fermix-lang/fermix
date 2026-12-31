@@ -839,7 +839,7 @@ fn lean_fn_is_tcb(inout v2mod: FcoreV2Module, fn_idx: i64, fn_name_pos: i64, is_
 
 fn lean_emit_trailing_fields(stream: i64, src: i64, out: i64, p_in: i64, end_pos: i64) -> i64 using (FFI) {
     var p: i64 = p_in;
-    while p + 1 < end_pos && tok_kind(stream, p) == TOK_DOT && tok_kind(stream, p + 1) == TOK_IDENT {
+    while p + 1 < end_pos && fc2_is_dot_field_at(stream, p) {
         fmx_str_push_cstr(out, ".");
         lean_emit_ident(stream, src, out, p + 1);
         p += 2;
@@ -848,7 +848,7 @@ fn lean_emit_trailing_fields(stream: i64, src: i64, out: i64, p_in: i64, end_pos
 }
 
 fn lean_next_is_eq_op(stream: i64, p: i64, end_pos: i64) -> bool using (FFI) {
-    return p < end_pos && (tok_kind(stream, p) == TOK_EQEQ || tok_kind(stream, p) == TOK_NE);
+    return p < end_pos && fc2_binop_prec_at(stream, p) == 3;
 }
 
 fn lean_emit_bool_lit(stream: i64, out: i64, p: i64, end_pos: i64, prop_mode: bool, after_eq_op: bool, is_true: bool) using (FFI) {
