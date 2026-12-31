@@ -311,7 +311,7 @@ fn is_lvalue_call_arg(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
     return ok;
 }
 
-fn is_extern_c_fn(stream: i64, src: i64, ctx: i64, name_pos: i64) -> bool using (FFI) {
+fn is_extern_c_fn(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
     var q: i64 = 0;
     while true {
         let qk: i64 = tok_kind(stream, q);
@@ -1004,7 +1004,7 @@ fn emit_call_args_from(
                         is_cl_expr = true;
                     }
                 }
-                if ec_tok_eq_cstr(stream, src, fn_name_pos, "fmx_thread_spawn_i64") && is_extern_c_fn(stream, src, ctx, fn_name_pos) {
+                if ec_tok_eq_cstr(stream, src, fn_name_pos, "fmx_thread_spawn_i64") && is_extern_c_fn(stream, src, fn_name_pos) {
                     if is_cl_expr {
                         fmx_str_push_cstr(out, "(void (*)(int64_t))(((");
                         p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
