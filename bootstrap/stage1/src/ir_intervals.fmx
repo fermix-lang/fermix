@@ -1272,7 +1272,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
         let k: i64 = tok_kind(toks, p);
         if k == TOK_EOF { break; }
         if k == TOK_AT {
-            let is_gasm: bool = tok_is_kw(toks, src, p + 1, "global_asm");
+            let is_gasm: bool = fc2_tok_eq_cstr(toks, src, p + 1, "global_asm");
             p += 1;
             if tok_kind(toks, p) == TOK_IDENT {
                 p += 1;
@@ -1281,7 +1281,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
                 p = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
             }
             if is_gasm {
-                if tok_is_kw(toks, src, p, "using") {
+                if fc2_tok_eq_cstr(toks, src, p, "using") {
                     p += 1;
                     if tok_kind(toks, p) == TOK_LPAREN {
                         p = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
@@ -1310,7 +1310,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
             continue;
         }
         let is_export: bool = fmx_str_slice_eq_cstr(src, st, ln, "export") != 0;
-        if is_export && tok_is_kw(toks, src, p + 1, "module") {
+        if is_export && fc2_tok_eq_cstr(toks, src, p + 1, "module") {
             p = ir_consume_semi(toks, fc2_scan_mod_semi(toks, p + 2, 999999999));
             continue;
         }
