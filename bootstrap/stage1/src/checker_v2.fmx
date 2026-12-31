@@ -23,20 +23,6 @@ fn cv2_skip_if_kind(toks: i64, src: i64, p: i64, expected_k: i64) -> i64 using (
     return p;
 }
 
-fn cv2_skip_to_stop(toks: i64, src: i64, start_p: i64, limit: i64, s1: i64, s2: i64, s3: i64, skip_brace: bool) -> i64 using (FFI) {
-    var p: i64 = start_p;
-    while p < limit {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF || k == s1 || k == s2 || k == s3 { break; }
-        if k == TOK_LPAREN || k == TOK_LBRACKET || (skip_brace && k == TOK_LBRACE) {
-            p = cv2_skip_any_balanced(toks, src, p, k);
-        } else {
-            p += 1;
-        }
-    }
-    return p;
-}
-
 fn cv2_skip_asm_attr(toks: i64, src: i64, p: i64) -> i64 using (FFI) {
     if prescan_is_kw_str(toks, src, p + 1, "asm") || prescan_is_kw_str(toks, src, p + 1, "global_asm") {
         return cv2_skip_if_kind(toks, src, p + 2, TOK_LPAREN);
@@ -314,8 +300,8 @@ fn check_v2_scan_expr_ir_calls(
         return;
     }
     if op == FC2_EXPR_AT_INTRINSIC {
-        let iname: i64 = fc2_expr_aux(em, eid);
-        if prescan_is_kw_str(toks, src, iname, "asm") || prescan_is_kw_str(toks, src, iname, "global_asm") {
+        let ik: i64 = fc2_expr_at_intrinsic_kind(em, toks, src, eid);
+        if ik == FC2_INTRIN_ASM || ik == FC2_INTRIN_GLOBAL_ASM {
             return;
         }
         let i_argc: i64 = fc2_expr_rhs(em, eid).idx;
@@ -619,17 +605,41 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
             if !hir_is_builtin_send(toks, src, tname) && !hir_is_non_send_named(ns_arr, ns_count, toks, src, tname) {
                 var bad_member: bool = hir_is_builtin_non_send(toks, src, tname);
                 if tkind == 1 {
-                    let rb: i64 = cv2_skip_any_balanced(toks, src, tlb, TOK_LBRACE);
-                    var fp: i64 = tlb + 1;
-                    while fp < rb - 1 {
-                        if prescan_is_kw_str(toks, src, fp, "pub") { fp += 1; }
-                        fp += 1;
-                        if tok_kind(toks, fp) == TOK_COLON { fp += 1; }
-                        if hir_type_expr_is_non_send(toks, src, fp, ns_arr, ns_count, 0) {
-                            bad_member = true;
+                    var owner_di: i64 = -1;
+                    var di_sf: i64 = 0;
+                    while di_sf < v2.n_decls {
+                        if fmx_ast_tag(v2.decls, di_sf) == FC2_DECL_STRUCT && fc2_decl_body_lbrace(v2, decl_id_new(di_sf)) == tlb {
+                            owner_di = di_sf;
+                            break;
                         }
-                        fp = cv2_skip_to_stop(toks, src, fp, rb - 1, TOK_COMMA, TOK_SEMI, TOK_RBRACE, false);
-                        fp += 1;
+                        di_sf += 1;
+                    }
+                    if owner_di >= 0 {
+                        let sf_n: i64 = fc2_struct_field_count(v2);
+                        var sfi: i64 = 0;
+                        while sfi < sf_n {
+                            if fc2_struct_field_owner(v2, sfi) == owner_di {
+                                let ftp: i64 = fc2_struct_field_type_pos(v2, sfi);
+                                if hir_type_expr_is_non_send(toks, src, ftp, ns_arr, ns_count, 0) {
+                                    bad_member = true;
+                                }
+                            }
+                            sfi += 1;
+                        }
+                    } else {
+                        let rb: i64 = cv2_skip_any_balanced(toks, src, tlb, TOK_LBRACE);
+                        var sf_mod: FcoreV2Module = fc2_module_new();
+                        fc2_collect_struct_fields(inout sf_mod, toks, src, ti, tlb, rb);
+                        let sf_n: i64 = fc2_struct_field_count(sf_mod);
+                        var sfi: i64 = 0;
+                        while sfi < sf_n {
+                            let ftp: i64 = fc2_struct_field_type_pos(sf_mod, sfi);
+                            if hir_type_expr_is_non_send(toks, src, ftp, ns_arr, ns_count, 0) {
+                                bad_member = true;
+                            }
+                            sfi += 1;
+                        }
+                        fc2_module_free(sf_mod);
                     }
                 } else {
                     var vi: i64 = 0;
