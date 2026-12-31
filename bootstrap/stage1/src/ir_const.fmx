@@ -48,13 +48,13 @@ fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if pos < 0 {
         return false;
     }
-    if tok_is_kw(toks, src, pos, "unit") {
+    if fc2_tok_eq_cstr(toks, src, pos, "unit") {
         return true;
     }
     if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {
         return true;
     }
-    return tok_is_kw(toks, src, pos, "void");
+    return fc2_tok_eq_cstr(toks, src, pos, "void");
 }
 
 fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) {
@@ -91,7 +91,7 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_STAR {
             p += 1;
-            if tok_is_kw(toks, src, p, "var") {
+            if fc2_tok_eq_cstr(toks, src, p, "var") {
                 p += 1;
             }
             return core_skip_type(toks, src, p);
@@ -105,10 +105,10 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if is_extern_c_fn_ptr_type(toks, src, p) {
             return core_skip_type(toks, src, p + 2);
         }
-        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+        if fc2_tok_eq_cstr(toks, src, p, "sink") && fc2_tok_eq_cstr(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
             return core_skip_type(toks, src, p + 1);
         }
-        if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        if fc2_tok_eq_cstr(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
             p = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             if tok_kind(toks, p) == TOK_ARROW {
                 p = core_skip_type(toks, src, p + 1);
@@ -117,7 +117,7 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         }
         if k == TOK_IDENT {
             p += 1;
-            while tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_IDENT {
+            while fc2_is_dot_field_at(toks, p) {
                 p += 2;
             }
             if tok_kind(toks, p) == TOK_LBRACKET {
@@ -737,7 +737,7 @@ fn core_populate_const_env(
             p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
-        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if fc2_tok_eq_cstr(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
             let cname: i64 = p + 1;
             var q: i64 = cname + 1;
             var kq: i64 = tok_kind(toks, q);
@@ -752,10 +752,7 @@ fn core_populate_const_env(
                 if fmx_ast_tag(out_scratch, ev) != 0 && fmx_ast_b(out_scratch, ev) == rhs_e {
                     env_head = fmx_ast_push(env, cname, fmx_ast_a(out_scratch, ev), 0, env_head);
                 }
-                p = rhs_e;
-                if tok_kind(toks, p) == TOK_SEMI {
-                    p += 1;
-                }
+                p = fc2_skip_opt_semi(toks, rhs_e);
                 continue;
             }
         }
@@ -764,7 +761,7 @@ fn core_populate_const_env(
     if fn_lb >= 0 {
         var lp: i64 = fn_lb + 1;
         while lp < expr_s && tok_kind(toks, lp) != TOK_EOF {
-            if tok_is_kw(toks, src, lp, "const") && tok_kind(toks, lp + 1) == TOK_IDENT {
+            if fc2_tok_eq_cstr(toks, src, lp, "const") && tok_kind(toks, lp + 1) == TOK_IDENT {
                 let cname: i64 = lp + 1;
                 var q: i64 = cname + 1;
                 var kq: i64 = tok_kind(toks, q);
