@@ -6,6 +6,7 @@ import prescan;
 import abi_ir;
 import ir_const;
 import fcore_v2;
+import hir_cfg;
 
 // ============================================================================
 // Standalone Lean 4 Real Code Extraction & Contract Verification (`fmx-lean-v1`)
@@ -302,24 +303,7 @@ fn lean_pow2_minus1_str(out: i64, bits: i64) using (FFI) {
 }
 
 fn lean_find_arg_end(stream: i64, start: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    var depth: i64 = 0;
-    while p < limit {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_LPAREN || k == TOK_LBRACKET || k == TOK_LBRACE {
-            depth += 1;
-        } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
-            if depth == 0 {
-                return p;
-            }
-            depth -= 1;
-        } else if k == TOK_COMMA && depth == 0 {
-            return p;
-        }
-        p += 1;
-    }
-    return p;
+    return hir_find_arg_end(stream, start, limit);
 }
 
 fn lean_is_reserved_kw(src: i64, st: i64, slen: i64) -> bool using (FFI) {
@@ -1119,21 +1103,31 @@ fn lean_extract_struct_lit(inout v2mod: FcoreV2Module, amod: AbiModule, lctx: Le
     if srb > end_pos {
         return -1;
     }
+    var slit_id: i64 = -1;
+    let slit_np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, srb, 0, inout slit_id, 0, 0);
+    let slit_eid: ExprId = expr_id_new(slit_id);
+    if slit_np != srb || !expr_id_is_valid(slit_eid) || fc2_expr_op(v2mod, slit_eid) != FC2_EXPR_STRUCT_LIT {
+        return -1;
+    }
+    let f_start: i64 = fc2_struct_lit_field_start(v2mod, slit_eid);
+    let f_count: i64 = fc2_struct_lit_field_count(v2mod, slit_eid);
+    if f_start < 0 || f_count <= 0 {
+        return -1;
+    }
     fmx_str_push_cstr(out, "({ ");
-    var fp: i64 = slit_lb + 1;
-    var fcnt: i64 = 0;
-    while fp < srb - 1 {
-        let fpk: i64 = tok_kind(stream, fp);
-        if fpk == TOK_EOF { break; }
-        if fpk != TOK_IDENT || tok_kind(stream, fp + 1) != TOK_COLON {
+    var fi: i64 = 0;
+    while fi < f_count {
+        let f_idx: i64 = f_start + fi;
+        if fc2_struct_lit_field_is_spread(v2mod, f_idx) || !fc2_struct_lit_field_has_colon(v2mod, f_idx) {
             return -1;
         }
+        let fp: i64 = fc2_struct_lit_field_name_pos(v2mod, f_idx);
         let fval_s: i64 = fp + 2;
         let fval_e: i64 = lean_find_arg_end(stream, fval_s, srb - 1);
         if fval_e <= fval_s {
             return -1;
         }
-        if fcnt > 0 {
+        if fi > 0 {
             fmx_str_push_cstr(out, ", ");
         }
         lean_emit_ident(stream, src, out, fp);
@@ -1142,15 +1136,7 @@ fn lean_extract_struct_lit(inout v2mod: FcoreV2Module, amod: AbiModule, lctx: Le
             return -1;
         }
         fmx_str_push_cstr(out, ")");
-        fcnt += 1;
-        if fval_e < srb - 1 {
-            fp = fval_e + 1;
-        } else {
-            fp = fval_e;
-        }
-    }
-    if fcnt == 0 {
-        return -1;
+        fi += 1;
     }
     fmx_str_push_cstr(out, " } : ");
     emit_tok_text(stream, src, out, p);
