@@ -466,7 +466,7 @@ fn scan_closure_body_caps(
                 } else {
                     req = req | cap_map_lookup(cap_names, cap_flags_arr, cap_n, toks, src, aux);
                 }
-            } else if op == FC2_EXPR_IDENT && aux >= 0 && tok_kind(toks, aux + 1) == TOK_LBRACE {
+            } else if op == FC2_EXPR_IDENT && aux >= 0 && ce_skip_if_lbrace(toks, aux + 1) > aux + 1 {
                 let ts: i64 = fmx_ast_a(toks, aux);
                 let tlen: i64 = fmx_ast_b(toks, aux) - ts;
                 if ce_tok_slice_is(src, ts, tlen, "parallel") {
@@ -600,8 +600,8 @@ fn ce_owned_handle_closure(
         bscan = if bnp > bscan { bnp } else { bscan + 1 };
     }
     fmx_ast_free(cl_params_ir);
-    let cl_ret_end: i64 = skip_closure_ret(toks, src, crp);
-    let cl_using_pos: i64 = if core_skip_closure_using(toks, src, cl_ret_end) > cl_ret_end { cl_ret_end } else { -1 };
+    let cl_ret_end: i64 = skip_fn_ret(toks, src, crp);
+    let cl_using_pos: i64 = if skip_using_clause(toks, src, cl_ret_end) > cl_ret_end { cl_ret_end } else { -1 };
     let cl_caps: i64 = parse_using_flags(toks, src, cl_using_pos);
     if cl_caps != 0 {
         errs += emit_missing_cap_diag(diag_out, src, toks, cl_using_pos, fname, cap_flags_missing(cl_caps, fn_caps), "closure `using(...)` clause");
@@ -1752,7 +1752,7 @@ fn ct_eval_block(
 
 fn ct_body_has_comptime_for(toks: i64, src: i64, start_p: i64, end_p: i64) -> bool using (FFI) {
     var q: i64 = start_p;
-    while q < end_p && tok_kind(toks, q) != TOK_EOF {
+    while q < end_p {
         if ce_is_comptime_for(toks, src, q) {
             return true;
         }
@@ -1795,7 +1795,7 @@ fn ct_check_nested_comptime_for(
     diag_out: i64, cur_fn_pos: i64
 ) -> i64 using (FFI) {
     var bp: i64 = body_lb + 1;
-    while bp < body_rb - 1 && tok_kind(toks, bp) != TOK_EOF {
+    while bp < body_rb - 1 {
         if ce_is_comptime_for(toks, src, bp) {
             var next_bp: i64 = bp + 2;
             let nerrs: i64 = ct_check_comptime_for(
@@ -1851,7 +1851,9 @@ fn ct_check_comptime_for(
     var for_end: i64 = pos + 2;
     let fsid: i64 = fc2_lower_mod_for(inout ct_em, toks, src, pos + 1, pos + 1048576, inout for_end);
     if fsid < 0 {
-        if tok_kind(toks, iter_s) == TOK_LBRACKET {
+        var err_iter_root: i64 = -1;
+        let _eip: i64 = fc2_parse_expr_bin(inout ct_em, toks, src, iter_s, for_end, 0, inout err_iter_root, 0, 0);
+        if err_iter_root >= 0 && fc2_expr_op(ct_em, expr_id_new(err_iter_root)) == FC2_EXPR_ARRAY_LIT {
             emit_diag_with_hint(
                 diag_out, src, toks, for_end, "E0401", cur_fn_pos,
                 "expected `{` body after `comptime for` array literal",
@@ -1873,7 +1875,13 @@ fn ct_check_comptime_for(
     let f_rb: i64 = fc2_mod_stmt_end(ct_em, fsid);
 
     // Case A: Array literal `[c0, c1, ...]`
-    if fmode == 0 && tok_kind(toks, iter_s) == TOK_LBRACKET {
+    var iter_is_arr_lit: bool = false;
+    if fmode == 0 {
+        var iter_root: i64 = -1;
+        let _ip: i64 = fc2_parse_expr_bin(inout ct_em, toks, src, iter_s, f_a1, 0, inout iter_root, 0, 0);
+        iter_is_arr_lit = iter_root >= 0 && fc2_expr_op(ct_em, expr_id_new(iter_root)) == FC2_EXPR_ARRAY_LIT;
+    }
+    if fmode == 0 && iter_is_arr_lit {
         let rb_end: i64 = ce_skip_paren_or_bracket(toks, iter_s, TOK_LBRACKET);
         let body_lb: i64 = f_a1;
         let body_rb: i64 = f_rb;
@@ -1965,16 +1973,8 @@ fn ct_check_comptime_for(
     let dot_pos: i64 = f_a0;
     let is_incl: bool = fmode == 3;
     let hi_s: i64 = f_a1;
-    var hi_e: i64 = hi_s;
-    while hi_e < f_rb {
-        let hk: i64 = tok_kind(toks, hi_e);
-        if hk == TOK_EOF || hk == TOK_LBRACE { break; }
-        if hk == TOK_LPAREN || hk == TOK_LBRACKET {
-            hi_e = ce_skip_paren_or_bracket(toks, hi_e, hk);
-            continue;
-        }
-        hi_e += 1;
-    }
+    var hi_root: i64 = -1;
+    let hi_e: i64 = fc2_parse_expr_bin(inout ct_em, toks, src, hi_s, f_rb, 0, inout hi_root, 0, 0);
     let body_lb: i64 = hi_e;
     let body_rb: i64 = f_rb;
     out_next_p = body_rb;
@@ -2221,7 +2221,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                 // `comptime { ... }`
                 if p1k == TOK_LBRACE {
                     let blb: i64 = p + 1;
-                    let bend: i64 = skip_balanced(toks, blb, TOK_LBRACE, TOK_RBRACE);
+                    let bend: i64 = skip_fn_body(toks, blb);
                     let saved_fuel: i64 = fuel_used;
                     var block_head: i64 = env_head;
                     var rval: i64 = 0;
@@ -2590,7 +2590,7 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
 // Check 14: `export \"C\"` By-Value Non-`frozen` / `resilient struct` ABI Guard (`E4001`)
 // ============================================================================
 fn non_frozen_struct_kind(res_arr: i64, res_n: i64, toks: i64, src: i64, ty_pos: i64) -> i64 using (FFI) {
-    if ty_pos < 0 || tok_kind(toks, ty_pos) != TOK_IDENT {
+    if ty_pos < 0 {
         return 0;
     }
     var i: i64 = 0;
@@ -2733,42 +2733,62 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
 
 
 fn check_embed_bytes(toks: i64, src: i64, base_path: str, diag_out: i64) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let base_h: i64 = fmx_str_from_cstr(base_path);
+    var em: FcoreV2Module = fc2_module_new();
+    var p: i64 = 0;
     while true {
-        var errs: i64 = 0;
-        let base_h: i64 = fmx_str_from_cstr(base_path);
-        var p: i64 = 0;
-        while true {
-            let pk: i64 = tok_kind(toks, p);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_AT && tok_is_kw(toks, src, p + 1, "embed_bytes") {
-                if !(tok_kind(toks, p + 2) == TOK_LPAREN && tok_kind(toks, p + 3) == TOK_STR && tok_kind(toks, p + 4) == TOK_RPAREN) {
-                    emit_diag(diag_out, src, toks, p, "E1006", -1, "`@embed_bytes` requires a relative file path string literal");
-                    errs += 1;
-                } else {
-                    let rel_h: i64 = unquote_str_tok(toks, src, p + 3);
-                    if !is_safe_embed_rel_path(rel_h) {
-                        emit_diag(diag_out, src, toks, p, "E3004", -1, "`@embed_bytes` path must be a safe relative path without `..` traversal");
-                        errs += 1;
-                    } else {
-                        let full_h: i64 = resolve_embed_bytes_path_h(base_h, rel_h);
-                        let data_h: i64 = fmx_file_read(fmx_str_as_cstr(full_h));
-                        fmx_str_free(full_h);
-                        if data_h < 0 {
-                            emit_diag(diag_out, src, toks, p, "E3004", -1, "`@embed_bytes` file not found");
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF { break; }
+        if pk == TOK_AT {
+            var root_id: i64 = -1;
+            let _np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, p + 6, -1, inout root_id, 0, 0);
+            if root_id >= 0 {
+                let eid: ExprId = expr_id_new(root_id);
+                if fc2_expr_op(em, eid) == FC2_EXPR_AT_INTRINSIC {
+                    let iname: i64 = fc2_expr_aux(em, eid);
+                    let ns: i64 = fmx_ast_a(toks, iname);
+                    let nlen: i64 = fmx_ast_b(toks, iname) - ns;
+                    if ce_tok_slice_is(src, ns, nlen, "embed_bytes") {
+                        let argc: i64 = fc2_expr_rhs(em, eid).idx;
+                        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+                        var str_tok: i64 = -1;
+                        if argc == 1 && arg_start >= 0 {
+                            let a0_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(em, arg_start));
+                            if expr_id_is_valid(a0_id) && fc2_expr_op(em, a0_id) == FC2_EXPR_CONST_STR {
+                                str_tok = fc2_expr_aux(em, a0_id);
+                            }
+                        }
+                        if str_tok < 0 {
+                            emit_diag(diag_out, src, toks, p, "E1006", -1, "`@embed_bytes` requires a relative file path string literal");
                             errs += 1;
                         } else {
-                            fmx_str_free(data_h);
+                            let rel_h: i64 = unquote_str_tok(toks, src, str_tok);
+                            if !is_safe_embed_rel_path(rel_h) {
+                                emit_diag(diag_out, src, toks, p, "E3004", -1, "`@embed_bytes` path must be a safe relative path without `..` traversal");
+                                errs += 1;
+                            } else {
+                                let full_h: i64 = resolve_embed_bytes_path_h(base_h, rel_h);
+                                let data_h: i64 = fmx_file_read(fmx_str_as_cstr(full_h));
+                                fmx_str_free(full_h);
+                                if data_h < 0 {
+                                    emit_diag(diag_out, src, toks, p, "E3004", -1, "`@embed_bytes` file not found");
+                                    errs += 1;
+                                } else {
+                                    fmx_str_free(data_h);
+                                }
+                            }
+                            fmx_str_free(rel_h);
                         }
                     }
-                    fmx_str_free(rel_h);
                 }
             }
-            p += 1;
         }
-        fmx_str_free(base_h);
-        return errs;
+        p += 1;
     }
-    return 0;
+    fc2_module_free(em);
+    fmx_str_free(base_h);
+    return errs;
 }
 
 
@@ -2794,32 +2814,8 @@ fn fn_ret_err_type_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using (FF
     return -1;
 }
 
-fn skip_closure_ret(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    if tok_kind(toks, p) != TOK_ARROW {
-        return p;
-    }
-    p += 1;
-    while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF || k == TOK_LBRACE || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE
-            || k == TOK_EQ
-            || tok_is_kw(toks, src, p, "using") || tok_is_kw(toks, src, p, "where") {
-            return p;
-        }
-        if k == TOK_LPAREN {
-            p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-        } else if k == TOK_LBRACKET {
-            p = skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
-        } else {
-            p += 1;
-        }
-    }
-    return p;
-}
-
 fn is_prim_err_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if pos < 0 || tok_kind(toks, pos) != TOK_IDENT {
+    if pos < 0 {
         return false;
     }
     return is_prim_type_kw_tok(toks, src, pos);
@@ -2890,7 +2886,7 @@ fn check_fail_expr_compat(
     end_p: i64,
     err_type_pos: i64
 ) -> i64 using (FFI) {
-    if ctx < 0 || err_type_pos < 0 || expr_pos >= end_p || tok_kind(toks, err_type_pos) != TOK_IDENT {
+    if ctx < 0 || err_type_pos < 0 || expr_pos >= end_p {
         return 0;
     }
     if tok_kind(toks, err_type_pos + 1) == TOK_LBRACKET {
@@ -3026,16 +3022,15 @@ fn cfir_check_closure_at(
     inout errs: i64
 ) using (FFI) {
     let cl_rp: i64 = ce_skip_paren_or_bracket(toks, cl_fn + 1, TOK_LPAREN);
-    let cl_ret_end: i64 = skip_closure_ret(toks, src, cl_rp);
-    let cl_is_fallible: bool = tok_kind(toks, cl_rp) == TOK_ARROW && fn_ret_has_bang(toks, cl_rp + 1, cl_ret_end);
+    let cl_ret_end: i64 = skip_fn_ret(toks, src, cl_rp);
+    let cl_is_fallible: bool = cl_ret_end > cl_rp && fn_ret_has_bang(toks, cl_rp + 1, cl_ret_end);
     let cl_err_tp: i64 = if cl_is_fallible { fn_ret_err_type_pos(toks, cl_rp + 1, cl_ret_end) } else { -1 };
     var cl_after: i64 = skip_using_clause(toks, src, cl_ret_end);
     cl_after = skip_where_clause(toks, src, cl_after);
-    let ak: i64 = tok_kind(toks, cl_after);
-    if ak == TOK_LBRACE {
-        let cl_end: i64 = skip_fn_body(toks, cl_after);
-        errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_end - 1, cl_is_fallible, cl_err_tp, true);
-    } else if ak == TOK_EQ && limit_p > cl_after + 2 {
+    let cl_lb_end: i64 = ce_skip_if_lbrace(toks, cl_after);
+    if cl_lb_end > cl_after {
+        errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 1, cl_lb_end - 1, cl_is_fallible, cl_err_tp, true);
+    } else if is_expr_fn_arrow(toks, cl_after) && limit_p > cl_after + 2 {
         let cl_end: i64 = find_arrow_closure_expr_end(toks, cl_after + 2, limit_p);
         errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, cl_after + 2, cl_end, cl_is_fallible, cl_err_tp, true);
     }
@@ -3103,8 +3098,8 @@ fn cfir_check_expr_id(
         let lhs_id: ExprId = fc2_expr_lhs(em, eid);
         let rhs_id: ExprId = fc2_expr_rhs(em, eid);
         cfir_check_expr_id(v2, inout em, lhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
-        if aux >= 0 && tok_kind(toks, aux + 3) == TOK_LBRACE {
-            let hb_end: i64 = skip_fn_body(toks, aux + 3);
+        let hb_end: i64 = if aux >= 0 { ce_skip_if_lbrace(toks, aux + 3) } else { -1 };
+        if aux >= 0 && hb_end > aux + 3 {
             errs += check_fail_in_range(v2, inout em, toks, src, diag_out, ctx, fn_pos, aux + 4, hb_end - 1, is_fallible, err_type_pos, is_closure);
         } else {
             cfir_check_expr_id(v2, inout em, rhs_id, toks, src, diag_out, ctx, fn_pos, span_end, is_fallible, err_type_pos, is_closure, depth + 1, inout errs);
