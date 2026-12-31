@@ -976,9 +976,7 @@ fn emit_struct_fields_body_skip_defaults(stream: i64, src: i64, out: i64, start_
             p = dp;
             dp = skip_decorator(stream, p);
         }
-        if tok_is_kw(stream, src, p, "pub") {
-            p += 1;
-        }
+        p = et_skip_decl_header(stream, src, p, "", false);
         let field_pos: i64 = p;
         p = c23_skip_colon(stream, p + 1);
         fmx_str_push_cstr(out, "    ");
@@ -1298,10 +1296,7 @@ fn emit_iface_method_trampoline(
             fmx_str_push_cstr(out, " ");
             emit_tok_text(stream, src, out, pname);
         } else {
-            let ppk: i64 = tok_kind(stream, pp);
-            if ppk != TOK_COMMA && ppk != TOK_RPAREN {
-                pp += 1;
-            }
+            pp = c23_scan_balanced_until(stream, pp, rp - 1, TOK_COMMA);
         }
         pp = ecb_skip_opt_comma(stream, pp, rp);
         pidx += 1;
@@ -2342,9 +2337,10 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
     }
     fc2_emit_pwt_c_decls_mode(v2, stream, src, ctx, out, false, true);
     var em_proto: FcoreV2Module = fc2_module_new();
+    var g_gi: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dk: i64 = fc2_decl_kind(v2, decl_id_new(di));
         let decl_start: i64 = fmx_ast_a(v2.decls, di);
         var p: i64 = fmx_ast_b(v2.decls, di);
         let df: i64 = fmx_ast_c(v2.decls, di);
@@ -2354,11 +2350,18 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
 
         if dk == FC2_DECL_GLOBAL {
             let is_const: bool = (df & FC2_DFLAG_CONST) != 0;
-            p += 1;
-            if !is_const && tok_is_kw(stream, src, p, "var") { p += 1; }
-            let name_pos: i64 = p;
-            p += 1;
-            p = c23_skip_colon(stream, p);
+            while g_gi < v2.n_globals && (fmx_ast_b(v2.globals, g_gi) == FC2_GLOBAL_VWT || fmx_ast_b(v2.globals, g_gi) == FC2_GLOBAL_PWT) {
+                g_gi += 1;
+            }
+            var name_pos: i64 = p + 1;
+            if g_gi < v2.n_globals {
+                let gname_ir: i64 = fmx_ast_tag(v2.globals, g_gi);
+                if gname_ir >= p + 1 && gname_ir <= p + 2 {
+                    name_pos = gname_ir;
+                    g_gi += 1;
+                }
+            }
+            p = c23_skip_colon(stream, name_pos + 1);
             if is_const && is_slice_type(stream, src, p) {
                 let after_sl: i64 = skip_slice_type(stream, src, p);
                 if c23_find_decl_eq(stream, after_sl, after_sl + 1) == after_sl {
