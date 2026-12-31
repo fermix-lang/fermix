@@ -132,6 +132,79 @@ class TestVerifyFlattenAsm(unittest.TestCase):
         errs = MOD.validate_flatten_audit_witness(bad_witness)
         self.assertEqual(len(errs), 6)
 
+    def test_witness_rejects_boolean_zero_invariants(self) -> None:
+        for field in ("indirectCallCount", "topIntervalCount", "residualAssertCount", "effectMask"):
+            witness = {
+                "schema": "fmx-tv-v3",
+                "kind": "flatten-audit",
+                "source": "bool.fmx",
+                "functions": [
+                    {
+                        "name": "bool_fn",
+                        "flattenAnnotated": True,
+                        "escapeMax": "NoEscape",
+                        "aliasingDisjoint": True,
+                        "indirectCallCount": 0,
+                        "topIntervalCount": 0,
+                        "residualAssertCount": 0,
+                        "effectMask": 0,
+                        "symbols": [],
+                    }
+                ],
+            }
+            witness["functions"][0][field] = False
+            errs = MOD.validate_flatten_audit_witness(witness)
+            self.assertEqual(len(errs), 1, f"{field}: expected a single error, got {errs}")
+            self.assertIn(field, errs[0])
+
+    def test_witness_requires_flatten_annotated_function(self) -> None:
+        witness = {
+            "schema": "fmx-tv-v3",
+            "kind": "flatten-audit",
+            "source": "no_flatten.fmx",
+            "functions": [
+                {
+                    "name": "plain_fn",
+                    "flattenAnnotated": False,
+                    "escapeMax": "NoEscape",
+                    "aliasingDisjoint": True,
+                    "indirectCallCount": 0,
+                    "topIntervalCount": 0,
+                    "residualAssertCount": 0,
+                    "effectMask": 0,
+                    "symbols": [],
+                }
+            ],
+        }
+        errs = MOD.validate_flatten_audit_witness(witness)
+        self.assertEqual(len(errs), 1, f"expected flatten presence error, got {errs}")
+        self.assertIn("flattenAnnotated=true", errs[0])
+
+    def test_witness_rejects_non_dict_functions_and_symbols(self) -> None:
+        witness = {
+            "schema": "fmx-tv-v3",
+            "kind": "flatten-audit",
+            "source": "malformed.fmx",
+            "functions": [
+                "not-a-dict",
+                {
+                    "name": "bad_symbols",
+                    "flattenAnnotated": True,
+                    "escapeMax": "NoEscape",
+                    "aliasingDisjoint": True,
+                    "indirectCallCount": 0,
+                    "topIntervalCount": 0,
+                    "residualAssertCount": 0,
+                    "effectMask": 0,
+                    "symbols": [42, {"name": "ok", "escape": "NoEscape"}],
+                },
+            ],
+        }
+        errs = MOD.validate_flatten_audit_witness(witness)
+        self.assertEqual(len(errs), 2, f"expected structured errors, got {errs}")
+        self.assertIn("functions[0]", errs[0])
+        self.assertIn("bad_symbols.symbols[0]", errs[1])
+
 
 if __name__ == "__main__":
     unittest.main()
