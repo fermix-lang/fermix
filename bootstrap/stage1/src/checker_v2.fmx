@@ -193,12 +193,12 @@ fn check_v2_scan_expr_calls(
                 continue;
             }
         }
-        if qk == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LPAREN && cv2_is_standalone_ident(toks, q, es) {
+        let rp_end: i64 = cv2_skip_if_kind(toks, src, q + 1, TOK_LPAREN);
+        if rp_end > q + 1 && cv2_is_standalone_ident(toks, q, es) {
             let callee_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, q);
             if callee_fi >= 0 {
                 let cfid: FnId = fn_id_new(callee_fi);
                 let cpcount: i64 = fc2_fn_param_count(v2, cfid);
-                let rp_end: i64 = cv2_skip_any_balanced(toks, src, q + 1, TOK_LPAREN);
                 var ai: i64 = 0;
                 var ap: i64 = q + 2;
                 while ap < rp_end - 1 {
@@ -431,9 +431,8 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     while di_td < v2.n_decls {
         if fmx_ast_tag(v2.decls, di_td) == FC2_DECL_ENUM {
             let tname: i64 = fmx_ast_b(v2.decls, di_td);
-            let tlb: i64 = fc2_find_enum_brace(toks, tname);
-            if tname >= 0 && tlb >= 0 {
-                fmx_ast_push(type_defs, 2, tname, tlb, 0);
+            if tname >= 0 {
+                fmx_ast_push(type_defs, 2, tname, di_td, 0);
                 td_count += 1;
             }
         }
@@ -451,46 +450,36 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
             if !hir_is_builtin_send(toks, src, tname) && !hir_is_non_send_named(ns_arr, ns_count, toks, src, tname) {
                 var bad_member: bool = hir_is_builtin_non_send(toks, src, tname);
                 if tkind == 1 {
+                    let rb: i64 = cv2_skip_any_balanced(toks, src, tlb, TOK_LBRACE);
                     var fp: i64 = tlb + 1;
-                    while true {
-                        let fpk: i64 = tok_kind(toks, fp);
-                        if fpk == TOK_RBRACE || fpk == TOK_EOF { break; }
+                    while fp < rb - 1 {
                         if prescan_is_kw_str(toks, src, fp, "pub") { fp += 1; }
                         fp += 1;
                         if tok_kind(toks, fp) == TOK_COLON { fp += 1; }
                         if hir_type_expr_is_non_send(toks, src, fp, ns_arr, ns_count, 0) {
                             bad_member = true;
                         }
-                        fp = cv2_skip_to_stop(toks, src, fp, 1000000000, TOK_COMMA, TOK_SEMI, TOK_RBRACE, false);
-                        let ek: i64 = tok_kind(toks, fp);
-                        if ek == TOK_COMMA || ek == TOK_SEMI { fp += 1; }
+                        fp = cv2_skip_to_stop(toks, src, fp, rb - 1, TOK_COMMA, TOK_SEMI, TOK_RBRACE, false);
+                        fp += 1;
                     }
                 } else {
-                    var vp: i64 = tlb + 1;
-                    while true {
-                        let vpk: i64 = tok_kind(toks, vp);
-                        if vpk == TOK_RBRACE || vpk == TOK_EOF { break; }
-                        vp += 1;
-                        if tok_kind(toks, vp) == TOK_LPAREN {
-                            let rp_end: i64 = cv2_skip_any_balanced(toks, src, vp, TOK_LPAREN);
-                            var pp: i64 = vp + 1;
-                            while pp < rp_end - 1 {
-                                if hir_type_expr_is_non_send(toks, src, pp, ns_arr, ns_count, 0) {
-                                    bad_member = true;
+                    var vi: i64 = 0;
+                    while vi < v2.n_enum_variants {
+                        if fc2_enum_var_def_idx(v2, vi) == tlb && fc2_enum_var_is_payload(v2, vi) {
+                            let vp: i64 = fc2_enum_var_name_pos(v2, vi) + 1;
+                            let rp_end: i64 = cv2_skip_if_kind(toks, src, vp, TOK_LPAREN);
+                            if rp_end > vp {
+                                var pp: i64 = vp + 1;
+                                while pp < rp_end - 1 {
+                                    if hir_type_expr_is_non_send(toks, src, pp, ns_arr, ns_count, 0) {
+                                        bad_member = true;
+                                    }
+                                    pp = cv2_skip_to_stop(toks, src, pp, rp_end - 1, TOK_COMMA, TOK_EOF, TOK_EOF, false);
+                                    pp += 1;
                                 }
-                                pp = cv2_skip_to_stop(toks, src, pp, rp_end - 1, TOK_COMMA, TOK_EOF, TOK_EOF, false);
-                                if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
                             }
-                            vp = rp_end;
                         }
-                        while true {
-                            let ek: i64 = tok_kind(toks, vp);
-                            if ek == TOK_COMMA || ek == TOK_RBRACE || ek == TOK_EOF {
-                                if ek == TOK_COMMA { vp += 1; }
-                                break;
-                            }
-                            vp += 1;
-                        }
+                        vi += 1;
                     }
                 }
                 if bad_member {
@@ -1252,9 +1241,7 @@ fn si_check_sink_closure_capture(
     var errs: i64 = 0;
     var q: i64 = c_start;
     while q < c_end {
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF { break; }
-        if qk == TOK_IDENT && cv2_is_standalone_ident(toks, q, c_start) {
+        if cv2_is_standalone_ident(toks, q, c_start) {
             let bi: i64 = si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, q);
             if bi >= 0 {
                 emit_diag_ident_with_hint(
