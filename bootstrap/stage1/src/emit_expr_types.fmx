@@ -114,24 +114,21 @@ fn et_skip_decl_header(stream: i64, src: i64, pos: i64, kind_kw: str, allow_abi_
 
 // ---- Type & top-level struct/enum/interface/result emitters ----
 fn skip_c_type_tokens(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    let k: i64 = tok_kind(stream, pos);
-    if k == TOK_IDENT {
-        var fp: i64 = pos;
-        if et_tok_slice_eq(stream, src, fp, "sink") {
-            fp += 1;
-        }
-        if tok_is_kw(stream, src, fp, "fn") {
-            var em: FcoreV2Module = fc2_module_new();
-            let hi: i64 = fc2_record_fn_hdr(inout em, stream, src, fp);
-            let has_err: bool = hi >= 0 && fc2_fn_hdr_res_err(em, hi) >= 0;
-            fc2_module_free(em);
-            if hi >= 0 {
-                var p: i64 = core_skip_type(stream, src, fp);
-                if has_err {
-                    p = skip_c_type_tokens(stream, src, p + 1);
-                }
-                return skip_using_clause(stream, src, p);
+    var fp: i64 = pos;
+    if et_tok_slice_eq(stream, src, fp, "sink") {
+        fp += 1;
+    }
+    if tok_is_kw(stream, src, fp, "fn") {
+        var em: FcoreV2Module = fc2_module_new();
+        let hi: i64 = fc2_record_fn_hdr(inout em, stream, src, fp);
+        let has_err: bool = hi >= 0 && fc2_fn_hdr_res_err(em, hi) >= 0;
+        fc2_module_free(em);
+        if hi >= 0 {
+            var p: i64 = core_skip_type(stream, src, fp);
+            if has_err {
+                p = skip_c_type_tokens(stream, src, p + 1);
             }
+            return skip_using_clause(stream, src, p);
         }
     }
     return core_skip_type(stream, src, pos);
@@ -600,8 +597,12 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
             end_k = pk;
             break;
         }
-        while tok_kind(stream, p) == TOK_AT {
-            p = skip_decorator(stream, p);
+        while true {
+            let next_p: i64 = skip_decorator(stream, p);
+            if next_p <= p {
+                break;
+            }
+            p = next_p;
         }
         if tok_is_kw(stream, src, p, "pub") {
             p += 1;
@@ -627,15 +628,12 @@ fn emit_struct_fields_body(stream: i64, src: i64, out: i64, start_p: i64, fc: i6
             let ev: i64 = core_eval_module_const_int(stream, src, p, rb - 1, -1, scratch);
             if fmx_ast_tag(scratch, ev) != 0 && fmx_ast_b(scratch, ev) == rb - 1 {
                 fmx_str_push_i64(out, fmx_ast_a(scratch, ev));
-                p = rb;
             } else {
-                p = emit_expr(stream, src, out, p);
+                let _ep: i64 = emit_expr(stream, src, out, p);
             }
             fmx_ast_free(scratch);
             fmx_str_push_cstr(out, "];\n");
-            if tok_kind(stream, p) == TOK_RBRACKET {
-                p += 1;
-            }
+            p = rb;
         } else {
             p = emit_c_type_subst(stream, src, out, p, fc);
             fmx_str_push_cstr(out, " ");
@@ -751,7 +749,6 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
             while sp < decl_pos {
                 let sak: i64 = fc2_classify_attr_kind(stream, src, sp);
                 if (sak == FC2_ATTR_EXPORT || sak == FC2_ATTR_EXTERN)
-                    && tok_kind(stream, sp + 1) == TOK_STR
                     && tok_str_content_eq(stream, src, sp + 1, "efiapi") {
                     fmx_str_push_cstr(out, "FMX_MS_ABI ");
                     emitted_ms_abi = true;
@@ -763,10 +760,14 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
         var ap: i64 = decl_attr_start(stream, end_attr);
         if ap < end_attr {
             var em: FcoreV2Module = fc2_module_new();
-            while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
+            while ap < end_attr {
+                let next_ap: i64 = skip_decorator(stream, ap);
+                if next_ap <= ap {
+                    break;
+                }
                 let k2: i64 = tok_kind(stream, ap + 2);
                 if k2 == TOK_DOT {
-                    ap = skip_decorator(stream, ap);
+                    ap = next_ap;
                     continue;
                 }
                 let ak: i64 = fc2_classify_attr_kind(stream, src, ap + 1);
@@ -812,7 +813,7 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
                 } else if !is_struct && ak == FC2_ATTR_CUSTOM && et_tok_slice_eq(stream, src, ap + 1, "interrupt") {
                     fmx_str_push_cstr(out, "FMX_INTERRUPT ");
                 }
-                ap = skip_decorator(stream, ap);
+                ap = next_ap;
             }
             fc2_module_free(em);
         }
@@ -824,11 +825,15 @@ fn decl_find_attr_pos(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> i
     while true {
         let end_attr: i64 = decl_attr_end(stream, src, decl_pos);
         var ap: i64 = decl_attr_start(stream, end_attr);
-        while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
+        while ap < end_attr {
+            let next_ap: i64 = skip_decorator(stream, ap);
+            if next_ap <= ap {
+                break;
+            }
             if tok_kind(stream, ap + 2) != TOK_DOT && tok_is_kw(stream, src, ap + 1, attr_name) {
                 return ap;
             }
-            ap = skip_decorator(stream, ap);
+            ap = next_ap;
         }
         return -1;
     }
@@ -981,58 +986,62 @@ fn et_skip_enum_variant_tail(
     return p;
 }
 
-fn emit_payload_enum_ctors_ir(em: FcoreV2Module, stream: i64, src: i64, out: i64, name_pos: i64) using (FFI) {
+fn emit_payload_enum_ctors_ir(inout em: FcoreV2Module, stream: i64, src: i64, out: i64, name_pos: i64) using (FFI) {
     let n_vars: i64 = em.n_enum_variants;
     var vi: i64 = 0;
     while vi < n_vars {
         let var_pos: i64 = fc2_enum_var_name_pos(em, vi);
         let p: i64 = var_pos + 1;
-        let vk: i64 = tok_kind(stream, p);
-        if vk == TOK_LPAREN {
-            let rp: i64 = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, " ");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, "_");
-            emit_tok_text(stream, src, out, var_pos);
-            fmx_str_push_cstr(out, "(");
-            var tp: i64 = p + 1;
-            var fidx: i64 = 0;
-            while tp < rp - 1 {
-                if fidx > 0 {
-                    fmx_str_push_cstr(out, ", ");
-                }
-                tp = emit_c_type(stream, src, out, tp);
-                fmx_str_push_cstr(out, " f");
-                fmx_str_push_i64(out, fidx);
-                fidx += 1;
-                if tok_kind(stream, tp) == TOK_COMMA {
-                    tp += 1;
-                }
+        if fc2_enum_var_is_payload(em, vi) {
+            var hi: i64 = fc2_find_fn_hdr(em, var_pos);
+            if hi < 0 {
+                hi = fc2_record_fn_hdr(inout em, stream, src, var_pos);
             }
-            fmx_str_push_cstr(out, ") {\n    return (");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, "){ .tag = ");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, "_Tag_");
-            emit_tok_text(stream, src, out, var_pos);
-            fmx_str_push_cstr(out, ", .payload.");
-            emit_tok_text(stream, src, out, var_pos);
-            fmx_str_push_cstr(out, " = { ");
-            var j: i64 = 0;
-            while j < fidx {
-                if j > 0 {
-                    fmx_str_push_cstr(out, ", ");
+            if hi >= 0 {
+                let rp: i64 = fc2_fn_hdr_after_params(em, hi);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
+                emit_tok_text(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, " ");
+                emit_tok_text(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, "_");
+                emit_tok_text(stream, src, out, var_pos);
+                fmx_str_push_cstr(out, "(");
+                var tp: i64 = p + 1;
+                var fidx: i64 = 0;
+                while tp < rp - 1 {
+                    if fidx > 0 {
+                        fmx_str_push_cstr(out, ", ");
+                    }
+                    tp = emit_c_type(stream, src, out, tp);
+                    fmx_str_push_cstr(out, " f");
+                    fmx_str_push_i64(out, fidx);
+                    fidx += 1;
+                    if tok_kind(stream, tp) == TOK_COMMA {
+                        tp += 1;
+                    }
                 }
-                fmx_str_push_cstr(out, ".f");
-                fmx_str_push_i64(out, j);
-                fmx_str_push_cstr(out, " = f");
-                fmx_str_push_i64(out, j);
-                j += 1;
+                fmx_str_push_cstr(out, ") {\n    return (");
+                emit_tok_text(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, "){ .tag = ");
+                emit_tok_text(stream, src, out, name_pos);
+                fmx_str_push_cstr(out, "_Tag_");
+                emit_tok_text(stream, src, out, var_pos);
+                fmx_str_push_cstr(out, ", .payload.");
+                emit_tok_text(stream, src, out, var_pos);
+                fmx_str_push_cstr(out, " = { ");
+                var j: i64 = 0;
+                while j < fidx {
+                    if j > 0 {
+                        fmx_str_push_cstr(out, ", ");
+                    }
+                    fmx_str_push_cstr(out, ".f");
+                    fmx_str_push_i64(out, j);
+                    fmx_str_push_cstr(out, " = f");
+                    fmx_str_push_i64(out, j);
+                    j += 1;
+                }
+                fmx_str_push_cstr(out, " } };\n}\n");
             }
-            fmx_str_push_cstr(out, " } };\n}\n");
-        } else if vk == TOK_LBRACE {
             // Struct variants construct directly via designated compound literals at expression sites.
         } else {
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
@@ -1056,7 +1065,7 @@ fn emit_payload_enum_ctors_ir(em: FcoreV2Module, stream: i64, src: i64, out: i64
 fn emit_payload_enum_ctors(stream: i64, src: i64, out: i64, name_pos: i64, lbrace_pos: i64) using (FFI) {
     var em: FcoreV2Module = fc2_module_new();
     fc2_collect_enum_variants(inout em, stream, 0, lbrace_pos);
-    emit_payload_enum_ctors_ir(em, stream, src, out, name_pos);
+    emit_payload_enum_ctors_ir(inout em, stream, src, out, name_pos);
     fc2_module_free(em);
 }
 
@@ -1136,9 +1145,9 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
             }
             let vpos: i64 = fc2_enum_var_name_pos(em, vi);
             let vp: i64 = vpos + 1;
-            let vk: i64 = tok_kind(stream, vp);
-            if vk == TOK_LPAREN {
-                let rp: i64 = core_skip_balanced(stream, vp, TOK_LPAREN, TOK_RPAREN);
+            let hi: i64 = fc2_record_fn_hdr(inout em, stream, src, vpos);
+            if hi >= 0 {
+                let rp: i64 = fc2_fn_hdr_after_params(em, hi);
                 fmx_str_push_cstr(out, "        struct { ");
                 var tp: i64 = vp + 1;
                 var fidx: i64 = 0;
@@ -1155,7 +1164,7 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
                 fmx_str_push_cstr(out, "} ");
                 emit_tok_text(stream, src, out, vpos);
                 fmx_str_push_cstr(out, ";\n");
-            } else if vk == TOK_LBRACE {
+            } else {
                 let rb: i64 = core_skip_balanced(stream, vp, TOK_LBRACE, TOK_RBRACE);
                 fmx_str_push_cstr(out, "        struct { ");
                 var fp: i64 = vp + 1;
@@ -1184,7 +1193,7 @@ fn emit_enum_decl(stream: i64, src: i64, out: i64, pos: i64, emit_ctors: bool) -
         emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, ";\n");
         if emit_ctors {
-            emit_payload_enum_ctors_ir(em, stream, src, out, name_pos);
+            emit_payload_enum_ctors_ir(inout em, stream, src, out, name_pos);
         }
     } else {
         fmx_str_push_cstr(out, "\n};\n");
@@ -2264,9 +2273,12 @@ fn anf_call_is_direct_multi_arg_seq(stream: i64, src: i64, ctx: i64, call_start:
                 fc2_module_free(em);
                 return false;
             }
-            if exp_tp >= 0 && tok_is_kw(stream, src, exp_tp, "fn") && tok_kind(stream, exp_tp + 1) == TOK_LPAREN {
-                fc2_module_free(em);
-                return false;
+            if exp_tp >= 0 {
+                let ehi: i64 = fc2_record_fn_hdr(inout em, stream, src, exp_tp);
+                if ehi >= 0 && !fc2_fn_hdr_is_unnamed_sub(em, ehi) {
+                    fc2_module_free(em);
+                    return false;
+                }
             }
             if ctx_find_fn_param_const_ptr(ctx, stream, src, call_start, n_args) >= 0 {
                 fc2_module_free(em);
