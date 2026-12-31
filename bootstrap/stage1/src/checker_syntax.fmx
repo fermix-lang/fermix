@@ -45,34 +45,6 @@ fn syn_skip_group_step(toks: i64, p: i64, k: i64) -> i64 using (FFI) {
     return syn_skip_paren_or_bracket(toks, p, k);
 }
 
-fn syn_skip_opt_block(toks: i64, p: i64) -> i64 using (FFI) {
-    return syn_skip_opt_group(toks, p, TOK_LBRACE, TOK_RBRACE);
-}
-
-fn syn_skip_to_lbrace(toks: i64, pos: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while limit < 0 || p < limit {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF || k == TOK_LBRACE || (stop_semi && k == TOK_SEMI) {
-            break;
-        }
-        p = syn_skip_paren_or_bracket(toks, p, k);
-    }
-    return p;
-}
-
-fn syn_skip_to_lbrace_plain(toks: i64, pos: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LBRACE || k == TOK_SEMI || k == TOK_EOF {
-            return p;
-        }
-        p += 1;
-    }
-    return p;
-}
-
 fn syn_skip_clauses(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     var cur: i64 = skip_fn_ret(toks, src, pos);
     cur = skip_using_clause(toks, src, cur);
@@ -439,29 +411,21 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
         let dk: i64 = fmx_ast_tag(v2.decls, di);
         if dk == FC2_DECL_STRUCT {
             let sname: i64 = fmx_ast_b(v2.decls, di);
-            let q: i64 = syn_skip_to_lbrace_plain(toks, sname + 1);
-            if sname >= 0 && tok_kind(toks, q) == TOK_LBRACE {
-                let srb: i64 = skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
-                var fp: i64 = q + 1;
-                while fp < srb - 1 {
-                    let fk: i64 = tok_kind(toks, fp);
-                    if fk == TOK_AT {
-                        fp = skip_decorator(toks, fp);
-                        continue;
-                    }
-                    if tok_is_kw(toks, src, fp, "pub") {
-                        fp += 1;
-                        continue;
-                    }
-                    if fk == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
-                        let fpos: i64 = fp;
-                        var te: i64 = fp + 2;
+            let srb: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+            if sname >= 0 && srb > 0 {
+                var fi: i64 = 0;
+                let n_sf: i64 = fc2_struct_field_count(v2);
+                while fi < n_sf {
+                    if fc2_struct_field_owner(v2, fi) == di {
+                        let fpos: i64 = fc2_struct_field_name_pos(v2, fi);
+                        let tpos: i64 = fc2_struct_field_type_pos(v2, fi);
+                        var te: i64 = tpos;
                         while te < srb - 1 {
                             let tk: i64 = tok_kind(toks, te);
                             if tk == TOK_COMMA || tk == TOK_SEMI { break; }
                             te = syn_skip_group_step(toks, te, tk);
                         }
-                        let ref_pos: i64 = scan_type_for_bare_ref(toks, src, fp + 2, te);
+                        let ref_pos: i64 = scan_type_for_bare_ref(toks, src, tpos, te);
                         if ref_pos >= 0 {
                             emit_diag_ident_with_hint(
                                 diag_out, src, toks, ref_pos, "E1001", sname,
@@ -470,10 +434,8 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                             );
                             errs += 1;
                         }
-                        fp = te + 1;
-                        continue;
                     }
-                    fp += 1;
+                    fi += 1;
                 }
             }
         } else if dk == FC2_DECL_ENUM {
@@ -1452,42 +1414,20 @@ fn check_operator_target_value_type(v2: FcoreV2Module, toks: i64, src: i64, diag
                     emit_diag(diag_out, src, toks, type_pos, "E1006", type_pos, "operator overloading requires a value struct (resilient structs are not allowed)");
                     return 0;
                 }
-                let lb: i64 = syn_skip_to_lbrace(toks, sname + 1, -1, false);
-                if tok_kind(toks, lb) != TOK_LBRACE {
+                if fc2_decl_body_lbrace(v2, decl_id_new(di)) < 0 {
                     return 0;
                 }
-                let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                var fp: i64 = lb + 1;
-                while fp < rb - 1 {
-                    var fk: i64 = tok_kind(toks, fp);
-                    if fk == TOK_EOF { break; }
-                    if fk == TOK_AT {
-                        fp = skip_decorator(toks, fp);
-                        continue;
+                var fi: i64 = 0;
+                let n_sf: i64 = fc2_struct_field_count(v2);
+                while fi < n_sf {
+                    if fc2_struct_field_owner(v2, fi) == di {
+                        let fp: i64 = fc2_struct_field_type_pos(v2, fi);
+                        if fp >= 0 && syn_is_value_type_banned_tok(toks, src, fp, tok_kind(toks, fp)) {
+                            emit_diag(diag_out, src, toks, fp, "E1006", type_pos, "operator value type fields must be scalar/inline value fields (no pointers, slices, or strings)");
+                            return 0;
+                        }
                     }
-                    if tok_is_kw(toks, src, fp, "pub") {
-                        fp += 1;
-                        fk = tok_kind(toks, fp);
-                    }
-                    if fk != TOK_IDENT {
-                        fp += 1;
-                        continue;
-                    }
-                    fp += 1;
-                    fk = tok_kind(toks, fp);
-                    if fk == TOK_COLON {
-                        fp += 1;
-                        fk = tok_kind(toks, fp);
-                    }
-                    if syn_is_value_type_banned_tok(toks, src, fp, fk) {
-                        emit_diag(diag_out, src, toks, fp, "E1006", type_pos, "operator value type fields must be scalar/inline value fields (no pointers, slices, or strings)");
-                        return 0;
-                    }
-                    fp = skip_type_simple(toks, fp);
-                    let after_k: i64 = tok_kind(toks, fp);
-                    if after_k == TOK_COMMA || after_k == TOK_SEMI {
-                        fp += 1;
-                    }
+                    fi += 1;
                 }
                 return 1;
             }
@@ -1714,8 +1654,9 @@ fn cs_op_check_expr_purity(inout m: FcoreV2Module, toks: i64, src: i64, diag_out
             emit_diag(diag_out, src, toks, fc2_expr_aux(m, eid), "E1006", itype, "operator implementation must be pure (no `raw(...)` side effects)");
             errs += 1;
         } else if fc2_expr_op(m, eid) == FC2_EXPR_AT_INTRINSIC {
-            let atok: i64 = fc2_expr_aux(m, eid);
-            if tok_is_kw(toks, src, atok, "asm") || tok_is_kw(toks, src, atok, "global_asm") {
+            let ik: i64 = fc2_expr_at_intrinsic_kind(m, toks, src, eid);
+            if ik == FC2_INTRIN_ASM || ik == FC2_INTRIN_GLOBAL_ASM {
+                let atok: i64 = fc2_expr_aux(m, eid);
                 emit_diag(diag_out, src, toks, atok - 1, "E1006", itype, "operator implementation must be pure (no `@asm` side effects)");
                 errs += 1;
             }
@@ -1854,7 +1795,7 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
         if fc2_fn_hdr_has_ret(v2, op_hi) {
             let ret_tp: i64 = rp + 1;
             if operator_kind_is_cmp(op_kind) {
-                if !tok_is_kw(toks, src, ret_tp, "bool") {
+                if fc2_tok_to_abi_prim(toks, src, ret_tp) != ABI_PRIM_BOOL {
                     emit_diag(diag_out, src, toks, ret_tp, "E1006", itype, "comparison operator overload must return `bool`");
                     errs += 1;
                 }
