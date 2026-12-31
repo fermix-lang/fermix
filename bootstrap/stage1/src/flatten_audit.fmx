@@ -63,7 +63,7 @@ struct FlattenSpan {
 fn flatten_strip_parens(toks: i64, raw_s: i64, raw_e: i64) -> FlattenSpan using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && prescan_dot_enum_closure_rp_end(toks, s) == e {
+    while s < e && fc2_is_lparen_at(toks, s) && prescan_dot_enum_closure_rp_end(toks, s) == e {
         s += 1;
         e -= 1;
     }
@@ -167,12 +167,12 @@ fn flatten_prev_attr_name(toks: i64, cur: i64) -> i64 using (FFI) {
     let km1: i64 = tok_kind(toks, cur - 1);
     if km1 == TOK_RPAREN {
         let q: i64 = flatten_skip_back_attr_parens(toks, cur - 1);
-        if q >= 2 && tok_kind(toks, q - 2) == TOK_AT && tok_kind(toks, q - 1) == TOK_IDENT {
+        if q >= 2 && fc2_is_at_at(toks, q - 2) && fc2_is_ident_at(toks, q - 1) {
             return q - 1;
         }
         return -1;
     }
-    if cur >= 2 && tok_kind(toks, cur - 2) == TOK_AT && km1 == TOK_IDENT {
+    if cur >= 2 && fc2_is_at_at(toks, cur - 2) && km1 == TOK_IDENT {
         return cur - 1;
     }
     return -1;
@@ -181,8 +181,7 @@ fn flatten_prev_attr_name(toks: i64, cur: i64) -> i64 using (FFI) {
 fn flatten_fn_has_attr(toks: i64, src: i64, fn_kw_pos: i64) -> bool using (FFI) {
     var p: i64 = fn_kw_pos;
     while p > 0 {
-        let k2: i64 = if p >= 2 { tok_kind(toks, p - 2) } else { -1 };
-        if k2 == TOK_AT { break; }
+        if p >= 2 && fc2_is_at_at(toks, p - 2) { break; }
         let k1: i64 = tok_kind(toks, p - 1);
         if prescan_is_kw_str(toks, src, p - 1, "pub")
             || prescan_is_kw_str(toks, src, p - 1, "export")
@@ -193,8 +192,8 @@ fn flatten_fn_has_attr(toks: i64, src: i64, fn_kw_pos: i64) -> bool using (FFI) 
         } else if p >= 2 && k1 == TOK_STR
             && (prescan_is_kw_str(toks, src, p - 2, "export") || prescan_is_kw_str(toks, src, p - 2, "extern")) {
             p -= 2;
-        } else if p >= 4 && k1 == TOK_RPAREN && k2 == TOK_STR
-            && tok_kind(toks, p - 3) == TOK_LPAREN && prescan_is_kw_str(toks, src, p - 4, "abi") {
+        } else if p >= 4 && k1 == TOK_RPAREN && fc2_is_str_at(toks, p - 2)
+            && fc2_is_lparen_at(toks, p - 3) && prescan_is_kw_str(toks, src, p - 4, "abi") {
             p -= 4;
         } else {
             break;
@@ -251,7 +250,7 @@ fn flatten_is_extern_fn(toks: i64, src: i64, ext_arr: i64, ext_count: i64, tok_p
 }
 
 fn flatten_find_sym(g: HirCfg, tok_pos: i64) -> i64 using (FFI) {
-    if tok_pos < 0 || tok_kind(g.toks, tok_pos) != TOK_IDENT {
+    if tok_pos < 0 || !fc2_is_ident_at(g.toks, tok_pos) {
         return -1;
     }
     var i: i64 = 0;
@@ -1770,11 +1769,7 @@ fn flatten_record_indirect(inout fa: FlattenAudit, tok_pos: i64) {
 }
 
 fn flatten_skip_to_semi(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = start_p;
-    while p < limit && tok_kind(toks, p) != TOK_SEMI {
-        p += 1;
-    }
-    return p + 1;
+    return fc2_scan_balanced_until(toks, start_p, limit, TOK_SEMI) + 1;
 }
 
 fn flatten_skip_ghost_or_observe(toks: i64, src: i64, q: i64, limit: i64, include_observe: bool) -> i64 using (FFI) {
@@ -1795,11 +1790,10 @@ fn flatten_skip_ghost_or_observe(toks: i64, src: i64, q: i64, limit: i64, includ
 fn flatten_find_top_level_comma(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) {
     var ce: i64 = start_p;
     while ce < limit {
-        let ck: i64 = tok_kind(toks, ce);
-        if ck == TOK_COMMA {
+        if fc2_is_comma_at(toks, ce) {
             break;
         }
-        if ck == TOK_LPAREN {
+        if fc2_is_lparen_at(toks, ce) {
             ce = prescan_dot_enum_closure_rp_end(toks, ce);
         } else {
             ce += 1;
@@ -1810,16 +1804,19 @@ fn flatten_find_top_level_comma(toks: i64, start_p: i64, limit: i64) -> i64 usin
 
 fn flatten_find_cond_end(toks: i64, src: i64, start_p: i64, limit: i64, stop_on_contract: bool) -> i64 using (FFI) {
     var cp: i64 = start_p;
-    var pd: i64 = 0;
     while cp < limit {
-        let tk: i64 = tok_kind(toks, cp);
-        if tk == TOK_LPAREN || tk == TOK_LBRACKET {
-            pd += 1;
-        } else if tk == TOK_RPAREN || tk == TOK_RBRACKET {
-            if pd > 0 { pd -= 1; }
-        } else if pd == 0 && tk == TOK_LBRACE {
+        if fc2_is_lparen_at(toks, cp) {
+            cp = fc2_skip_lparen_group(toks, cp);
+            continue;
+        }
+        if fc2_is_lbracket_at(toks, cp) {
+            cp = fc2_skip_lbracket_group(toks, cp);
+            continue;
+        }
+        if fc2_is_lbrace_at(toks, cp) {
             break;
-        } else if pd == 0 && stop_on_contract
+        }
+        if stop_on_contract
             && (prescan_is_kw_str(toks, src, cp, "where") || prescan_is_kw_str(toks, src, cp, "invariant")) {
             break;
         }
@@ -1836,14 +1833,16 @@ fn flatten_is_wrap_intrinsic(toks: i64, src: i64, pos: i64) -> bool using (FFI) 
 
 fn flatten_find_subslice_dotdot(toks: i64, idx_s: i64, idx_e: i64) -> i64 using (FFI) {
     var sq: i64 = idx_s;
-    var sd: i64 = 0;
     while sq + 1 < idx_e {
-        let sk: i64 = tok_kind(toks, sq);
-        if sk == TOK_LPAREN || sk == TOK_LBRACKET {
-            sd += 1;
-        } else if sk == TOK_RPAREN || sk == TOK_RBRACKET {
-            sd -= 1;
-        } else if sd == 0 && sk == TOK_DOT && tok_kind(toks, sq + 1) == TOK_DOT {
+        if fc2_is_lparen_at(toks, sq) {
+            sq = fc2_skip_lparen_group(toks, sq);
+            continue;
+        }
+        if fc2_is_lbracket_at(toks, sq) {
+            sq = fc2_skip_lbracket_group(toks, sq);
+            continue;
+        }
+        if fc2_is_dot_at(toks, sq) && fc2_is_dot_at(toks, sq + 1) {
             return sq;
         }
         sq += 1;
@@ -2083,9 +2082,8 @@ fn flatten_analyze_call_site(
     if k0 != TOK_IDENT {
         return;
     }
-    let km1: i64 = if q > body_lb { tok_kind(toks, q - 1) } else { -1 };
-    let is_attr_or_macro: bool = km1 == TOK_AT;
-    let is_method: bool = km1 == TOK_DOT;
+    let is_attr_or_macro: bool = q > body_lb && fc2_is_at_at(toks, q - 1);
+    let is_method: bool = q > body_lb && fc2_is_dot_at(toks, q - 1);
     if !is_attr_or_macro && !is_method && !flatten_is_call_keyword(toks, src, q) {
         let csym: i64 = flatten_find_sym(g, q);
         if csym >= 0 {
@@ -2106,7 +2104,7 @@ fn flatten_analyze_call_site(
             || prescan_is_kw_str(toks, src, q, "fmx_thread_spawn_i64") {
             flatten_record_effect(inout fa, 8, q);
         }
-    } else if is_method && q >= body_lb + 2 && tok_kind(toks, q - 2) == TOK_IDENT {
+    } else if is_method && q >= body_lb + 2 && fc2_is_ident_at(toks, q - 2) {
         let recv_sym: i64 = flatten_find_sym(g, q - 2);
         if recv_sym >= 0 {
             let rtt: i64 = fmx_ast_b(g.syms, recv_sym);
@@ -2569,8 +2567,8 @@ fn flatten_analyze_index_access(
     let src: i64 = g.src;
     var atk: i64 = -1;
     var arr_ty_tok: i64 = -1;
-    let km1: i64 = if q > body_lb + 1 { tok_kind(toks, q - 1) } else { -1 };
-    if q > body_lb + 2 && km1 == TOK_DOT && tok_kind(toks, q - 2) == TOK_IDENT {
+    let has_dot: bool = q > body_lb + 1 && fc2_is_dot_at(toks, q - 1);
+    if q > body_lb + 2 && has_dot && fc2_is_ident_at(toks, q - 2) {
         let bsym: i64 = flatten_find_sym(g, q - 2);
         if bsym >= 0 {
             let bty_tok: i64 = fmx_ast_b(g.syms, bsym);
@@ -2581,7 +2579,7 @@ fn flatten_analyze_index_access(
                 arr_ty_tok = fti.tok;
             }
         }
-    } else if km1 != TOK_DOT {
+    } else if !has_dot {
         let asym: i64 = flatten_find_sym(g, q);
         if asym >= 0 {
             atk = fmx_ast_a(g.syms, asym);
@@ -2704,8 +2702,7 @@ fn flatten_analyze_fn(
     // Pass 2: Blocker 4 (Top Wraparound Interval & unguarded slice/array indexing)
     q = body_lb + 1;
     while q < body_end - 1 {
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF {
+        if fc2_is_eof_at(toks, q) {
             break;
         }
         let skipped: i64 = flatten_skip_ghost_or_observe(toks, src, q, body_end - 1, false);
@@ -2713,7 +2710,7 @@ fn flatten_analyze_fn(
             q = skipped;
             continue;
         }
-        if qk == TOK_IDENT && tok_kind(toks, q + 1) == TOK_LBRACKET {
+        if fc2_is_ident_at(toks, q) && fc2_is_lbracket_at(toks, q + 1) {
             let rb: i64 = skip_slice_type(toks, src, q + 1);
             flatten_analyze_index_access(inout fm, g, body_lb, q, rb, guards, n_guards, loops, n_loops, wrap_vars, n_wrap, cwins, n_cwins, inout fa);
             q = rb;
@@ -2741,14 +2738,13 @@ fn flatten_push_escape_json(out: i64, lvl: i64) using (FFI) {
 
 fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, lparen_pos: i64, allow_const_ptr: bool) -> i64 using (FFI) {
     var errs: i64 = 0;
-    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
+    if !fc2_is_lparen_at(toks, lparen_pos) {
         return 0;
     }
     let rparen_end: i64 = prescan_dot_enum_closure_rp_end(toks, lparen_pos);
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
+        if fc2_is_eof_at(toks, p) {
             break;
         }
         var is_borrowed: bool = false;
@@ -2763,21 +2759,20 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
             p += 1;
         }
         let pname_pos: i64 = p;
-        if p < rparen_end - 1 && tok_kind(toks, p) == TOK_IDENT {
+        if p < rparen_end - 1 && fc2_is_ident_at(toks, p) {
             p += 1;
         }
-        if p < rparen_end - 1 && tok_kind(toks, p) == TOK_COLON {
-            p += 1;
+        if p < rparen_end - 1 {
+            p = fc2_skip_opt_colon(toks, p);
         }
         let tp_pos: i64 = p;
         if !is_borrowed && tp_pos < rparen_end - 1 {
-            let tpk: i64 = tok_kind(toks, tp_pos);
             let is_slice: bool = is_slice_type(toks, src, tp_pos);
-            let is_ptr: bool = tpk == TOK_STAR;
-            let is_fn: bool = prescan_is_kw_str(toks, src, tp_pos, "fn") && tok_kind(toks, tp_pos + 1) == TOK_LPAREN;
+            let is_ptr: bool = fc2_is_star_at(toks, tp_pos);
+            let is_fn: bool = prescan_is_kw_str(toks, src, tp_pos, "fn") && fc2_is_lparen_at(toks, tp_pos + 1);
             if !is_slice && !is_ptr && !is_fn {
                 let is_arr: bool = core_is_fixed_array_type(toks, src, tp_pos);
-                let is_struct: bool = ctx >= 0 && tpk == TOK_IDENT && ctx_find_struct_lbrace(ctx, toks, src, tp_pos) >= 0;
+                let is_struct: bool = ctx >= 0 && fc2_is_ident_at(toks, tp_pos) && ctx_find_struct_lbrace(ctx, toks, src, tp_pos) >= 0;
                 if is_arr || is_struct {
                     let auto_const_ptr: bool = is_struct && allow_const_ptr && !is_mut_or_sink && ctx_is_large_struct(ctx, toks, src, tp_pos);
                     if !auto_const_ptr {
@@ -2795,8 +2790,8 @@ fn check_flatten_large_byval_params(toks: i64, src: i64, diag_out: i64, ctx: i64
             }
         }
         p = flatten_skip_type_to_sep(toks, src, p, rparen_end - 1);
-        if p < rparen_end - 1 && tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
+        if p < rparen_end - 1 {
+            p = fc2_skip_opt_comma(toks, p);
         }
     }
     return errs;
