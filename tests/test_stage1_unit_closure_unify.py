@@ -68,7 +68,7 @@ class UnitAndClosureContractTests(unittest.TestCase):
         text = (SRC_DIR / "checker_syntax.fmx").read_text(encoding="utf-8")
         self.assertIn("fn check_non_ffi_void_type(", text)
         self.assertIn("errs += check_non_ffi_void_type(toks, src, diag_out);", text)
-        self.assertIn('if tok_is_kw(toks, src, p, "extern") {', text)
+        self.assertIn('if fc2_tok_eq_cstr(toks, src, p, "extern") {', text)
         self.assertIn("is_extern_c_fn_ptr_type(toks, src, p)", text)
         self.assertIn("skip_extern_decl(toks, p + 1)", text)
         self.assertIn("is_raw_void_ptr", text)
