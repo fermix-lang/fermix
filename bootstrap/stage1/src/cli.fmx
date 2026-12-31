@@ -131,7 +131,7 @@ fn derive_out_path_with_ext(in_path: str, ext: str) -> i64 using (FFI) {
 }
 
 fn tok_starts_with_test_(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
+    if pos < 0 {
         return false;
     }
     let st: i64 = fmx_ast_a(toks, pos);
@@ -233,19 +233,11 @@ fn parse_edition_flag_val(val: str) -> bool using (FFI) {
 
 fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, diag_out: i64) -> i64 using (FFI) {
     let vdiag: i64 = fmx_str_new();
-    var p: i64 = 0;
-    var errs: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_AT && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_IDENT {
-            if !is_reserved_security_vendor_prefix(toks, src, p + 1) {
-                emit_diag_ident(vdiag, src, toks, p, "E1015", -1, "unknown namespaced vendor attribute `@", p + 1, ".*` rejected under `--deny-unknown-attr`");
-                errs += 1;
-            }
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        p += 1;
-    }
+    let ctx: i64 = prescan_module(toks, src, false);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    let errs: i64 = check_vendor_attributes(v2, toks, src, vdiag, true);
+    fc2_module_free(v2);
+    free_ctx(ctx);
     if errs > 0 {
         if json_mode {
             // Keep existing JSON diagnostics output untouched on stdout; emit to stderr for fail-closed CLI exit.
