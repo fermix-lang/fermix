@@ -247,7 +247,7 @@ fn emit_enum_variant_expr_ctx(
     locals_head: i64,
     cur_top: i64
 ) -> i64 using (FFI) {
-    if tok_kind(stream, p + 1) != TOK_DOT || tok_kind(stream, p + 2) != TOK_IDENT {
+    if !fc2_is_dot_field_at(stream, p + 1) {
         return -1;
     }
     let var_pos: i64 = p + 2;
@@ -562,7 +562,7 @@ fn emit_direct_method_call_ctx(
                         p0_p += 1;
                     }
                 }
-                if tok_is_kw(stream, src, p0_p, "self") && (p0_ptr_mod || (!mdef_is_generic && !p0_mut_or_sink && ctx_is_large_struct(ctx, stream, src, recv_tp))) {
+                if fc2_tok_eq_cstr(stream, src, p0_p, "self") && (p0_ptr_mod || (!mdef_is_generic && !p0_mut_or_sink && ctx_is_large_struct(ctx, stream, src, recv_tp))) {
                     wants_inout_self = true;
                 }
                 if fc2_fn_hdr_is_inout_ret(m, hi) {
@@ -1038,7 +1038,7 @@ fn emit_ident_primary_ctx(
     }
 
     let next_is_dot: bool = pk == TOK_DOT && tok_kind(stream, p + 1) != TOK_DOT;
-    if next_is_dot && tok_is_kw(stream, src, p + 1, "len") {
+    if next_is_dot && fc2_tok_eq_cstr(stream, src, p + 1, "len") {
         if param_kind == PARAM_SLICE {
             emit_tok_text(stream, src, out, ident_pos);
             fmx_str_push_cstr(out, "_len");
@@ -1067,7 +1067,7 @@ fn emit_ident_primary_ctx(
     var call_needs_deref: bool = false;
     if pk == TOK_LPAREN && ctx >= 0 {
         let ret_p: i64 = ctx_find_fn_ret(ctx, stream, src, ident_pos);
-        if ret_p >= 0 && tok_is_kw(stream, src, ret_p, "inout") {
+        if ret_p >= 0 && fc2_tok_eq_cstr(stream, src, ret_p, "inout") {
             call_needs_deref = true;
             fmx_str_push_cstr(out, "(*");
         }
@@ -1360,13 +1360,13 @@ fn emit_unary_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
 fn emit_cast_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, locals_head: i64, cur_top: i64) -> i64 using (FFI) {
     var lhs_buf: i64 = fmx_str_new();
     var p: i64 = emit_unary_ctx(stream, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
-    while tok_is_kw(stream, src, p, "as") {
+    while fc2_tok_eq_cstr(stream, src, p, "as") {
         let ty_buf: i64 = fmx_str_new();
         var is_cl_cast: bool = false;
         if fc >= 0 && tok_kind(stream, pos) == TOK_IDENT && p == pos + 1 {
             let cl_lt: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, pos), fmx_ast_b(stream, pos));
             let cl_tp: i64 = local_tag_type(cl_lt);
-            if cl_tp >= 0 && tok_is_kw(stream, src, cl_tp, "fn") && tok_kind(stream, cl_tp + 1) == TOK_LPAREN {
+            if cl_tp >= 0 && fc2_tok_eq_cstr(stream, src, cl_tp, "fn") && tok_kind(stream, cl_tp + 1) == TOK_LPAREN {
                 is_cl_cast = true;
             }
         }
@@ -1456,7 +1456,7 @@ fn wrap_simd_binop(stream: i64, src: i64, simd_tp: i64, op_name: str, lhs_buf: i
 }
 
 fn is_simd_type_tok_ss(stream: i64, src: i64, tp: i64) -> bool using (FFI) {
-    return tp >= 0 && tp < INFER_TY_BASE && tok_is_kw(stream, src, tp, "Simd") && tok_kind(stream, tp + 1) == TOK_LBRACKET;
+    return tp >= 0 && tp < INFER_TY_BASE && fc2_tok_eq_cstr(stream, src, tp, "Simd") && tok_kind(stream, tp + 1) == TOK_LBRACKET;
 }
 
 fn wrap_simd_splat(stream: i64, src: i64, simd_tp: i64, arg_buf: i64) -> i64 using (FFI) {
@@ -2019,7 +2019,7 @@ fn emit_range_in_helpers_if_used(stream: i64, src: i64, out: i64) using (FFI) {
         if tk == TOK_EOF {
             break;
         }
-        if !has_dot_len && tk == TOK_DOT && tok_is_kw(stream, src, p + 1, "len") {
+        if !has_dot_len && tk == TOK_DOT && fc2_tok_eq_cstr(stream, src, p + 1, "len") {
             has_dot_len = true;
         }
         let is_id: bool = tk == TOK_IDENT;
@@ -2142,7 +2142,7 @@ fn emit_rel_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
     var lhs_s: i64 = pos;
     var lhs_e: i64 = p;
     while true {
-        if tok_is_kw(stream, src, p, "in") {
+        if fc2_tok_eq_cstr(stream, src, p, "in") {
             let lo_start: i64 = p + 1;
             let lo_buf: i64 = fmx_str_new();
             let after_lo: i64 = emit_bitwise_ctx(stream, src, lo_buf, lo_start, ctx, fc, locals_head, cur_top, 2);
@@ -2424,7 +2424,7 @@ fn fc2_scan_i64_bool_expr_end(stream: i64, src: i64, pos: i64, fc: i64, locals_h
             }
             prev_ident = false;
         } else if k == TOK_IDENT {
-            if !tok_is_kw(stream, src, p, "true") && !tok_is_kw(stream, src, p, "false") {
+            if !fc2_tok_eq_cstr(stream, src, p, "true") && !fc2_tok_eq_cstr(stream, src, p, "false") {
                 let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, p), fmx_ast_b(stream, p));
                 if ltag < 0 {
                     return -1;
@@ -2570,7 +2570,7 @@ fn anf_binop_find_split(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> 
             }
             let prec: i64 = anf_binop_prec(k);
             let is_ptr_star: bool = k == TOK_STAR
-                && (tok_is_kw(stream, src, p + 1, "var") || tok_is_kw(stream, src, p + 1, "const") || tok_is_kw(stream, src, p - 1, "as"));
+                && (fc2_tok_eq_cstr(stream, src, p + 1, "var") || fc2_tok_eq_cstr(stream, src, p + 1, "const") || fc2_tok_eq_cstr(stream, src, p - 1, "as"));
             if prec > 0 && !is_ptr_star && p > start_pos && p + 1 < end_pos && anf_is_value_end_tok(stream, src, p - 1) {
                 if prec <= best_prec {
                     best_prec = prec;
@@ -2709,7 +2709,7 @@ fn anf_binop_ends_stmt(stream: i64, src: i64, ctx: i64, fc: i64, locals_head: i6
         return false;
     }
     let end_pos: i64 = anf_stmt_expr_end(stream, start_pos);
-    if tok_kind(stream, end_pos) != TOK_SEMI {
+    if fc2_skip_opt_semi(stream, end_pos) == end_pos {
         return false;
     }
     let op_pos: i64 = anf_binop_find_split(stream, src, start_pos, end_pos);
@@ -3222,7 +3222,7 @@ fn fn_decl_is_lib_exported(ctx: i64, stream: i64, src: i64, fn_name_pos: i64) ->
         if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_SEMI {
             break;
         }
-        if tok_is_kw(stream, src, q, "pub") || tok_is_kw(stream, src, q, "export") {
+        if fc2_tok_eq_cstr(stream, src, q, "pub") || fc2_tok_eq_cstr(stream, src, q, "export") {
             return true;
         }
     }
