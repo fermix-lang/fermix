@@ -61,7 +61,7 @@ fn contract_fc2_span_is_ident_in(inout m: FcoreV2Module, stream: i64, src: i64, 
     return np == e && root_id >= 0 && fc2_expr_op(m, expr_id_new(root_id)) == FC2_EXPR_IDENT;
 }
 
-fn contract_fc2_slice_len_tok(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId) -> i64 using (FFI) {
+fn contract_fc2_slice_len_tok(m: FcoreV2Module, stream: i64, src: i64, eid: ExprId) -> i64 using (FFI) {
     if !expr_id_is_valid(eid) || fc2_expr_op(m, eid) != FC2_EXPR_LOAD_REF {
         return -1;
     }
@@ -70,7 +70,7 @@ fn contract_fc2_slice_len_tok(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId
         return -1;
     }
     let fpos: i64 = fc2_load_field_pos(m, lid);
-    if fpos < 0 || !fc2_tok_eq_cstr(toks, src, fpos, "len") {
+    if fpos < 0 || !fc2_tok_eq_cstr(stream, src, fpos, "len") {
         return -1;
     }
     let base: ExprId = fc2_load_base(m, load_id_new(lid));
