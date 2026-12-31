@@ -74,7 +74,7 @@ fn fc2_fact_slice_len_tok(m: FcoreV2Module, toks: i64, src: i64, eid: i64, allow
         return -1;
     }
     let fpos: i64 = fc2_load_field_pos(m, lid);
-    if fpos < 0 || !tok_is_kw(toks, src, fpos, "len") {
+    if fpos < 0 || !fc2_tok_eq_cstr(toks, src, fpos, "len") {
         return -1;
     }
     let base_id: ExprId = fc2_load_base(m, load_id_new(lid));
