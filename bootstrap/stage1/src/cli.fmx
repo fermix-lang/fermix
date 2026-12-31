@@ -3313,73 +3313,48 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     var test_count: i64 = 0;
     var has_main: bool = false;
 
-    // Discover top-level `fn test_*()` functions and check for `fn main`
+    let ctx: i64 = prescan_module(toks, src, false);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+
+    // Discover top-level `fn test_*()` functions and check for `fn main` from FcoreV2 IR
     if tok_count >= 0 {
-        var p: i64 = 0;
-        while tok_kind(toks, p) != TOK_EOF {
-            if tok_kind(toks, p) == TOK_AT {
-                p = skip_decorator(toks, p);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "pub") {
-                p += 1;
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "export") {
-                if tok_is_kw(toks, src, p + 1, "module") {
-                    p = skip_extern_decl(toks, p + 2);
-                    continue;
-                }
-                p += 1;
-                if tok_kind(toks, p) == TOK_STR {
-                    p += 1;
-                }
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "ghost") {
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "module") || tok_is_kw(toks, src, p, "const") || tok_is_kw(toks, src, p, "extern") || tok_is_kw(toks, src, p, "static") {
-                p = skip_extern_decl(toks, p + 1);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "struct") || tok_is_kw(toks, src, p, "frozen") || tok_is_kw(toks, src, p, "resilient") || tok_is_kw(toks, src, p, "enum") || tok_is_kw(toks, src, p, "interface") || tok_is_kw(toks, src, p, "impl") {
-                while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
-                    p += 1;
-                }
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-            if tok_is_kw(toks, src, p, "fn") {
-                let name_pos: i64 = p + 1;
-                if tok_is_kw(toks, src, name_pos, "main") {
+        var di: i64 = 0;
+        while di < v2.n_decls {
+            let dk: i64 = fc2_decl_kind(v2, decl_id_new(di));
+            if dk == FC2_DECL_FN {
+                let dflags: i64 = fmx_ast_c(v2.decls, di);
+                let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+                if (dflags & FC2_DFLAG_MAIN) != 0 {
                     has_main = true;
-                } else if tok_starts_with_test_(toks, src, name_pos) && tok_kind(toks, name_pos + 1) == TOK_LPAREN && tok_kind(toks, name_pos + 2) == TOK_RPAREN {
-                    var ret_kind: i64 = 0;
-                    let after_rp: i64 = name_pos + 3;
-                    if tok_kind(toks, after_rp) == TOK_ARROW {
-                        if tok_is_kw(toks, src, after_rp + 1, "bool") {
-                            ret_kind = 1;
-                        } else {
-                            ret_kind = 2;
+                } else if (dflags & FC2_DFLAG_GENERIC) == 0 && (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_EXTERN) == 0 && tok_starts_with_test_(toks, src, name_pos) {
+                    let fid: FnId = fc2_find_fn_sig_id(v2, toks, src, sym_id_new(name_pos));
+                    if fc2_fn_is_valid(v2, fid) && fc2_fn_param_count(v2, fid) == 0 {
+                        var ret_kind: i64 = 0;
+                        let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
+                        if hi >= 0 && fc2_fn_hdr_has_ret(v2, hi) {
+                            let ret_tid: TypeId = fc2_fn_ret_type(v2, fid);
+                            let ret_buf: i64 = fmx_str_new();
+                            fc2_emit_c_type(v2, toks, src, ret_tid.idx, ret_buf, 0);
+                            if cstr_eq(fmx_str_as_cstr(ret_buf), "bool") {
+                                ret_kind = 1;
+                            } else {
+                                ret_kind = 2;
+                            }
+                            fmx_str_free(ret_buf);
                         }
+                        fmx_ast_push(tests, ret_kind, name_pos, 0, 0);
+                        test_count += 1;
                     }
-                    fmx_ast_push(tests, ret_kind, name_pos, 0, 0);
-                    test_count += 1;
                 }
-                while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF {
-                    p += 1;
-                }
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                continue;
             }
-            p += 1;
+            di += 1;
         }
     }
 
     // If no `fn test_*()` functions exist, run `main()` directly.
     if test_count == 0 {
+        fc2_module_free(v2);
+        free_ctx(ctx);
         fmx_ast_free(tests);
         fmx_ast_free(toks);
         fmx_str_free(src);
@@ -3406,8 +3381,6 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     }
 
     let c_out: i64 = fmx_str_new();
-    let ctx: i64 = prescan_module(toks, src, false);
-    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
     let emit_os_args: bool = (v2.scan_flags & FC2_SCAN_OS_ARGS) != 0;
 
     if has_main {
