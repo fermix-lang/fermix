@@ -24,9 +24,6 @@ const CORE_ERR_MALFORMED_STRUCT_LIT: i64 = 4;
 const CORE_ERR_INVALID_ARRAY_PARAM: i64 = 6;
 
 // ---- 4. Recursive Post-Order F-Core Closure Lifting & Capture Analysis ----
-fn core_skip_closure_using(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    return skip_using_clause(toks, src, pos);
-}
 
 fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
     return prescan_dot_enum_closure_end(toks, src, fn_pos, 1000000000);
@@ -360,39 +357,49 @@ fn core_collect_closures_in_expr(
                     if cap_list_s >= 0 && cap_list_e > cap_list_s {
                         var clp: i64 = cap_list_s;
                         while clp < cap_list_e {
-                            if tok_kind(toks, clp) == TOK_IDENT {
-                                var ki0: i64 = cur_n - 1;
-                                while ki0 >= 0 {
-                                    let oname0: i64 = fmx_ast_a(cur_locals, ki0);
-                                    let otype0: i64 = fmx_ast_b(cur_locals, ki0);
-                                    let oflag0: i64 = fmx_ast_tag(cur_locals, ki0);
-                                    if tok_eq_tok(toks, src, oname0, clp) {
-                                        if oflag0 != 0 {
-                                            if cl_errs_out >= 0 {
-                                                fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, clp, fn_name_pos, 0);
-                                                err_cnt += 1;
-                                            }
-                                        } else {
-                                            var already0: bool = false;
-                                            var dj0: i64 = 0;
-                                            while dj0 < lc_n {
-                                                if tok_eq_tok(toks, src, fmx_ast_a(local_caps, dj0), oname0) {
-                                                    already0 = true;
-                                                    break;
+                            var cap_eid_idx: i64 = -1;
+                            let next_clp: i64 = fc2_parse_expr_primary(inout bm, toks, src, clp, cap_list_e, -1, inout cap_eid_idx, 0);
+                            if cap_eid_idx >= 0 {
+                                let cap_eid: ExprId = expr_id_new(cap_eid_idx);
+                                if fc2_expr_op(bm, cap_eid) == FC2_EXPR_IDENT {
+                                    let cap_pos: i64 = fc2_expr_aux(bm, cap_eid);
+                                    var ki0: i64 = cur_n - 1;
+                                    while ki0 >= 0 {
+                                        let oname0: i64 = fmx_ast_a(cur_locals, ki0);
+                                        let otype0: i64 = fmx_ast_b(cur_locals, ki0);
+                                        let oflag0: i64 = fmx_ast_tag(cur_locals, ki0);
+                                        if tok_eq_tok(toks, src, oname0, cap_pos) {
+                                            if oflag0 != 0 {
+                                                if cl_errs_out >= 0 {
+                                                    fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, cap_pos, fn_name_pos, 0);
+                                                    err_cnt += 1;
                                                 }
-                                                dj0 += 1;
+                                            } else {
+                                                var already0: bool = false;
+                                                var dj0: i64 = 0;
+                                                while dj0 < lc_n {
+                                                    if tok_eq_tok(toks, src, fmx_ast_a(local_caps, dj0), oname0) {
+                                                        already0 = true;
+                                                        break;
+                                                    }
+                                                    dj0 += 1;
+                                                }
+                                                if !already0 {
+                                                    fmx_ast_push(local_caps, 1, oname0, otype0, 0);
+                                                    lc_n += 1;
+                                                }
                                             }
-                                            if !already0 {
-                                                fmx_ast_push(local_caps, 1, oname0, otype0, 0);
-                                                lc_n += 1;
-                                            }
+                                            break;
                                         }
-                                        break;
+                                        ki0 -= 1;
                                     }
-                                    ki0 -= 1;
                                 }
                             }
-                            clp += 1;
+                            if next_clp > clp {
+                                clp = next_clp;
+                            } else {
+                                clp += 1;
+                            }
                         }
                     }
                     var t: i64 = body_s;
