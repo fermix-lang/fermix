@@ -109,6 +109,10 @@ def audit_asm_function(fn_name: str, body: str) -> list[str]:
     return errors
 
 
+def _is_strict_zero(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
+
+
 def validate_flatten_audit_witness(witness: dict[str, Any]) -> list[str]:
     """Validate `fmx-tv-v3` `flatten-audit` JSON witness schema and `@flatten` invariants."""
     errors: list[str] = []
@@ -123,7 +127,11 @@ def validate_flatten_audit_witness(witness: dict[str, Any]) -> list[str]:
         errors.append("Missing or empty 'functions' list")
         return errors
 
-    for fn in funcs:
+    flatten_count = 0
+    for idx, fn in enumerate(funcs):
+        if not isinstance(fn, dict):
+            errors.append(f"functions[{idx}]: expected object, got {type(fn).__name__}")
+            continue
         name = fn.get("name", "<unnamed>")
         esc_max = fn.get("escapeMax")
         if esc_max not in VALID_ESCAPE_LEVELS:
@@ -132,22 +140,30 @@ def validate_flatten_audit_witness(witness: dict[str, Any]) -> list[str]:
         if not isinstance(syms, list):
             errors.append(f"{name}: 'symbols' must be a list")
         else:
-            for sym in syms:
+            for sym_idx, sym in enumerate(syms):
+                if not isinstance(sym, dict):
+                    errors.append(
+                        f"{name}.symbols[{sym_idx}]: expected object, got {type(sym).__name__}"
+                    )
+                    continue
                 if sym.get("escape") not in VALID_ESCAPE_LEVELS:
                     errors.append(f"{name}.{sym.get('name')}: invalid symbol escape {sym.get('escape')!r}")
         if fn.get("flattenAnnotated") is True:
+            flatten_count += 1
             if esc_max != "NoEscape":
                 errors.append(f"{name}: @flatten function has escapeMax={esc_max!r} (expected 'NoEscape')")
             if fn.get("aliasingDisjoint") is not True:
                 errors.append(f"{name}: @flatten function has aliasingDisjoint={fn.get('aliasingDisjoint')!r}")
-            if fn.get("indirectCallCount") != 0:
+            if not _is_strict_zero(fn.get("indirectCallCount")):
                 errors.append(f"{name}: @flatten function has indirectCallCount={fn.get('indirectCallCount')!r}")
-            if fn.get("topIntervalCount") != 0:
+            if not _is_strict_zero(fn.get("topIntervalCount")):
                 errors.append(f"{name}: @flatten function has topIntervalCount={fn.get('topIntervalCount')!r}")
-            if fn.get("residualAssertCount") != 0:
+            if not _is_strict_zero(fn.get("residualAssertCount")):
                 errors.append(f"{name}: @flatten function has residualAssertCount={fn.get('residualAssertCount')!r}")
-            if fn.get("effectMask") != 0:
+            if not _is_strict_zero(fn.get("effectMask")):
                 errors.append(f"{name}: @flatten function has effectMask={fn.get('effectMask')!r}")
+    if flatten_count == 0:
+        errors.append("Expected at least one function with flattenAnnotated=true")
     return errors
 
 
