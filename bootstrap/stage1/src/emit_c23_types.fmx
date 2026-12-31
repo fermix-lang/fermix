@@ -33,11 +33,11 @@ fn c23_param_mod_kind(stream: i64, src: i64, inout pos: i64) -> i64 using (FFI) 
     if !et_is_param_mod(stream, src, pos, true) {
         return 0;
     }
-    if tok_is_kw(stream, src, pos, "inout") { pos += 1; return 2; }
-    if tok_is_kw(stream, src, pos, "in") { pos += 1; return 3; }
-    if tok_is_kw(stream, src, pos, "sink") { pos += 1; return 4; }
-    if tok_is_kw(stream, src, pos, "var") { pos += 1; return 5; }
-    if tok_is_kw(stream, src, pos, "let") { pos += 1; return 6; }
+    if fc2_tok_eq_cstr(stream, src, pos, "inout") { pos += 1; return 2; }
+    if fc2_tok_eq_cstr(stream, src, pos, "in") { pos += 1; return 3; }
+    if fc2_tok_eq_cstr(stream, src, pos, "sink") { pos += 1; return 4; }
+    if fc2_tok_eq_cstr(stream, src, pos, "var") { pos += 1; return 5; }
+    if fc2_tok_eq_cstr(stream, src, pos, "let") { pos += 1; return 6; }
     return 0;
 }
 
@@ -87,7 +87,7 @@ fn c23_skip_struct_decl_prefix(stream: i64, src: i64, pos: i64) -> i64 using (FF
 }
 
 fn c23_is_fn_ptr_type(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_is_kw(stream, src, pos, "fn") && tok_kind(stream, pos + 1) == TOK_LPAREN;
+    return fc2_tok_eq_cstr(stream, src, pos, "fn") && tok_kind(stream, pos + 1) == TOK_LPAREN;
 }
 
 fn c23_resolve_non_fn_type_pos(ctx: i64, stream: i64, src: i64, fc: i64, pos: i64) -> i64 using (FFI) {
@@ -579,7 +579,7 @@ fn emit_fn_params_opt_self_lib(stream: i64, src: i64, out: i64, pos: i64, after_
                 fmx_ast_push(fc, z_tag, z_name_pos, z_lb + 1, guard_fn_pos);
             }
             let z_is_unit: bool = core_is_unit_type_tok(stream, src, zp);
-            let is_zst_cap: bool = !z_mut && (tok_is_kw(stream, src, zp, "FsCap") || tok_is_kw(stream, src, zp, "NetCap") || tok_is_kw(stream, src, zp, "Alloc") || z_is_unit);
+            let is_zst_cap: bool = !z_mut && (fc2_tok_eq_cstr(stream, src, zp, "FsCap") || fc2_tok_eq_cstr(stream, src, zp, "NetCap") || fc2_tok_eq_cstr(stream, src, zp, "Alloc") || z_is_unit);
             if is_zst_cap {
                 p = if z_is_unit { zp + 2 } else { zp + 1 };
             } else {
@@ -633,13 +633,13 @@ fn emit_fn_sig_full_2_lib(
     fc2_module_free(v2_sig);
 
     while true {
-    if linkage == LINK_EXTERN && tok_is_kw(stream, src, name_pos, "strlen") {
+    if linkage == LINK_EXTERN && fc2_tok_eq_cstr(stream, src, name_pos, "strlen") {
         fmx_str_push_cstr(out, "extern size_t strlen(const char *s)");
         var p: i64 = skip_fn_ret(stream, src, after_params);
         p = skip_using_clause(stream, src, p);
         return p;
     }
-    if linkage == LINK_EXTERN && tok_is_kw(stream, src, name_pos, "fmx_thread_spawn_i64") {
+    if linkage == LINK_EXTERN && fc2_tok_eq_cstr(stream, src, name_pos, "fmx_thread_spawn_i64") {
         fmx_str_push_cstr(out, "extern int64_t fmx_thread_spawn_i64(void (*fn)(int64_t), int64_t arg)");
         var p: i64 = skip_fn_ret(stream, src, after_params);
         p = skip_using_clause(stream, src, p);
@@ -1536,7 +1536,7 @@ fn c23_ct_find_comptime_fn_def(v2: FcoreV2Module, stream: i64, src: i64, name_po
     while di < v2.n_decls {
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
             let fn_p: i64 = fmx_ast_b(v2.decls, di);
-            if fn_p > 0 && tok_is_kw(stream, src, fn_p - 1, "comptime") && tok_eq_tok(stream, src, fn_p + 1, name_pos) {
+            if fn_p > 0 && fc2_tok_eq_cstr(stream, src, fn_p - 1, "comptime") && tok_eq_tok(stream, src, fn_p + 1, name_pos) {
                 return fn_p + 1;
             }
         }
@@ -1881,7 +1881,7 @@ fn c23_ct_exec_mod_block(
             bi += 1;
             continue;
         }
-        if sk == FC2_STMT_EXPR && tok_is_kw(stream, src, p0, "const") {
+        if sk == FC2_STMT_EXPR && fc2_tok_eq_cstr(stream, src, p0, "const") {
             let vname: i64 = p0 + 1;
             let q: i64 = c23_find_decl_eq(stream, vname + 1, p1);
             if q < 0 {
@@ -2369,7 +2369,7 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
                     let _rhs_np: i64 = fc2_parse_expr_bin(inout em_proto, stream, src, after_sl + 1, after_sl + 6, -1, inout rhs_eid, 0, 0);
                     if rhs_eid >= 0 {
                         let reid: ExprId = expr_id_new(rhs_eid);
-                        if fc2_expr_op(em_proto, reid) == FC2_EXPR_AT_INTRINSIC && tok_is_kw(stream, src, fc2_expr_aux(em_proto, reid), "embed_bytes") {
+                        if fc2_expr_op(em_proto, reid) == FC2_EXPR_AT_INTRINSIC && fc2_tok_eq_cstr(stream, src, fc2_expr_aux(em_proto, reid), "embed_bytes") {
                             let arg_start: i64 = fc2_expr_arg_start(em_proto, reid);
                             let argc: i64 = fc2_expr_rhs(em_proto, reid).idx;
                             if arg_start >= 0 && argc == 1 {
