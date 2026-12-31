@@ -447,224 +447,205 @@ fn tv_mk_seq(arena: i64, s1: i64, s2: i64) -> i64 using (FFI) {
     return fmx_ast_push(arena, TV_SEQ, s1, s2, 0);
 }
 
-// ---- Surface IR Parser (`SurfStmt`) ----
+// ---- Surface IR Builder from FcoreV2 IR (`SurfStmt`) ----
 
-fn tv_parse_stmt_list(arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
-    var p: i64 = start_pos;
-    var acc: i64 = 0; // node 0 is canonical TV_SKIP
-    while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_SEMI {
-            p += 1;
-            continue;
-        }
-        let prev_p: i64 = p;
-        let st: i64 = tv_parse_one_stmt(arena, stream, src, inout p, end_pos);
-        acc = tv_mk_seq(arena, acc, st);
-        if p <= prev_p {
-            p = prev_p + 1;
+fn tv_fc2_parse_sink_target(stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if s + 1 >= e {
+        return -1;
+    }
+    let st: i64 = fmx_ast_a(stream, s);
+    let ln: i64 = fmx_ast_b(stream, s) - st;
+    if !tv_tok_slice_is(src, st, ln, "sink") {
+        return -1;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, s + 1, e, 0, inout root_id, 0, 0);
+    var target: i64 = -1;
+    if np >= s + 2 && root_id >= 0 {
+        let eid: ExprId = expr_id_new(root_id);
+        if fc2_expr_op(m, eid) == FC2_EXPR_IDENT {
+            target = fc2_expr_aux(m, eid);
         }
     }
-    return acc;
+    fc2_module_free(m);
+    return target;
 }
 
-fn tv_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos: i64) -> i64 using (FFI) {
-    let p: i64 = pos;
-    if p >= end_pos {
+fn tv_parse_fc2_expr_stmt(arena: i64, stream: i64, src: i64, ss: i64, se: i64) -> i64 using (FFI) {
+    if ss >= se {
         return 0;
     }
-    let pk: i64 = tok_kind(stream, p);
-    if pk == TOK_EOF {
-        return 0;
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, ss, se, 0, inout root_id, 0, 0);
+    var out_node: i64 = 0;
+    if np > ss && root_id >= 0 {
+        let eid: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(m, eid);
+        if op == FC2_EXPR_AT_INTRINSIC {
+            let iname: i64 = fc2_expr_aux(m, eid);
+            let irp: i64 = fc2_expr_flags(m, eid);
+            let ast_s: i64 = fmx_ast_a(stream, iname);
+            let ast_l: i64 = fmx_ast_b(stream, iname) - ast_s;
+            let arg_s: i64 = iname + 2;
+            let arg_e: i64 = irp - 1;
+            if tv_tok_slice_is(src, ast_s, ast_l, "print") || tv_tok_slice_is(src, ast_s, ast_l, "print_kv") {
+                let pv: i64 = tv_eval_int(stream, src, arg_s, arg_e);
+                out_node = fmx_ast_push(arena, TV_PRINT, pv, 0, 0);
+            } else if tv_tok_slice_is(src, ast_s, ast_l, "assert") {
+                let cv: i64 = tv_eval_bool(stream, src, arg_s, arg_e);
+                out_node = fmx_ast_push(arena, TV_ASSERT, cv, 0, 0);
+            } else if tv_tok_slice_is(src, ast_s, ast_l, "panic") {
+                var pc: i64 = 1;
+                if arg_s < arg_e {
+                    pc = tv_eval_int(stream, src, arg_s, arg_e);
+                }
+                out_node = fmx_ast_push(arena, TV_PANIC, pc, 0, 0);
+            } else {
+                out_node = fmx_ast_push(arena, TV_CALL, tv_ident_id(stream, src, iname), 0, 0);
+            }
+        } else if op == FC2_EXPR_CALL {
+            let id_pos: i64 = fc2_expr_aux(m, eid);
+            out_node = fmx_ast_push(arena, TV_CALL, tv_ident_id(stream, src, id_pos), 0, 0);
+        }
     }
-    var p1k: i64 = TOK_EOF;
-    if p + 1 < end_pos {
-        p1k = tok_kind(stream, p + 1);
-    }
+    fc2_module_free(m);
+    return out_node;
+}
 
-    // 2. Lexical block `{ ... }`
-    if pk == TOK_LBRACE {
-        var after_rb: i64 = p;
-        tv_skip_if_brace(stream, p, end_pos, inout after_rb);
-        let inner: i64 = tv_parse_stmt_list(arena, stream, src, p + 1, after_rb - 1);
-        pos = after_rb;
+fn tv_parse_fc2_defer_body(arena: i64, stream: i64, src: i64, cs: i64, ce: i64, defer_pos: i64) -> i64 using (FFI) {
+    var dm: FcoreV2Module = fc2_module_new();
+    let dblk: i64 = fc2_lower_mod_block(inout dm, stream, src, cs, ce);
+    let inner: i64 = tv_parse_fc2_block(arena, dm, dblk, stream, src);
+    fc2_module_free(dm);
+    if tok_kind(stream, defer_pos) == TOK_LBRACE {
         return fmx_ast_push(arena, TV_BLOCK, inner, 0, 0);
     }
+    return inner;
+}
 
-    // 6. `@print(...)`, `@assert(...)`, `@panic(...)`, or `@other(...)`
-    if pk == TOK_AT && p + 2 < end_pos && p1k == TOK_IDENT && tok_kind(stream, p + 2) == TOK_LPAREN {
-        let after_rp: i64 = tv_skip_group_step(stream, src, p + 2, TOK_LPAREN);
-        pos = tv_advance_semi(stream, after_rp, end_pos);
-        let ast_s: i64 = fmx_ast_a(stream, p + 1);
-        let ast_l: i64 = fmx_ast_b(stream, p + 1) - ast_s;
-        if tv_tok_slice_is(src, ast_s, ast_l, "print") || tv_tok_slice_is(src, ast_s, ast_l, "print_kv") {
-            let pv: i64 = tv_eval_int(stream, src, p + 3, after_rp - 1);
-            return fmx_ast_push(arena, TV_PRINT, pv, 0, 0);
-        }
-        if tv_tok_slice_is(src, ast_s, ast_l, "assert") {
-            let cv: i64 = tv_eval_bool(stream, src, p + 3, after_rp - 1);
-            return fmx_ast_push(arena, TV_ASSERT, cv, 0, 0);
-        }
-        if tv_tok_slice_is(src, ast_s, ast_l, "panic") {
-            var pc: i64 = 1;
-            if p + 3 < after_rp - 1 {
-                pc = tv_eval_int(stream, src, p + 3, after_rp - 1);
-            }
-            return fmx_ast_push(arena, TV_PANIC, pc, 0, 0);
-        }
-        return fmx_ast_push(arena, TV_CALL, tv_ident_id(stream, src, p + 1), 0, 0);
-    }
-
-    if pk == TOK_IDENT {
-        let ps: i64 = fmx_ast_a(stream, p);
-        let pl: i64 = fmx_ast_b(stream, p) - ps;
-
-        // 1. `defer` / `errdefer` (block or inline statement)
-        let is_err: bool = tv_tok_slice_is(src, ps, pl, "errdefer");
-        if is_err || tv_tok_slice_is(src, ps, pl, "defer") {
-            var q: i64 = p + 1;
-            var body_node: i64 = 0;
-            var after_rb: i64 = q;
-            if tv_skip_if_brace(stream, q, end_pos, inout after_rb) {
-                let inner: i64 = tv_parse_stmt_list(arena, stream, src, q + 1, after_rb - 1);
-                body_node = fmx_ast_push(arena, TV_BLOCK, inner, 0, 0);
-                q = tv_advance_semi(stream, after_rb, end_pos);
-            } else {
-                body_node = tv_parse_one_stmt(arena, stream, src, inout q, end_pos);
-            }
-            pos = q;
-            if is_err {
-                return fmx_ast_push(arena, TV_ERRDEFER, body_node, 0, 0);
-            }
-            return fmx_ast_push(arena, TV_DEFER, body_node, 0, 0);
-        }
-
-        // 3. `if <cond> { ... } [else ...]`
-        if tv_tok_slice_is(src, ps, pl, "if") {
-            var q: i64 = tv_find_brace_skipping_groups(stream, src, p + 1, end_pos, false);
-            let cond_val: i64 = tv_eval_bool(stream, src, p + 1, q);
-            var then_node: i64 = 0;
-            var after_t: i64 = q;
-            if tv_skip_if_brace(stream, q, end_pos, inout after_t) {
-                then_node = tv_parse_stmt_list(arena, stream, src, q + 1, after_t - 1);
-                q = after_t;
-            }
-            var else_node: i64 = 0;
-            if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "else") {
-                q += 1;
-                var after_f: i64 = q;
-                if tv_skip_if_brace(stream, q, end_pos, inout after_f) {
-                    else_node = tv_parse_stmt_list(arena, stream, src, q + 1, after_f - 1);
-                    q = after_f;
-                } else if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "if") {
-                    else_node = tv_parse_one_stmt(arena, stream, src, inout q, end_pos);
-                }
-            }
-            pos = q;
-            return fmx_ast_push(arena, TV_IF, cond_val, then_node, else_node);
-        }
-
-        // 4. `return [ok|err] [expr];`
-        if tv_tok_slice_is(src, ps, pl, "return") {
-            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            if p + 1 >= semi {
-                return fmx_ast_push(arena, TV_RET_OK, 0, 0, 0);
-            }
-            if p1k == TOK_IDENT {
-                let rs: i64 = fmx_ast_a(stream, p + 1);
-                let rl: i64 = fmx_ast_b(stream, p + 1) - rs;
-                if tv_tok_slice_is(src, rs, rl, "err") {
-                    let ec: i64 = tv_eval_int(stream, src, p + 2, semi);
-                    return fmx_ast_push(arena, TV_RET_ERR, ec, 0, 0);
-                }
-                if tv_tok_slice_is(src, rs, rl, "ok") {
-                    let ov: i64 = tv_eval_int(stream, src, p + 2, semi);
-                    return fmx_ast_push(arena, TV_RET_OK, ov, 0, 0);
-                }
-            }
-            let rv: i64 = tv_eval_int(stream, src, p + 1, semi);
-            return fmx_ast_push(arena, TV_RET_OK, rv, 0, 0);
-        }
-
-        // 5. `fail <expr>;`
-        if tv_tok_slice_is(src, ps, pl, "fail") {
-            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-            let ec: i64 = tv_eval_int(stream, src, p + 1, semi);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            return fmx_ast_push(arena, TV_RET_ERR, ec, 0, 0);
-        }
-
-        // 7. `let` / `var` binding (including `let owned = sink w; w = ...;` -> `sinkReinit`)
-        if tv_tok_slice_is(src, ps, pl, "let") || tv_tok_slice_is(src, ps, pl, "var") {
-            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-            let q: i64 = tv_advance_semi(stream, semi, end_pos);
-            let eq_pos: i64 = tv_find_top_tok_or_neg1(stream, p + 1, semi, TOK_EQ);
-            // Detect `let owned = sink w;` followed by optional `w = <rhs>;`
-            if eq_pos >= 0 && eq_pos + 2 < semi && tv_tok_slice_is(src, fmx_ast_a(stream, eq_pos + 1), fmx_ast_b(stream, eq_pos + 1) - fmx_ast_a(stream, eq_pos + 1), "sink") && tok_kind(stream, eq_pos + 2) == TOK_IDENT {
-                let target_pos: i64 = eq_pos + 2;
-                let vid: i64 = tv_ident_id(stream, src, target_pos);
-                if q + 2 < end_pos && tok_eq_tok(stream, src, q, target_pos) && tok_kind(stream, q + 1) == TOK_EQ {
-                    let reinit_semi: i64 = tv_find_semi(stream, q + 2, end_pos);
-                    let rval: i64 = tv_eval_int(stream, src, q + 2, reinit_semi);
-                    pos = tv_advance_semi(stream, reinit_semi, end_pos);
-                    return fmx_ast_push(arena, TV_SINK_REINIT, vid, rval, 0);
-                }
-                pos = q;
-                return fmx_ast_push(arena, TV_SINK_REINIT, vid, 0, 0);
-            }
-            pos = q;
-            if p + 1 < semi && p1k == TOK_IDENT && eq_pos >= 0 {
-                let vid: i64 = tv_ident_id(stream, src, p + 1);
-                let val: i64 = tv_eval_int(stream, src, eq_pos + 1, semi);
-                return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
-            }
-            return 0;
-        }
-
-        // 8. Standalone `sink w;`
-        if tv_tok_slice_is(src, ps, pl, "sink") && p + 1 < end_pos && p1k == TOK_IDENT {
-            let target_pos: i64 = p + 1;
-            let vid: i64 = tv_ident_id(stream, src, target_pos);
-            let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
-            let q: i64 = tv_advance_semi(stream, semi, end_pos);
-            if q + 2 < end_pos && tok_eq_tok(stream, src, q, target_pos) && tok_kind(stream, q + 1) == TOK_EQ {
-                let reinit_semi: i64 = tv_find_semi(stream, q + 2, end_pos);
-                let rval: i64 = tv_eval_int(stream, src, q + 2, reinit_semi);
-                pos = tv_advance_semi(stream, reinit_semi, end_pos);
-                return fmx_ast_push(arena, TV_SINK_REINIT, vid, rval, 0);
-            }
-            pos = q;
-            return fmx_ast_push(arena, TV_SINK_REINIT, vid, 0, 0);
-        }
-
-        // 9. Assignment `<ident> = <rhs>;` or `<ident> += <rhs>;`
-        if p + 1 < end_pos {
-            let nk: i64 = p1k;
-            if tv_is_assign_op(nk) {
-                let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
-                let vid: i64 = tv_ident_id(stream, src, p);
-                let val: i64 = tv_eval_int(stream, src, p + 2, semi);
-                pos = tv_advance_semi(stream, semi, end_pos);
-                return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
-            }
-            // 10. Direct function call `<ident>(...);`
-            if nk == TOK_LPAREN {
-                let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-                let fid: i64 = tv_ident_id(stream, src, p);
-                pos = tv_advance_semi(stream, semi, end_pos);
-                return fmx_ast_push(arena, TV_CALL, fid, 0, 0);
-            }
+fn tv_try_consume_sink_reinit(
+    arena: i64, bm: FcoreV2Module, blk_id: i64, cnt: i64,
+    stream: i64, src: i64, target_pos: i64, inout bi: i64
+) -> i64 using (FFI) {
+    let vid: i64 = tv_ident_id(stream, src, target_pos);
+    if bi + 1 < cnt {
+        let next_sid: i64 = fc2_mod_block_item(bm, blk_id, bi + 1);
+        let next_sk: i64 = fc2_mod_stmt_kind(bm, next_sid);
+        let next_p0: i64 = fc2_mod_stmt_p0(bm, next_sid);
+        let next_p1: i64 = fc2_mod_stmt_p1(bm, next_sid);
+        let next_p2: i64 = fc2_mod_stmt_p2(bm, next_sid);
+        if next_sk == FC2_STMT_ASSIGN && tok_eq_tok(stream, src, next_p0, target_pos) {
+            let rval: i64 = tv_eval_int(stream, src, next_p1, next_p2);
+            bi += 1;
+            return fmx_ast_push(arena, TV_SINK_REINIT, vid, rval, 0);
         }
     }
+    return fmx_ast_push(arena, TV_SINK_REINIT, vid, 0, 0);
+}
 
-    // Fallback: skip unrecognized statement to next `;`
-    let semi: i64 = tv_find_semi(stream, p, end_pos);
-    pos = tv_advance_semi(stream, semi, end_pos);
+fn tv_parse_fc2_stmt(
+    arena: i64, bm: FcoreV2Module, blk_id: i64, cnt: i64,
+    sid: i64, stream: i64, src: i64, inout bi: i64
+) -> i64 using (FFI) {
+    if sid < 0 {
+        return 0;
+    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+    let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+    let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+    let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+    let a1: i64 = fc2_mod_stmt_a1(bm, sid);
+
+    if sk == FC2_STMT_BLOCK {
+        let inner: i64 = tv_parse_fc2_block(arena, bm, p0, stream, src);
+        return fmx_ast_push(arena, TV_BLOCK, inner, 0, 0);
+    }
+    if sk == FC2_STMT_DEFER {
+        let body_node: i64 = tv_parse_fc2_defer_body(arena, stream, src, p0, p1, a0);
+        if p2 != 0 {
+            return fmx_ast_push(arena, TV_ERRDEFER, body_node, 0, 0);
+        }
+        return fmx_ast_push(arena, TV_DEFER, body_node, 0, 0);
+    }
+    if sk == FC2_STMT_IF {
+        let cond_val: i64 = tv_eval_bool(stream, src, p0, p1);
+        let then_node: i64 = tv_parse_fc2_block(arena, bm, p2, stream, src);
+        var else_node: i64 = 0;
+        if a0 >= 0 {
+            else_node = tv_parse_fc2_block(arena, bm, a0, stream, src);
+        } else if a1 >= 0 {
+            var dummy_bi: i64 = 0;
+            else_node = tv_parse_fc2_stmt(arena, bm, -1, 0, a1, stream, src, inout dummy_bi);
+        }
+        return fmx_ast_push(arena, TV_IF, cond_val, then_node, else_node);
+    }
+    if sk == FC2_STMT_RETURN {
+        if p2 != 0 {
+            return fmx_ast_push(arena, TV_RET_ERR, tv_eval_int(stream, src, p0, p1), 0, 0);
+        }
+        if p0 >= p1 {
+            return fmx_ast_push(arena, TV_RET_OK, 0, 0, 0);
+        }
+        let rs: i64 = fmx_ast_a(stream, p0);
+        let rl: i64 = fmx_ast_b(stream, p0) - rs;
+        if tv_tok_slice_is(src, rs, rl, "err") {
+            return fmx_ast_push(arena, TV_RET_ERR, tv_eval_int(stream, src, p0 + 1, p1), 0, 0);
+        }
+        if tv_tok_slice_is(src, rs, rl, "ok") {
+            return fmx_ast_push(arena, TV_RET_OK, tv_eval_int(stream, src, p0 + 1, p1), 0, 0);
+        }
+        return fmx_ast_push(arena, TV_RET_OK, tv_eval_int(stream, src, p0, p1), 0, 0);
+    }
+    if sk == FC2_STMT_LET {
+        if a1 != 0 {
+            let sink_target: i64 = tv_fc2_parse_sink_target(stream, src, p2, a0);
+            if sink_target >= 0 {
+                return tv_try_consume_sink_reinit(arena, bm, blk_id, cnt, stream, src, sink_target, inout bi);
+            }
+            if p0 >= 0 {
+                let vid: i64 = tv_ident_id(stream, src, p0);
+                let val: i64 = tv_eval_int(stream, src, p2, a0);
+                return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
+            }
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        let vid: i64 = tv_ident_id(stream, src, p0);
+        let val: i64 = tv_eval_int(stream, src, p1, p2);
+        return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
+    }
+    if sk == FC2_STMT_EXPR {
+        let sink_target: i64 = tv_fc2_parse_sink_target(stream, src, p0, p1);
+        if sink_target >= 0 {
+            return tv_try_consume_sink_reinit(arena, bm, blk_id, cnt, stream, src, sink_target, inout bi);
+        }
+        return tv_parse_fc2_expr_stmt(arena, stream, src, p0, p1);
+    }
     return 0;
+}
+
+fn tv_parse_fc2_block(arena: i64, bm: FcoreV2Module, blk_id: i64, stream: i64, src: i64) -> i64 using (FFI) {
+    if blk_id < 0 {
+        return 0;
+    }
+    let cnt: i64 = fc2_mod_block_count(bm, blk_id);
+    var acc: i64 = 0; // node 0 is canonical TV_SKIP
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        let st: i64 = tv_parse_fc2_stmt(arena, bm, blk_id, cnt, sid, stream, src, inout bi);
+        acc = tv_mk_seq(arena, acc, st);
+        bi += 1;
+    }
+    return acc;
 }
 
 // ---- Stage-1 Defer/Errdefer Lowering (`SurfStmt` -> Defer-Free `CoreStmt`) ----
@@ -894,136 +875,112 @@ fn tvd_mk_seq(arena: i64, s1: i64, s2: i64) -> i64 using (FFI) {
     return fmx_ast_push(arena, TVD_SEQ, s1, s2, 0);
 }
 
-fn tvd_parse_stmt_list(arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
-    var p: i64 = start_pos;
-    var acc: i64 = 0; // node 0 is canonical TVD_NOP
-    while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
+fn tvd_scan_fc2_sink_moves(arena: i64, stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    var out_node: i64 = 0;
+    var k: i64 = s;
+    while k + 1 < e {
+        if tv_tok_slice_is(src, fmx_ast_a(stream, k), fmx_ast_b(stream, k) - fmx_ast_a(stream, k), "sink") {
+            let target_pos: i64 = tv_fc2_parse_sink_target(stream, src, k, e);
+            if target_pos >= 0 {
+                let vid: i64 = tv_ident_id(stream, src, target_pos);
+                out_node = tvd_mk_seq(arena, out_node, fmx_ast_push(arena, TVD_SINK_MOVE, vid, 0, 0));
+                k = target_pos + 1;
+                continue;
+            }
         }
-        if k == TOK_SEMI {
-            p += 1;
-            continue;
-        }
-        let prev_p: i64 = p;
-        let st: i64 = tvd_parse_one_stmt(arena, stream, src, inout p, end_pos);
-        acc = tvd_mk_seq(arena, acc, st);
-        if p <= prev_p {
-            p = prev_p + 1;
-        }
+        k += 1;
     }
-    return acc;
+    return out_node;
 }
 
-fn tvd_parse_one_stmt(arena: i64, stream: i64, src: i64, inout pos: i64, end_pos: i64) -> i64 using (FFI) {
-    let p: i64 = pos;
-    if p >= end_pos {
+fn tvd_parse_fc2_stmt(arena: i64, bm: FcoreV2Module, sid: i64, stream: i64, src: i64) -> i64 using (FFI) {
+    if sid < 0 {
         return 0;
     }
-    let pk: i64 = tok_kind(stream, p);
-    if pk == TOK_EOF {
-        return 0;
-    }
-    var p1k: i64 = TOK_EOF;
-    if p + 1 < end_pos {
-        p1k = tok_kind(stream, p + 1);
-    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+    let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+    let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+    let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+    let a1: i64 = fc2_mod_stmt_a1(bm, sid);
 
     // 1. Lexical block `{ ... }` modeled as `branch(true, inner, nop)` for inner-scope unwinding
-    if pk == TOK_LBRACE {
-        var after_rb: i64 = p;
-        tv_skip_if_brace(stream, p, end_pos, inout after_rb);
-        let inner: i64 = tvd_parse_stmt_list(arena, stream, src, p + 1, after_rb - 1);
-        pos = after_rb;
+    if sk == FC2_STMT_BLOCK {
+        let inner: i64 = tvd_parse_fc2_block(arena, bm, p0, stream, src);
         return fmx_ast_push(arena, TVD_BRANCH, 1, inner, 0);
     }
 
-    if pk == TOK_IDENT {
-        let ps: i64 = fmx_ast_a(stream, p);
-        let pl: i64 = fmx_ast_b(stream, p) - ps;
-
-        // 2. `if <cond> { ... } [else ...]`
-        if tv_tok_slice_is(src, ps, pl, "if") {
-            var q: i64 = tv_find_brace_skipping_groups(stream, src, p + 1, end_pos, false);
-            let cond_val: i64 = tv_eval_bool(stream, src, p + 1, q);
-            var then_node: i64 = 0;
-            var after_t: i64 = q;
-            if tv_skip_if_brace(stream, q, end_pos, inout after_t) {
-                then_node = tvd_parse_stmt_list(arena, stream, src, q + 1, after_t - 1);
-                q = after_t;
-            }
-            var else_node: i64 = 0;
-            if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "else") {
-                q += 1;
-                var after_f: i64 = q;
-                if tv_skip_if_brace(stream, q, end_pos, inout after_f) {
-                    else_node = tvd_parse_stmt_list(arena, stream, src, q + 1, after_f - 1);
-                    q = after_f;
-                } else if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "if") {
-                    else_node = tvd_parse_one_stmt(arena, stream, src, inout q, end_pos);
-                }
-            }
-            pos = q;
-            return fmx_ast_push(arena, TVD_BRANCH, cond_val, then_node, else_node);
+    // 2. `if <cond> { ... } [else ...]`
+    if sk == FC2_STMT_IF {
+        let cond_val: i64 = tv_eval_bool(stream, src, p0, p1);
+        let then_node: i64 = tvd_parse_fc2_block(arena, bm, p2, stream, src);
+        var else_node: i64 = 0;
+        if a0 >= 0 {
+            else_node = tvd_parse_fc2_block(arena, bm, a0, stream, src);
+        } else if a1 >= 0 {
+            else_node = tvd_parse_fc2_stmt(arena, bm, a1, stream, src);
         }
-
-        // 3. `let` / `var` binding (with optional `sink <src>` move)
-        if tv_tok_slice_is(src, ps, pl, "let") || tv_tok_slice_is(src, ps, pl, "var") {
-            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-            let eq_pos: i64 = tv_find_top_tok_or_neg1(stream, p + 1, semi, TOK_EQ);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            var out_node: i64 = 0;
-            if eq_pos >= 0 && eq_pos + 2 < semi && tv_tok_slice_is(src, fmx_ast_a(stream, eq_pos + 1), fmx_ast_b(stream, eq_pos + 1) - fmx_ast_a(stream, eq_pos + 1), "sink") && tok_kind(stream, eq_pos + 2) == TOK_IDENT {
-                let moved_id: i64 = tv_ident_id(stream, src, eq_pos + 2);
-                out_node = fmx_ast_push(arena, TVD_SINK_MOVE, moved_id, 0, 0);
-            }
-            if p + 1 < semi && p1k == TOK_IDENT && !tv_tok_slice_is(src, fmx_ast_a(stream, p + 1), fmx_ast_b(stream, p + 1) - fmx_ast_a(stream, p + 1), "_") {
-                let vid: i64 = tv_ident_id(stream, src, p + 1);
-                let decl_node: i64 = fmx_ast_push(arena, TVD_VAR_DECL, vid, 0, 0);
-                out_node = tvd_mk_seq(arena, out_node, decl_node);
-            }
-            return out_node;
-        }
-
-        // 4. Standalone `sink <ident>;`
-        if tv_tok_slice_is(src, ps, pl, "sink") && p + 1 < end_pos && p1k == TOK_IDENT {
-            let vid: i64 = tv_ident_id(stream, src, p + 1);
-            let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            return fmx_ast_push(arena, TVD_SINK_MOVE, vid, 0, 0);
-        }
-
-        // 5. Overwrite assignment `<ident> = [sink <src> | <rhs>];`
-        if p + 1 < end_pos && p1k == TOK_EQ {
-            let semi: i64 = tv_find_semi(stream, p + 2, end_pos);
-            let vid: i64 = tv_ident_id(stream, src, p);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            var out_node: i64 = 0;
-            if p + 3 < semi && tv_tok_slice_is(src, fmx_ast_a(stream, p + 2), fmx_ast_b(stream, p + 2) - fmx_ast_a(stream, p + 2), "sink") && tok_kind(stream, p + 3) == TOK_IDENT {
-                let moved_id: i64 = tv_ident_id(stream, src, p + 3);
-                out_node = fmx_ast_push(arena, TVD_SINK_MOVE, moved_id, 0, 0);
-            }
-            let ow_node: i64 = fmx_ast_push(arena, TVD_OVERWRITE, vid, 0, 0);
-            return tvd_mk_seq(arena, out_node, ow_node);
-        }
+        return fmx_ast_push(arena, TVD_BRANCH, cond_val, then_node, else_node);
     }
 
-    // 6. General statement: scan for any `sink <ident>` argument moves (e.g. `consume(sink x);`)
-    let semi: i64 = tv_find_semi(stream, p, end_pos);
-    var out_node: i64 = 0;
-    var k: i64 = p;
-    while k + 1 < semi {
-        if tv_tok_slice_is(src, fmx_ast_a(stream, k), fmx_ast_b(stream, k) - fmx_ast_a(stream, k), "sink") && tok_kind(stream, k + 1) == TOK_IDENT {
-            let vid: i64 = tv_ident_id(stream, src, k + 1);
-            out_node = tvd_mk_seq(arena, out_node, fmx_ast_push(arena, TVD_SINK_MOVE, vid, 0, 0));
-            k += 2;
-        } else {
-            k += 1;
+    // 3. `let` / `var` binding (with optional `sink <src>` move)
+    if sk == FC2_STMT_LET {
+        var out_node: i64 = 0;
+        if a1 != 0 {
+            let moved_pos: i64 = tv_fc2_parse_sink_target(stream, src, p2, a0);
+            if moved_pos >= 0 {
+                let moved_id: i64 = tv_ident_id(stream, src, moved_pos);
+                out_node = fmx_ast_push(arena, TVD_SINK_MOVE, moved_id, 0, 0);
+            }
         }
+        if p0 >= 0 && !tv_tok_slice_is(src, fmx_ast_a(stream, p0), fmx_ast_b(stream, p0) - fmx_ast_a(stream, p0), "_") {
+            let vid: i64 = tv_ident_id(stream, src, p0);
+            let decl_node: i64 = fmx_ast_push(arena, TVD_VAR_DECL, vid, 0, 0);
+            out_node = tvd_mk_seq(arena, out_node, decl_node);
+        }
+        return out_node;
     }
-    pos = tv_advance_semi(stream, semi, end_pos);
-    return out_node;
+
+    // 4. Overwrite assignment `<ident> = [sink <src> | <rhs>];`
+    if sk == FC2_STMT_ASSIGN {
+        let vid: i64 = tv_ident_id(stream, src, p0);
+        var out_node: i64 = 0;
+        let moved_pos: i64 = tv_fc2_parse_sink_target(stream, src, p1, p2);
+        if moved_pos >= 0 {
+            let moved_id: i64 = tv_ident_id(stream, src, moved_pos);
+            out_node = fmx_ast_push(arena, TVD_SINK_MOVE, moved_id, 0, 0);
+        }
+        let ow_node: i64 = fmx_ast_push(arena, TVD_OVERWRITE, vid, 0, 0);
+        return tvd_mk_seq(arena, out_node, ow_node);
+    }
+
+    // 5. General statement: scan for any `sink <ident>` moves (e.g. `sink x;` or `consume(sink x);`)
+    if sk == FC2_STMT_EXPR {
+        return tvd_scan_fc2_sink_moves(arena, stream, src, p0, p1);
+    }
+    if sk == FC2_STMT_ASSIGN_OP {
+        return tvd_scan_fc2_sink_moves(arena, stream, src, p1, p2);
+    }
+    if sk == FC2_STMT_RETURN {
+        return tvd_scan_fc2_sink_moves(arena, stream, src, p0, p1);
+    }
+    return 0;
+}
+
+fn tvd_parse_fc2_block(arena: i64, bm: FcoreV2Module, blk_id: i64, stream: i64, src: i64) -> i64 using (FFI) {
+    if blk_id < 0 {
+        return 0;
+    }
+    let cnt: i64 = fc2_mod_block_count(bm, blk_id);
+    var acc: i64 = 0; // node 0 is canonical TVD_NOP
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        let st: i64 = tvd_parse_fc2_stmt(arena, bm, sid, stream, src);
+        acc = tvd_mk_seq(arena, acc, st);
+        bi += 1;
+    }
+    return acc;
 }
 
 fn tvd_emit_unwind(arena: i64, locals_arena: i64, head: i64) -> i64 using (FFI) {
@@ -1249,167 +1206,172 @@ fn tvb_scan_indexed_exprs(arena: i64, env_arena: i64, env_head: i64, stream: i64
     return acc;
 }
 
-fn tvb_parse_stmt_list(arena: i64, env_arena: i64, inout env_head: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
-    var p: i64 = start_pos;
-    var acc: i64 = 0; // node 0 is canonical TVB_NOP
-    while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_SEMI {
-            p += 1;
-            continue;
-        }
-        let prev_p: i64 = p;
-        let st: i64 = tvb_parse_one_stmt(arena, env_arena, inout env_head, stream, src, inout p, end_pos);
-        acc = tvb_mk_seq(arena, acc, st);
-        if p <= prev_p {
-            p = prev_p + 1;
-        }
+fn tvb_fc2_block_has_loop(bm: FcoreV2Module, blk_id: i64) -> bool using (FFI) {
+    if blk_id < 0 {
+        return false;
     }
-    return acc;
+    let cnt: i64 = fc2_mod_block_count(bm, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        if sid >= 0 {
+            let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+            let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+            let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+            let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+            if sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_WHILE || sk == FC2_STMT_LOOP_LABELED {
+                return true;
+            }
+            if sk == FC2_STMT_BLOCK && tvb_fc2_block_has_loop(bm, p0) {
+                return true;
+            }
+            if sk == FC2_STMT_IF {
+                if tvb_fc2_block_has_loop(bm, p2) || tvb_fc2_block_has_loop(bm, a0) {
+                    return true;
+                }
+            }
+        }
+        bi += 1;
+    }
+    return false;
 }
 
-fn tvb_parse_one_stmt(arena: i64, env_arena: i64, inout env_head: i64, stream: i64, src: i64, inout pos: i64, end_pos: i64) -> i64 using (FFI) {
-    let p: i64 = pos;
-    if p >= end_pos {
+fn tvb_fc2_first_le_lt_cmp(stream: i64, src: i64, cs: i64, ce: i64, inout out_kind: i64) -> i64 using (FFI) {
+    out_kind = 0;
+    if cs >= ce {
+        return -1;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, cs, ce, 0, inout root_id, 0, 0);
+    var pos: i64 = -1;
+    if np == ce && root_id >= 0 {
+        var tag: i64 = 0;
+        let cp: i64 = tv_fc2_first_cmp_pos(m, expr_id_new(root_id), inout tag);
+        if cp >= cs && cp < ce && (tag == TOK_LE || tag == TOK_LT) {
+            pos = cp;
+            out_kind = tag;
+        }
+    }
+    fc2_module_free(m);
+    return pos;
+}
+
+fn tvb_fc2_array_len_from_span(stream: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
+    if s + 2 >= e {
+        return -1;
+    }
+    let semi_pos: i64 = tv_find_top_tok_or_neg1(stream, s + 1, e - 1, TOK_SEMI);
+    if semi_pos >= 0 && semi_pos + 1 < e - 1 {
+        let lv: i64 = tv_eval_int(stream, src, semi_pos + 1, e - 1);
+        if lv >= 0 {
+            return lv;
+        }
+    }
+    return -1;
+}
+
+fn tvb_parse_fc2_stmt(
+    arena: i64, env_arena: i64, inout env_head: i64,
+    bm: FcoreV2Module, sid: i64, stream: i64, src: i64
+) -> i64 using (FFI) {
+    if sid < 0 {
         return 0;
     }
-    let pk: i64 = tok_kind(stream, p);
-    if pk == TOK_EOF {
-        return 0;
-    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+    let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+    let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+    let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+    let a1: i64 = fc2_mod_stmt_a1(bm, sid);
 
     // 1. Lexical block `{ ... }`
-    if pk == TOK_LBRACE {
-        var after_rb: i64 = p;
-        tv_skip_if_brace(stream, p, end_pos, inout after_rb);
-        let inner: i64 = tvb_parse_stmt_list(arena, env_arena, inout env_head, stream, src, p + 1, after_rb - 1);
-        pos = after_rb;
-        return inner;
+    if sk == FC2_STMT_BLOCK {
+        return tvb_parse_fc2_block(arena, env_arena, inout env_head, bm, p0, stream, src);
     }
 
-    if pk == TOK_IDENT {
-        let ps: i64 = fmx_ast_a(stream, p);
-        let pl: i64 = fmx_ast_b(stream, p) - ps;
+    // 2. Interval guard `if <bound> <= <len> { ... for/while ... }`
+    if sk == FC2_STMT_IF {
+        var cmp_kind: i64 = 0;
+        let cmp_pos: i64 = tvb_fc2_first_le_lt_cmp(stream, src, p0, p1, inout cmp_kind);
+        var res_node: i64 = 0;
+        if tvb_fc2_block_has_loop(bm, p2) && cmp_pos >= 0 && (cmp_kind == TOK_LE || cmp_kind == TOK_LT) {
+            let bound_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, p0, cmp_pos);
+            let len_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, cmp_pos + 1, p1);
+            res_node = fmx_ast_push(arena, TVB_GUARDED_LOOP, bound_val, len_val, 0);
+        } else {
+            res_node = tvb_parse_fc2_block(arena, env_arena, inout env_head, bm, p2, stream, src);
+        }
+        if a0 >= 0 {
+            let else_node: i64 = tvb_parse_fc2_block(arena, env_arena, inout env_head, bm, a0, stream, src);
+            res_node = tvb_mk_seq(arena, res_node, else_node);
+        } else if a1 >= 0 {
+            let else_node: i64 = tvb_parse_fc2_stmt(arena, env_arena, inout env_head, bm, a1, stream, src);
+            res_node = tvb_mk_seq(arena, res_node, else_node);
+        }
+        return res_node;
+    }
 
-        // 2. Interval guard `if <bound> <= <len> { ... for/while ... }`
-        if tv_tok_slice_is(src, ps, pl, "if") {
-            var q: i64 = p + 1;
-            var pdepth: i64 = 0;
-            var cmp_pos: i64 = -1;
-            var cmp_kind: i64 = 0;
-            while q < end_pos {
-                let tk: i64 = tok_kind(stream, q);
-                if tk == TOK_EOF {
-                    break;
-                }
-                if tk == TOK_LPAREN {
-                    pdepth += 1;
-                } else if tk == TOK_RPAREN {
-                    if pdepth > 0 { pdepth -= 1; }
-                } else if tk == TOK_LBRACE && pdepth == 0 {
-                    break;
-                } else if pdepth == 0 && (tk == TOK_LE || tk == TOK_LT) && cmp_pos < 0 {
-                    cmp_pos = q;
-                    cmp_kind = tk;
-                }
-                q += 1;
+    // 3. `let` / `var` binding: track constant/array lengths and scan RHS indexing
+    if sk == FC2_STMT_LET {
+        var out_node: i64 = 0;
+        if p0 >= 0 {
+            let vid: i64 = tv_ident_id(stream, src, p0);
+            var recorded_len: i64 = -1;
+            if p1 >= 0 {
+                let type_end: i64 = if a1 != 0 && p2 > p1 { p2 - 1 } else { fc2_mod_stmt_end(bm, sid) };
+                recorded_len = tvb_fc2_array_len_from_span(stream, src, p1, type_end);
             }
-            var res_node: i64 = 0;
-            var after_t: i64 = q;
-            if tv_skip_if_brace(stream, q, end_pos, inout after_t) {
-                var has_loop: bool = false;
-                var s: i64 = q + 1;
-                while s < after_t - 1 {
-                    let ss: i64 = fmx_ast_a(stream, s);
-                    let sl: i64 = fmx_ast_b(stream, s) - ss;
-                    if tv_tok_slice_is(src, ss, sl, "for") || tv_tok_slice_is(src, ss, sl, "while") {
-                        has_loop = true;
-                        break;
-                    }
-                    s += 1;
-                }
-                if has_loop && cmp_pos >= 0 && (cmp_kind == TOK_LE || cmp_kind == TOK_LT) {
-                    let bound_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, p + 1, cmp_pos);
-                    let len_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, cmp_pos + 1, q);
-                    res_node = fmx_ast_push(arena, TVB_GUARDED_LOOP, bound_val, len_val, 0);
+            if recorded_len >= 0 {
+                env_head = fmx_ast_push(env_arena, 0, vid, recorded_len, env_head);
+            } else if a1 != 0 && p2 < a0 {
+                let rlen: i64 = tvb_fc2_array_len_from_span(stream, src, p2, a0);
+                if rlen >= 0 {
+                    env_head = fmx_ast_push(env_arena, 0, vid, rlen, env_head);
                 } else {
-                    res_node = tvb_parse_stmt_list(arena, env_arena, inout env_head, stream, src, q + 1, after_t - 1);
-                }
-                q = after_t;
-                if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "else") {
-                    q += 1;
-                    var after_f: i64 = q;
-                    if tv_skip_if_brace(stream, q, end_pos, inout after_f) {
-                        let else_node: i64 = tvb_parse_stmt_list(arena, env_arena, inout env_head, stream, src, q + 1, after_f - 1);
-                        res_node = tvb_mk_seq(arena, res_node, else_node);
-                        q = after_f;
-                    } else if q < end_pos && tv_tok_slice_is(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q) - fmx_ast_a(stream, q), "if") {
-                        let else_node: i64 = tvb_parse_one_stmt(arena, env_arena, inout env_head, stream, src, inout q, end_pos);
-                        res_node = tvb_mk_seq(arena, res_node, else_node);
+                    out_node = tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p2, a0);
+                    if out_node == 0 {
+                        let cval: i64 = tvb_eval_nat(stream, src, env_arena, env_head, p2, a0);
+                        env_head = fmx_ast_push(env_arena, 0, vid, cval, env_head);
                     }
                 }
             }
-            pos = q;
-            return res_node;
         }
-
-        // 3. `let` / `var` binding: track constant/array lengths and scan RHS indexing
-        if tv_tok_slice_is(src, ps, pl, "let") || tv_tok_slice_is(src, ps, pl, "var") {
-            let semi: i64 = tv_find_semi(stream, p + 1, end_pos);
-            let eq_pos: i64 = tv_find_top_tok_or_neg1(stream, p + 1, semi, TOK_EQ);
-            pos = tv_advance_semi(stream, semi, end_pos);
-            var out_node: i64 = 0;
-            if p + 1 < semi && tok_kind(stream, p + 1) == TOK_IDENT {
-                let vid: i64 = tv_ident_id(stream, src, p + 1);
-                // Check array type `[T; N]` in annotation between p+2 and eq_pos
-                var recorded_len: i64 = -1;
-                if eq_pos > p + 2 {
-                    var t: i64 = p + 2;
-                    while t + 2 < eq_pos {
-                        if tok_kind(stream, t) == TOK_SEMI && tok_kind(stream, t + 1) == TOK_INT {
-                            recorded_len = fmx_ast_c(stream, t + 1);
-                            break;
-                        }
-                        t += 1;
-                    }
-                }
-                if recorded_len >= 0 {
-                    env_head = fmx_ast_push(env_arena, 0, vid, recorded_len, env_head);
-                } else if eq_pos >= 0 && eq_pos + 1 < semi {
-                    // Check array repeat literal `[val; N]` or simple integer constant
-                    if tok_kind(stream, eq_pos + 1) == TOK_LBRACKET {
-                        var t: i64 = eq_pos + 2;
-                        while t + 1 < semi {
-                            if tok_kind(stream, t) == TOK_SEMI && tok_kind(stream, t + 1) == TOK_INT {
-                                recorded_len = fmx_ast_c(stream, t + 1);
-                                break;
-                            }
-                            t += 1;
-                        }
-                        if recorded_len >= 0 {
-                            env_head = fmx_ast_push(env_arena, 0, vid, recorded_len, env_head);
-                        }
-                    } else {
-                        out_node = tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, eq_pos + 1, semi);
-                        if out_node == 0 {
-                            let cval: i64 = tvb_eval_nat(stream, src, env_arena, env_head, eq_pos + 1, semi);
-                            env_head = fmx_ast_push(env_arena, 0, vid, cval, env_head);
-                        }
-                    }
-                }
-            }
-            return out_node;
-        }
+        return out_node;
     }
 
     // 4. General statement: scan for slice/array indexing `arr[idx]`
-    let semi: i64 = tv_find_semi(stream, p, end_pos);
-    let idx_nodes: i64 = tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p, semi);
-    pos = tv_advance_semi(stream, semi, end_pos);
-    return idx_nodes;
+    if sk == FC2_STMT_EXPR {
+        return tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p0, p1);
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        return tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p1, p2);
+    }
+    if sk == FC2_STMT_RETURN {
+        return tvb_scan_indexed_exprs(arena, env_arena, env_head, stream, src, p0, p1);
+    }
+    return 0;
+}
+
+fn tvb_parse_fc2_block(
+    arena: i64, env_arena: i64, inout env_head: i64,
+    bm: FcoreV2Module, blk_id: i64, stream: i64, src: i64
+) -> i64 using (FFI) {
+    if blk_id < 0 {
+        return 0;
+    }
+    let cnt: i64 = fc2_mod_block_count(bm, blk_id);
+    var acc: i64 = 0; // node 0 is canonical TVB_NOP
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        let st: i64 = tvb_parse_fc2_stmt(arena, env_arena, inout env_head, bm, sid, stream, src);
+        acc = tvb_mk_seq(arena, acc, st);
+        bi += 1;
+    }
+    return acc;
 }
 
 fn tvb_lower_stmt(arena: i64, node_id: i64) -> i64 using (FFI) {
@@ -1542,7 +1504,10 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         fmx_ast_push(arena, TVD_NOP, 0, 0, 0);
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tvd_parse_stmt_list(arena, stream, src, target_lb + 1, target_after_rb - 1);
+            var bm: FcoreV2Module = fc2_module_new();
+            let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tvd_parse_fc2_block(arena, bm, root_blk, stream, src);
+            fc2_module_free(bm);
         }
         let lowered_root: i64 = tvd_lower_program(arena, aux_arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v2\",\"kind\":\"drop\",\"name\":\"");
@@ -1561,7 +1526,10 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         var env_head: i64 = -1;
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tvb_parse_stmt_list(arena, aux_arena, inout env_head, stream, src, target_lb + 1, target_after_rb - 1);
+            var bm: FcoreV2Module = fc2_module_new();
+            let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tvb_parse_fc2_block(arena, aux_arena, inout env_head, bm, root_blk, stream, src);
+            fc2_module_free(bm);
         }
         let lowered_root: i64 = tvb_lower_stmt(arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v2\",\"kind\":\"bce\",\"name\":\"");
@@ -1582,7 +1550,10 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         fmx_ast_push(arena, TV_SKIP, 0, 0, 0);
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tv_parse_stmt_list(arena, stream, src, target_lb + 1, target_after_rb - 1);
+            var bm: FcoreV2Module = fc2_module_new();
+            let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tv_parse_fc2_block(arena, bm, root_blk, stream, src);
+            fc2_module_free(bm);
         }
         let lowered_root: i64 = tv_lower_program(arena, aux_arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v1\",\"name\":\"");
@@ -2039,33 +2010,50 @@ fn tv_count_fc2_fn_ops(v2: FcoreV2Module, fn_idx: i64) -> i64 using (FFI) {
     return cnt;
 }
 
-fn tv_count_surface_ops(stream: i64, src: i64, body_start: i64, body_end: i64) -> i64 using (FFI) {
+fn tv_count_fc2_block_ops(bm: FcoreV2Module, blk_id: i64) -> i64 using (FFI) {
+    if blk_id < 0 {
+        return 0;
+    }
     var cnt: i64 = 0;
-    var p: i64 = body_start;
-    while p < body_end {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_SEMI {
+    let n: i64 = fc2_mod_block_count(bm, blk_id);
+    var bi: i64 = 0;
+    while bi < n {
+        let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        if sid >= 0 {
+            let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+            let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+            let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+            let a0: i64 = fc2_mod_stmt_a0(bm, sid);
             cnt += 1;
-        } else if k == TOK_IDENT {
-            let s: i64 = fmx_ast_a(stream, p);
-            let l: i64 = fmx_ast_b(stream, p) - s;
-            if tv_tok_slice_is(src, s, l, "if")
-                || tv_tok_slice_is(src, s, l, "match")
-                || tv_tok_slice_is(src, s, l, "while")
-                || tv_tok_slice_is(src, s, l, "for")
-                || tv_tok_slice_is(src, s, l, "try")
-                || tv_tok_slice_is(src, s, l, "catch")
-                || tv_tok_slice_is(src, s, l, "defer")
-                || tv_tok_slice_is(src, s, l, "errdefer") {
-                cnt += 1;
+            if sk == FC2_STMT_IF {
+                cnt += tv_count_fc2_block_ops(bm, p2);
+                cnt += tv_count_fc2_block_ops(bm, a0);
+            } else if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE {
+                cnt += tv_count_fc2_block_ops(bm, p2);
+            } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_UNSAFE_SCOPED {
+                cnt += tv_count_fc2_block_ops(bm, p0);
+            } else if sk == FC2_STMT_MATCH_STMT {
+                var ai: i64 = 0;
+                while ai < a0 {
+                    cnt += tv_count_fc2_block_ops(bm, fc2_match_arm_body(bm, p2 + ai));
+                    ai += 1;
+                }
             }
         }
-        p += 1;
+        bi += 1;
     }
-    if cnt == 0 && body_end > body_start {
+    return cnt;
+}
+
+fn tv_count_surface_ops(stream: i64, src: i64, body_start: i64, body_end: i64) -> i64 using (FFI) {
+    if body_end <= body_start {
+        return 0;
+    }
+    var bm: FcoreV2Module = fc2_module_new();
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, body_start, body_end);
+    var cnt: i64 = tv_count_fc2_block_ops(bm, root_blk);
+    fc2_module_free(bm);
+    if cnt == 0 {
         cnt = 1;
     }
     return cnt;
