@@ -100,26 +100,6 @@ fn is_fixed_array_type_pos(stream: i64, tp: i64) -> bool using (FFI) {
     return false;
 }
 
-fn skip_struct_lit_field_val(stream: i64, start: i64, rb: i64) -> i64 using (FFI) {
-    var q: i64 = start;
-    while q < rb {
-        let k: i64 = tok_kind(stream, q);
-        if k == TOK_EOF || k == TOK_COMMA {
-            return q;
-        }
-        if k == TOK_LPAREN {
-            q = core_skip_balanced(stream, q, TOK_LPAREN, TOK_RPAREN);
-        } else if k == TOK_LBRACKET {
-            q = core_skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
-        } else if k == TOK_LBRACE {
-            q = core_skip_balanced(stream, q, TOK_LBRACE, TOK_RBRACE);
-        } else {
-            q += 1;
-        }
-    }
-    return q;
-}
-
 fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> bool using (FFI) {
     if ctx < 0 {
         return false;
@@ -138,34 +118,46 @@ fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> 
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, pos + 1048576, 0, inout eid_raw, 0, 0);
     let e: ExprId = expr_id_new(eid_raw);
     let is_slit: bool = expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_STRUCT_LIT && fc2_expr_aux(m, e) == pos;
-    fc2_module_free(m);
     if !is_slit {
+        fc2_module_free(m);
         return false;
     }
     let after_rb: i64 = np;
     if !fc2_is_expr_delim_at(stream, after_rb) {
+        fc2_module_free(m);
         return false;
     }
     let rb: i64 = after_rb - 1;
     var q: i64 = slit_lb + 1;
-    while q < rb && tok_kind(stream, q) != TOK_EOF {
+    var has_arr_var: bool = false;
+    while q < rb {
         let sfield_pos: i64 = q;
         let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, pos, sfield_pos);
         let is_farr: bool = is_fixed_array_type_pos(stream, ftp);
         q += 1;
         if q < rb && tok_kind(stream, q) == TOK_COLON {
             q += 1;
-            let vk: i64 = tok_kind(stream, q);
-            if is_farr && vk != TOK_LBRACKET && vk != TOK_AT {
-                return true;
+            var fid_raw: i64 = -1;
+            let fnp: i64 = fc2_parse_expr_bin(inout m, stream, src, q, rb, 0, inout fid_raw, 0, 0);
+            let fe: ExprId = expr_id_new(fid_raw);
+            let fop: i64 = if expr_id_is_valid(fe) { fc2_expr_op(m, fe) } else { -1 };
+            if is_farr && fop != FC2_EXPR_ARRAY_LIT && fop != FC2_EXPR_AT_INTRINSIC {
+                has_arr_var = true;
+                break;
             }
-            q = skip_struct_lit_field_val(stream, q, rb);
+            if fnp > q {
+                q = fnp;
+            } else {
+                q += 1;
+            }
         } else if is_farr {
-            return true;
+            has_arr_var = true;
+            break;
         }
         q = ecb_skip_opt_comma(stream, q, rb);
     }
-    return false;
+    fc2_module_free(m);
+    return has_arr_var;
 }
 
 // Emits `(<Type>){ <non-array-var fields> }` into `init_out` and `fmx_copy_raw(...)`
@@ -184,22 +176,26 @@ fn emit_struct_lit_split_array_copies(
 ) -> i64 using (FFI) {
     let type_pos: i64 = pos;
     let slit_lb: i64 = core_struct_lit_lbrace(stream, src, pos, -1);
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var eid_raw: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, pos + 1048576, 0, inout eid_raw, 0, 0);
+    let e: ExprId = expr_id_new(eid_raw);
+    let is_slit: bool = expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_STRUCT_LIT && fc2_expr_aux(m, e) == pos;
+    let lit_rb: i64 = if is_slit && np > slit_lb { np - 1 } else { core_skip_balanced(stream, slit_lb, TOK_LBRACE, TOK_RBRACE) - 1 };
     fmx_str_push_cstr(init_out, "(");
     emit_tok_text(stream, src, init_out, type_pos);
     fmx_str_push_cstr(init_out, "){ ");
     var p: i64 = slit_lb + 1;
     var first_field: bool = true;
-    while true {
-        let pk: i64 = tok_kind(stream, p);
-        if pk == TOK_RBRACE || pk == TOK_EOF {
-            break;
-        }
+    while p < lit_rb {
         let sfield_pos: i64 = p;
         let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, type_pos, sfield_pos);
         let is_farr: bool = is_fixed_array_type_pos(stream, ftp);
         p += 1;
         var has_colon: bool = false;
-        if tok_kind(stream, p) == TOK_COLON {
+        if p < lit_rb && tok_kind(stream, p) == TOK_COLON {
             has_colon = true;
             p += 1;
         }
@@ -208,8 +204,12 @@ fn emit_struct_lit_split_array_copies(
             if !has_colon {
                 is_arr_var = true;
             } else {
-                let vk: i64 = tok_kind(stream, p);
-                is_arr_var = vk != TOK_LBRACKET && vk != TOK_BYTE_STR && vk != TOK_AT;
+                var fid_raw: i64 = -1;
+                let _fnp: i64 = fc2_parse_expr_bin(inout m, stream, src, p, lit_rb, 0, inout fid_raw, 0, 0);
+                let fe: ExprId = expr_id_new(fid_raw);
+                let fop: i64 = if expr_id_is_valid(fe) { fc2_expr_op(m, fe) } else { -1 };
+                let is_bstr: bool = fop == FC2_EXPR_CONST_STR && fmx_str_byte_at(src, fmx_ast_a(stream, p)) == 98;
+                is_arr_var = fop != FC2_EXPR_ARRAY_LIT && !is_bstr && fop != FC2_EXPR_AT_INTRINSIC;
             }
         }
         if is_arr_var {
@@ -243,12 +243,9 @@ fn emit_struct_lit_split_array_copies(
                 emit_primary_ctx(stream, src, init_out, sfield_pos, ctx, fc, locals_head, cur_top);
             }
         }
-        p = ecb_skip_opt_comma(stream, p, -1);
+        p = ecb_skip_opt_comma(stream, p, lit_rb);
     }
-    var lit_rb: i64 = p;
-    if tok_kind(stream, p) == TOK_RBRACE {
-        p += 1;
-    }
+    p = lit_rb + 1;
     let slb: i64 = ctx_find_struct_lbrace(ctx, stream, src, type_pos);
     if slb >= 0 && struct_lbrace_has_defaults(stream, slb) {
         let fields: i64 = fmx_ast_new();
@@ -261,17 +258,19 @@ fn emit_struct_lit_split_array_copies(
                 var is_prov: bool = false;
                 var sp: i64 = slit_lb + 1;
                 while sp < lit_rb {
-                    let spk: i64 = tok_kind(stream, sp);
-                    if spk == TOK_RBRACE || spk == TOK_EOF {
-                        break;
-                    }
                     if tok_eq_tok(stream, src, sp, fname_tok) {
                         is_prov = true;
                         break;
                     }
                     sp += 1;
                     if sp < lit_rb && tok_kind(stream, sp) == TOK_COLON {
-                        sp = skip_struct_lit_field_val(stream, sp + 1, lit_rb);
+                        var dfid_raw: i64 = -1;
+                        let dsp: i64 = fc2_parse_expr_bin(inout m, stream, src, sp + 1, lit_rb, 0, inout dfid_raw, 0, 0);
+                        if dsp > sp + 1 {
+                            sp = dsp;
+                        } else {
+                            sp += 2;
+                        }
                     }
                     sp = ecb_skip_opt_comma(stream, sp, lit_rb);
                 }
@@ -291,6 +290,7 @@ fn emit_struct_lit_split_array_copies(
         fmx_ast_free(fdefs);
         fmx_ast_free(fields);
     }
+    fc2_module_free(m);
     if first_field {
         fmx_str_push_cstr(init_out, "0");
     }
@@ -635,19 +635,29 @@ fn emit_while_invariants(stream: i64, src: i64, out: i64, inv_start: i64, inv_en
     if !ctx_is_audit(ctx) || inv_end <= inv_start {
         return;
     }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
     var ip: i64 = inv_start;
     while ip < inv_end {
-        if ecb_is_kw(stream, src, ip, "invariant") && tok_kind(stream, ip + 1) == TOK_LPAREN {
-            let after_inv: i64 = core_skip_balanced(stream, ip + 1, TOK_LPAREN, TOK_RPAREN);
-            emit_indent(out, depth);
-            fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
-            emit_expr_ctx(stream, src, out, ip + 2, ctx, fc, locals_head, cur_top);
-            fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_AUDIT, \"audit: loop invariant violated\"); }\n");
-            ip = after_inv;
+        if ecb_is_kw(stream, src, ip, "invariant") {
+            var eid_raw: i64 = -1;
+            let after_inv: i64 = fc2_parse_expr_primary(inout m, stream, src, ip, inv_end, 0, inout eid_raw, 0);
+            let e: ExprId = expr_id_new(eid_raw);
+            if expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_CALL && fc2_expr_aux(m, e) == ip && after_inv > ip + 2 {
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!(");
+                emit_expr_ctx(stream, src, out, ip + 2, ctx, fc, locals_head, cur_top);
+                fmx_str_push_cstr(out, "))) { FMX_TRAP_MSG(FMX_TRAP_AUDIT, \"audit: loop invariant violated\"); }\n");
+                ip = after_inv;
+            } else {
+                ip += 1;
+            }
         } else {
             ip += 1;
         }
     }
+    fc2_module_free(m);
 }
 
 fn tok_starts_with_underscore_raw(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
