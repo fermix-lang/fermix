@@ -1670,18 +1670,18 @@ fn abi_res_in_list(res_list: i64, res_n: i64, toks: i64, src: i64, ok_pos: i64, 
     return false;
 }
 
-fn abi_cl_mark_res(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ok_pos: i64, err_pos: i64) using (FFI) {
+fn abi_cl_mark_res(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ok_pos: i64, err_pos: i64) using (FFI) {
     if !abi_res_in_list(cl.res_reach, cl.n_res_reach, toks, src, ok_pos, err_pos) {
         fmx_ast_push(cl.res_reach, 1, ok_pos, err_pos, 0);
         cl.n_res_reach += 1;
     }
     if !abi_is_unit_tok(toks, src, ok_pos) {
-        abi_cl_walk_tok_type(amod, toks, src, inout cl, ok_pos);
+        let _ok_end: i64 = abi_cl_walk_tok_type(inout amod, toks, src, inout cl, ok_pos);
     }
-    abi_cl_walk_tok_type(amod, toks, src, inout cl, err_pos);
+    let _err_end: i64 = abi_cl_walk_tok_type(inout amod, toks, src, inout cl, err_pos);
 }
 
-fn abi_cl_mark_enum(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ei: i64) using (FFI) {
+fn abi_cl_mark_enum(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ei: i64) using (FFI) {
     if ei < 0 || abi_idx_in_list(cl.e_reach, cl.n_e_reach, ei) {
         return;
     }
@@ -1701,7 +1701,7 @@ fn abi_cl_mark_enum(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClo
                     let rp: i64 = skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
                     var tp: i64 = vp + 1;
                     while tp < rp - 1 && tok_kind(toks, tp) != TOK_EOF {
-                        tp = abi_cl_walk_tok_type(amod, toks, src, inout cl, tp);
+                        tp = abi_cl_walk_tok_type(inout amod, toks, src, inout cl, tp);
                         if tok_kind(toks, tp) == TOK_COMMA {
                             tp += 1;
                         }
@@ -1715,7 +1715,7 @@ fn abi_cl_mark_enum(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClo
                         if tok_kind(toks, fp) == TOK_COLON {
                             fp += 1;
                         }
-                        fp = abi_cl_walk_tok_type(amod, toks, src, inout cl, fp);
+                        fp = abi_cl_walk_tok_type(inout amod, toks, src, inout cl, fp);
                         let fk: i64 = tok_kind(toks, fp);
                         if fk == TOK_COMMA || fk == TOK_SEMI {
                             fp += 1;
@@ -1731,7 +1731,7 @@ fn abi_cl_mark_enum(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClo
     }
 }
 
-fn abi_cl_mark_struct(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, si: i64) using (FFI) {
+fn abi_cl_mark_struct(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, si: i64) using (FFI) {
     if si < 0 || abi_idx_in_list(cl.s_reach, cl.n_s_reach, si) {
         return;
     }
@@ -1751,112 +1751,46 @@ fn abi_cl_mark_struct(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderC
     var fi: i64 = 0;
     while fi < fcount {
         let ftid: i64 = fmx_ast_b(amod.fields, first_f + fi);
-        abi_cl_walk_tid(amod, toks, src, inout cl, ftid);
+        abi_cl_walk_tid(inout amod, toks, src, inout cl, ftid);
         fi += 1;
     }
 }
 
-fn abi_cl_mark_alias(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ai: i64) using (FFI) {
+fn abi_cl_mark_alias(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, ai: i64) using (FFI) {
     if ai < 0 || abi_idx_in_list(cl.a_reach, cl.n_a_reach, ai) {
         return;
     }
     fmx_ast_push(cl.a_reach, 1, ai, 0, 0);
     cl.n_a_reach += 1;
     let rhs_pos: i64 = fmx_ast_b(cl.aliases, ai);
-    let _end_p: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, rhs_pos);
+    let _end_p: i64 = abi_cl_walk_tok_type(inout amod, toks, src, inout cl, rhs_pos);
 }
 
-fn abi_cl_mark_ident(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, name_pos: i64) using (FFI) {
+fn abi_cl_mark_ident(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, name_pos: i64) using (FFI) {
     let si: i64 = abi_find_struct_idx(amod, toks, src, name_pos);
     if si >= 0 {
-        abi_cl_mark_struct(amod, toks, src, inout cl, si);
+        abi_cl_mark_struct(inout amod, toks, src, inout cl, si);
         return;
     }
     let ei: i64 = abi_find_enum_idx(amod, toks, src, name_pos);
     if ei >= 0 {
-        abi_cl_mark_enum(amod, toks, src, inout cl, ei);
+        abi_cl_mark_enum(inout amod, toks, src, inout cl, ei);
         return;
     }
     let ai: i64 = abi_find_alias_idx(cl.aliases, cl.n_aliases, toks, src, name_pos);
     if ai >= 0 {
-        abi_cl_mark_alias(amod, toks, src, inout cl, ai);
+        abi_cl_mark_alias(inout amod, toks, src, inout cl, ai);
     }
 }
 
-fn abi_cl_walk_tok_type(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, pos: i64) -> i64 using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    let k1: i64 = tok_kind(toks, pos + 1);
-    if k == TOK_LPAREN && k1 == TOK_RPAREN {
-        return pos + 2;
-    }
-    if tok_is_kw(toks, src, pos, "fn") && k1 == TOK_LPAREN {
-        cl.flags = cl.flags | ABI_CL_CLOSURE | ABI_CL_ATOMICS;
-        return skip_c_type_tokens(toks, src, pos);
-    }
-    if k == TOK_STAR {
-        cl.flags = cl.flags | ABI_CL_ATOMICS;
-        var np: i64 = pos + 1;
-        if tok_is_kw(toks, src, np, "var") {
-            np += 1;
-        }
-        return abi_cl_walk_tok_type(amod, toks, src, inout cl, np);
-    }
-    if k == TOK_LBRACKET {
-        let rb: i64 = skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
-        let after_elem: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, pos + 1);
-        if tok_kind(toks, after_elem) != TOK_SEMI {
-            cl.flags = cl.flags | ABI_CL_ATOMICS;
-        }
-        return rb;
-    }
-    let prim: i64 = abi_classify_prim(toks, src, pos);
-    if prim >= 0 {
-        if prim == ABI_PRIM_STR || prim == ABI_PRIM_CSTR {
-            cl.flags = cl.flags | ABI_CL_STR | ABI_CL_ATOMICS;
-        } else if prim == ABI_PRIM_CLOSURE {
-            cl.flags = cl.flags | ABI_CL_CLOSURE | ABI_CL_ATOMICS;
-        } else if prim == ABI_PRIM_USIZE || prim == ABI_PRIM_ISIZE {
-            cl.flags = cl.flags | ABI_CL_ATOMICS;
-        }
-        return pos + 1;
-    }
-    if k == TOK_IDENT {
-        if k1 == TOK_LBRACKET {
-            if tok_is_kw(toks, src, pos, "Simd") {
-                return skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            }
-            if tok_is_kw(toks, src, pos, "BitSet") {
-                let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-                let ename_pos: i64 = pos + 2;
-                var back_pos: i64 = ename_pos + 1;
-                if tok_kind(toks, back_pos) == TOK_COMMA {
-                    back_pos += 1;
-                }
-                var bprim: i64 = abi_classify_prim(toks, src, back_pos);
-                if bprim < 0 {
-                    bprim = ABI_PRIM_U32;
-                }
-                if !abi_bs_in_list(cl.bs_reach, cl.n_bs_reach, toks, src, ename_pos, bprim) {
-                    fmx_ast_push(cl.bs_reach, 1, ename_pos, bprim, 0);
-                    cl.n_bs_reach += 1;
-                }
-                abi_cl_mark_enum(amod, toks, src, inout cl, abi_find_enum_idx(amod, toks, src, ename_pos));
-                return rb;
-            }
-            if tok_is_kw(toks, src, pos, "Slice") {
-                cl.flags = cl.flags | ABI_CL_ATOMICS;
-                let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-                let _after: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, pos + 2);
-                return rb;
-            }
-        }
-        abi_cl_mark_ident(amod, toks, src, inout cl, pos);
-        return pos + 1;
-    }
-    return pos + 1;
+fn abi_cl_walk_tok_type(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, pos: i64) -> i64 using (FFI) {
+    var tid: i64 = -1;
+    let end_p: i64 = abi_parse_type(inout amod, toks, src, -1, pos, inout tid);
+    abi_cl_walk_tid(inout amod, toks, src, inout cl, tid);
+    return end_p;
 }
 
-fn abi_cl_walk_tid(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, tid: i64) using (FFI) {
+fn abi_cl_walk_tid(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClosure, tid: i64) using (FFI) {
     if tid < 0 {
         return;
     }
@@ -1874,35 +1808,37 @@ fn abi_cl_walk_tid(amod: AbiModule, toks: i64, src: i64, inout cl: AbiHeaderClos
             }
         }
         AbiTypeKind.FixedArray => {
-            abi_cl_walk_tid(amod, toks, src, inout cl, a);
+            abi_cl_walk_tid(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.Slice => {
             cl.flags = cl.flags | ABI_CL_ATOMICS;
-            abi_cl_walk_tid(amod, toks, src, inout cl, a);
+            abi_cl_walk_tid(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.Inout => {
             cl.flags = cl.flags | ABI_CL_ATOMICS;
-            abi_cl_walk_tid(amod, toks, src, inout cl, a);
+            abi_cl_walk_tid(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.Enum => {
-            abi_cl_mark_enum(amod, toks, src, inout cl, abi_find_enum_idx(amod, toks, src, a));
+            let ei: i64 = abi_find_enum_idx(amod, toks, src, a);
+            abi_cl_mark_enum(inout amod, toks, src, inout cl, ei);
         }
         AbiTypeKind.Struct => {
-            abi_cl_mark_ident(amod, toks, src, inout cl, a);
+            abi_cl_mark_ident(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.Ptr => {
             cl.flags = cl.flags | ABI_CL_ATOMICS;
-            abi_cl_walk_tid(amod, toks, src, inout cl, a);
+            abi_cl_walk_tid(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.Vector => {
-            abi_cl_walk_tid(amod, toks, src, inout cl, a);
+            abi_cl_walk_tid(inout amod, toks, src, inout cl, a);
         }
         AbiTypeKind.BitSet => {
             if !abi_bs_in_list(cl.bs_reach, cl.n_bs_reach, toks, src, a, b) {
                 fmx_ast_push(cl.bs_reach, 1, a, b, 0);
                 cl.n_bs_reach += 1;
             }
-            abi_cl_mark_enum(amod, toks, src, inout cl, abi_find_enum_idx(amod, toks, src, a));
+            let ei: i64 = abi_find_enum_idx(amod, toks, src, a);
+            abi_cl_mark_enum(inout amod, toks, src, inout cl, ei);
         }
     }
 }
@@ -1925,27 +1861,29 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
     };
     let v2: FcoreV2Module = fcore_v2_build(toks, src, -1);
     cl.n_aliases = abi_collect_type_aliases(v2, toks, src, cl.aliases);
+    var m: AbiModule = amod;
 
     // 1. Seed exported function signatures (params + return + fallible err type).
     var fi: i64 = 0;
-    while fi < amod.n_fns {
-        let fflags: i64 = fmx_ast_tag(amod.fns, fi);
+    while fi < m.n_fns {
+        let fflags: i64 = fmx_ast_tag(m.fns, fi);
         if (fflags & ABI_FN_EXTERN_C) == 0 && (fflags & (ABI_FN_EXPORT_C | ABI_FN_PUB)) != 0 {
-            let first_p: i64 = fmx_ast_b(amod.fns, fi);
-            let pcount: i64 = fmx_ast_c(amod.fns, fi);
+            let first_p: i64 = fmx_ast_b(m.fns, fi);
+            let pcount: i64 = fmx_ast_c(m.fns, fi);
             var pi: i64 = 0;
             while pi < pcount {
-                abi_cl_walk_tid(amod, toks, src, inout cl, fmx_ast_b(amod.params, first_p + pi));
+                let ptid: i64 = fmx_ast_b(m.params, first_p + pi);
+                abi_cl_walk_tid(inout m, toks, src, inout cl, ptid);
                 pi += 1;
             }
-            let has_ret: i64 = fmx_ast_tag(amod.fn_rets, fi);
-            let rtid: i64 = fmx_ast_a(amod.fn_rets, fi);
-            let ret_ok_pos: i64 = fmx_ast_b(amod.fn_rets, fi);
-            let ret_err_pos: i64 = fmx_ast_c(amod.fn_rets, fi);
+            let has_ret: i64 = fmx_ast_tag(m.fn_rets, fi);
+            let rtid: i64 = fmx_ast_a(m.fn_rets, fi);
+            let ret_ok_pos: i64 = fmx_ast_b(m.fn_rets, fi);
+            let ret_err_pos: i64 = fmx_ast_c(m.fn_rets, fi);
             if has_ret != 0 && ret_err_pos >= 0 {
-                abi_cl_mark_res(amod, toks, src, inout cl, ret_ok_pos, ret_err_pos);
+                abi_cl_mark_res(inout m, toks, src, inout cl, ret_ok_pos, ret_err_pos);
             } else if has_ret != 0 && rtid >= 0 {
-                abi_cl_walk_tid(amod, toks, src, inout cl, rtid);
+                abi_cl_walk_tid(inout m, toks, src, inout cl, rtid);
             }
         }
         fi += 1;
@@ -1965,7 +1903,7 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
                 if tok_kind(toks, p) == TOK_COLON {
                     p += 1;
                 }
-                let _end_p: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, p);
+                let _end_p: i64 = abi_cl_walk_tok_type(inout m, toks, src, inout cl, p);
             }
         }
         di += 1;
@@ -1974,18 +1912,18 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
 
     // 3. Seed intentionally-public ABI contracts (`frozen` / `resilient` types).
     var si: i64 = 0;
-    while si < amod.n_structs {
-        let sflags: i64 = fmx_ast_tag(amod.structs, si);
+    while si < m.n_structs {
+        let sflags: i64 = fmx_ast_tag(m.structs, si);
         if (sflags & (ABI_FLAG_FROZEN | ABI_FLAG_RESILIENT)) != 0 {
-            abi_cl_mark_struct(amod, toks, src, inout cl, si);
+            abi_cl_mark_struct(inout m, toks, src, inout cl, si);
         }
         si += 1;
     }
     var ei: i64 = 0;
-    while ei < amod.n_enums {
-        let eflags: i64 = fmx_ast_tag(amod.enums, ei);
+    while ei < m.n_enums {
+        let eflags: i64 = fmx_ast_tag(m.enums, ei);
         if (eflags & ABI_FLAG_FROZEN) != 0 {
-            abi_cl_mark_enum(amod, toks, src, inout cl, ei);
+            abi_cl_mark_enum(inout m, toks, src, inout cl, ei);
         }
         ei += 1;
     }
@@ -1994,7 +1932,7 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
     var ai: i64 = 0;
     while ai < cl.n_aliases {
         if fmx_ast_tag(cl.aliases, ai) != 0 {
-            abi_cl_mark_alias(amod, toks, src, inout cl, ai);
+            abi_cl_mark_alias(inout m, toks, src, inout cl, ai);
         }
         ai += 1;
     }
@@ -2715,7 +2653,7 @@ fn abi_emit_rust_prim(out: i64, prim: i64, is_pointee: bool) using (FFI) {
 }
 
 // Exhaustive Rust type projection over `AbiTypeKind` (E3005 enforced, no `_`).
-fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i64, is_pointee: bool) using (FFI) {
+fn abi_project_rust_type_ex(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i64, is_pointee: bool, bare_slice: bool) using (FFI) {
     let kind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, tid));
     let a: i64 = fmx_ast_a(amod.types, tid);
     let b: i64 = fmx_ast_b(amod.types, tid);
@@ -2727,7 +2665,7 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
         }
         AbiTypeKind.FixedArray => {
             fmx_str_push_cstr(out, "[");
-            abi_project_rust_type(amod, toks, src, out, a, false);
+            abi_project_rust_type_ex(amod, toks, src, out, a, false, bare_slice);
             fmx_str_push_cstr(out, "; ");
             if b >= 0 {
                 fmx_str_push_i64(out, b);
@@ -2737,12 +2675,14 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
             fmx_str_push_cstr(out, "]");
         }
         AbiTypeKind.Slice => {
-            if b != 0 {
+            if bare_slice {
+                fmx_str_push_cstr(out, "[");
+            } else if b != 0 {
                 fmx_str_push_cstr(out, "&mut [");
             } else {
                 fmx_str_push_cstr(out, "&[");
             }
-            abi_project_rust_type(amod, toks, src, out, a, false);
+            abi_project_rust_type_ex(amod, toks, src, out, a, false, bare_slice);
             fmx_str_push_cstr(out, "]");
         }
         AbiTypeKind.Inout => {
@@ -2751,7 +2691,7 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
             } else {
                 fmx_str_push_cstr(out, "*mut ");
             }
-            abi_project_rust_type(amod, toks, src, out, a, true);
+            abi_project_rust_type_ex(amod, toks, src, out, a, true, bare_slice);
         }
         AbiTypeKind.Enum => {
             emit_tok_text(toks, src, out, a);
@@ -2765,11 +2705,11 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
             } else {
                 fmx_str_push_cstr(out, "*const ");
             }
-            abi_project_rust_type(amod, toks, src, out, a, true);
+            abi_project_rust_type_ex(amod, toks, src, out, a, true, bare_slice);
         }
         AbiTypeKind.Vector => {
             fmx_str_push_cstr(out, "[");
-            abi_project_rust_type(amod, toks, src, out, a, false);
+            abi_project_rust_type_ex(amod, toks, src, out, a, false, bare_slice);
             fmx_str_push_cstr(out, "; ");
             if b >= 0 {
                 fmx_str_push_i64(out, b);
@@ -2782,6 +2722,10 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
             abi_emit_rust_prim(out, b, is_pointee);
         }
     }
+}
+
+fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i64, is_pointee: bool) using (FFI) {
+    abi_project_rust_type_ex(amod, toks, src, out, tid, is_pointee, false);
 }
 
 fn abi_type_has_float(amod: AbiModule, tid: i64) -> bool using (FFI) {
@@ -3048,65 +2992,30 @@ fn abi_emit_rust_res_side(toks: i64, src: i64, out: i64, pos: i64) using (FFI) {
 }
 
 fn abi_emit_rust_tok_type(toks: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    let k1: i64 = tok_kind(toks, pos + 1);
-    if k == TOK_LPAREN && k1 == TOK_RPAREN {
-        fmx_str_push_cstr(out, "()");
-        return pos + 2;
+    var scratch: AbiModule = AbiModule.{
+        types: fmx_ast_new(),
+        n_types: 0,
+        enums: -1,
+        n_enums: 0,
+        variants: -1,
+        n_variants: 0,
+        structs: -1,
+        n_structs: 0,
+        fields: -1,
+        n_fields: 0,
+        fns: -1,
+        n_fns: 0,
+        fn_rets: -1,
+        params: -1,
+        n_params: 0,
+    };
+    var tid: i64 = -1;
+    let end_p: i64 = abi_parse_type(inout scratch, toks, src, -1, pos, inout tid);
+    if tid >= 0 {
+        abi_project_rust_type_ex(scratch, toks, src, out, tid, false, true);
     }
-    if tok_is_kw(toks, src, pos, "fn") && k1 == TOK_LPAREN {
-        fmx_str_push_cstr(out, "FmxClosure");
-        return skip_c_type_tokens(toks, src, pos);
-    }
-    if k == TOK_STAR {
-        if tok_is_kw(toks, src, pos + 1, "var") {
-            fmx_str_push_cstr(out, "*mut ");
-            return abi_emit_rust_tok_type(toks, src, out, pos + 2);
-        }
-        fmx_str_push_cstr(out, "*const ");
-        return abi_emit_rust_tok_type(toks, src, out, pos + 1);
-    }
-    if k1 == TOK_LBRACKET {
-        if tok_is_kw(toks, src, pos, "BitSet") {
-            let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            var bp: i64 = pos + 3;
-            if tok_kind(toks, bp) == TOK_COMMA { bp += 1; }
-            let bprim: i64 = abi_classify_prim(toks, src, bp);
-            if bprim >= 0 {
-                abi_emit_rust_prim(out, bprim, false);
-            } else {
-                fmx_str_push_cstr(out, "u32");
-            }
-            return rb;
-        }
-        if tok_is_kw(toks, src, pos, "Slice") {
-            let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
-            fmx_str_push_cstr(out, "[");
-            let _after_elem: i64 = abi_emit_rust_tok_type(toks, src, out, pos + 2);
-            fmx_str_push_cstr(out, "]");
-            return rb;
-        }
-    }
-    if k == TOK_LBRACKET {
-        let rb: i64 = skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
-        fmx_str_push_cstr(out, "[");
-        let after_elem: i64 = abi_emit_rust_tok_type(toks, src, out, pos + 1);
-        if tok_kind(toks, after_elem) == TOK_SEMI {
-            fmx_str_push_cstr(out, "; ");
-            emit_tok_text(toks, src, out, after_elem + 1);
-            fmx_str_push_cstr(out, "]");
-        } else {
-            fmx_str_push_cstr(out, "]");
-        }
-        return rb;
-    }
-    let prim: i64 = abi_classify_prim(toks, src, pos);
-    if prim >= 0 {
-        abi_emit_rust_prim(out, prim, false);
-        return pos + 1;
-    }
-    emit_tok_text(toks, src, out, pos);
-    return pos + 1;
+    fmx_ast_free(scratch.types);
+    return end_p;
 }
 
 fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out: i64, pwt_buf: i64, gen_buf: i64) using (FFI) {
