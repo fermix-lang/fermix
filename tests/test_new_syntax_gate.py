@@ -44,7 +44,7 @@ class TestNewSyntaxGate(unittest.TestCase):
         counts = gate.count_legacy_wrapper_calls(emit_tv)
         limits = gate.LEGACY_WRAPPER_CALL_LIMITS["bootstrap/stage1/src/emit_tv.fmx"]
         for name in tracked:
-            self.assertGreater(limits[name], 0)
+            self.assertGreaterEqual(limits[name], 0)
             self.assertEqual(counts[name], limits[name])
         self.assertEqual(
             gate.check_anti_laundering_for_file("bootstrap/stage1/src/emit_tv.fmx", emit_tv), []

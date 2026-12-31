@@ -1750,9 +1750,14 @@ fn ct_charge_fallback_fuel(
 ) -> bool using (FFI) {
     var kq: i64 = start_p;
     while kq < end_p {
-        let kk: i64 = tok_kind(toks, kq);
-        if kk == TOK_EOF { break; }
-        if is_comptime_step_tok(kk) {
+        if fc2_is_eof_at(toks, kq) { break; }
+        if fc2_is_int_at(toks, kq) || fc2_is_float_at(toks, kq) || fc2_is_ident_at(toks, kq)
+            || fc2_is_cmp_op_at(toks, kq) || fc2_is_logical_binop_at(toks, kq)
+            || fc2_is_plus_at(toks, kq) || fc2_is_minus_at(toks, kq) || fc2_is_star_at(toks, kq)
+            || fc2_is_slash_at(toks, kq) || fc2_is_percent_at(toks, kq)
+            || fc2_is_bang_at(toks, kq) || fc2_is_pipe_at(toks, kq) || fc2_is_amp_at(toks, kq)
+            || fc2_is_caret_at(toks, kq) || fc2_is_shl_at(toks, kq) || fc2_is_shr_at(toks, kq)
+            || fc2_is_tilde_at(toks, kq) {
             fuel_used += 1;
             if fuel_used > fuel_limit {
                 emit_comptime_fuel_diag(diag_out, src, toks, diag_pos, cur_fn_pos, fuel_limit);

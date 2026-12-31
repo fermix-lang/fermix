@@ -1353,6 +1353,37 @@ fn lean_emit_expr_op(out: i64, k: i64, prev_atom: bool, bv_mode: bool, prop_mode
     return 0;
 }
 
+fn lean_emit_expr_op_at(stream: i64, out: i64, p: i64, prev_atom: bool, bv_mode: bool, prop_mode: bool) -> i64 using (FFI) {
+    if fc2_is_plus_at(stream, p) { fmx_str_push_cstr(out, " + "); return 1; }
+    if fc2_is_minus_at(stream, p) {
+        if prev_atom { fmx_str_push_cstr(out, " - "); } else { fmx_str_push_cstr(out, "-"); }
+        return 1;
+    }
+    if fc2_is_star_at(stream, p) { fmx_str_push_cstr(out, " * "); return 1; }
+    if fc2_is_slash_at(stream, p) && !bv_mode { fmx_str_push_cstr(out, " / "); return 1; }
+    if fc2_is_percent_at(stream, p) && !bv_mode { fmx_str_push_cstr(out, " % "); return 1; }
+    if bv_mode {
+        if fc2_is_amp_at(stream, p) { fmx_str_push_cstr(out, " &&& "); return 1; }
+        if fc2_is_pipe_at(stream, p) { fmx_str_push_cstr(out, " ||| "); return 1; }
+        if fc2_is_caret_at(stream, p) { fmx_str_push_cstr(out, " ^^^ "); return 1; }
+        if fc2_is_shl_at(stream, p) { fmx_str_push_cstr(out, " <<< "); return 1; }
+        if fc2_is_shr_at(stream, p) { fmx_str_push_cstr(out, " >>> "); return 1; }
+        if fc2_is_tilde_at(stream, p) { fmx_str_push_cstr(out, "~~~"); return 1; }
+    }
+    if prop_mode {
+        if fc2_is_lt_at(stream, p) { fmx_str_push_cstr(out, " < "); return 1; }
+        if fc2_is_le_at(stream, p) { fmx_str_push_cstr(out, " <= "); return 1; }
+        if fc2_is_gt_at(stream, p) { fmx_str_push_cstr(out, " > "); return 1; }
+        if fc2_is_ge_at(stream, p) { fmx_str_push_cstr(out, " >= "); return 1; }
+        if fc2_is_eqeq_at(stream, p) { fmx_str_push_cstr(out, " = "); return 2; }
+        if fc2_is_ne_at(stream, p) { fmx_str_push_cstr(out, " != "); return 2; }
+        if fc2_is_andand_at(stream, p) { fmx_str_push_cstr(out, " /\\ "); return 1; }
+        if fc2_is_oror_at(stream, p) { fmx_str_push_cstr(out, " \\/ "); return 1; }
+        if fc2_is_bang_at(stream, p) { fmx_str_push_cstr(out, "Not "); return 1; }
+    }
+    return 0;
+}
+
 fn lean_extract_expr(
     inout v2mod: FcoreV2Module,
     amod: AbiModule,
@@ -1398,11 +1429,10 @@ fn lean_extract_expr(
     var prev_atom: bool = false;
     var after_eq_op: bool = false;
     while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
+        if fc2_is_eof_at(stream, p) {
             break;
         }
-        if k == TOK_LPAREN {
+        if fc2_is_lparen_at(stream, p) {
             let close_p: i64 = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
             if close_p > end_pos {
                 return false;
@@ -1417,7 +1447,7 @@ fn lean_extract_expr(
             after_eq_op = false;
             continue;
         }
-        if k == TOK_AT && p + 6 < end_pos {
+        if fc2_is_at_at(stream, p) && p + 6 < end_pos {
             var at_id: i64 = -1;
             let _at_np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout at_id, 0, 0);
             let at_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(at_id));
@@ -1444,7 +1474,7 @@ fn lean_extract_expr(
             }
             return false;
         }
-        if k == TOK_INT {
+        if fc2_is_int_at(stream, p) {
             if bv_mode { fmx_str_push_cstr(out, "("); }
             if !lean_emit_int_lit(stream, src, out, p) {
                 return false;
@@ -1455,7 +1485,7 @@ fn lean_extract_expr(
             after_eq_op = false;
             continue;
         }
-        if k == TOK_IDENT {
+        if fc2_is_ident_at(stream, p) {
             let st: i64 = fmx_ast_a(stream, p);
             let slen: i64 = fmx_ast_b(stream, p) - st;
             if slen == 2 && lean_slice_eq(src, st, slen, "as") {
@@ -1478,7 +1508,7 @@ fn lean_extract_expr(
             after_eq_op = false;
             continue;
         }
-        let op_res: i64 = lean_emit_expr_op(out, k, prev_atom, bv_mode, prop_mode);
+        let op_res: i64 = lean_emit_expr_op_at(stream, out, p, prev_atom, bv_mode, prop_mode);
         if op_res > 0 {
             p += 1;
             prev_atom = false;
@@ -1814,9 +1844,8 @@ fn lean_project_tokens_full(
     var prev_atom: bool = false;
     var after_eq_op: bool = false;
     while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_LPAREN {
+        if fc2_is_eof_at(stream, p) { break; }
+        if fc2_is_lparen_at(stream, p) {
             let close_p: i64 = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
             if close_p > end_pos {
                 return false;
@@ -1831,7 +1860,7 @@ fn lean_project_tokens_full(
             after_eq_op = false;
             continue;
         }
-        if k == TOK_AT && p + 6 < end_pos {
+        if fc2_is_at_at(stream, p) && p + 6 < end_pos {
             var at_id: i64 = -1;
             let _at_np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout at_id, 0, 0);
             let at_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(at_id));
@@ -1869,7 +1898,7 @@ fn lean_project_tokens_full(
             }
             if lean_tok_is_ident_eq(stream, src, p + 1, "bf_get") { return false; }
         }
-        if k == TOK_INT {
+        if fc2_is_int_at(stream, p) {
             if bv_mode { fmx_str_push_cstr(out, "("); }
             if !lean_emit_int_lit(stream, src, out, p) {
                 return false;
@@ -1880,7 +1909,7 @@ fn lean_project_tokens_full(
             after_eq_op = false;
             continue;
         }
-        if k == TOK_IDENT {
+        if fc2_is_ident_at(stream, p) {
             let st: i64 = fmx_ast_a(stream, p);
             let slen: i64 = fmx_ast_b(stream, p) - st;
             if slen == 2 && lean_slice_eq(src, st, slen, "as") {
@@ -2030,7 +2059,7 @@ fn lean_project_tokens_full(
             }
             return false;
         }
-        let op_res: i64 = lean_emit_expr_op(out, k, prev_atom, bv_mode, true);
+        let op_res: i64 = lean_emit_expr_op_at(stream, out, p, prev_atom, bv_mode, true);
         if op_res > 0 {
             p += 1;
             prev_atom = false;
