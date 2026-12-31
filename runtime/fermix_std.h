@@ -318,7 +318,29 @@ int64_t fmx_str_eq_cstr(int64_t h, const char *s);
 int64_t fmx_str_eq(int64_t a, int64_t b);
 int64_t fmx_str_slice(int64_t h, int64_t start, int64_t end);
 int64_t fmx_str_slice_eq_cstr(int64_t h, int64_t off, int64_t len, const char *kw);
+/* Borrowed pointer into the runtime string-pool slot for `h`.
+ *
+ * Lifetime contract (single-owner borrow): the returned pointer is owned by the
+ * string handle and is valid only while that handle remains unchanged and live.
+ * Any operation that mutates or releases the same handle (`fmx_str_push_*`,
+ * `fmx_str_push_handle`, `fmx_str_clear`, `fmx_str_free`) may reallocate or free
+ * the backing buffer and immediately invalidate the pointer. Do not retain the
+ * pointer across calls or use it concurrently with another thread mutating or
+ * freeing the same handle. Multithreaded C consumers must use
+ * `fmx_str_copy_cstr` to copy a locked snapshot into caller-owned storage. */
 const char *fmx_str_as_cstr(int64_t h);
+
+/* Safely copy the byte string `h` into caller-owned `buf` while holding the
+ * runtime string-pool lock, producing a NUL-terminated snapshot.
+ *
+ * - Returns the full string length in bytes (excluding the trailing NUL) on
+ *   success, or -1 if `h` is invalid/freed or `buf == NULL` with `cap > 0`.
+ * - When `cap > 0`, always writes a trailing NUL; if the string does not fit,
+ *   copies the first `cap - 1` bytes (truncation), still returns full length.
+ * - When `cap == 0`, writes nothing (`buf` may be NULL) and returns full length
+ *   so callers can size a buffer before a second copy.
+ * - On an invalid handle with `cap > 0`, writes an empty string when possible. */
+int64_t fmx_str_copy_cstr(int64_t h, char *buf, size_t cap);
 void fmx_str_free(int64_t h);
 
 int64_t fmx_file_read(const char *path);

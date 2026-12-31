@@ -1525,6 +1525,38 @@ const char *fmx_str_as_cstr(int64_t h) {
     return result;
 }
 
+int64_t fmx_str_copy_cstr(int64_t h, char *buf, size_t cap) {
+    int locked = fmx_pool_lock();
+    const FermixStr *s = fmx_str_pool_get_locked(h);
+    if (s == FERMIX_NULLPTR || (buf == FERMIX_NULLPTR && cap > 0)) {
+        if (buf != FERMIX_NULLPTR && cap > 0) {
+            buf[0] = '\0';
+        }
+        fmx_pool_unlock(locked);
+        return -1;
+    }
+    if ((uint64_t)s->len > (uint64_t)INT64_MAX) {
+        if (buf != FERMIX_NULLPTR && cap > 0) {
+            buf[0] = '\0';
+        }
+        fmx_pool_unlock(locked);
+        return -1;
+    }
+    int64_t required = (int64_t)s->len;
+    if (buf != FERMIX_NULLPTR && cap > 0) {
+        size_t copy_len = s->len;
+        if (copy_len >= cap) {
+            copy_len = cap - 1;
+        }
+        if (copy_len > 0 && s->data != FERMIX_NULLPTR) {
+            memcpy(buf, s->data, copy_len);
+        }
+        buf[copy_len] = '\0';
+    }
+    fmx_pool_unlock(locked);
+    return required;
+}
+
 void fmx_str_free(int64_t h) {
     if (h == 0) {
         return;

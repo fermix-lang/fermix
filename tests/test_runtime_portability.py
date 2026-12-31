@@ -19,6 +19,7 @@ HARNESS = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
     fmx_str_free(0);
@@ -46,6 +47,32 @@ int main(void) {
     assert(fmx_str_slice_eq_cstr(s, 7, 0, "") == 0);
     assert(fmx_str_slice_eq_cstr(s, 0, 6, NULL) == 0);
     assert(fmx_str_slice_eq_cstr(0, 0, 0, "") == 0);
+    assert(strcmp(fmx_str_as_cstr(s), "fermix") == 0);
+
+    char copy_buf[16];
+    assert(fmx_str_copy_cstr(s, copy_buf, sizeof(copy_buf)) == 6);
+    assert(strcmp(copy_buf, "fermix") == 0);
+
+    char trunc_buf[4] = "xxx";
+    assert(fmx_str_copy_cstr(s, trunc_buf, sizeof(trunc_buf)) == 6);
+    assert(strcmp(trunc_buf, "fer") == 0);
+
+    char one_buf[1] = "x";
+    assert(fmx_str_copy_cstr(s, one_buf, sizeof(one_buf)) == 6);
+    assert(one_buf[0] == '\0');
+
+    assert(fmx_str_copy_cstr(s, NULL, 0) == 6);
+    assert(fmx_str_copy_cstr(s, NULL, 4) == -1);
+    assert(fmx_str_copy_cstr(0, copy_buf, sizeof(copy_buf)) == -1);
+    assert(copy_buf[0] == '\0');
+
+    int64_t empty = fmx_str_new();
+    char empty_buf[4] = "xxx";
+    assert(fmx_str_copy_cstr(empty, empty_buf, sizeof(empty_buf)) == 0);
+    assert(empty_buf[0] == '\0');
+    assert(fmx_str_copy_cstr(empty, NULL, 0) == 0);
+    fmx_str_free(empty);
+
     fmx_str_free(s);
     fmx_str_free(s);
 
