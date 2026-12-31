@@ -1370,7 +1370,7 @@ fn fc2_parse_pattern(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim:
     if tok_is_kw(toks, src, pos, "false") {
         return fc2_push_pattern(inout m, FC2_PAT_LIT, pos, -1, 0, pos + 1, 0, 0, 2);
     }
-    if k == TOK_IDENT && pos + 2 < lim && tok_kind(toks, pos + 1) == TOK_DOT && tok_kind(toks, pos + 2) == TOK_LBRACE {
+    if k == TOK_IDENT && pos + 2 < lim && tok_kind(toks, pos + 1) == TOK_DOT && fc2_is_lbrace_at(toks, pos + 2) {
         if strict_pb { return -1; }
         let lb: i64 = pos + 2;
         let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
@@ -1426,7 +1426,7 @@ fn fc2_parse_pattern(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim:
                 }
                 return fc2_push_pattern(inout m, FC2_PAT_PAYLOAD, pos, sub_start, sub_count, rp, 0, var_pos, 0);
             }
-            let is_dotted_struct: bool = pk_after == TOK_DOT && p + 1 < lim && tok_kind(toks, p + 1) == TOK_LBRACE;
+            let is_dotted_struct: bool = pk_after == TOK_DOT && p + 1 < lim && fc2_is_lbrace_at(toks, p + 1);
             if pk_after == TOK_LBRACE || is_dotted_struct {
                 if is_dotted_struct { p += 1; }
                 let rb: i64 = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
@@ -2126,7 +2126,7 @@ fn fc2_impl_has_method(m: FcoreV2Module, toks: i64, src: i64, impl_lb: i64, rb: 
     let ib: i64 = fc2_find_impl_binding_by_lb(m, impl_lb);
     if ib < 0 { return false; }
     let want_hdr: i64 = fc2_find_fn_hdr(m, mname);
-    let want_unnamed: bool = if want_hdr >= 0 { fc2_fn_hdr_is_unnamed_sub(m, want_hdr) } else { tok_kind(toks, mname) == TOK_LPAREN };
+    let want_unnamed: bool = if want_hdr >= 0 { fc2_fn_hdr_is_unnamed_sub(m, want_hdr) } else { fc2_is_lparen_at(toks, mname) };
     var want_inout_ret: bool = false;
     if want_unnamed {
         if want_hdr >= 0 {
@@ -2349,7 +2349,7 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
         }
     }
     flags = flags | (expr_kind << FC2_FNHDR_EXPR_SHIFT);
-    let has_blk: i64 = if bp >= 0 && tok_kind(toks, bp) == TOK_LBRACE { 1 } else { 0 };
+    let has_blk: i64 = if bp >= 0 && fc2_is_lbrace_at(toks, bp) { 1 } else { 0 };
     let hdr_body_end: i64 = if has_blk != 0 { skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE) } else { -1 };
     let id: i64 = m.n_fn_hdrs;
     fmx_ast_push(m.fn_hdr_a, name_pos, lparen_pos, after_params, flags);
@@ -2361,7 +2361,7 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
 
 fn fc2_collect_iface_methods(inout m: FcoreV2Module, toks: i64, src: i64, iface_decl_idx: i64, lb: i64, rb: i64) using (FFI) {
     var mp: i64 = lb + 1;
-    while mp < rb - 1 && tok_kind(toks, mp) != TOK_EOF {
+    while mp < rb - 1 && !fc2_is_eof_at(toks, mp) {
         let is_fn: bool = tok_is_kw(toks, src, mp, "fn");
         let is_sub: bool = !is_fn && tok_is_kw(toks, src, mp, "subscript");
         if is_fn || is_sub {
@@ -2446,7 +2446,7 @@ fn fc2_collect_impl_binding(inout m: FcoreV2Module, toks: i64, src: i64, impl_de
                         let _opid: i64 = fc2_push_op_overload(inout m, impl_decl_idx, op_k, mname, mflags);
                     }
                 }
-                if tok_kind(toks, bp) == TOK_LBRACE || is_expr_fn_arrow(toks, bp) {
+                if fc2_is_lbrace_at(toks, bp) || is_expr_fn_arrow(toks, bp) {
                     cur = skip_fn_body(toks, bp);
                     continue;
                 }
@@ -2480,7 +2480,7 @@ fn fc2_mod_stmt_end(m: FcoreV2Module, sid: i64) -> i64 using (FFI) {
 fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
     let cs: i64 = if_pos + 1;
     let lb: i64 = core_find_expr_end(toks, cs, true);
-    if lb >= limit || tok_kind(toks, lb) != TOK_LBRACE {
+    if lb >= limit || !fc2_is_lbrace_at(toks, lb) {
         next_p = if lb > limit { limit } else { lb };
         return -1;
     }
@@ -2492,7 +2492,7 @@ fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, li
     if rb < limit && tok_is_kw(toks, src, rb, "else") {
         if rb + 1 < limit && tok_is_kw(toks, src, rb + 1, "if") {
             else_if_sid = fc2_lower_mod_if(inout m, toks, src, rb + 1, limit, inout np);
-        } else if rb + 1 < limit && tok_kind(toks, rb + 1) == TOK_LBRACE {
+        } else if rb + 1 < limit && fc2_is_lbrace_at(toks, rb + 1) {
             let erb: i64 = skip_balanced(toks, rb + 1, TOK_LBRACE, TOK_RBRACE);
             else_blk = fc2_lower_mod_block(inout m, toks, src, rb + 2, erb - 1);
             np = erb;
@@ -2505,7 +2505,7 @@ fn fc2_lower_mod_if(inout m: FcoreV2Module, toks: i64, src: i64, if_pos: i64, li
 fn fc2_lower_mod_match(inout m: FcoreV2Module, toks: i64, src: i64, match_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
     let ss: i64 = match_pos + 1;
     let lb: i64 = core_find_expr_end(toks, ss, true);
-    if lb >= limit || tok_kind(toks, lb) != TOK_LBRACE {
+    if lb >= limit || !fc2_is_lbrace_at(toks, lb) {
         next_p = if lb > limit { limit } else { lb };
         return -1;
     }
@@ -2514,7 +2514,7 @@ fn fc2_lower_mod_match(inout m: FcoreV2Module, toks: i64, src: i64, match_pos: i
     let tmp_meta: i64 = fmx_ast_new();
     var n_tmp: i64 = 0;
     var ap: i64 = lb + 1;
-    while ap < rb - 1 && tok_kind(toks, ap) != TOK_EOF {
+    while ap < rb - 1 && !fc2_is_eof_at(toks, ap) {
         let pat_s: i64 = ap;
         var fa: i64 = ap;
         while fa + 1 < rb - 1 && !(tok_kind(toks, fa) == TOK_EQ && fc2_is_gt_at(toks, fa + 1)) {
@@ -2528,7 +2528,7 @@ fn fc2_lower_mod_match(inout m: FcoreV2Module, toks: i64, src: i64, match_pos: i
         var bs: i64 = fa + 2;
         var be: i64 = bs;
         var is_blk: i64 = 0;
-        if bs < rb - 1 && tok_kind(toks, bs) == TOK_LBRACE {
+        if bs < rb - 1 && fc2_is_lbrace_at(toks, bs) {
             let brb: i64 = skip_balanced(toks, bs, TOK_LBRACE, TOK_RBRACE);
             bs = bs + 1;
             be = brb - 1;
@@ -2583,7 +2583,7 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
     var is_indexed: bool = false;
     var idx_tok: i64 = -1;
     var item_tok: i64 = -1;
-    if p < limit && tok_kind(toks, p) == TOK_LPAREN {
+    if p < limit && fc2_is_lparen_at(toks, p) {
         is_indexed = true;
         let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         idx_tok = p + 1;
@@ -2611,7 +2611,7 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
         }
         lb += 1;
     }
-    if lb >= limit || tok_kind(toks, lb) != TOK_LBRACE {
+    if lb >= limit || !fc2_is_lbrace_at(toks, lb) {
         next_p = lb;
         return -1;
     }
@@ -2634,7 +2634,7 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
 }
 
 fn fc2_lower_mod_raw(inout m: FcoreV2Module, toks: i64, src: i64, raw_pos: i64, limit: i64, inout next_p: i64) -> i64 using (FFI) {
-    if raw_pos + 1 >= limit || tok_kind(toks, raw_pos + 1) != TOK_LPAREN {
+    if raw_pos + 1 >= limit || !fc2_is_lparen_at(toks, raw_pos + 1) {
         next_p = raw_pos + 1;
         return -1;
     }
@@ -2646,7 +2646,7 @@ fn fc2_lower_mod_raw(inout m: FcoreV2Module, toks: i64, src: i64, raw_pos: i64, 
         else if tok_is_kw(toks, src, cp, "Asm") { flags = flags | 2; }
         cp += 1;
     }
-    if rp >= limit || tok_kind(toks, rp) != TOK_LBRACE {
+    if rp >= limit || !fc2_is_lbrace_at(toks, rp) {
         next_p = rp;
         return -1;
     }
@@ -2719,7 +2719,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
     if is_ghost || tok_is_kw(toks, src, sp, "observe") {
         let es: i64 = sp + 1;
         var nsp: i64 = es;
-        if is_ghost && nsp < end && tok_kind(toks, nsp) == TOK_LBRACE {
+        if is_ghost && nsp < end && fc2_is_lbrace_at(toks, nsp) {
             nsp = skip_balanced(toks, nsp, TOK_LBRACE, TOK_RBRACE);
         } else {
             nsp = fc2_scan_mod_semi_ext(toks, src, es, end);
@@ -2734,7 +2734,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
         let defer_pos: i64 = sp + 1;
         var cs: i64 = defer_pos;
         var ce: i64 = cs;
-        if tok_kind(toks, cs) == TOK_LBRACE {
+        if fc2_is_lbrace_at(toks, cs) {
             let crb: i64 = skip_balanced(toks, cs, TOK_LBRACE, TOK_RBRACE);
             cs = cs + 1;
             ce = crb - 1;
@@ -2801,18 +2801,18 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
             }
             if is_while_kw && tok_is_kw(toks, src, lb, "if") {
                 let ilb: i64 = core_find_expr_end(toks, lb + 1, true);
-                if ilb < end && tok_kind(toks, ilb) == TOK_LBRACE {
+                if ilb < end && fc2_is_lbrace_at(toks, ilb) {
                     lb = skip_balanced(toks, ilb, TOK_LBRACE, TOK_RBRACE);
                     while lb < end && tok_is_kw(toks, src, lb, "else") {
                         if lb + 1 < end && tok_is_kw(toks, src, lb + 1, "if") {
                             let eilb: i64 = core_find_expr_end(toks, lb + 2, true);
-                            if eilb < end && tok_kind(toks, eilb) == TOK_LBRACE {
+                            if eilb < end && fc2_is_lbrace_at(toks, eilb) {
                                 lb = skip_balanced(toks, eilb, TOK_LBRACE, TOK_RBRACE);
                             } else {
                                 lb = eilb;
                                 break;
                             }
-                        } else if lb + 1 < end && tok_kind(toks, lb + 1) == TOK_LBRACE {
+                        } else if lb + 1 < end && fc2_is_lbrace_at(toks, lb + 1) {
                             lb = skip_balanced(toks, lb + 1, TOK_LBRACE, TOK_RBRACE);
                             break;
                         } else {
@@ -2824,7 +2824,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
             }
             if is_while_kw && tok_is_kw(toks, src, lb, "match") {
                 let mlb: i64 = core_find_expr_end(toks, lb + 1, true);
-                if mlb < end && tok_kind(toks, mlb) == TOK_LBRACE {
+                if mlb < end && fc2_is_lbrace_at(toks, mlb) {
                     lb = skip_balanced(toks, mlb, TOK_LBRACE, TOK_RBRACE);
                     continue;
                 }
@@ -2915,7 +2915,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
     if is_let_or_var {
         let k1: i64 = tok_kind(toks, sp + 1);
         let k2: i64 = tok_kind(toks, sp + 2);
-        let is_named_sd: bool = k1 == TOK_IDENT && k2 == TOK_DOT && sp + 3 < end && tok_kind(toks, sp + 3) == TOK_LBRACE;
+        let is_named_sd: bool = k1 == TOK_IDENT && k2 == TOK_DOT && sp + 3 < end && fc2_is_lbrace_at(toks, sp + 3);
         let is_dot_sd: bool = k1 == TOK_DOT && k2 == TOK_LBRACE;
         if is_named_sd || is_dot_sd {
             let is_var: i64 = if is_var_kw { 1 } else { 0 };
@@ -2933,7 +2933,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
             return fc2_push_mod_stmt(inout m, FC2_STMT_LET_STRUCT, slb, srb, st_tok, rhs_s, sp, is_var);
         }
     }
-    if is_let_or_var && tok_kind(toks, sp + 1) == TOK_LPAREN {
+    if is_let_or_var && fc2_is_lparen_at(toks, sp + 1) {
         let is_var: i64 = if is_var_kw { 1 } else { 0 };
         let lp: i64 = sp + 1;
         let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
@@ -3608,7 +3608,7 @@ fn fc2_find_enum_brace(toks: i64, enum_name_pos: i64) -> i64 using (FFI) {
     if tok_kind(toks, q) == TOK_LBRACKET {
         q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
     }
-    if tok_kind(toks, q) == TOK_LBRACE {
+    if fc2_is_lbrace_at(toks, q) {
         return q;
     }
     return -1;
@@ -3643,7 +3643,7 @@ fn fc2_compute_payload_enum_layout(
     var n_tmp: i64 = 0;
     var union_align: i64 = 1;
     var vp: i64 = q + 1;
-    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+    while vp < end_b - 1 && !fc2_is_eof_at(toks, vp) {
         if tok_kind(toks, vp) == TOK_COMMA || fc2_is_semi_at(toks, vp) {
             vp += 1;
             continue;
@@ -3651,11 +3651,11 @@ fn fc2_compute_payload_enum_layout(
         if tok_kind(toks, vp) == TOK_IDENT {
             let v_tok: i64 = vp;
             vp += 1;
-            if vp < end_b - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+            if vp < end_b - 1 && fc2_is_lparen_at(toks, vp) {
                 let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
                 var fp: i64 = vp + 1;
                 var fidx: i64 = 0;
-                while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                while fp < pe - 1 && !fc2_is_eof_at(toks, fp) {
                     if tok_kind(toks, fp) == TOK_COMMA {
                         fp += 1;
                         continue;
@@ -3681,7 +3681,7 @@ fn fc2_compute_payload_enum_layout(
                 }
                 vp = pe;
             } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
-                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF {
+                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && !fc2_is_eof_at(toks, vp) {
                     vp += 1;
                 }
             }
@@ -3958,7 +3958,7 @@ fn fc2_lower_abi_type(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, 
 
 fn fc2_record_using_clause(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src: i64, ctx: i64, fn_idx: i64, pos: i64) -> i64 using (FFI) {
     var mask: i64 = CORE_EFF_NONE;
-    if tok_is_kw(toks, src, pos, "using") && tok_kind(toks, pos + 1) == TOK_LPAREN {
+    if tok_is_kw(toks, src, pos, "using") && fc2_is_lparen_at(toks, pos + 1) {
         let rp: i64 = skip_balanced(toks, pos + 1, TOK_LPAREN, TOK_RPAREN);
         let items_end: i64 = rp - 1;
         let cap_start: i64 = m.n_cap_uses;
@@ -4048,10 +4048,10 @@ fn fc2_scan_with_nodes(inout m: FcoreV2Module, toks: i64, src: i64, fn_idx: i64,
         if k == TOK_EOF { break; }
         if k == TOK_IDENT
             && tok_is_kw(toks, src, p, "with")
-            && tok_kind(toks, p + 1) == TOK_LPAREN
+            && fc2_is_lparen_at(toks, p + 1)
             && (p == 0 || tok_kind(toks, p - 1) != TOK_DOT) {
             let after_wp: i64 = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if after_wp < end && tok_kind(toks, after_wp) == TOK_LBRACE {
+            if after_wp < end && fc2_is_lbrace_at(toks, after_wp) {
                 let body_lb: i64 = after_wp;
                 let body_end: i64 = skip_fn_body(toks, after_wp);
                 let parent: i64 = fc2_with_parent_for(m, fn_idx, p);
@@ -4155,11 +4155,11 @@ fn fc2_lower_vla_type(inout m: FcoreV2Module, toks: i64, src: i64, elem_pos: i64
 }
 
 fn fc2_collect_enum_variants(inout m: FcoreV2Module, toks: i64, enum_def_idx: i64, lb: i64) using (FFI) {
-    if tok_kind(toks, lb) != TOK_LBRACE { return; }
+    if !fc2_is_lbrace_at(toks, lb) { return; }
     let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
     var p: i64 = lb + 1;
     var next_tag: i64 = 0;
-    while p < rb - 1 && tok_kind(toks, p) != TOK_EOF {
+    while p < rb - 1 && !fc2_is_eof_at(toks, p) {
         if tok_kind(toks, p) == TOK_COMMA {
             p += 1;
             continue;
@@ -4169,10 +4169,10 @@ fn fc2_collect_enum_variants(inout m: FcoreV2Module, toks: i64, enum_def_idx: i6
             var tag_val: i64 = next_tag;
             var is_pay: i64 = 0;
             p += 1;
-            if p < rb - 1 && tok_kind(toks, p) == TOK_LPAREN {
+            if p < rb - 1 && fc2_is_lparen_at(toks, p) {
                 is_pay = 1;
                 p = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            } else if p < rb - 1 && tok_kind(toks, p) == TOK_LBRACE {
+            } else if p < rb - 1 && fc2_is_lbrace_at(toks, p) {
                 is_pay = 1;
                 p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             }
@@ -4222,7 +4222,7 @@ fn fc2_parse_where_clauses(inout m: FcoreV2Module, toks: i64, src: i64, fn_idx: 
     let first_idx: i64 = m.n_where_clauses;
     var count: i64 = 0;
     var q: i64 = wp + 1;
-    while q < bp_pos && tok_kind(toks, q) != TOK_EOF {
+    while q < bp_pos && !fc2_is_eof_at(toks, q) {
         var is_static: i64 = 0;
         if tok_is_kw(toks, src, q, "static") {
             is_static = 1;
@@ -4241,7 +4241,7 @@ fn fc2_parse_where_clauses(inout m: FcoreV2Module, toks: i64, src: i64, fn_idx: 
         var has_outer: i64 = 0;
         var cs: i64 = q;
         var ce: i64 = q;
-        if q < bp_pos && tok_kind(toks, q) == TOK_LPAREN {
+        if q < bp_pos && fc2_is_lparen_at(toks, q) {
             let rp: i64 = skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
             if rp <= bp_pos {
                 has_outer = 1;
@@ -4333,14 +4333,14 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
             || k == TOK_PERCENT_EQ || k == TOK_AMP_EQ || k == TOK_PIPE_EQ || k == TOK_CARET_EQ
             || k == TOK_SHL_EQ || k == TOK_SHR_EQ {
             m.scan_flags = m.scan_flags | FC2_SCAN_ARITH;
-        } else if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        } else if tok_is_kw(toks, src, p, "fn") && fc2_is_lparen_at(toks, p + 1) {
             m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
         } else if k == TOK_IDENT {
             if tok_is_kw(toks, src, p, "fermix_os_argc") || tok_is_kw(toks, src, p, "fermix_os_argv") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_OS_ARGS;
             } else if tok_is_kw(toks, src, p, "FmxClosure") {
                 m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
-            } else if tok_is_kw(toks, src, p, "vsetvl") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            } else if tok_is_kw(toks, src, p, "vsetvl") && fc2_is_lparen_at(toks, p + 1) {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
             } else if tok_is_kw(toks, src, p, "Vla") && tok_kind(toks, p + 1) == TOK_LBRACKET {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
@@ -4397,7 +4397,7 @@ fn fc2_ghost_rhs_e(m: FcoreV2Module, i: i64) -> i64 using (FFI) { return fmx_ast
 fn fc2_scan_ghost_fn(inout m: FcoreV2Module, toks: i64, src: i64, gfn_pos: i64, ghi: i64) using (FFI) {
     let glp: i64 = fc2_fn_hdr_lparen(m, ghi);
     let grp: i64 = fc2_fn_hdr_after_params(m, ghi);
-    if glp >= 0 && grp >= 0 && tok_kind(toks, glp) == TOK_LPAREN {
+    if glp >= 0 && grp >= 0 && fc2_is_lparen_at(toks, glp) {
         var pp: i64 = glp + 1;
         while pp < grp - 1 {
             if tok_is_kw(toks, src, pp, "inout") {
@@ -4418,19 +4418,19 @@ fn fc2_scan_ghost_fn(inout m: FcoreV2Module, toks: i64, src: i64, gfn_pos: i64, 
 }
 
 fn fc2_scan_ghost_body(inout m: FcoreV2Module, toks: i64, src: i64, fn_pos: i64, body_lb: i64, body_rb: i64) using (FFI) {
-    if body_lb < 0 || tok_kind(toks, body_lb) != TOK_LBRACE {
+    if body_lb < 0 || !fc2_is_lbrace_at(toks, body_lb) {
         return;
     }
     var bp: i64 = body_lb + 1;
     let lim: i64 = body_rb - 1;
-    while bp < lim && tok_kind(toks, bp) != TOK_EOF {
+    while bp < lim && !fc2_is_eof_at(toks, bp) {
         if tok_kind(toks, bp) != TOK_IDENT {
             bp += 1;
             continue;
         }
         if tok_is_kw(toks, src, bp, "ghost") {
             let gtok: i64 = bp;
-            if tok_kind(toks, bp + 1) == TOK_LBRACE {
+            if fc2_is_lbrace_at(toks, bp + 1) {
                 let gb_end: i64 = skip_balanced(toks, bp + 1, TOK_LBRACE, TOK_RBRACE);
                 let _gid: i64 = fc2_push_ghost_item(inout m, fn_pos, FC2_GHOST_BLOCK, gtok, bp + 2, gb_end - 1, -1, -1, -1);
                 bp = gb_end;
@@ -4439,8 +4439,8 @@ fn fc2_scan_ghost_body(inout m: FcoreV2Module, toks: i64, src: i64, fn_pos: i64,
             if tok_is_kw(toks, src, bp + 1, "assert") {
                 let cs: i64 = bp + 2;
                 var ce: i64 = cs;
-                while ce < lim && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                    if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+                while ce < lim && tok_kind(toks, ce) != TOK_SEMI && !fc2_is_eof_at(toks, ce) {
+                    if fc2_is_lparen_at(toks, ce) { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                     else { ce += 1; }
                 }
                 let _gid: i64 = fc2_push_ghost_item(inout m, fn_pos, FC2_GHOST_ASSERT, gtok, cs, ce, -1, cs, ce);
@@ -4459,8 +4459,8 @@ fn fc2_scan_ghost_body(inout m: FcoreV2Module, toks: i64, src: i64, fn_pos: i64,
                     rs = gp2 + 1;
                 }
                 var re: i64 = if rs >= 0 { rs } else { gp2 };
-                while re < lim && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
-                    if tok_kind(toks, re) == TOK_LPAREN { re = skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                while re < lim && tok_kind(toks, re) != TOK_SEMI && !fc2_is_eof_at(toks, re) {
+                    if fc2_is_lparen_at(toks, re) { re = skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
                     else { re += 1; }
                 }
                 let _gid: i64 = fc2_push_ghost_item(inout m, fn_pos, FC2_GHOST_LET, gtok, bp + 1, re, gname, rs, re);
@@ -4469,8 +4469,8 @@ fn fc2_scan_ghost_body(inout m: FcoreV2Module, toks: i64, src: i64, fn_pos: i64,
                 continue;
             }
             var gs_end: i64 = bp + 1;
-            while gs_end < lim && tok_kind(toks, gs_end) != TOK_SEMI && tok_kind(toks, gs_end) != TOK_EOF {
-                if tok_kind(toks, gs_end) == TOK_LPAREN { gs_end = skip_balanced(toks, gs_end, TOK_LPAREN, TOK_RPAREN); }
+            while gs_end < lim && tok_kind(toks, gs_end) != TOK_SEMI && !fc2_is_eof_at(toks, gs_end) {
+                if fc2_is_lparen_at(toks, gs_end) { gs_end = skip_balanced(toks, gs_end, TOK_LPAREN, TOK_RPAREN); }
                 else { gs_end += 1; }
             }
             let _gid: i64 = fc2_push_ghost_item(inout m, fn_pos, FC2_GHOST_STMT, gtok, bp + 1, gs_end, -1, -1, -1);
@@ -4482,8 +4482,8 @@ fn fc2_scan_ghost_body(inout m: FcoreV2Module, toks: i64, src: i64, fn_pos: i64,
             let otok: i64 = bp;
             let cs: i64 = bp + 1;
             var ce: i64 = cs;
-            while ce < lim && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                if tok_kind(toks, ce) == TOK_LPAREN { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+            while ce < lim && tok_kind(toks, ce) != TOK_SEMI && !fc2_is_eof_at(toks, ce) {
+                if fc2_is_lparen_at(toks, ce) { ce = skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                 else { ce += 1; }
             }
             let _gid: i64 = fc2_push_ghost_item(inout m, fn_pos, FC2_GHOST_OBSERVE, otok, cs, ce, -1, cs, ce);
@@ -4544,18 +4544,18 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if tok_is_kw(toks, src, p + 1, "export") {
                     pending_export = true;
                 }
-                let attr_arg0: i64 = if tok_kind(toks, p + 2) == TOK_LPAREN { p + 3 } else { -1 };
+                let attr_arg0: i64 = if fc2_is_lparen_at(toks, p + 2) { p + 3 } else { -1 };
                 fmx_ast_push(pending_attrs, fc2_classify_attr_kind(toks, src, p + 1), p + 1, attr_arg0, 0);
                 pending_end += 1;
             }
             p = skip_decorator(toks, p);
             continue;
         }
-        if tok_is_kw(toks, src, p, "raw") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        if tok_is_kw(toks, src, p, "raw") && fc2_is_lparen_at(toks, p + 1) {
             pending_export = false;
             pending_start = pending_end;
             p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(toks, p) == TOK_LBRACE {
+            if fc2_is_lbrace_at(toks, p) {
                 let raw_lb: i64 = p;
                 fmx_ast_push(m.decls, FC2_DECL_RAW_ASM, raw_lb, 0, 0);
                 m.n_decls += 1;
@@ -4564,7 +4564,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             }
             continue;
         }
-        if tok_is_kw(toks, src, p, "comptime") && tok_kind(toks, p + 1) == TOK_LBRACE {
+        if tok_is_kw(toks, src, p, "comptime") && fc2_is_lbrace_at(toks, p + 1) {
             pending_export = false;
             pending_start = pending_end;
             let ct_lb: i64 = p + 1;
@@ -4591,7 +4591,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if _gh_id >= 0 {
                     fc2_scan_ghost_fn(inout m, toks, src, p + 2, _gh_id);
                     let gh_bp: i64 = fc2_fn_hdr_body_pos(m, _gh_id);
-                    if gh_bp >= 0 && (tok_kind(toks, gh_bp) == TOK_LBRACE || is_expr_fn_arrow(toks, gh_bp)) {
+                    if gh_bp >= 0 && (fc2_is_lbrace_at(toks, gh_bp) || is_expr_fn_arrow(toks, gh_bp)) {
                         p = skip_fn_body(toks, gh_bp);
                         fmx_ast_push(m.decl_spans, gh_bp, p, 0, 0);
                         continue;
@@ -4634,7 +4634,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             p += 1;
             if tok_kind(toks, p) == TOK_STR {
                 p += 1;
-            } else if tok_is_kw(toks, src, p, "abi") && tok_kind(toks, p + 1) == TOK_LPAREN {
+            } else if tok_is_kw(toks, src, p, "abi") && fc2_is_lparen_at(toks, p + 1) {
                 p = skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             }
         } else if tok_is_kw(toks, src, p, "extern") {
@@ -4656,7 +4656,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if _gh_id2 >= 0 {
                     fc2_scan_ghost_fn(inout m, toks, src, p + 2, _gh_id2);
                     let gh_bp2: i64 = fc2_fn_hdr_body_pos(m, _gh_id2);
-                    if gh_bp2 >= 0 && (tok_kind(toks, gh_bp2) == TOK_LBRACE || is_expr_fn_arrow(toks, gh_bp2)) {
+                    if gh_bp2 >= 0 && (fc2_is_lbrace_at(toks, gh_bp2) || is_expr_fn_arrow(toks, gh_bp2)) {
                         p = skip_fn_body(toks, gh_bp2);
                         fmx_ast_push(m.decl_spans, gh_bp2, p, 0, 0);
                         continue;
@@ -4678,7 +4678,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
                 fmx_ast_push(m.decls, FC2_DECL_ENUM, kw_pos, np + 1, dflags);
                 m.n_decls += 1;
-                while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+                while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) { p += 1; }
                 let e_lb: i64 = p;
                 fc2_collect_enum_variants(inout m, toks, edef_idx, p);
                 p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
@@ -4691,7 +4691,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 let gstruct_decl_idx: i64 = m.n_decls;
                 p = fc2_collect_gen_params(inout m, toks, src, gstruct_decl_idx, np + 1);
             }
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+            while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) { p += 1; }
             let s_lb: i64 = p;
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             let s_end: i64 = p;
@@ -4712,7 +4712,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, edef_idx);
             fmx_ast_push(m.decls, FC2_DECL_ENUM, p, p + 1, dflags);
             m.n_decls += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+            while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) { p += 1; }
             let e_lb2: i64 = p;
             fc2_collect_enum_variants(inout m, toks, edef_idx, p);
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
@@ -4724,11 +4724,11 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             fc2_attach_pending_attrs(inout m, pending_attrs, inout pending_start, pending_end, iface_decl_idx);
             fmx_ast_push(m.decls, FC2_DECL_IFACE, p, 0, 0);
             m.n_decls += 1;
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+            while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) { p += 1; }
             let iface_lb: i64 = p;
             let iface_rb: i64 = skip_balanced(toks, iface_lb, TOK_LBRACE, TOK_RBRACE);
             fmx_ast_push(m.decl_spans, iface_lb, iface_rb, 0, 0);
-            if tok_kind(toks, iface_lb) == TOK_LBRACE {
+            if fc2_is_lbrace_at(toks, iface_lb) {
                 fc2_collect_iface_methods(inout m, toks, src, iface_decl_idx, iface_lb, iface_rb);
             }
             p = iface_rb;
@@ -4751,7 +4751,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
             fmx_ast_push(m.decls, FC2_DECL_IMPL, p, if tok_kind(toks, p + 1) == TOK_LBRACKET { 1 } else { 0 }, 0);
             m.n_decls += 1;
             fc2_collect_impl_binding(inout m, toks, src, impl_decl_idx, p);
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_EOF { p += 1; }
+            while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) { p += 1; }
             let impl_lb: i64 = p;
             p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             fmx_ast_push(m.decl_spans, impl_lb, p, 0, 0);
@@ -4785,7 +4785,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 var init_val: i64 = 0;
                 var init_len: i64 = 0;
                 var init_expr_id: i64 = -1;
-                while tok_kind(toks, gp) != TOK_EQ && tok_kind(toks, gp) != TOK_SEMI && tok_kind(toks, gp) != TOK_EOF {
+                while tok_kind(toks, gp) != TOK_EQ && tok_kind(toks, gp) != TOK_SEMI && !fc2_is_eof_at(toks, gp) {
                     gp += 1;
                 }
                 if tok_kind(toks, gp) == TOK_EQ {
@@ -4890,12 +4890,12 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 is_generic = true;
                 lp = skip_balanced(toks, lp, TOK_LBRACKET, TOK_RBRACKET);
             }
-            if !is_sub && !is_generic && tok_kind(toks, lp) == TOK_LPAREN {
+            if !is_sub && !is_generic && fc2_is_lparen_at(toks, lp) {
                 let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                 let pstart: i64 = m.n_fn_params;
                 var pcount: i64 = 0;
                 var cur: i64 = lp + 1;
-                while cur < rp - 1 && tok_kind(toks, cur) != TOK_EOF {
+                while cur < rp - 1 && !fc2_is_eof_at(toks, cur) {
                     if tok_kind(toks, cur) == TOK_DOT && tok_kind(toks, cur + 1) == TOK_DOT && tok_kind(toks, cur + 2) == TOK_DOT {
                         abi_flags = abi_flags | FC2_FN_FLAG_VARIADIC;
                         cur += 3;
@@ -4935,7 +4935,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 if fc2_is_arrow_at(toks, after) {
                     var abi_rtid: i64 = -1;
                     var rt_pos: i64 = after + 1;
-                    if tok_is_kw(toks, src, rt_pos, "sink") && tok_is_kw(toks, src, rt_pos + 1, "fn") && tok_kind(toks, rt_pos + 2) == TOK_LPAREN {
+                    if tok_is_kw(toks, src, rt_pos, "sink") && tok_is_kw(toks, src, rt_pos + 1, "fn") && fc2_is_lparen_at(toks, rt_pos + 2) {
                         rt_pos += 1;
                     }
                     after = abi_parse_type(inout amod, toks, src, ctx, rt_pos, inout abi_rtid);
@@ -4962,7 +4962,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                 var body_lb: i64 = -1;
                 var body_end: i64 = -1;
                 var expr_body_kind: i64 = 0;
-                if tok_kind(toks, bp) == TOK_LBRACE || is_expr_fn_arrow(toks, bp) {
+                if fc2_is_lbrace_at(toks, bp) || is_expr_fn_arrow(toks, bp) {
                     body_lb = bp;
                     body_end = skip_fn_body(toks, bp);
                     if is_expr_fn_arrow(toks, bp) {
@@ -4989,10 +4989,10 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
                     continue;
                 }
             }
-            while tok_kind(toks, p) != TOK_LBRACE && tok_kind(toks, p) != TOK_SEMI && !is_expr_fn_arrow(toks, p) && tok_kind(toks, p) != TOK_EOF {
+            while !fc2_is_lbrace_at(toks, p) && tok_kind(toks, p) != TOK_SEMI && !is_expr_fn_arrow(toks, p) && !fc2_is_eof_at(toks, p) {
                 p += 1;
             }
-            if tok_kind(toks, p) == TOK_LBRACE || is_expr_fn_arrow(toks, p) {
+            if fc2_is_lbrace_at(toks, p) || is_expr_fn_arrow(toks, p) {
                 p = skip_fn_body(toks, p);
             } else {
                 p += 1;
@@ -5279,7 +5279,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         var cond_id: i64 = -1;
         var cp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout cond_id, 0, depth + 1);
         var then_id: i64 = -1;
-        if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+        if cp < lim && fc2_is_lbrace_at(toks, cp) {
             let t_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
             if cp + 1 < t_end - 1 {
                 let _tp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, t_end - 1, fn_idx, inout then_id, 0, depth + 1);
@@ -5289,7 +5289,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         var else_id: i64 = -1;
         if cp < lim && tok_is_kw(toks, src, cp, "else") {
             cp += 1;
-            if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            if cp < lim && fc2_is_lbrace_at(toks, cp) {
                 let e_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
                 if cp + 1 < e_end - 1 {
                     let _ep: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, e_end - 1, fn_idx, inout else_id, 0, depth + 1);
@@ -5307,7 +5307,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         var scrut_id: i64 = -1;
         var mp: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, lim, fn_idx, inout scrut_id, 0, depth + 1);
         var arm_cnt: i64 = 0;
-        if mp < lim && tok_kind(toks, mp) == TOK_LBRACE {
+        if mp < lim && fc2_is_lbrace_at(toks, mp) {
             let mb_end: i64 = skip_balanced(toks, mp, TOK_LBRACE, TOK_RBRACE);
             var scan: i64 = mp + 1;
             while scan < mb_end - 1 {
@@ -5315,10 +5315,10 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
                 if sk == TOK_EQ && scan + 1 < mb_end - 1 && fc2_is_gt_at(toks, scan + 1) {
                     arm_cnt += 1;
                     scan += 2;
-                    if scan < mb_end - 1 && tok_kind(toks, scan) == TOK_LBRACE {
+                    if scan < mb_end - 1 && fc2_is_lbrace_at(toks, scan) {
                         scan = skip_balanced(toks, scan, TOK_LBRACE, TOK_RBRACE);
                     } else {
-                        while scan < mb_end - 1 && tok_kind(toks, scan) != TOK_COMMA && tok_kind(toks, scan) != TOK_EOF {
+                        while scan < mb_end - 1 && tok_kind(toks, scan) != TOK_COMMA && !fc2_is_eof_at(toks, scan) {
                             let bk: i64 = tok_kind(toks, scan);
                             if bk == TOK_LBRACE {
                                 scan = skip_balanced(toks, scan, TOK_LBRACE, TOK_RBRACE);
@@ -5362,7 +5362,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_ARRAY_LIT, t_i64, expr_id_new(first_el), cnt, 0, 0, fn_idx);
         out_id = e.idx;
         p = rb;
-    } else if tok_is_kw(toks, src, p, "fn") && p + 1 < lim && tok_kind(toks, p + 1) == TOK_LPAREN {
+    } else if tok_is_kw(toks, src, p, "fn") && p + 1 < lim && fc2_is_lparen_at(toks, p + 1) {
         let cpos: i64 = p;
         let lp: i64 = p + 1;
         let rp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
@@ -5376,7 +5376,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         var body_id: i64 = -1;
         if cp < lim && tok_kind(toks, cp) == TOK_EQ && cp + 1 < lim && fc2_is_gt_at(toks, cp + 1) {
             cp = fc2_parse_expr_bin(inout m, toks, src, cp + 2, lim, fn_idx, inout body_id, 0, depth + 1);
-        } else if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+        } else if cp < lim && fc2_is_lbrace_at(toks, cp) {
             let cb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
             if cp + 1 < cb_end - 1 {
                 let _bp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, cb_end - 1, fn_idx, inout body_id, 0, depth + 1);
@@ -5396,7 +5396,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         }
         if cp < lim && fc2_is_pipe_at(toks, cp) { cp += 1; }
         var body_id: i64 = -1;
-        if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+        if cp < lim && fc2_is_lbrace_at(toks, cp) {
             let cb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
             if cp + 1 < cb_end - 1 {
                 let _bp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, cb_end - 1, fn_idx, inout body_id, 0, depth + 1);
@@ -5408,11 +5408,11 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CLOSURE, t_i64, expr_id_new(body_id), pcnt, cpos, 0, fn_idx);
         out_id = e.idx;
         p = cp;
-    } else if k == TOK_AT && p + 4 < lim && tok_is_kw(toks, src, p + 1, "cpu_has") && tok_kind(toks, p + 2) == TOK_LPAREN {
+    } else if k == TOK_AT && p + 4 < lim && tok_is_kw(toks, src, p + 1, "cpu_has") && fc2_is_lparen_at(toks, p + 2) {
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CPU_HAS, t_bool, expr_id_none(), -1, p + 3, 0, fn_idx);
         out_id = e.idx;
         p = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
-    } else if k == TOK_AT && p + 2 < lim && tok_is_kw(toks, src, p + 1, "matches") && tok_kind(toks, p + 2) == TOK_LPAREN {
+    } else if k == TOK_AT && p + 2 < lim && tok_is_kw(toks, src, p + 1, "matches") && fc2_is_lparen_at(toks, p + 2) {
         let mpos: i64 = p;
         let mrp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
         var scrut_id: i64 = -1;
@@ -5420,13 +5420,13 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_MATCH_EXPR, t_bool, expr_id_new(scrut_id), 2, mpos, FC2_EXPR_FLAG_AT_MATCHES, fn_idx);
         out_id = e.idx;
         p = mrp;
-    } else if k == TOK_AT && p + 2 < lim && tok_kind(toks, p + 1) == TOK_IDENT && (tok_kind(toks, p + 2) == TOK_LPAREN || (p + 4 < lim && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET)) {
+    } else if k == TOK_AT && p + 2 < lim && tok_kind(toks, p + 1) == TOK_IDENT && (fc2_is_lparen_at(toks, p + 2) || (p + 4 < lim && tok_kind(toks, p + 2) == TOK_DOT && tok_kind(toks, p + 3) == TOK_LBRACKET)) {
         let iname: i64 = p + 1;
         var lp: i64 = p + 2;
         if tok_kind(toks, lp) == TOK_DOT && lp + 1 < lim && tok_kind(toks, lp + 1) == TOK_LBRACKET {
             lp = skip_balanced(toks, lp + 1, TOK_LBRACKET, TOK_RBRACKET);
         }
-        if lp < lim && tok_kind(toks, lp) == TOK_LPAREN {
+        if lp < lim && fc2_is_lparen_at(toks, lp) {
             let irp: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
             let tmp_args: i64 = fmx_ast_new();
             var cur: i64 = lp + 1;
@@ -5464,9 +5464,9 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         }
         var next_p: i64 = rb;
         if next_p < lim && tok_kind(toks, next_p) == TOK_DOT {
-            if next_p + 1 < lim && tok_kind(toks, next_p + 1) == TOK_LBRACE {
+            if next_p + 1 < lim && fc2_is_lbrace_at(toks, next_p + 1) {
                 next_p = skip_balanced(toks, next_p + 1, TOK_LBRACE, TOK_RBRACE);
-            } else if next_p + 2 < lim && tok_kind(toks, next_p + 1) == TOK_IDENT && tok_kind(toks, next_p + 2) == TOK_LPAREN {
+            } else if next_p + 2 < lim && tok_kind(toks, next_p + 1) == TOK_IDENT && fc2_is_lparen_at(toks, next_p + 2) {
                 next_p = skip_balanced(toks, next_p + 2, TOK_LPAREN, TOK_RPAREN);
             }
         }
@@ -5481,7 +5481,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
     } else if k == TOK_IDENT {
         let id_pos: i64 = p;
         p += 1;
-        if p + 1 < lim && tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACE {
+        if p + 1 < lim && tok_kind(toks, p) == TOK_DOT && fc2_is_lbrace_at(toks, p + 1) {
             let sb_end: i64 = skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
             var cur: i64 = p + 2;
             var fcnt: i64 = 0;
@@ -5523,9 +5523,9 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
             let e: ExprId = fc2_push_expr_pos(inout m, FC2_EXPR_STRUCT_LIT, t_i64, expr_id_new(first_fval), fcnt, id_pos, 0, fn_idx, f_start);
             out_id = e.idx;
             p = sb_end;
-        } else if (p < lim && tok_kind(toks, p) == TOK_LPAREN) || (p + 2 < lim && tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACKET) {
-            let call_lp: i64 = if tok_kind(toks, p) == TOK_LPAREN { p } else { skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET) };
-            if call_lp < lim && tok_kind(toks, call_lp) == TOK_LPAREN {
+        } else if (p < lim && fc2_is_lparen_at(toks, p)) || (p + 2 < lim && tok_kind(toks, p) == TOK_DOT && tok_kind(toks, p + 1) == TOK_LBRACKET) {
+            let call_lp: i64 = if fc2_is_lparen_at(toks, p) { p } else { skip_balanced(toks, p + 1, TOK_LBRACKET, TOK_RBRACKET) };
+            if call_lp < lim && fc2_is_lparen_at(toks, call_lp) {
             let rp: i64 = skip_balanced(toks, call_lp, TOK_LPAREN, TOK_RPAREN);
             var cur: i64 = call_lp + 1;
             if tok_is_kw(toks, src, id_pos, "vsetvl") {
@@ -5626,13 +5626,13 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         }
         if pk == TOK_DOT && p + 1 < lim && tok_kind(toks, p + 1) == TOK_IDENT {
             let fpos: i64 = p + 1;
-            if tok_is_kw(toks, src, fpos, "await") && (p + 2 >= lim || tok_kind(toks, p + 2) != TOK_LPAREN) {
+            if tok_is_kw(toks, src, fpos, "await") && (p + 2 >= lim || !fc2_is_lparen_at(toks, p + 2)) {
                 let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_AWAIT, t_i64, expr_id_new(out_id), -1, fpos, 0, fn_idx);
                 out_id = e.idx;
                 p += 2;
                 continue;
             }
-            if p + 2 < lim && tok_kind(toks, p + 2) == TOK_LPAREN {
+            if p + 2 < lim && fc2_is_lparen_at(toks, p + 2) {
                 let rp: i64 = skip_balanced(toks, p + 2, TOK_LPAREN, TOK_RPAREN);
                 let tmp_args: i64 = fmx_ast_new();
                 var cur: i64 = p + 3;
@@ -5692,7 +5692,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
                 cp += 3;
             }
             var h_id: i64 = -1;
-            if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            if cp < lim && fc2_is_lbrace_at(toks, cp) {
                 let hb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
                 if cp + 1 < hb_end - 1 {
                     let _hp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, hb_end - 1, fn_idx, inout h_id, 0, depth + 1);
@@ -5709,7 +5709,7 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
         if tok_is_kw(toks, src, p, "orelse") && p + 1 < lim {
             var cp: i64 = p + 1;
             var fb_id: i64 = -1;
-            if cp < lim && tok_kind(toks, cp) == TOK_LBRACE {
+            if cp < lim && fc2_is_lbrace_at(toks, cp) {
                 let fb_end: i64 = skip_balanced(toks, cp, TOK_LBRACE, TOK_RBRACE);
                 if cp + 1 < fb_end - 1 {
                     let _fp: i64 = fc2_parse_expr_bin(inout m, toks, src, cp + 1, fb_end - 1, fn_idx, inout fb_id, 0, depth + 1);
@@ -5968,7 +5968,7 @@ fn fc2_unwrap_direct_call(toks: i64, src: i64, expr_s: i64, expr_e: i64, out_lp:
     var callee: i64 = -1;
     if np == expr_e && root_id >= 0 && fmx_ast_tag(m.exprs, root_id) == FC2_EXPR_CALL {
         let ctok: i64 = fmx_ast_tag(m.expr_aux, root_id);
-        if ctok >= expr_s && ctok + 1 < expr_e && tok_kind(toks, ctok) == TOK_IDENT && tok_kind(toks, ctok + 1) == TOK_LPAREN {
+        if ctok >= expr_s && ctok + 1 < expr_e && tok_kind(toks, ctok) == TOK_IDENT && fc2_is_lparen_at(toks, ctok + 1) {
             let rp_end: i64 = skip_balanced(toks, ctok + 1, TOK_LPAREN, TOK_RPAREN);
             fmx_ast_push(out_lp, ctok + 1, rp_end - 1, 0, 0);
             callee = ctok;
@@ -6902,7 +6902,7 @@ fn fc2_body_concat_links(inout b: Fc2Body, head_a: i64, head_b: i64) -> i64 usin
 fn fc2_body_lower_val(inout b: Fc2Body, toks: i64, src: i64, raw_s: i64, raw_e: i64, do_opt: bool) -> i64 using (FFI) {
     var s: i64 = raw_s;
     var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
+    while s < e && fc2_is_lparen_at(toks, s) && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
         s += 1;
         e -= 1;
     }
@@ -7028,26 +7028,26 @@ fn fc2_lookup_pay_var(b: Fc2Body, toks: i64, src: i64, enum_tok: i64, var_tok: i
 
 fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
+    while !fc2_is_eof_at(toks, p) {
         if tok_is_kw(toks, src, p, "enum") && tok_kind(toks, p + 1) == TOK_IDENT {
             let enum_tok: i64 = p + 1;
             var q: i64 = enum_tok + 1;
             if tok_kind(toks, q) == TOK_LBRACKET {
                 q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
             }
-            if tok_kind(toks, q) == TOK_LBRACE {
+            if fc2_is_lbrace_at(toks, q) {
                 let end_b: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 // Detect payload enums: register variants in pay_vars instead of plain integer constants.
                 var has_payload: bool = false;
                 var sp: i64 = q + 1;
-                while sp < end_b - 1 && tok_kind(toks, sp) != TOK_EOF {
-                    if tok_kind(toks, sp) == TOK_IDENT && tok_kind(toks, sp + 1) == TOK_LPAREN {
+                while sp < end_b - 1 && !fc2_is_eof_at(toks, sp) {
+                    if tok_kind(toks, sp) == TOK_IDENT && fc2_is_lparen_at(toks, sp + 1) {
                         has_payload = true;
                         break;
                     }
-                    if tok_kind(toks, sp) == TOK_LBRACE {
+                    if fc2_is_lbrace_at(toks, sp) {
                         sp = core_skip_balanced(toks, sp, TOK_LBRACE, TOK_RBRACE);
-                    } else if tok_kind(toks, sp) == TOK_LPAREN {
+                    } else if fc2_is_lparen_at(toks, sp) {
                         sp = core_skip_balanced(toks, sp, TOK_LPAREN, TOK_RPAREN);
                     } else if tok_kind(toks, sp) == TOK_LBRACKET {
                         sp = core_skip_balanced(toks, sp, TOK_LBRACKET, TOK_RBRACKET);
@@ -7058,7 +7058,7 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                 if has_payload {
                     var vp: i64 = q + 1;
                     var tag_val: i64 = 0;
-                    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+                    while vp < end_b - 1 && !fc2_is_eof_at(toks, vp) {
                         if tok_kind(toks, vp) == TOK_COMMA || fc2_is_semi_at(toks, vp) {
                             vp += 1;
                             continue;
@@ -7067,10 +7067,10 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                             let var_tok: i64 = vp;
                             vp += 1;
                             var n_fields: i64 = 0;
-                            if vp < end_b - 1 && tok_kind(toks, vp) == TOK_LPAREN {
+                            if vp < end_b - 1 && fc2_is_lparen_at(toks, vp) {
                                 let pe: i64 = core_skip_balanced(toks, vp, TOK_LPAREN, TOK_RPAREN);
                                 var fp: i64 = vp + 1;
-                                while fp < pe - 1 && tok_kind(toks, fp) != TOK_EOF {
+                                while fp < pe - 1 && !fc2_is_eof_at(toks, fp) {
                                     if tok_kind(toks, fp) == TOK_COMMA {
                                         fp += 1;
                                         continue;
@@ -7081,7 +7081,7 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                                 }
                                 vp = pe;
                             } else if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
-                                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && tok_kind(toks, vp) != TOK_EOF {
+                                while vp < end_b - 1 && tok_kind(toks, vp) != TOK_COMMA && tok_kind(toks, vp) != TOK_SEMI && !fc2_is_eof_at(toks, vp) {
                                     vp += 1;
                                 }
                             }
@@ -7095,7 +7095,7 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                 } else {
                     var vp: i64 = q + 1;
                     var cur_val: i64 = 0;
-                    while vp < end_b - 1 && tok_kind(toks, vp) != TOK_EOF {
+                    while vp < end_b - 1 && !fc2_is_eof_at(toks, vp) {
                         if tok_kind(toks, vp) == TOK_COMMA || fc2_is_semi_at(toks, vp) {
                             vp += 1;
                             continue;
@@ -7106,8 +7106,8 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                             if vp < end_b - 1 && tok_kind(toks, vp) == TOK_EQ {
                                 let vs: i64 = vp + 1;
                                 var ve: i64 = vs;
-                                while ve < end_b - 1 && tok_kind(toks, ve) != TOK_COMMA && tok_kind(toks, ve) != TOK_SEMI && tok_kind(toks, ve) != TOK_EOF {
-                                    if tok_kind(toks, ve) == TOK_LPAREN {
+                                while ve < end_b - 1 && tok_kind(toks, ve) != TOK_COMMA && tok_kind(toks, ve) != TOK_SEMI && !fc2_is_eof_at(toks, ve) {
+                                    if fc2_is_lparen_at(toks, ve) {
                                         ve = core_skip_balanced(toks, ve, TOK_LPAREN, TOK_RPAREN);
                                     } else {
                                         ve += 1;
@@ -7147,7 +7147,7 @@ fn fc2_collect_enum_vals(inout b: Fc2Body, toks: i64, src: i64) using (FFI) {
                 continue;
             }
         }
-        if tok_kind(toks, p) == TOK_LBRACE {
+        if fc2_is_lbrace_at(toks, p) {
             p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
@@ -7185,7 +7185,7 @@ fn fc2_scan_loop_ctrl(toks: i64, src: i64, bs: i64, be: i64) -> i64 using (FFI) 
                     p += 1;
                 }
             }
-            if p < be && tok_kind(toks, p) == TOK_LBRACE {
+            if p < be && fc2_is_lbrace_at(toks, p) {
                 p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             }
             continue;
@@ -7222,7 +7222,7 @@ fn fc2_body_lower_if_chain_loop(inout b: Fc2Body, toks: i64, src: i64, if_pos: i
     while cur < be && tok_is_kw(toks, src, cur, "if") {
         let cs: i64 = cur + 1;
         let ce: i64 = core_find_expr_end(toks, cs, true);
-        if ce >= be || tok_kind(toks, ce) != TOK_LBRACE {
+        if ce >= be || !fc2_is_lbrace_at(toks, ce) {
             break;
         }
         let then_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
@@ -7235,7 +7235,7 @@ fn fc2_body_lower_if_chain_loop(inout b: Fc2Body, toks: i64, src: i64, if_pos: i
             break;
         }
         let after_else: i64 = cur + 1;
-        if after_else < be && tok_kind(toks, after_else) == TOK_LBRACE {
+        if after_else < be && fc2_is_lbrace_at(toks, after_else) {
             let else_end: i64 = core_skip_balanced(toks, after_else, TOK_LBRACE, TOK_RBRACE);
             else_h = fc2_body_lower_block_loop(inout b, toks, src, after_else + 1, else_end - 1, do_opt, loop_id, loop_mask);
             cur = else_end;
@@ -7243,7 +7243,7 @@ fn fc2_body_lower_if_chain_loop(inout b: Fc2Body, toks: i64, src: i64, if_pos: i
         }
         if after_else < be && tok_is_kw(toks, src, after_else, "if") {
             let next_ce: i64 = core_find_expr_end(toks, after_else + 1, true);
-            if next_ce >= be || tok_kind(toks, next_ce) != TOK_LBRACE {
+            if next_ce >= be || !fc2_is_lbrace_at(toks, next_ce) {
                 break;
             }
             cur = after_else;
@@ -7280,7 +7280,7 @@ fn fc2_body_lower_if_chain_loop(inout b: Fc2Body, toks: i64, src: i64, if_pos: i
 fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, be: i64, do_opt: bool, mode: i64, target_tok: i64, loop_id: i64, loop_mask: i64, inout next_p: i64) -> i64 using (FFI) {
     let ss: i64 = match_pos + 1;
     let se: i64 = core_find_expr_end(toks, ss, true);
-    if se >= be || tok_kind(toks, se) != TOK_LBRACE {
+    if se >= be || !fc2_is_lbrace_at(toks, se) {
         return -1;
     }
     let body_end: i64 = core_skip_balanced(toks, se, TOK_LBRACE, TOK_RBRACE);
@@ -7293,20 +7293,20 @@ fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, b
     let arms: i64 = fmx_ast_new();
     var n_arms: i64 = 0;
     var ap: i64 = se + 1;
-    while ap < body_end - 1 && tok_kind(toks, ap) != TOK_EOF {
+    while ap < body_end - 1 && !fc2_is_eof_at(toks, ap) {
         if tok_kind(toks, ap) == TOK_COMMA || fc2_is_semi_at(toks, ap) {
             ap += 1;
             continue;
         }
         let ps: i64 = ap;
         var pe: i64 = ps;
-        while pe < body_end - 1 && tok_kind(toks, pe) != TOK_EOF {
+        while pe < body_end - 1 && !fc2_is_eof_at(toks, pe) {
             if tok_kind(toks, pe) == TOK_EQ && pe + 1 < body_end - 1 && fc2_is_gt_at(toks, pe + 1) {
                 break;
             }
-            if tok_kind(toks, pe) == TOK_LPAREN { pe = core_skip_balanced(toks, pe, TOK_LPAREN, TOK_RPAREN); }
+            if fc2_is_lparen_at(toks, pe) { pe = core_skip_balanced(toks, pe, TOK_LPAREN, TOK_RPAREN); }
             else if tok_kind(toks, pe) == TOK_LBRACKET { pe = core_skip_balanced(toks, pe, TOK_LBRACKET, TOK_RBRACKET); }
-            else if tok_kind(toks, pe) == TOK_LBRACE { pe = core_skip_balanced(toks, pe, TOK_LBRACE, TOK_RBRACE); }
+            else if fc2_is_lbrace_at(toks, pe) { pe = core_skip_balanced(toks, pe, TOK_LBRACE, TOK_RBRACE); }
             else { pe += 1; }
         }
         if pe >= body_end - 1 || tok_kind(toks, pe) != TOK_EQ || pe + 1 >= body_end - 1 || tok_kind(toks, pe + 1) != TOK_GT {
@@ -7314,16 +7314,16 @@ fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, b
         }
         let arm_s: i64 = pe + 2;
         var arm_h: i64 = -1;
-        if arm_s < body_end - 1 && tok_kind(toks, arm_s) == TOK_LBRACE {
+        if arm_s < body_end - 1 && fc2_is_lbrace_at(toks, arm_s) {
             let arm_end: i64 = core_skip_balanced(toks, arm_s, TOK_LBRACE, TOK_RBRACE);
             arm_h = fc2_body_lower_block_loop(inout b, toks, src, arm_s + 1, arm_end - 1, do_opt, loop_id, loop_mask);
             ap = arm_end;
         } else {
             var arm_e: i64 = arm_s;
-            while arm_e < body_end - 1 && tok_kind(toks, arm_e) != TOK_COMMA && tok_kind(toks, arm_e) != TOK_EOF {
-                if tok_kind(toks, arm_e) == TOK_LPAREN { arm_e = core_skip_balanced(toks, arm_e, TOK_LPAREN, TOK_RPAREN); }
+            while arm_e < body_end - 1 && tok_kind(toks, arm_e) != TOK_COMMA && !fc2_is_eof_at(toks, arm_e) {
+                if fc2_is_lparen_at(toks, arm_e) { arm_e = core_skip_balanced(toks, arm_e, TOK_LPAREN, TOK_RPAREN); }
                 else if tok_kind(toks, arm_e) == TOK_LBRACKET { arm_e = core_skip_balanced(toks, arm_e, TOK_LBRACKET, TOK_RBRACKET); }
-                else if tok_kind(toks, arm_e) == TOK_LBRACE { arm_e = core_skip_balanced(toks, arm_e, TOK_LBRACE, TOK_RBRACE); }
+                else if fc2_is_lbrace_at(toks, arm_e) { arm_e = core_skip_balanced(toks, arm_e, TOK_LBRACE, TOK_RBRACE); }
                 else { arm_e += 1; }
             }
             if arm_e > arm_s {
@@ -7350,7 +7350,7 @@ fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, b
             && tok_kind(toks, ps) == TOK_IDENT
             && tok_kind(toks, ps + 1) == TOK_DOT
             && tok_kind(toks, ps + 2) == TOK_IDENT
-            && tok_kind(toks, ps + 3) == TOK_LPAREN {
+            && fc2_is_lparen_at(toks, ps + 3) {
             var ptag: i64 = 0;
             var pnfields: i64 = 0;
             if fc2_lookup_pay_var(b, toks, src, ps, ps + 2, inout ptag, inout pnfields) {
@@ -7359,7 +7359,7 @@ fn fc2_body_lower_match(inout b: Fc2Body, toks: i64, src: i64, match_pos: i64, b
                 var n_bt: i64 = 0;
                 var bp: i64 = ps + 4;
                 var fidx: i64 = 0;
-                while bp < p_end - 1 && tok_kind(toks, bp) != TOK_EOF {
+                while bp < p_end - 1 && !fc2_is_eof_at(toks, bp) {
                     if tok_kind(toks, bp) == TOK_COMMA {
                         bp += 1;
                         continue;
@@ -7433,7 +7433,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
     var head: i64 = -1;
     var tail: i64 = -1;
     var p: i64 = bs;
-    while p < be && tok_kind(toks, p) != TOK_EOF {
+    while p < be && !fc2_is_eof_at(toks, p) {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_SEMI {
             p += 1;
@@ -7475,17 +7475,17 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                     }
                 }
                 var re: i64 = rs;
-                while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
-                    if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                while re < be && tok_kind(toks, re) != TOK_SEMI && !fc2_is_eof_at(toks, re) {
+                    if fc2_is_lparen_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
                     else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
-                    else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                    else if fc2_is_lbrace_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
                     else { re += 1; }
                 }
                 rhs_nid = fc2_body_lower_val(inout b, toks, src, rs, re, do_opt);
                 p = re;
                 if p < be && fc2_is_semi_at(toks, p) { p += 1; }
             } else {
-                while q < be && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF { q += 1; }
+                while q < be && tok_kind(toks, q) != TOK_SEMI && !fc2_is_eof_at(toks, q) { q += 1; }
                 p = q;
                 if p < be && fc2_is_semi_at(toks, p) { p += 1; }
             }
@@ -7514,10 +7514,10 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                 }
             }
             var re: i64 = rs;
-            while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
-                if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+            while re < be && tok_kind(toks, re) != TOK_SEMI && !fc2_is_eof_at(toks, re) {
+                if fc2_is_lparen_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
                 else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
-                else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                else if fc2_is_lbrace_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
                 else { re += 1; }
             }
             var vn: i64 = -1;
@@ -7533,10 +7533,10 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
         if tok_is_kw(toks, src, p, "fail") {
             let rs: i64 = p + 1;
             var re: i64 = rs;
-            while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
-                if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+            while re < be && tok_kind(toks, re) != TOK_SEMI && !fc2_is_eof_at(toks, re) {
+                if fc2_is_lparen_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
                 else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
-                else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                else if fc2_is_lbrace_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
                 else { re += 1; }
             }
             var vn: i64 = -1;
@@ -7587,7 +7587,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                 }
             }
         }
-        if tok_is_kw(toks, src, p, "loop") && p + 1 < be && tok_kind(toks, p + 1) == TOK_LBRACE {
+        if tok_is_kw(toks, src, p, "loop") && p + 1 < be && fc2_is_lbrace_at(toks, p + 1) {
             let lb: i64 = p + 1;
             let body_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
             let body_h: i64 = fc2_body_lower_block_loop(inout b, toks, src, lb + 1, body_end - 1, do_opt, -1, 0);
@@ -7599,7 +7599,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
         if tok_is_kw(toks, src, p, "if") {
             let cs: i64 = p + 1;
             let ce: i64 = core_find_expr_end(toks, cs, true);
-            if ce < be && tok_kind(toks, ce) == TOK_LBRACE {
+            if ce < be && fc2_is_lbrace_at(toks, ce) {
                 var next_p: i64 = p;
                 let bnid: i64 = fc2_body_lower_if_chain_loop(inout b, toks, src, p, be, do_opt, inout next_p, loop_id, loop_mask);
                 if bnid >= 0 {
@@ -7607,7 +7607,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                     if loop_id >= 0 && fc2_scan_loop_ctrl(toks, src, p, next_p) != 0 {
                         var q: i64 = next_p;
                         while q < be && fc2_is_semi_at(toks, q) { q += 1; }
-                        if q < be && tok_kind(toks, q) != TOK_EOF {
+                        if q < be && !fc2_is_eof_at(toks, q) {
                             let rest_h: i64 = fc2_body_lower_block_loop(inout b, toks, src, q, be, do_opt, loop_id, loop_mask);
                             if rest_h >= 0 {
                                 let gnid: i64 = fc2_body_push_node(inout b, CORE_VALUE, FC2_VAL_SYNTH_GUARD, loop_id, loop_mask);
@@ -7625,7 +7625,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
         if tok_is_kw(toks, src, p, "while") {
             let cs: i64 = p + 1;
             let ce: i64 = core_find_expr_end(toks, cs, true);
-            if ce < be && tok_kind(toks, ce) == TOK_LBRACE {
+            if ce < be && fc2_is_lbrace_at(toks, ce) {
                 let body_end: i64 = core_skip_balanced(toks, ce, TOK_LBRACE, TOK_RBRACE);
                 let wmask: i64 = fc2_scan_loop_ctrl(toks, src, ce + 1, body_end - 1);
                 var body_h: i64 = -1;
@@ -7665,7 +7665,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
             let var_tok: i64 = p + 1;
             let rs: i64 = p + 3;
             var dot_pos: i64 = rs;
-            while dot_pos + 1 < be && tok_kind(toks, dot_pos) != TOK_EOF {
+            while dot_pos + 1 < be && !fc2_is_eof_at(toks, dot_pos) {
                 let dk: i64 = tok_kind(toks, dot_pos);
                 if dk == TOK_DOT && tok_kind(toks, dot_pos + 1) == TOK_DOT {
                     break;
@@ -7683,7 +7683,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                     es += 1;
                 }
                 let ee: i64 = core_find_expr_end(toks, es, true);
-                if ee < be && tok_kind(toks, ee) == TOK_LBRACE {
+                if ee < be && fc2_is_lbrace_at(toks, ee) {
                     let body_end: i64 = core_skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE);
                     let fid: i64 = b.next_for_id;
                     b.next_for_id += 1;
@@ -7755,11 +7755,11 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
             let is_err: bool = !is_defer;
             let ds: i64 = p + 1;
             var de: i64 = ds;
-            if ds < be && tok_kind(toks, ds) == TOK_LBRACE {
+            if ds < be && fc2_is_lbrace_at(toks, ds) {
                 de = core_skip_balanced(toks, ds, TOK_LBRACE, TOK_RBRACE);
             } else {
-                while de < be && tok_kind(toks, de) != TOK_SEMI && tok_kind(toks, de) != TOK_EOF {
-                    if tok_kind(toks, de) == TOK_LPAREN { de = core_skip_balanced(toks, de, TOK_LPAREN, TOK_RPAREN); }
+                while de < be && tok_kind(toks, de) != TOK_SEMI && !fc2_is_eof_at(toks, de) {
+                    if fc2_is_lparen_at(toks, de) { de = core_skip_balanced(toks, de, TOK_LPAREN, TOK_RPAREN); }
                     else { de += 1; }
                 }
             }
@@ -7773,7 +7773,7 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
             continue;
         }
         let is_ln: i64 = if k == TOK_AT && p + 2 < be && tok_is_kw(toks, src, p + 1, "println") { 1 } else { 0 };
-        if k == TOK_AT && p + 2 < be && (tok_is_kw(toks, src, p + 1, "print") || is_ln != 0) && tok_kind(toks, p + 2) == TOK_LPAREN {
+        if k == TOK_AT && p + 2 < be && (tok_is_kw(toks, src, p + 1, "print") || is_ln != 0) && fc2_is_lparen_at(toks, p + 2) {
             let lp: i64 = p + 2;
             let rp: i64 = core_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
             let pnid: i64 = fc2_body_push_node(inout b, CORE_PRINT, lp + 1, rp - 1, is_ln);
@@ -7785,8 +7785,8 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
         if tok_is_kw(toks, src, p, "assert") {
             var cs: i64 = p + 1;
             var ce: i64 = cs;
-            while ce < be && tok_kind(toks, ce) != TOK_SEMI && tok_kind(toks, ce) != TOK_EOF {
-                if tok_kind(toks, ce) == TOK_LPAREN { ce = core_skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
+            while ce < be && tok_kind(toks, ce) != TOK_SEMI && !fc2_is_eof_at(toks, ce) {
+                if fc2_is_lparen_at(toks, ce) { ce = core_skip_balanced(toks, ce, TOK_LPAREN, TOK_RPAREN); }
                 else { ce += 1; }
             }
             let aex: i64 = fc2_body_push_extra(inout b, ce, 0, CORE_PROOF_UNKNOWN, 0);
@@ -7816,10 +7816,10 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
                     }
                 }
                 var re: i64 = rs;
-                while re < be && tok_kind(toks, re) != TOK_SEMI && tok_kind(toks, re) != TOK_EOF {
-                    if tok_kind(toks, re) == TOK_LPAREN { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
+                while re < be && tok_kind(toks, re) != TOK_SEMI && !fc2_is_eof_at(toks, re) {
+                    if fc2_is_lparen_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LPAREN, TOK_RPAREN); }
                     else if tok_kind(toks, re) == TOK_LBRACKET { re = core_skip_balanced(toks, re, TOK_LBRACKET, TOK_RBRACKET); }
-                    else if tok_kind(toks, re) == TOK_LBRACE { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
+                    else if fc2_is_lbrace_at(toks, re) { re = core_skip_balanced(toks, re, TOK_LBRACE, TOK_RBRACE); }
                     else { re += 1; }
                 }
                 let val_nid: i64 = fc2_body_lower_val(inout b, toks, src, rs, re, do_opt);
@@ -7838,10 +7838,10 @@ fn fc2_body_lower_block_loop(inout b: Fc2Body, toks: i64, src: i64, bs: i64, be:
         // Fallback: expression statement up to ';'
         let es: i64 = p;
         var ee: i64 = es;
-        while ee < be && tok_kind(toks, ee) != TOK_SEMI && tok_kind(toks, ee) != TOK_EOF {
-            if tok_kind(toks, ee) == TOK_LPAREN { ee = core_skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); }
+        while ee < be && tok_kind(toks, ee) != TOK_SEMI && !fc2_is_eof_at(toks, ee) {
+            if fc2_is_lparen_at(toks, ee) { ee = core_skip_balanced(toks, ee, TOK_LPAREN, TOK_RPAREN); }
             else if tok_kind(toks, ee) == TOK_LBRACKET { ee = core_skip_balanced(toks, ee, TOK_LBRACKET, TOK_RBRACKET); }
-            else if tok_kind(toks, ee) == TOK_LBRACE { ee = core_skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); }
+            else if fc2_is_lbrace_at(toks, ee) { ee = core_skip_balanced(toks, ee, TOK_LBRACE, TOK_RBRACE); }
             else { ee += 1; }
         }
         if ee > es {
@@ -7859,10 +7859,10 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
     var b: Fc2Body = fc2_body_new();
     fc2_collect_enum_vals(inout b, toks, src);
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
+    while !fc2_is_eof_at(toks, p) {
         if tok_is_kw(toks, src, p, "export") && tok_is_kw(toks, src, p + 1, "module") {
             p += 2;
-            while tok_kind(toks, p) != TOK_SEMI && tok_kind(toks, p) != TOK_EOF {
+            while tok_kind(toks, p) != TOK_SEMI && !fc2_is_eof_at(toks, p) {
                 if tok_is_kw(toks, src, p, "resilient") {
                     b.abi_mode = CORE_ABI_RESILIENT;
                 }
@@ -7877,7 +7877,7 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
             if tok_kind(toks, q) == TOK_LBRACKET {
                 q = core_skip_balanced(toks, q, TOK_LBRACKET, TOK_RBRACKET);
             }
-            if tok_kind(toks, q) == TOK_LPAREN {
+            if fc2_is_lparen_at(toks, q) {
                 q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
             }
             var is_fallible: i64 = 0;
@@ -7891,7 +7891,7 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                 }
             }
             var eff_mask: i64 = CORE_EFF_NONE;
-            if tok_is_kw(toks, src, q, "using") && tok_kind(toks, q + 1) == TOK_LPAREN {
+            if tok_is_kw(toks, src, q, "using") && fc2_is_lparen_at(toks, q + 1) {
                 eff_mask = core_parse_cap_list(toks, src, q + 1);
                 q = core_skip_balanced(toks, q + 1, TOK_LPAREN, TOK_RPAREN);
             }
@@ -7899,14 +7899,14 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
             var tail: i64 = -1;
             while tok_is_kw(toks, src, q, "where") {
                 q += 1;
-                while tok_kind(toks, q) != TOK_LBRACE && tok_kind(toks, q) != TOK_SEMI && tok_kind(toks, q) != TOK_EOF {
+                while !fc2_is_lbrace_at(toks, q) && tok_kind(toks, q) != TOK_SEMI && !fc2_is_eof_at(toks, q) {
                     var is_static: i64 = 0;
                     if tok_is_kw(toks, src, q, "static") { is_static = 1; q += 1; }
                     if tok_is_kw(toks, src, q, "requires") {
                         q += 1;
                         var cs: i64 = q;
                         var ce: i64 = q;
-                        if tok_kind(toks, q) == TOK_LPAREN {
+                        if fc2_is_lparen_at(toks, q) {
                             let ap: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
                             let nk: i64 = tok_kind(toks, ap);
                             if nk == TOK_LBRACE || nk == TOK_SEMI || nk == TOK_COMMA || nk == TOK_EOF
@@ -7918,8 +7918,8 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                                 q = ap;
                             } else {
                                 var r: i64 = ap;
-                                while tok_kind(toks, r) != TOK_LBRACE && tok_kind(toks, r) != TOK_SEMI
-                                    && tok_kind(toks, r) != TOK_COMMA && tok_kind(toks, r) != TOK_EOF
+                                while !fc2_is_lbrace_at(toks, r) && tok_kind(toks, r) != TOK_SEMI
+                                    && tok_kind(toks, r) != TOK_COMMA && !fc2_is_eof_at(toks, r)
                                     && !tok_is_kw(toks, src, r, "requires") && !tok_is_kw(toks, src, r, "ensures")
                                     && !tok_is_kw(toks, src, r, "invariant") && !tok_is_kw(toks, src, r, "static")
                                     && !tok_is_kw(toks, src, r, "where") {
@@ -7933,8 +7933,8 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                             }
                         } else {
                             var r: i64 = q;
-                            while tok_kind(toks, r) != TOK_LBRACE && tok_kind(toks, r) != TOK_SEMI
-                                && tok_kind(toks, r) != TOK_COMMA && tok_kind(toks, r) != TOK_EOF
+                            while !fc2_is_lbrace_at(toks, r) && tok_kind(toks, r) != TOK_SEMI
+                                && tok_kind(toks, r) != TOK_COMMA && !fc2_is_eof_at(toks, r)
                                 && !tok_is_kw(toks, src, r, "requires") && !tok_is_kw(toks, src, r, "ensures")
                                 && !tok_is_kw(toks, src, r, "invariant") && !tok_is_kw(toks, src, r, "static")
                                 && !tok_is_kw(toks, src, r, "where") {
@@ -7951,7 +7951,7 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                             let anid: i64 = fc2_body_push_node(inout b, CORE_ASSERT, cs, CORE_TRAP_CONTRACT, aex);
                             fc2_body_append_link(inout b, inout head, inout tail, anid);
                         }
-                    } else if tok_kind(toks, q) == TOK_LPAREN {
+                    } else if fc2_is_lparen_at(toks, q) {
                         q = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
                     } else {
                         q += 1;
@@ -7959,7 +7959,7 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
                     if tok_kind(toks, q) == TOK_COMMA { q += 1; }
                 }
             }
-            if tok_kind(toks, q) == TOK_LBRACE {
+            if fc2_is_lbrace_at(toks, q) {
                 let end_b: i64 = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
                 let bh: i64 = fc2_body_lower_block(inout b, toks, src, q + 1, end_b - 1, do_opt);
                 let req_h: i64 = fc2_body_reverse_links(inout b, head);
@@ -7974,7 +7974,7 @@ fn fc2_body_lower_module(toks: i64, src: i64, do_opt: bool) -> Fc2Body using (FF
             if fc2_is_semi_at(toks, p) { p += 1; }
             continue;
         }
-        if tok_kind(toks, p) == TOK_LBRACE {
+        if fc2_is_lbrace_at(toks, p) {
             p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
@@ -8008,7 +8008,7 @@ fn fc2_body_dump_indent(out: i64, depth: i64) using (FFI) {
 fn fc2_body_dump_tok_span(toks: i64, src: i64, out: i64, start_pos: i64, end_pos: i64) using (FFI) {
     var p: i64 = start_pos;
     var first: bool = true;
-    while p < end_pos && tok_kind(toks, p) != TOK_EOF {
+    while p < end_pos && !fc2_is_eof_at(toks, p) {
         if !first {
             fmx_str_push_cstr(out, " ");
         }
@@ -8021,7 +8021,7 @@ fn fc2_body_dump_tok_span(toks: i64, src: i64, out: i64, start_pos: i64, end_pos
 fn fc2_body_dump_tok_span_ev(b: Fc2Body, toks: i64, src: i64, out: i64, start_pos: i64, end_pos: i64) using (FFI) {
     var p: i64 = start_pos;
     var first: bool = true;
-    while p < end_pos && tok_kind(toks, p) != TOK_EOF {
+    while p < end_pos && !fc2_is_eof_at(toks, p) {
         if !first {
             fmx_str_push_cstr(out, " ");
         }
@@ -8047,16 +8047,16 @@ fn fc2_body_dump_tok_span_ev(b: Fc2Body, toks: i64, src: i64, out: i64, start_po
                 emit_tok_text(toks, src, out, p);
                 fmx_str_push_cstr(out, " . { tag : ");
                 fmx_str_push_i64(out, ptag);
-                if p + 3 < end_pos && tok_kind(toks, p + 3) == TOK_LPAREN {
+                if p + 3 < end_pos && fc2_is_lparen_at(toks, p + 3) {
                     let p_end: i64 = core_skip_balanced(toks, p + 3, TOK_LPAREN, TOK_RPAREN);
                     var ap: i64 = p + 4;
                     var fidx: i64 = 0;
-                    while ap < p_end - 1 && tok_kind(toks, ap) != TOK_EOF {
+                    while ap < p_end - 1 && !fc2_is_eof_at(toks, ap) {
                         var ae: i64 = ap;
-                        while ae < p_end - 1 && tok_kind(toks, ae) != TOK_COMMA && tok_kind(toks, ae) != TOK_EOF {
-                            if tok_kind(toks, ae) == TOK_LPAREN { ae = core_skip_balanced(toks, ae, TOK_LPAREN, TOK_RPAREN); }
+                        while ae < p_end - 1 && tok_kind(toks, ae) != TOK_COMMA && !fc2_is_eof_at(toks, ae) {
+                            if fc2_is_lparen_at(toks, ae) { ae = core_skip_balanced(toks, ae, TOK_LPAREN, TOK_RPAREN); }
                             else if tok_kind(toks, ae) == TOK_LBRACKET { ae = core_skip_balanced(toks, ae, TOK_LBRACKET, TOK_RBRACKET); }
-                            else if tok_kind(toks, ae) == TOK_LBRACE { ae = core_skip_balanced(toks, ae, TOK_LBRACE, TOK_RBRACE); }
+                            else if fc2_is_lbrace_at(toks, ae) { ae = core_skip_balanced(toks, ae, TOK_LBRACE, TOK_RBRACE); }
                             else { ae += 1; }
                         }
                         if ae > ap {
@@ -8145,10 +8145,10 @@ fn fc2_body_dump_value(b: Fc2Body, val_nid: i64, toks: i64, src: i64, out: i64) 
         fmx_str_push_cstr(out, "expr(");
         var sp: i64 = ps;
         var first_alt: bool = true;
-        while sp < pe && tok_kind(toks, sp) != TOK_EOF {
+        while sp < pe && !fc2_is_eof_at(toks, sp) {
             var se: i64 = sp;
-            while se < pe && tok_kind(toks, se) != TOK_PIPE && tok_kind(toks, se) != TOK_EOF {
-                if tok_kind(toks, se) == TOK_LPAREN { se = core_skip_balanced(toks, se, TOK_LPAREN, TOK_RPAREN); }
+            while se < pe && tok_kind(toks, se) != TOK_PIPE && !fc2_is_eof_at(toks, se) {
+                if fc2_is_lparen_at(toks, se) { se = core_skip_balanced(toks, se, TOK_LPAREN, TOK_RPAREN); }
                 else { se += 1; }
             }
             if !first_alt {
@@ -9639,7 +9639,7 @@ fn extract_packed_atomic_field_tok(
             changed = true;
             continue;
         }
-        if tok_kind(toks, s) == TOK_LPAREN {
+        if fc2_is_lparen_at(toks, s) {
             let pe: i64 = skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN);
             if pe == e {
                 s += 1;
@@ -9650,7 +9650,7 @@ fn extract_packed_atomic_field_tok(
         }
         if tok_kind(toks, s) == TOK_AT && (tok_is_kw(toks, src, s + 1, "ptr_mut") || tok_is_kw(toks, src, s + 1, "ptr_of")) {
             let lp: i64 = s + 2;
-            if tok_kind(toks, lp) == TOK_LPAREN {
+            if fc2_is_lparen_at(toks, lp) {
                 let pe: i64 = skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
                 if pe == e {
                     s = lp + 1;
@@ -9666,7 +9666,7 @@ fn extract_packed_atomic_field_tok(
     }
     var base_tok: i64 = -1;
     var dot_pos: i64 = -1;
-    if tok_kind(toks, s) == TOK_LPAREN && tok_kind(toks, s + 1) == TOK_STAR && tok_kind(toks, s + 2) == TOK_IDENT && fc2_is_rparen_at(toks, s + 3) {
+    if fc2_is_lparen_at(toks, s) && tok_kind(toks, s + 1) == TOK_STAR && tok_kind(toks, s + 2) == TOK_IDENT && fc2_is_rparen_at(toks, s + 3) {
         base_tok = s + 2;
         dot_pos = s + 4;
     } else if tok_kind(toks, s) == TOK_IDENT {
@@ -9686,7 +9686,7 @@ fn check_packed_atomic_ops(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
     var packed_count: i64 = 0;
     var pending_packed: bool = false;
     var sp: i64 = 0;
-    while tok_kind(toks, sp) != TOK_EOF {
+    while !fc2_is_eof_at(toks, sp) {
         if tok_kind(toks, sp) == TOK_AT {
             if tok_is_kw(toks, src, sp + 1, "packed") {
                 pending_packed = true;
@@ -9794,7 +9794,7 @@ fn check_packed_atomic_ops(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
                     pp += 1;
                 }
                 var q: i64 = cur + 1;
-                while q < body_end - 1 && tok_kind(toks, q) != TOK_EOF {
+                while q < body_end - 1 && !fc2_is_eof_at(toks, q) {
                     if (tok_is_kw(toks, src, q, "let") || tok_is_kw(toks, src, q, "var")) && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) == TOK_COLON {
                         if packed_type_is_packed(toks, src, packed_structs, packed_count, q + 3) {
                             fmx_ast_push(packed_vars, 1, q + 1, 0, 0);
@@ -9806,7 +9806,7 @@ fn check_packed_atomic_ops(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
                         if tok_kind(toks, alp) == TOK_DOT && tok_kind(toks, alp + 1) == TOK_LBRACKET {
                             alp = skip_balanced(toks, alp + 1, TOK_LBRACKET, TOK_RBRACKET);
                         }
-                        if tok_kind(toks, alp) == TOK_LPAREN {
+                        if fc2_is_lparen_at(toks, alp) {
                             let arp_end: i64 = skip_balanced(toks, alp, TOK_LPAREN, TOK_RPAREN);
                             let a0_s: i64 = alp + 1;
                             let a0_e: i64 = find_expr_arg_end(toks, a0_s, arp_end - 1);
@@ -9882,10 +9882,10 @@ fn fc2_emit_closure_eff_body_json(
     var n_ops: i64 = 0;
     var p: i64 = body_s;
     let use_err: i64 = if eff_err_id > 0 { eff_err_id } else if fallback_err_id > 0 { fallback_err_id } else { 1 };
-    while p < body_e && tok_kind(stream, p) != TOK_EOF {
+    while p < body_e && !fc2_is_eof_at(stream, p) {
         // Skip nested closure literals (`fn(...) ... { ... }` / `=> ...`) so their
         // lexical effect scope is never conflated with the enclosing closure.
-        if tok_is_kw(stream, src, p, "fn") && p + 1 < body_e && tok_kind(stream, p + 1) == TOK_LPAREN {
+        if tok_is_kw(stream, src, p, "fn") && p + 1 < body_e && fc2_is_lparen_at(stream, p + 1) {
             var cp: i64 = skip_balanced(stream, p + 1, TOK_LPAREN, TOK_RPAREN);
             if cp < body_e && fc2_is_arrow_at(stream, cp) {
                 cp = skip_type_simple(stream, cp + 1);
@@ -9895,14 +9895,14 @@ fn fc2_emit_closure_eff_body_json(
             }
             cp = skip_using_clause(stream, src, cp);
             cp = skip_where_clause(stream, src, cp);
-            if cp < body_e && tok_kind(stream, cp) == TOK_LBRACE {
+            if cp < body_e && fc2_is_lbrace_at(stream, cp) {
                 p = skip_balanced(stream, cp, TOK_LBRACE, TOK_RBRACE);
                 continue;
             }
             if cp + 1 < body_e && tok_kind(stream, cp) == TOK_EQ && fc2_is_gt_at(stream, cp + 1) {
                 p = cp + 2;
                 var depth: i64 = 0;
-                while p < body_e && tok_kind(stream, p) != TOK_EOF {
+                while p < body_e && !fc2_is_eof_at(stream, p) {
                     let dk: i64 = tok_kind(stream, p);
                     if dk == TOK_LPAREN || dk == TOK_LBRACE || dk == TOK_LBRACKET {
                         depth += 1;
@@ -9941,7 +9941,7 @@ fn fc2_emit_closure_eff_body_json(
             // is recorded as a single isolated `catchExpr`.
             p += 1;
             var cdepth: i64 = 0;
-            while p < body_e && tok_kind(stream, p) != TOK_EOF {
+            while p < body_e && !fc2_is_eof_at(stream, p) {
                 let ck: i64 = tok_kind(stream, p);
                 if ck == TOK_LPAREN || ck == TOK_LBRACE || ck == TOK_LBRACKET {
                     cdepth += 1;
@@ -10437,9 +10437,7 @@ fn fc2_is_unary_prefix_at(toks: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn fc2_is_bool_binop_at(toks: i64, pos: i64) -> bool using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    return k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE
-        || k == TOK_GT || k == TOK_GE || k == TOK_ANDAND || k == TOK_OROR;
+    return fc2_is_cmp_op_at(toks, pos) || fc2_is_logical_binop_at(toks, pos);
 }
 
 fn fc2_skip_rparen_group_back(toks: i64, rpos: i64, min_pos: i64) -> i64 using (FFI) {
@@ -10460,4 +10458,150 @@ fn fc2_skip_rparen_group_back(toks: i64, rpos: i64, min_pos: i64) -> i64 using (
         q -= 1;
     }
     return rpos;
+}
+
+// ============================================================================
+// Remaining Operator, Compound-Assignment, Literal, and Semantic Primitives
+// ============================================================================
+
+fn fc2_is_eqeq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_EQEQ;
+}
+
+fn fc2_is_ne_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_NE;
+}
+
+fn fc2_is_le_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_LE;
+}
+
+fn fc2_is_ge_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_GE;
+}
+
+fn fc2_is_andand_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_ANDAND;
+}
+
+fn fc2_is_oror_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_OROR;
+}
+
+fn fc2_is_slash_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SLASH;
+}
+
+fn fc2_is_percent_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_PERCENT;
+}
+
+fn fc2_is_shl_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SHL;
+}
+
+fn fc2_is_shr_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SHR;
+}
+
+fn fc2_is_caret_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_CARET;
+}
+
+fn fc2_is_plus_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_PLUS_EQ;
+}
+
+fn fc2_is_minus_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_MINUS_EQ;
+}
+
+fn fc2_is_star_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_STAR_EQ;
+}
+
+fn fc2_is_slash_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SLASH_EQ;
+}
+
+fn fc2_is_percent_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_PERCENT_EQ;
+}
+
+fn fc2_is_amp_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_AMP_EQ;
+}
+
+fn fc2_is_pipe_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_PIPE_EQ;
+}
+
+fn fc2_is_caret_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_CARET_EQ;
+}
+
+fn fc2_is_shl_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SHL_EQ;
+}
+
+fn fc2_is_shr_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_SHR_EQ;
+}
+
+fn fc2_is_byte_str_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_BYTE_STR;
+}
+
+fn fc2_is_ml_str_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_ML_STR;
+}
+
+fn fc2_is_bad_lit_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_BAD_LIT;
+}
+
+fn fc2_is_compound_assign_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_plus_eq_at(toks, pos)
+        || fc2_is_minus_eq_at(toks, pos)
+        || fc2_is_star_eq_at(toks, pos)
+        || fc2_is_slash_eq_at(toks, pos)
+        || fc2_is_percent_eq_at(toks, pos)
+        || fc2_is_amp_eq_at(toks, pos)
+        || fc2_is_pipe_eq_at(toks, pos)
+        || fc2_is_caret_eq_at(toks, pos)
+        || fc2_is_shl_eq_at(toks, pos)
+        || fc2_is_shr_eq_at(toks, pos);
+}
+
+fn fc2_is_assign_op_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_eq_at(toks, pos) || fc2_is_compound_assign_at(toks, pos);
+}
+
+fn fc2_is_logical_binop_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_andand_at(toks, pos) || fc2_is_oror_at(toks, pos);
+}
+
+fn fc2_is_eq_cmp_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_eqeq_at(toks, pos) || fc2_is_ne_at(toks, pos);
+}
+
+fn fc2_is_ord_cmp_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_lt_at(toks, pos)
+        || fc2_is_le_at(toks, pos)
+        || fc2_is_gt_at(toks, pos)
+        || fc2_is_ge_at(toks, pos);
+}
+
+fn fc2_is_cmp_op_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_eq_cmp_at(toks, pos) || fc2_is_ord_cmp_at(toks, pos);
+}
+
+fn fc2_is_any_str_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_str_at(toks, pos)
+        || fc2_is_ml_str_at(toks, pos)
+        || fc2_is_byte_str_at(toks, pos);
+}
+
+fn fc2_is_range_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_dot_at(toks, pos) && fc2_is_dot_at(toks, pos + 1);
 }
