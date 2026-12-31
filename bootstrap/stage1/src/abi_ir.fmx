@@ -1054,33 +1054,21 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
         if include_internal && ctx >= 0 && fmx_str_len(fmx_ast_a(ctx, CTX_CLOSURES)) > 0 {
             return true;
         }
-        var p: i64 = 0;
-        while true {
-            var pk: i64 = tok_kind(toks, p);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_AT {
-                p = skip_decorator(toks, p);
-                continue;
-            }
-            var is_pub: bool = false;
-            if tok_is_kw(toks, src, p, "pub") {
-                is_pub = true;
-                p += 1;
-                pk = tok_kind(toks, p);
-            }
-            if tok_is_kw(toks, src, p, "type") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_EQ {
-                if (include_internal || is_pub) && tok_is_kw(toks, src, p + 3, "fn") && tok_kind(toks, p + 4) == TOK_LPAREN {
+        let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+        var di: i64 = 0;
+        while di < v2.n_decls {
+            if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_TYPE {
+                let type_kw: i64 = fmx_ast_a(v2.decls, di);
+                let rhs_pos: i64 = fmx_ast_c(v2.decls, di);
+                let is_pub: bool = type_kw > 0 && tok_is_kw(toks, src, type_kw - 1, "pub");
+                if (include_internal || is_pub) && tok_is_kw(toks, src, rhs_pos, "fn") && tok_kind(toks, rhs_pos + 1) == TOK_LPAREN {
+                    fc2_module_free(v2);
                     return true;
                 }
-                p = skip_extern_decl(toks, p + 1);
-                continue;
             }
-            if pk == TOK_LBRACE {
-                p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-            p += 1;
+            di += 1;
         }
+        fc2_module_free(v2);
     }
     return false;
 }
@@ -1666,35 +1654,22 @@ fn abi_find_struct_idx(amod: AbiModule, toks: i64, src: i64, name_pos: i64) -> i
     return -1;
 }
 
-fn abi_collect_type_aliases(toks: i64, src: i64, aliases: i64) -> i64 using (FFI) {
+fn abi_collect_type_aliases(v2: FcoreV2Module, toks: i64, src: i64, aliases: i64) -> i64 using (FFI) {
     var n: i64 = 0;
-    var p: i64 = 0;
-    while true {
-        var pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_AT {
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        var is_pub: i64 = 0;
-        if tok_is_kw(toks, src, p, "pub") {
-            is_pub = 1;
-            p += 1;
-            pk = tok_kind(toks, p);
-        }
-        if tok_is_kw(toks, src, p, "type") && tok_kind(toks, p + 1) == TOK_IDENT && tok_kind(toks, p + 2) == TOK_EQ {
-            if !tok_is_kw(toks, src, p + 3, "using") {
-                fmx_ast_push(aliases, is_pub, p + 1, p + 3, 0);
-                n += 1;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_TYPE {
+            let type_kw: i64 = fmx_ast_a(v2.decls, di);
+            let name_pos: i64 = fmx_ast_b(v2.decls, di);
+            let rhs_pos: i64 = fmx_ast_c(v2.decls, di);
+            var is_pub: i64 = 0;
+            if type_kw > 0 && tok_is_kw(toks, src, type_kw - 1, "pub") {
+                is_pub = 1;
             }
-            p = skip_extern_decl(toks, p + 1);
-            continue;
+            fmx_ast_push(aliases, is_pub, name_pos, rhs_pos, 0);
+            n += 1;
         }
-        if pk == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        p += 1;
+        di += 1;
     }
     return n;
 }
@@ -1994,7 +1969,8 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
         n_res_reach: 0,
         flags: 0,
     };
-    cl.n_aliases = abi_collect_type_aliases(toks, src, cl.aliases);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, -1);
+    cl.n_aliases = abi_collect_type_aliases(v2, toks, src, cl.aliases);
 
     // 1. Seed exported function signatures (params + return + fallible err type).
     var fi: i64 = 0;
@@ -2021,44 +1997,26 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
         fi += 1;
     }
 
-    // 2. Seed exported static declarations (`pub` / `export` / `export "C" static`).
-    var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if tok_kind(toks, p) == TOK_AT {
-            p = skip_decorator(toks, p);
-            continue;
-        }
-        var is_exp: bool = false;
-        if tok_is_kw(toks, src, p, "pub") {
-            is_exp = true;
-            p += 1;
-        }
-        if tok_is_kw(toks, src, p, "export") {
-            is_exp = true;
-            p += 1;
-            if tok_kind(toks, p) == TOK_STR {
+    // 2. Seed exported static declarations (`pub` / `export` / `export "C" static`) via FcoreV2 decls.
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_GLOBAL {
+            let dflags: i64 = fmx_ast_c(v2.decls, di);
+            if (dflags & FC2_DFLAG_CONST) == 0 && (dflags & (FC2_DFLAG_PUB | FC2_DFLAG_EXPORT)) != 0 {
+                var p: i64 = fmx_ast_b(v2.decls, di) + 1;
+                if tok_is_kw(toks, src, p, "var") {
+                    p += 1;
+                }
                 p += 1;
+                if tok_kind(toks, p) == TOK_COLON {
+                    p += 1;
+                }
+                let _end_p: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, p);
             }
         }
-        if is_exp && tok_is_kw(toks, src, p, "static") {
-            p += 1;
-            if tok_is_kw(toks, src, p, "var") {
-                p += 1;
-            }
-            p += 1;
-            if tok_kind(toks, p) == TOK_COLON {
-                p += 1;
-            }
-            let _end_p: i64 = abi_cl_walk_tok_type(amod, toks, src, inout cl, p);
-            p = skip_extern_decl(toks, p);
-            continue;
-        }
-        if tok_kind(toks, p) == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        p += 1;
+        di += 1;
     }
+    fc2_module_free(v2);
 
     // 3. Seed intentionally-public ABI contracts (`frozen` / `resilient` types).
     var si: i64 = 0;
