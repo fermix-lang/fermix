@@ -28,8 +28,11 @@ fn core_skip_balanced(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64
     }
     var p: i64 = pos + 1;
     var depth: i64 = 1;
-    while tok_kind(toks, p) != TOK_EOF && depth > 0 {
+    while depth > 0 {
         let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF {
+            break;
+        }
         if k == open_tok {
             depth += 1;
         } else if k == close_tok {
@@ -48,13 +51,10 @@ fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if pos < 0 {
         return false;
     }
-    if tok_is_kw(toks, src, pos, "unit") {
+    if abi_classify_prim(toks, src, pos) == ABI_PRIM_VOID {
         return true;
     }
-    if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {
-        return true;
-    }
-    return tok_is_kw(toks, src, pos, "void");
+    return tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN;
 }
 
 fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) {
@@ -105,7 +105,7 @@ fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if is_extern_c_fn_ptr_type(toks, src, p) {
             return core_skip_type(toks, src, p + 2);
         }
-        if tok_is_kw(toks, src, p, "sink") && tok_is_kw(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+        if is_owned_closure_type(toks, src, p) {
             return core_skip_type(toks, src, p + 1);
         }
         if tok_is_kw(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
@@ -134,8 +134,11 @@ fn core_find_expr_end(toks: i64, pos: i64, stop_at_lbrace: bool) -> i64 using (F
     var par: i64 = 0;
     var brk: i64 = 0;
     var brc: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
+    while true {
         let k: i64 = tok_kind(toks, p);
+        if k == TOK_EOF {
+            break;
+        }
         if k == TOK_LPAREN {
             par += 1;
         } else if k == TOK_RPAREN {
@@ -717,6 +720,56 @@ fn core_eval_const_int(
     return res;
 }
 
+fn core_populate_const_range(
+    inout bm: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    start_p: i64,
+    end_p: i64,
+    skip_braces: bool,
+    env: i64,
+    inout env_head: i64,
+    out_scratch: i64
+) using (FFI) {
+    var p: i64 = start_p;
+    while end_p < 0 || p < end_p {
+        let pk: i64 = tok_kind(toks, p);
+        if pk == TOK_EOF {
+            break;
+        }
+        if skip_braces && pk == TOK_LBRACE {
+            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+            let cname: i64 = p + 1;
+            var q: i64 = cname + 1;
+            var kq: i64 = TOK_EOF;
+            while end_p < 0 || q < end_p {
+                kq = tok_kind(toks, q);
+                if kq == TOK_EQ || kq == TOK_SEMI || kq == TOK_EOF {
+                    break;
+                }
+                q += 1;
+            }
+            if (end_p < 0 || q < end_p) && kq == TOK_EQ {
+                let rhs_s: i64 = q + 1;
+                var rhs_e: i64 = core_find_expr_end(toks, rhs_s, false);
+                if end_p >= 0 && rhs_e > end_p {
+                    rhs_e = end_p;
+                }
+                let ev: i64 = core_eval_const_int_in(inout bm, toks, src, rhs_s, rhs_e, env, env_head, out_scratch);
+                if fmx_ast_tag(out_scratch, ev) != 0 && fmx_ast_b(out_scratch, ev) == rhs_e {
+                    env_head = fmx_ast_push(env, cname, fmx_ast_a(out_scratch, ev), 0, env_head);
+                }
+                p = rhs_e;
+                continue;
+            }
+        }
+        p += 1;
+    }
+}
+
 fn core_populate_const_env(
     inout bm: FcoreV2Module,
     toks: i64,
@@ -727,67 +780,9 @@ fn core_populate_const_env(
     out_scratch: i64
 ) -> i64 using (FFI) {
     var env_head: i64 = -1;
-    var p: i64 = 0;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
-            break;
-        }
-        if pk == TOK_LBRACE {
-            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let cname: i64 = p + 1;
-            var q: i64 = cname + 1;
-            var kq: i64 = tok_kind(toks, q);
-            while kq != TOK_EQ && kq != TOK_SEMI && kq != TOK_EOF {
-                q += 1;
-                kq = tok_kind(toks, q);
-            }
-            if kq == TOK_EQ {
-                let rhs_s: i64 = q + 1;
-                let rhs_e: i64 = core_find_expr_end(toks, rhs_s, false);
-                let ev: i64 = core_eval_const_int_in(inout bm, toks, src, rhs_s, rhs_e, env, env_head, out_scratch);
-                if fmx_ast_tag(out_scratch, ev) != 0 && fmx_ast_b(out_scratch, ev) == rhs_e {
-                    env_head = fmx_ast_push(env, cname, fmx_ast_a(out_scratch, ev), 0, env_head);
-                }
-                p = rhs_e;
-                if tok_kind(toks, p) == TOK_SEMI {
-                    p += 1;
-                }
-                continue;
-            }
-        }
-        p += 1;
-    }
+    core_populate_const_range(inout bm, toks, src, 0, -1, true, env, inout env_head, out_scratch);
     if fn_lb >= 0 {
-        var lp: i64 = fn_lb + 1;
-        while lp < expr_s && tok_kind(toks, lp) != TOK_EOF {
-            if tok_is_kw(toks, src, lp, "const") && tok_kind(toks, lp + 1) == TOK_IDENT {
-                let cname: i64 = lp + 1;
-                var q: i64 = cname + 1;
-                var kq: i64 = tok_kind(toks, q);
-                while q < expr_s && kq != TOK_EQ && kq != TOK_SEMI && kq != TOK_EOF {
-                    q += 1;
-                    kq = tok_kind(toks, q);
-                }
-                if q < expr_s && kq == TOK_EQ {
-                    let rhs_s: i64 = q + 1;
-                    var rhs_e: i64 = core_find_expr_end(toks, rhs_s, false);
-                    if rhs_e > expr_s {
-                        rhs_e = expr_s;
-                    }
-                    let ev: i64 = core_eval_const_int_in(inout bm, toks, src, rhs_s, rhs_e, env, env_head, out_scratch);
-                    if fmx_ast_tag(out_scratch, ev) != 0 && fmx_ast_b(out_scratch, ev) == rhs_e {
-                        env_head = fmx_ast_push(env, cname, fmx_ast_a(out_scratch, ev), 0, env_head);
-                    }
-                    lp = rhs_e + 1;
-                    continue;
-                }
-            }
-            lp += 1;
-        }
+        core_populate_const_range(inout bm, toks, src, fn_lb + 1, expr_s, false, env, inout env_head, out_scratch);
     }
     return env_head;
 }
@@ -864,8 +859,11 @@ fn core_fixed_array_len_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         let end_p: i64 = core_skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
         var p: i64 = pos + 1;
         var depth: i64 = 0;
-        while p < end_p - 1 && tok_kind(toks, p) != TOK_EOF {
+        while p < end_p - 1 {
             let k: i64 = tok_kind(toks, p);
+            if k == TOK_EOF {
+                break;
+            }
             if k == TOK_LBRACKET || k == TOK_LPAREN {
                 depth += 1;
             } else if k == TOK_RBRACKET || k == TOK_RPAREN {
@@ -887,10 +885,21 @@ fn core_fixed_array_len_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 
 fn core_fixed_array_len_val(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     let lp: i64 = core_fixed_array_len_pos(toks, src, pos);
-    if lp >= 0 && tok_kind(toks, lp) == TOK_INT {
-        return fmx_ast_c(toks, lp);
+    if lp < 0 {
+        return -1;
     }
-    return -1;
+    var bm: FcoreV2Module = fc2_module_new();
+    var eid_raw: i64 = -1;
+    let _np: i64 = fc2_parse_expr_primary(inout bm, toks, src, lp, lp + 1, -1, inout eid_raw, 0);
+    var res: i64 = -1;
+    if eid_raw >= 0 {
+        let eid: ExprId = expr_id_new(eid_raw);
+        if fc2_expr_op(bm, eid) == FC2_EXPR_CONST_INT {
+            res = fc2_expr_aux(bm, eid);
+        }
+    }
+    fc2_module_free(bm);
+    return res;
 }
 
 fn core_skip_fixed_array_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
@@ -934,8 +943,11 @@ fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -
         var q: i64 = lb + 1;
         var depth: i64 = 0;
         var expect_field: bool = true;
-        while q < rb - 1 && tok_kind(toks, q) != TOK_EOF {
+        while q < rb - 1 {
             let k: i64 = tok_kind(toks, q);
+            if k == TOK_EOF {
+                break;
+            }
             if depth == 0 && expect_field {
                 if k != TOK_IDENT {
                     return false;
@@ -964,7 +976,7 @@ fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -
                 }
             } else if depth == 0 && k == TOK_SEMI {
                 return false;
-            } else if depth == 0 && k == TOK_EQ && tok_kind(toks, q + 1) == TOK_GT {
+            } else if depth == 0 && core_is_fat_arrow(toks, q) {
                 return false;
             } else if depth == 0 && k == TOK_COMMA {
                 expect_field = true;
