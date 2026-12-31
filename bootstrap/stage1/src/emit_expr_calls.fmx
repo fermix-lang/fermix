@@ -312,11 +312,24 @@ fn is_lvalue_call_arg(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn is_extern_c_fn(stream: i64, src: i64, ctx: i64, name_pos: i64) -> bool using (FFI) {
-    var m: FcoreV2Module = fcore_v2_build(stream, src, ctx);
-    let fid: FnId = fc2_find_fn_sig_id(m, stream, src, sym_id_new(name_pos));
-    let is_ext: bool = fn_id_is_valid(fid) && (fc2_fn_abi_flags(m, fid) & FC2_FN_FLAG_EXTERN_C) != 0;
-    fc2_module_free(m);
-    return is_ext;
+    var q: i64 = 0;
+    while true {
+        let qk: i64 = tok_kind(stream, q);
+        if qk == TOK_EOF {
+            break;
+        }
+        if qk == TOK_LBRACE {
+            q = core_skip_balanced(stream, q, TOK_LBRACE, TOK_RBRACE);
+            continue;
+        }
+        if fc2_tok_eq_cstr(stream, src, q, "extern") && tok_kind(stream, q + 1) == TOK_STR && fc2_tok_eq_cstr(stream, src, q + 2, "fn") && tok_kind(stream, q + 3) == TOK_IDENT {
+            if tok_eq_tok(stream, src, q + 3, name_pos) {
+                return true;
+            }
+        }
+        q += 1;
+    }
+    return false;
 }
 
 
@@ -1057,13 +1070,26 @@ fn emit_call_args_from(
         } else {
             var u_def: i64 = ctx_find_fn_def_name_pos(ctx, stream, src, fn_name_pos);
             if u_def < 0 {
-                var um: FcoreV2Module = fcore_v2_build(stream, src, ctx);
-                let ufid: FnId = fc2_find_fn_sig_id(um, stream, src, sym_id_new(fn_name_pos));
-                if fn_id_is_valid(ufid) {
-                    ulp = fc2_fn_lparen_pos(um, ufid);
+                var sp: i64 = 0;
+                while true {
+                    let spk: i64 = tok_kind(stream, sp);
+                    if spk == TOK_EOF {
+                        break;
+                    }
+                    if spk == TOK_LBRACE {
+                        sp = core_skip_balanced(stream, sp, TOK_LBRACE, TOK_RBRACE);
+                        continue;
+                    }
+                    if fc2_tok_eq_cstr(stream, src, sp, "fn") || fc2_tok_eq_cstr(stream, src, sp, "subscript") {
+                        if tok_eq_tok(stream, src, sp + 1, fn_name_pos) {
+                            u_def = sp + 1;
+                            break;
+                        }
+                    }
+                    sp += 1;
                 }
-                fc2_module_free(um);
-            } else {
+            }
+            if u_def >= 0 {
                 ulp = u_def + 1;
                 let after_generic: i64 = skip_slice_type(stream, src, ulp);
                 if after_generic != ulp {
