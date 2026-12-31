@@ -119,31 +119,6 @@ fn ir_is_cmp_op(k: i64) -> bool {
     return k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE;
 }
 
-fn ir_skip_item_body_or_semi(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = start;
-    while (limit < 0 || p < limit) {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LBRACE {
-            return core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-        }
-        if k == TOK_SEMI {
-            return p + 1;
-        }
-        if k == TOK_EOF {
-            break;
-        }
-        p += 1;
-    }
-    return p;
-}
-
-fn ir_consume_semi(toks: i64, pos: i64) -> i64 using (FFI) {
-    if tok_kind(toks, pos) == TOK_SEMI {
-        return pos + 1;
-    }
-    return pos;
-}
-
 fn core_iv_init_param_type(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64, ty_pos: i64) -> i64 using (FFI) {
     while true {
         let tk: i64 = tok_kind(toks, ty_pos);
@@ -1202,7 +1177,7 @@ fn ir_collect_module_matches(inout bm: FcoreV2Module, inout itab: IrIntervalTabl
     while true {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_EOF { break; }
-        if k == TOK_IDENT && ir_ident_slice_eq(toks, src, p, "match") && (p == 0 || tok_kind(toks, p - 1) != TOK_DOT) {
+        if k == TOK_IDENT && ir_ident_slice_eq(toks, src, p, "match") && !fc2_is_member_base_at(toks, p) {
             var match_next_p: i64 = p + 1;
             let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, p, 999999999, inout match_next_p);
             if msid >= 0 && fc2_mod_stmt_kind(bm, msid) == FC2_STMT_MATCH_STMT {
@@ -1287,7 +1262,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
                         p = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
                     }
                 }
-                p = ir_consume_semi(toks, p);
+                p = fc2_skip_opt_semi(toks, p);
             }
             continue;
         }
@@ -1311,7 +1286,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
         }
         let is_export: bool = fmx_str_slice_eq_cstr(src, st, ln, "export") != 0;
         if is_export && fc2_tok_eq_cstr(toks, src, p + 1, "module") {
-            p = ir_consume_semi(toks, fc2_scan_mod_semi(toks, p + 2, 999999999));
+            p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p + 2, 999999999));
             continue;
         }
         if is_export || fmx_str_slice_eq_cstr(src, st, ln, "pub") != 0 {
@@ -1322,13 +1297,13 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
             continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "ghost") != 0 {
-            p = ir_skip_item_body_or_semi(toks, p + 1, -1);
+            p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p + 1, 999999999));
             continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "extern") != 0
             || fmx_str_slice_eq_cstr(src, st, ln, "static") != 0
             || fmx_str_slice_eq_cstr(src, st, ln, "type") != 0 {
-            p = ir_consume_semi(toks, fc2_scan_mod_semi(toks, p, 999999999));
+            p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p, 999999999));
             continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "fn") != 0 {
@@ -1341,10 +1316,10 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
                 if fc2_fn_hdr_has_block_body(bm, hi) {
                     p = fc2_fn_hdr_body_end(bm, hi);
                 } else {
-                    p = ir_skip_item_body_or_semi(toks, fc2_fn_hdr_body_pos(bm, hi), -1);
+                    p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, fc2_fn_hdr_body_pos(bm, hi), 999999999));
                 }
             } else {
-                p = ir_skip_item_body_or_semi(toks, p, -1);
+                p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p, 999999999));
             }
             continue;
         }
@@ -1367,7 +1342,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
                 }
                 p = fc2_impl_body_rb(bm, iid);
             } else {
-                p = ir_skip_item_body_or_semi(toks, p, -1);
+                p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p, 999999999));
             }
             continue;
         }
@@ -1376,7 +1351,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
             || fmx_str_slice_eq_cstr(src, st, ln, "interface") != 0
             || fmx_str_slice_eq_cstr(src, st, ln, "resilient") != 0
             || fmx_str_slice_eq_cstr(src, st, ln, "frozen") != 0 {
-            p = ir_skip_item_body_or_semi(toks, p, -1);
+            p = fc2_skip_opt_semi(toks, fc2_scan_mod_semi(toks, p, 999999999));
             continue;
         }
         p += 1;
