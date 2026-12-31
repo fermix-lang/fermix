@@ -1248,8 +1248,7 @@ fn check_subscript_borrow_expr_span(
                             let mut_sub: i64 = find_subscript_decl_for_type(toks, src, ctx, tp, nargs, 1, inout s_impl, inout s_mut, inout s_ptr, inout s_rtp);
                             let ro_sub: i64 = find_subscript_decl_for_type(toks, src, ctx, tp, nargs, -1, inout s_impl, inout s_mut, inout s_ptr, inout s_rtp);
                             let is_inout_arg: bool = p > start_p && cty_is_kw(toks, src, p - 1, "inout");
-                            let op: i64 = tok_kind(toks, after_lb);
-                            let is_assign: bool = is_assign_op_tok(op) && !fc2_is_fat_arrow_at(toks, after_lb);
+                            let is_assign: bool = fc2_is_assign_op_at(toks, after_lb) && !fc2_is_fat_arrow_at(toks, after_lb);
                             if is_inout_arg {
                                 if is_mut == 1 && mut_sub < 0 && ro_sub >= 0 {
                                     emit_diag_ident_with_hint(
@@ -3715,14 +3714,14 @@ fn is_dot_enum_lead_pos(toks: i64, src: i64, dot_pos: i64) -> bool using (FFI) {
     if dot_pos <= 0 {
         return true;
     }
-    let pk: i64 = tok_kind(toks, dot_pos - 1);
-    if pk == TOK_RPAREN || pk == TOK_RBRACKET || pk == TOK_RBRACE
-        || pk == TOK_INT || pk == TOK_FLOAT || pk == TOK_STR || pk == TOK_ML_STR || pk == TOK_BYTE_STR
-        || pk == TOK_QUESTION || pk == TOK_DOT {
+    let prev_p: i64 = dot_pos - 1;
+    if fc2_is_rparen_at(toks, prev_p) || fc2_is_rbracket_at(toks, prev_p) || fc2_is_rbrace_at(toks, prev_p)
+        || fc2_is_int_at(toks, prev_p) || fc2_is_float_at(toks, prev_p) || fc2_is_any_str_at(toks, prev_p)
+        || fc2_is_question_at(toks, prev_p) || fc2_is_dot_at(toks, prev_p) {
         return false;
     }
-    if pk == TOK_IDENT {
-        return is_dot_enum_lead_kw(toks, src, dot_pos - 1);
+    if fc2_is_ident_at(toks, prev_p) {
+        return is_dot_enum_lead_kw(toks, src, prev_p);
     }
     return true;
 }
@@ -3953,13 +3952,12 @@ fn de_scan_expr(
         var first_cmp: i64 = -1;
         var sq_op: i64 = s;
         while sq_op < e {
-            let sq_ok: i64 = tok_kind(toks, sq_op);
-            if sq_ok == TOK_OROR || sq_ok == TOK_ANDAND {
+            if fc2_is_logical_binop_at(toks, sq_op) {
                 errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, s, sq_op, -1, rewrites, inout rw_n);
                 errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, sq_op + 1, e, -1, rewrites, inout rw_n);
                 return errs;
             }
-            if first_cmp < 0 && (sq_ok == TOK_EQEQ || sq_ok == TOK_NE) {
+            if first_cmp < 0 && fc2_is_eq_cmp_at(toks, sq_op) {
                 first_cmp = sq_op;
             }
             sq_op = ct_step_balanced_any(toks, sq_op);
@@ -3977,15 +3975,14 @@ fn de_scan_expr(
     if is_dot_enum_lead_pos(toks, src, s) {
         var np: i64 = s + 2;
         if np < e {
-            let npk: i64 = tok_kind(toks, np);
-            if npk == TOK_EQEQ || npk == TOK_NE {
+            if fc2_is_eq_cmp_at(toks, np) {
                 let rhs_enum: i64 = de_infer_expr_enum(inout bm, ctx, toks, src, tenv, thead, np + 1, e);
                 errs += de_record_rewrite(ctx, rewrites, inout rw_n, toks, src, diag_out, fn_pos, s, rhs_enum);
                 errs += de_scan_expr(inout bm, toks, src, ctx, diag_out, tenv, thead, fn_pos, fn_ret_tp, fn_err_tp, np + 1, e, -1, rewrites, inout rw_n);
                 return errs;
             }
             errs += de_record_rewrite(ctx, rewrites, inout rw_n, toks, src, diag_out, fn_pos, s, expected_enum);
-            if npk == TOK_LPAREN {
+            if fc2_is_lparen_at(toks, np) {
                 let rp_end: i64 = ct_group_end_paren(toks, np);
                 var ap: i64 = np + 1;
                 while ap < rp_end - 1 {
@@ -3994,7 +3991,7 @@ fn de_scan_expr(
                     ap = ae + 1;
                 }
                 np = rp_end;
-            } else if np + 1 < e && npk == TOK_DOT {
+            } else if np + 1 < e && fc2_is_dot_at(toks, np) {
                 let rb_end: i64 = ct_group_end_brace(toks, np + 1);
                 if rb_end > np + 1 {
                     var fp: i64 = np + 2;
