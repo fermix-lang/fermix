@@ -44,7 +44,7 @@ class UnitAndClosureContractTests(unittest.TestCase):
         abi_text = (SRC_DIR / "abi_ir.fmx").read_text(encoding="utf-8")
         self.assertIn("import ir_const;", abi_text)
         self.assertIn(
-            'if tok_is_kw(toks, src, pos, "unit") || tok_is_kw(toks, src, pos, "void") { return ABI_PRIM_VOID; }',
+            'if fc2_tok_eq_cstr(toks, src, pos, "unit") || fc2_tok_eq_cstr(toks, src, pos, "void") { return ABI_PRIM_VOID; }',
             abi_text,
         )
         self.assertIn("core_is_unit_type_tok(toks, src, ret_ok_pos)", abi_text)
