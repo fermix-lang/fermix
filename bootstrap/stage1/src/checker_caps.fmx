@@ -1022,7 +1022,362 @@ fn check_raw_cap(
     return 1;
 }
 
+fn cap_is_ident_start_byte(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+fn check_scoped_raw_expr_v2(
+    bm: FcoreV2Module,
+    eid: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    name_pos: i64,
+    flags: i64,
+    depth: i64
+) -> i64 using (FFI) {
+    if eid < 0 || depth > 64 {
+        return 0;
+    }
+    let ed: ExprId = expr_id_new(eid);
+    let op: i64 = fc2_expr_op(bm, ed);
+    var errs: i64 = 0;
+    if op == FC2_EXPR_IDENT {
+        let t: i64 = fc2_expr_aux(bm, ed);
+        if t >= 0 && cap_tok_eq(toks, src, t, "raw") {
+            let nb: i64 = fmx_str_byte_at(src, fmx_ast_a(toks, t + 1));
+            if nb == 123 {
+                emit_diag_with_hint(diag_out, src, toks, t, "E2006", name_pos, "unscoped `raw { ... }` block is forbidden", "specify explicit capabilities such as `raw(Mem)`, `raw(FFI)`, or `raw(Asm)`");
+            } else {
+                emit_diag_with_hint(diag_out, src, toks, t, "E2006", name_pos, "unscoped `raw` is forbidden", "`raw` is a reserved keyword for capability-scoped unsafe blocks (e.g. `raw(Mem) { ... }`); rename this identifier");
+            }
+            return 1;
+        }
+        return 0;
+    }
+    if op == FC2_EXPR_CALL {
+        let callee: i64 = fc2_expr_aux(bm, ed);
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if callee >= 0 && cap_tok_eq(toks, src, callee, "raw") {
+            if argc <= 0 {
+                emit_diag_with_hint(diag_out, src, toks, callee, "E2006", name_pos, "empty `raw()` capability list is forbidden", "list at least one capability inside `raw(...)`, e.g. `raw(Mem)`");
+                return 1;
+            }
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = if a_start >= 0 { fc2_expr_arg_expr_id(bm, a_start + ai) } else { -1 };
+                if aeid >= 0 && fc2_expr_op(bm, expr_id_new(aeid)) == FC2_EXPR_IDENT {
+                    errs += check_raw_cap(toks, src, diag_out, fc2_expr_aux(bm, expr_id_new(aeid)), name_pos, flags);
+                }
+                ai += 1;
+            }
+            return errs;
+        }
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                errs += check_scoped_raw_expr_v2(bm, aeid, toks, src, diag_out, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                errs += check_scoped_raw_expr_v2(bm, aeid, toks, src, diag_out, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                errs += check_scoped_raw_expr_v2(bm, aeid, toks, src, diag_out, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_FIELD || op == FC2_EXPR_CAST || op == FC2_EXPR_TRY || op == FC2_EXPR_AWAIT || op == FC2_EXPR_VSETVL || op == FC2_EXPR_CLOSURE || op == FC2_EXPR_MATCH_EXPR {
+        return check_scoped_raw_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+    }
+    if op == FC2_EXPR_IF_EXPR {
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_rhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_aux(bm, ed), toks, src, diag_out, name_pos, flags, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_INDEX || op == FC2_EXPR_SLICE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE || op == FC2_EXPR_STRUCT_UPDATE {
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+        errs += check_scoped_raw_expr_v2(bm, fc2_expr_rhs(bm, ed).idx, toks, src, diag_out, name_pos, flags, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_ARRAY_LIT || op == FC2_EXPR_TUPLE || op == FC2_EXPR_STRUCT_LIT {
+        let first_el: i64 = fc2_expr_lhs(bm, ed).idx;
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if first_el >= 0 && argc > 0 {
+            var ei: i64 = first_el;
+            while ei < eid {
+                errs += check_scoped_raw_expr_v2(bm, ei, toks, src, diag_out, name_pos, flags, depth + 1);
+                ei += 1;
+            }
+        }
+        return errs;
+    }
+    return 0;
+}
+
+fn check_scoped_raw_span_v2(
+    inout bm: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    es: i64,
+    ee: i64,
+    name_pos: i64,
+    flags: i64
+) -> i64 using (FFI) {
+    if es < 0 || es >= ee {
+        return 0;
+    }
+    var has_raw: bool = false;
+    var scan_q: i64 = es;
+    while scan_q < ee {
+        if cap_tok_eq(toks, src, scan_q, "raw") {
+            has_raw = true;
+            break;
+        }
+        scan_q += 1;
+    }
+    if !has_raw {
+        return 0;
+    }
+    if cap_tok_eq(toks, src, es, "raw") {
+        let nb: i64 = fmx_str_byte_at(src, fmx_ast_a(toks, es + 1));
+        if nb == 123 {
+            emit_diag_with_hint(diag_out, src, toks, es, "E2006", name_pos, "unscoped `raw { ... }` block is forbidden", "specify explicit capabilities such as `raw(Mem)`, `raw(FFI)`, or `raw(Asm)`");
+            return 1;
+        }
+        if nb == 40 {
+            let paren_end: i64 = core_skip_balanced(toks, es + 1, TOK_LPAREN, TOK_RPAREN);
+            var q: i64 = es + 2;
+            var cap_count: i64 = 0;
+            var errs: i64 = 0;
+            while q < paren_end - 1 {
+                let fb: i64 = fmx_str_byte_at(src, fmx_ast_a(toks, q));
+                if cap_is_ident_start_byte(fb) {
+                    cap_count += 1;
+                    errs += check_raw_cap(toks, src, diag_out, q, name_pos, flags);
+                }
+                q += 1;
+            }
+            if cap_count == 0 {
+                emit_diag_with_hint(diag_out, src, toks, es, "E2006", name_pos, "empty `raw()` capability list is forbidden", "list at least one capability inside `raw(...)`, e.g. `raw(Mem)`");
+                errs += 1;
+            }
+            return errs;
+        }
+    }
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, es, ee, 0, inout root_id, 0, 0);
+    if root_id >= 0 {
+        return check_scoped_raw_expr_v2(bm, root_id, toks, src, diag_out, name_pos, flags, 0);
+    }
+    return 0;
+}
+
+fn check_scoped_raw_stmt_v2(
+    inout bm: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    sid: i64,
+    name_pos: i64,
+    flags: i64
+) -> i64 using (FFI) {
+    if sid < 0 {
+        return 0;
+    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    var errs: i64 = 0;
+    if sk == FC2_STMT_BLOCK {
+        let iblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        return check_scoped_raw_block_v2(inout bm, toks, src, diag_out, iblk, name_pos, flags);
+    }
+    if sk == FC2_STMT_LOOP_LABELED {
+        let llblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        return check_scoped_raw_block_v2(inout bm, toks, src, diag_out, llblk, name_pos, flags);
+    }
+    if sk == FC2_STMT_UNSAFE_SCOPED {
+        let lb: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ublk: i64 = fc2_mod_stmt_p2(bm, sid);
+        var r: i64 = lb - 2;
+        while r >= 0 && !cap_tok_eq(toks, src, r, "raw") && (lb - r) < 32 {
+            r -= 1;
+        }
+        if r >= 0 && cap_tok_eq(toks, src, r, "raw") {
+            var q: i64 = r + 2;
+            var cap_count: i64 = 0;
+            while q < lb - 1 {
+                let fb: i64 = fmx_str_byte_at(src, fmx_ast_a(toks, q));
+                if cap_is_ident_start_byte(fb) {
+                    cap_count += 1;
+                    errs += check_raw_cap(toks, src, diag_out, q, name_pos, flags);
+                }
+                q += 1;
+            }
+            if cap_count == 0 {
+                emit_diag_with_hint(diag_out, src, toks, r, "E2006", name_pos, "empty `raw()` capability list is forbidden", "list at least one capability inside `raw(...)`, e.g. `raw(Mem)`");
+                errs += 1;
+            }
+        }
+        errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, ublk, name_pos, flags);
+        return errs;
+    }
+    if sk == FC2_STMT_WHILE {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let wblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, cs, ce, name_pos, flags);
+        errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, wblk, name_pos, flags);
+        return errs;
+    }
+    if sk == FC2_STMT_FOR_RANGE {
+        let fmode: i64 = fc2_mod_stmt_a2(bm, sid);
+        let fp1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let fa0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let fa1: i64 = fc2_mod_stmt_a1(bm, sid);
+        let fblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        if fmode == 1 {
+            errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, fa0, fa1, name_pos, flags);
+        } else {
+            errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, fp1, fa0, name_pos, flags);
+        }
+        errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, fblk, name_pos, flags);
+        return errs;
+    }
+    if sk == FC2_STMT_IF {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+        errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, cs, ce, name_pos, flags);
+        errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, then_blk, name_pos, flags);
+        if else_blk >= 0 {
+            errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, else_blk, name_pos, flags);
+        }
+        if else_if_sid >= 0 {
+            errs += check_scoped_raw_stmt_v2(inout bm, toks, src, diag_out, else_if_sid, name_pos, flags);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        let ss: i64 = fc2_mod_stmt_p0(bm, sid);
+        let se: i64 = fc2_mod_stmt_p1(bm, sid);
+        let arm_start: i64 = fc2_mod_stmt_p2(bm, sid);
+        let arm_count: i64 = fc2_mod_stmt_a0(bm, sid);
+        errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, ss, se, name_pos, flags);
+        var ai: i64 = 0;
+        while ai < arm_count {
+            let ablk: i64 = fc2_match_arm_body(bm, arm_start + ai);
+            errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, ablk, name_pos, flags);
+            ai += 1;
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET {
+        let lname: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ls: i64 = fc2_mod_stmt_p2(bm, sid);
+        let le: i64 = fc2_mod_stmt_a0(bm, sid);
+        if lname >= 0 && cap_tok_eq(toks, src, lname, "raw") {
+            emit_diag_with_hint(diag_out, src, toks, lname, "E2006", name_pos, "unscoped `raw` is forbidden", "`raw` is a reserved keyword for capability-scoped unsafe blocks (e.g. `raw(Mem) { ... }`); rename this identifier");
+            errs += 1;
+        }
+        if ls >= 0 && le > ls {
+            errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, ls, le, name_pos, flags);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET_STRUCT {
+        let rs: i64 = fc2_mod_stmt_a0(bm, sid);
+        let re: i64 = fc2_mod_stmt_a1(bm, sid);
+        if rs >= 0 && re > rs {
+            errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, rs, re, name_pos, flags);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET_TUPLE {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        if rs >= 0 && re > rs {
+            errs += check_scoped_raw_span_v2(inout bm, toks, src, diag_out, rs, re, name_pos, flags);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        let as_p: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ae_p: i64 = fc2_mod_stmt_p2(bm, sid);
+        return check_scoped_raw_span_v2(inout bm, toks, src, diag_out, as_p, ae_p, name_pos, flags);
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        let es: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ee: i64 = fc2_mod_stmt_p1(bm, sid);
+        return check_scoped_raw_span_v2(inout bm, toks, src, diag_out, es, ee, name_pos, flags);
+    }
+    if sk == FC2_STMT_INOUT_BIND {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        return check_scoped_raw_span_v2(inout bm, toks, src, diag_out, rs, re, name_pos, flags);
+    }
+    if sk == FC2_STMT_BREAK {
+        let vp: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ve: i64 = fc2_mod_stmt_p2(bm, sid);
+        if vp >= 0 && ve > vp {
+            return check_scoped_raw_span_v2(inout bm, toks, src, diag_out, vp, ve, name_pos, flags);
+        }
+    }
+    return 0;
+}
+
+fn check_scoped_raw_block_v2(
+    inout bm: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    bid: i64,
+    name_pos: i64,
+    flags: i64
+) -> i64 using (FFI) {
+    if bid < 0 {
+        return 0;
+    }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(bm, bid);
+    var i: i64 = 0;
+    while i < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, bid, i);
+        errs += check_scoped_raw_stmt_v2(inout bm, toks, src, diag_out, sid, name_pos, flags);
+        i += 1;
+    }
+    return errs;
+}
+
 fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
+    var bm: FcoreV2Module = fc2_module_new();
     var errs: i64 = 0;
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
@@ -1031,61 +1386,383 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
             let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
             let p: i64 = fc2_fn_hdr_body_pos(v2, hi);
             if rp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
-                let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-                var q: i64 = p + 1;
-                var prev_k: i64 = -1;
-                var prev_q: i64 = -2;
-                while q < body_end - 1 {
-                    if prev_q != q - 1 {
-                        prev_k = -1;
-                    }
-                    let qk: i64 = tok_kind(toks, q);
-                    if qk == TOK_EOF {
+                var has_raw_fn: bool = false;
+                var sq: i64 = p + 1;
+                while sq < body_end - 1 {
+                    if cap_tok_eq(toks, src, sq, "raw") {
+                        has_raw_fn = true;
                         break;
                     }
-                    if qk == TOK_IDENT && cap_tok_eq(toks, src, q, "raw") && prev_k != TOK_DOT {
-                        let u_pos: i64 = q;
-                        q += 1;
-                        let nk: i64 = tok_kind(toks, q);
-                        if nk == TOK_LBRACE {
-                            emit_diag_with_hint(diag_out, src, toks, u_pos, "E2006", name_pos, "unscoped `raw { ... }` block is forbidden", "specify explicit capabilities such as `raw(Mem)`, `raw(FFI)`, or `raw(Asm)`");
-                            errs += 1;
-                            continue;
-                        }
-                        if nk == TOK_LPAREN {
-                            let paren_end: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
-                            q += 1;
-                            var cap_count: i64 = 0;
-                            while q < paren_end - 1 {
-                                let ck: i64 = tok_kind(toks, q);
-                                if ck == TOK_EOF {
-                                    break;
-                                }
-                                if ck == TOK_IDENT {
-                                    cap_count += 1;
-                                    errs += check_raw_cap(toks, src, diag_out, q, name_pos, flags);
-                                }
-                                q += 1;
-                            }
-                            if cap_count == 0 {
-                                emit_diag_with_hint(diag_out, src, toks, u_pos, "E2006", name_pos, "empty `raw()` capability list is forbidden", "list at least one capability inside `raw(...)`, e.g. `raw(Mem)`");
-                                errs += 1;
-                            }
-                            q = paren_end;
-                            continue;
-                        }
-                        emit_diag_with_hint(diag_out, src, toks, u_pos, "E2006", name_pos, "unscoped `raw` is forbidden", "`raw` is a reserved keyword for capability-scoped unsafe blocks (e.g. `raw(Mem) { ... }`); rename this identifier");
-                        errs += 1;
-                        continue;
-                    }
-                    prev_k = qk;
-                    prev_q = q;
-                    q += 1;
+                    sq += 1;
+                }
+                if has_raw_fn {
+                    let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
+                    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, p + 1, body_end - 1);
+                    errs += check_scoped_raw_block_v2(inout bm, toks, src, diag_out, root_blk, name_pos, flags);
                 }
             }
         }
         hi += 1;
+    }
+    fc2_module_free(bm);
+    return errs;
+}
+
+fn check_cap_call_tok(
+    toks: i64, src: i64, diag_out: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    name_pos: i64, q: i64, flags: i64, is_direct_call: bool, is_generic_call: bool
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    let qa: i64 = fmx_ast_a(toks, q);
+    let qb: i64 = fmx_ast_b(toks, q);
+    if !has_flag_ffi(flags) {
+        let etag: i64 = env_lookup(ext_env, src, ext_head, qa, qb);
+        if etag == 1 {
+            emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `extern \"C\"` function `", q, "` requires `using (FFI)`");
+            errs += 1;
+        }
+    }
+    if is_direct_call && cap_slice_eq(src, qa, qb - qa, "vsetvl") && !has_flag_simd(flags) {
+        emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+        errs += 1;
+    }
+    var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
+    if cf <= 0 && is_generic_call && is_dot_member_at(toks, q) {
+        var mcur: i64 = cap_head;
+        var mflags: i64 = 0;
+        while mcur >= 0 {
+            if str_has_method_suffix(src, fmx_ast_a(cap_env, mcur), fmx_ast_b(cap_env, mcur), qa, qb) {
+                mflags = mflags | fmx_ast_tag(cap_env, mcur);
+            }
+            mcur = fmx_ast_c(cap_env, mcur);
+        }
+        if mflags > 0 {
+            cf = mflags;
+        }
+    }
+    if cf > 0 {
+        if has_flag_ffi(cf) && !has_flag_ffi(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `using (FFI)` function `", q, "` requires `using (FFI)`");
+            errs += 1;
+        }
+        if has_flag_raw_mem(cf) && !has_flag_raw_mem(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Mem)` function `", q, "` requires `using (Mem)`");
+            errs += 1;
+        }
+        if has_flag_asm(cf) && !has_flag_asm(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Asm)` function `", q, "` requires `using (Asm)`");
+            errs += 1;
+        }
+        if has_flag_spawn(cf) && !has_flag_spawn(flags) && !is_spawn_callee(toks, src, q) {
+            emit_diag_ident(diag_out, src, toks, q, "E5002", name_pos, "call to `using (Spawn)` function `", q, "` requires `using (Spawn)`");
+            errs += 1;
+        }
+        if has_flag_simd(cf) && !has_flag_simd(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Simd)` function `", q, "` requires `using (Simd)` or `if @cpu_has(...)` guard");
+            errs += 1;
+        }
+        if has_flag_alloc(cf) && !has_flag_alloc(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Alloc)` function `", q, "` requires `using (Alloc)`");
+            errs += 1;
+        }
+        if has_flag_io(cf) && !has_flag_io(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (IO)` function `", q, "` requires `using (IO)`");
+            errs += 1;
+        }
+        if has_flag_fs(cf) && !has_flag_fs(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (FsCap)` function `", q, "` requires `using (FsCap)`");
+            errs += 1;
+        }
+        if has_flag_net(cf) && !has_flag_net(flags) {
+            emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (NetCap)` function `", q, "` requires `using (NetCap)`");
+            errs += 1;
+        }
+    }
+    return errs;
+}
+
+fn cap_call_lparen_end(toks: i64, callee: i64) -> i64 using (FFI) {
+    let lp: i64 = callee + 1;
+    if lp >= 0 && fmx_ast_a(toks, lp) >= 0 {
+        return core_skip_balanced(toks, lp, TOK_LPAREN, TOK_RPAREN);
+    }
+    return -1;
+}
+
+fn check_cap_expr_v2(
+    bm: FcoreV2Module, eid: i64,
+    toks: i64, src: i64, diag_out: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    name_pos: i64, flags: i64, depth: i64
+) -> i64 using (FFI) {
+    if eid < 0 || depth > 64 {
+        return 0;
+    }
+    let ed: ExprId = expr_id_new(eid);
+    let op: i64 = fc2_expr_op(bm, ed);
+    var errs: i64 = 0;
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let iname: i64 = fc2_expr_aux(bm, ed);
+        if iname >= 0 {
+            let is_s: i64 = fmx_ast_a(toks, iname);
+            let is_n: i64 = fmx_ast_b(toks, iname) - is_s;
+            if cap_is_io_intrinsic_slice(src, is_s, is_n) && !has_flag_io(flags) {
+                emit_diag_ident_with_hint(diag_out, src, toks, iname - 1, "E2007", name_pos, "built-in I/O intrinsic `@", iname, "` requires `using (IO)`", "add `using (IO)` to the enclosing function signature");
+                errs += 1;
+            }
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                errs += check_cap_expr_v2(bm, fc2_expr_arg_expr_id(bm, a_start + ai), toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_CALL {
+        let callee: i64 = fc2_expr_aux(bm, ed);
+        if callee >= 0 {
+            let is_gen: bool = is_turbofish_call_at(toks, callee);
+            errs += check_cap_call_tok(toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, callee, flags, !is_gen, is_gen);
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                errs += check_cap_expr_v2(bm, fc2_expr_arg_expr_id(bm, a_start + ai), toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        errs += check_cap_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        let mtok: i64 = fc2_expr_aux(bm, ed);
+        if mtok >= 0 {
+            let is_gen: bool = is_turbofish_call_at(toks, mtok);
+            errs += check_cap_call_tok(toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, mtok, flags, !is_gen, is_gen);
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                errs += check_cap_expr_v2(bm, fc2_expr_arg_expr_id(bm, a_start + ai), toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+                ai += 1;
+            }
+        }
+        return errs;
+    }
+    if op == FC2_EXPR_VSETVL {
+        let vtok: i64 = fc2_expr_aux(bm, ed);
+        if vtok >= 0 && !has_flag_simd(flags) {
+            emit_diag_ident(diag_out, src, toks, vtok, "E2007", name_pos, "call to `vsetvl` (`", vtok, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+            errs += 1;
+        }
+        errs += check_cap_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_FIELD || op == FC2_EXPR_CAST || op == FC2_EXPR_TRY || op == FC2_EXPR_AWAIT || op == FC2_EXPR_CLOSURE || op == FC2_EXPR_MATCH_EXPR {
+        return check_cap_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+    }
+    if op == FC2_EXPR_IF_EXPR {
+        errs += check_cap_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        errs += check_cap_expr_v2(bm, fc2_expr_rhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        errs += check_cap_expr_v2(bm, fc2_expr_aux(bm, ed), toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_INDEX || op == FC2_EXPR_SLICE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE || op == FC2_EXPR_STRUCT_UPDATE {
+        errs += check_cap_expr_v2(bm, fc2_expr_lhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        errs += check_cap_expr_v2(bm, fc2_expr_rhs(bm, ed).idx, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+        return errs;
+    }
+    if op == FC2_EXPR_ARRAY_LIT || op == FC2_EXPR_TUPLE || op == FC2_EXPR_STRUCT_LIT {
+        let first_el: i64 = fc2_expr_lhs(bm, ed).idx;
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if first_el >= 0 && argc > 0 {
+            var ei: i64 = first_el;
+            while ei < eid {
+                errs += check_cap_expr_v2(bm, ei, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, depth + 1);
+                ei += 1;
+            }
+        }
+        return errs;
+    }
+    return 0;
+}
+
+fn check_cap_span_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64, diag_out: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    name_pos: i64, es: i64, ee: i64, flags: i64
+) -> i64 using (FFI) {
+    if es < 0 || es >= ee || (ee - es) <= 1 {
+        return 0;
+    }
+    if cap_tok_eq(toks, src, es, "with") || cap_tok_eq(toks, src, es, "parallel") || cap_tok_eq(toks, src, es, "raw") {
+        let lb: i64 = cap_skip_to_lbrace(toks, es + 1, ee, false);
+        if lb < ee {
+            let sub_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, sub_end - 1);
+            return check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, sub_blk, flags);
+        }
+    }
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, es, ee, 0, inout root_id, 0, 0);
+    if root_id >= 0 {
+        return check_cap_expr_v2(bm, root_id, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, flags, 0);
+    }
+    return 0;
+}
+
+fn check_cap_stmt_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64, diag_out: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    name_pos: i64, sid: i64, flags: i64
+) -> i64 using (FFI) {
+    if sid < 0 {
+        return 0;
+    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    var errs: i64 = 0;
+    if sk == FC2_STMT_BLOCK {
+        let iblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        return check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, iblk, flags);
+    }
+    if sk == FC2_STMT_LOOP_LABELED {
+        let llblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        return check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, llblk, flags);
+    }
+    if sk == FC2_STMT_UNSAFE_SCOPED {
+        let ublk: i64 = fc2_mod_stmt_p2(bm, sid);
+        return check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, ublk, flags);
+    }
+    if sk == FC2_STMT_WHILE {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let wblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        errs += check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, cs, ce, flags);
+        errs += check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, wblk, flags);
+        return errs;
+    }
+    if sk == FC2_STMT_FOR_RANGE {
+        let fmode: i64 = fc2_mod_stmt_a2(bm, sid);
+        let fp1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let fa0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let fa1: i64 = fc2_mod_stmt_a1(bm, sid);
+        let fblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        if fmode == 1 {
+            errs += check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, fa0, fa1, flags);
+        } else {
+            errs += check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, fp1, fa0, flags);
+        }
+        errs += check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, fblk, flags);
+        return errs;
+    }
+    if sk == FC2_STMT_IF {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+        errs += check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, cs, ce, flags);
+        let dis: i64 = cpu_has_discharged_flags(inout bm, toks, src, cs, ce);
+        errs += check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, then_blk, flags | dis);
+        if else_blk >= 0 {
+            errs += check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, else_blk, flags);
+        }
+        if else_if_sid >= 0 {
+            errs += check_cap_stmt_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, else_if_sid, flags);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        let ss: i64 = fc2_mod_stmt_p0(bm, sid);
+        let se: i64 = fc2_mod_stmt_p1(bm, sid);
+        let arm_start: i64 = fc2_mod_stmt_p2(bm, sid);
+        let arm_count: i64 = fc2_mod_stmt_a0(bm, sid);
+        errs += check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, ss, se, flags);
+        var ai: i64 = 0;
+        while ai < arm_count {
+            let ablk: i64 = fc2_match_arm_body(bm, arm_start + ai);
+            errs += check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, ablk, flags);
+            ai += 1;
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_LET {
+        let ls: i64 = fc2_mod_stmt_p2(bm, sid);
+        let le: i64 = fc2_mod_stmt_a0(bm, sid);
+        if ls >= 0 && le > ls {
+            return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, ls, le, flags);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_LET_STRUCT {
+        let rs: i64 = fc2_mod_stmt_a0(bm, sid);
+        let re: i64 = fc2_mod_stmt_a1(bm, sid);
+        if rs >= 0 && re > rs {
+            return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, rs, re, flags);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_LET_TUPLE {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        if rs >= 0 && re > rs {
+            return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, rs, re, flags);
+        }
+        return 0;
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        let as_p: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ae_p: i64 = fc2_mod_stmt_p2(bm, sid);
+        return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, as_p, ae_p, flags);
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        let es: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ee: i64 = fc2_mod_stmt_p1(bm, sid);
+        return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, es, ee, flags);
+    }
+    if sk == FC2_STMT_INOUT_BIND {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, rs, re, flags);
+    }
+    if sk == FC2_STMT_BREAK {
+        let vp: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ve: i64 = fc2_mod_stmt_p2(bm, sid);
+        if vp >= 0 && ve > vp {
+            return check_cap_span_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, vp, ve, flags);
+        }
+    }
+    return 0;
+}
+
+fn check_cap_block_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64, diag_out: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    name_pos: i64, bid: i64, flags: i64
+) -> i64 using (FFI) {
+    if bid < 0 {
+        return 0;
+    }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(bm, bid);
+    var i: i64 = 0;
+    while i < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, bid, i);
+        errs += check_cap_stmt_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, sid, flags);
+        i += 1;
     }
     return errs;
 }
@@ -1096,116 +1773,8 @@ fn check_cap_body_range(
     ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
     name_pos: i64, start_q: i64, end_q: i64, flags: i64
 ) -> i64 using (FFI) {
-    var errs: i64 = 0;
-    var q: i64 = start_q;
-    var prev_k: i64 = -1;
-    var prev_q: i64 = -2;
-    while q < end_q {
-        if prev_q != q - 1 {
-            prev_k = -1;
-        }
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF {
-            break;
-        }
-        if qk == TOK_IDENT && cap_tok_eq(toks, src, q, "if") && (q == 0 || prev_k != TOK_DOT) {
-            let lb: i64 = cap_skip_to_lbrace(toks, q + 1, end_q, false);
-            if lb < end_q && tok_kind(toks, lb) == TOK_LBRACE {
-                let dis: i64 = cpu_has_discharged_flags(inout bm, toks, src, q + 1, lb);
-                if dis != 0 {
-                    errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, q + 1, lb, flags);
-                    let then_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                    errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, lb + 1, then_end - 1, flags | dis);
-                    q = then_end;
-                    continue;
-                }
-            }
-        }
-        let q1k: i64 = tok_kind(toks, q + 1);
-        if qk == TOK_AT && q1k == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LPAREN {
-            let is_s: i64 = fmx_ast_a(toks, q + 1);
-            let is_n: i64 = fmx_ast_b(toks, q + 1) - is_s;
-            if cap_is_io_intrinsic_slice(src, is_s, is_n) {
-                if !has_flag_io(flags) {
-                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "built-in I/O intrinsic `@", q + 1, "` requires `using (IO)`", "add `using (IO)` to the enclosing function signature");
-                    errs += 1;
-                }
-            }
-        }
-        let is_direct_call: bool = qk == TOK_IDENT && q1k == TOK_LPAREN;
-        let is_generic_call: bool = qk == TOK_IDENT && is_turbofish_call_at(toks, q);
-        if (is_direct_call || is_generic_call) && (q == 0 || prev_k != TOK_AT) {
-            let qa: i64 = fmx_ast_a(toks, q);
-            let qb: i64 = fmx_ast_b(toks, q);
-            if !has_flag_ffi(flags) {
-                let etag: i64 = env_lookup(ext_env, src, ext_head, qa, qb);
-                if etag == 1 {
-                    emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `extern \"C\"` function `", q, "` requires `using (FFI)`");
-                    errs += 1;
-                }
-            }
-            if is_direct_call && cap_slice_eq(src, qa, qb - qa, "vsetvl") && !has_flag_simd(flags) {
-                emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
-                errs += 1;
-            }
-            var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
-            if cf <= 0 && is_generic_call && is_dot_member_at(toks, q) {
-                var mcur: i64 = cap_head;
-                var mflags: i64 = 0;
-                while mcur >= 0 {
-                    if str_has_method_suffix(src, fmx_ast_a(cap_env, mcur), fmx_ast_b(cap_env, mcur), qa, qb) {
-                        mflags = mflags | fmx_ast_tag(cap_env, mcur);
-                    }
-                    mcur = fmx_ast_c(cap_env, mcur);
-                }
-                if mflags > 0 {
-                    cf = mflags;
-                }
-            }
-            if cf > 0 {
-                if has_flag_ffi(cf) && !has_flag_ffi(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `using (FFI)` function `", q, "` requires `using (FFI)`");
-                    errs += 1;
-                }
-                if has_flag_raw_mem(cf) && !has_flag_raw_mem(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Mem)` function `", q, "` requires `using (Mem)`");
-                    errs += 1;
-                }
-                if has_flag_asm(cf) && !has_flag_asm(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Asm)` function `", q, "` requires `using (Asm)`");
-                    errs += 1;
-                }
-                if has_flag_spawn(cf) && !has_flag_spawn(flags) && !is_spawn_callee(toks, src, q) {
-                    emit_diag_ident(diag_out, src, toks, q, "E5002", name_pos, "call to `using (Spawn)` function `", q, "` requires `using (Spawn)`");
-                    errs += 1;
-                }
-                if has_flag_simd(cf) && !has_flag_simd(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Simd)` function `", q, "` requires `using (Simd)` or `if @cpu_has(...)` guard");
-                    errs += 1;
-                }
-                if has_flag_alloc(cf) && !has_flag_alloc(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Alloc)` function `", q, "` requires `using (Alloc)`");
-                    errs += 1;
-                }
-                if has_flag_io(cf) && !has_flag_io(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (IO)` function `", q, "` requires `using (IO)`");
-                    errs += 1;
-                }
-                if has_flag_fs(cf) && !has_flag_fs(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (FsCap)` function `", q, "` requires `using (FsCap)`");
-                    errs += 1;
-                }
-                if has_flag_net(cf) && !has_flag_net(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (NetCap)` function `", q, "` requires `using (NetCap)`");
-                    errs += 1;
-                }
-            }
-        }
-        prev_k = qk;
-        prev_q = q;
-        q += 1;
-    }
-    return errs;
+    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, start_q, end_q);
+    return check_cap_block_v2(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, root_blk, flags);
 }
 
 // Check 3: Transitive Capability Propagation (`E2004`, `E2007`, `E5002`)
@@ -1344,6 +1913,426 @@ fn tok_name_has_method_suffix(toks: i64, src: i64, fn_tok_pos: i64, method_tok_p
     );
 }
 
+fn unused_cap_call_tok(
+    toks: i64, src: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    fn_meta: i64, fn_count: i64,
+    edges: i64, inout local_head: i64,
+    q: i64, inout df: i64
+) using (FFI) {
+    let qa: i64 = fmx_ast_a(toks, q);
+    let qb: i64 = fmx_ast_b(toks, q);
+    let cidx: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
+    if cidx > 0 {
+        let cfi: i64 = cidx - 1;
+        df = df | fmx_ast_tag(fn_meta, cfi);
+        let e: i64 = fmx_ast_push(edges, 0, cfi, local_head, 0);
+        local_head = e;
+    } else {
+        var matched_method: bool = false;
+        if is_dot_member_at(toks, q) {
+            var mi: i64 = 0;
+            while mi < fn_count {
+                let mflags: i64 = fmx_ast_tag(fn_meta, mi);
+                if mflags != 0 && tok_name_has_method_suffix(toks, src, fmx_ast_a(fn_meta, mi), q) {
+                    df = df | mflags;
+                    let me: i64 = fmx_ast_push(edges, 0, mi, local_head, 0);
+                    local_head = me;
+                    matched_method = true;
+                }
+                mi += 1;
+            }
+        }
+        if !matched_method && env_lookup(ext_env, src, ext_head, qa, qb) > 0 {
+            df = df | 1;
+        }
+    }
+    if is_spawn_callee(toks, src, q) {
+        df = df | 8;
+    }
+}
+
+fn cap_arg_is_mode_kw(toks: i64, src: i64, p: i64) -> bool using (FFI) {
+    return cap_tok_eq(toks, src, p, "inout") || cap_tok_eq(toks, src, p, "in") || cap_tok_eq(toks, src, p, "sink");
+}
+
+fn unused_cap_expr_v2(
+    inout bm: FcoreV2Module, eid: i64,
+    toks: i64, src: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    fn_meta: i64, fn_count: i64,
+    edges: i64, inout local_head: i64,
+    udrop_names: i64, udrop_flags: i64, udrop_n: i64,
+    inout df: i64, depth: i64
+) using (FFI) {
+    if eid < 0 || depth > 64 {
+        return;
+    }
+    let ed: ExprId = expr_id_new(eid);
+    let op: i64 = fc2_expr_op(bm, ed);
+    if op == FC2_EXPR_CPU_HAS {
+        let feat_tok: i64 = fc2_expr_aux(bm, ed);
+        if prescan_is_simd_cpu_has_feat(toks, src, feat_tok) {
+            df = df | 16;
+        }
+        return;
+    }
+    if op == FC2_EXPR_SIMD_CTOR {
+        df = df | 16;
+        return;
+    }
+    if op == FC2_EXPR_VSETVL {
+        df = df | 16;
+        let lhs_id: i64 = fc2_expr_lhs(bm, ed).idx;
+        unused_cap_expr_v2(inout bm, lhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_IDENT {
+        let t: i64 = fc2_expr_aux(bm, ed);
+        if t >= 0 {
+            let qa: i64 = fmx_ast_a(toks, t);
+            let qb: i64 = fmx_ast_b(toks, t);
+            if cap_is_simd_ident_slice(src, qa, qb - qa) {
+                df = df | 16;
+            }
+        }
+        return;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let iname: i64 = fc2_expr_aux(bm, ed);
+        if iname >= 0 {
+            let is_s: i64 = fmx_ast_a(toks, iname);
+            let is_n: i64 = fmx_ast_b(toks, iname) - is_s;
+            let ifl: i64 = cap_intrinsic_flag_slice(src, is_s, is_n);
+            if ifl != 0 {
+                df = df | ifl;
+            }
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                unused_cap_expr_v2(inout bm, aeid, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+                ai += 1;
+            }
+        }
+        return;
+    }
+    if op == FC2_EXPR_CALL {
+        let callee: i64 = fc2_expr_aux(bm, ed);
+        if callee >= 0 {
+            let qa: i64 = fmx_ast_a(toks, callee);
+            let qb: i64 = fmx_ast_b(toks, callee);
+            if cap_slice_eq(src, qa, qb - qa, "raw") {
+                df = df | parse_raw_cap_flags(toks, src, callee);
+            }
+            if cap_is_simd_ident_slice(src, qa, qb - qa) {
+                df = df | 16;
+            }
+            unused_cap_call_tok(toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, callee, inout df);
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if callee >= 0 && a_start >= 0 && argc > 0 {
+            let last_aid: i64 = fc2_expr_arg_expr_id(bm, a_start + argc - 1);
+            if last_aid >= 0 && fc2_expr_op(bm, expr_id_new(last_aid)) == FC2_EXPR_IDENT && cap_arg_is_mode_kw(toks, src, fc2_expr_aux(bm, expr_id_new(last_aid))) {
+                let rp: i64 = cap_call_lparen_end(toks, callee);
+                if rp > callee + 2 {
+                    var ap: i64 = callee + 2;
+                    while ap < rp - 1 {
+                        let ae: i64 = nu_chk_find_comma_or_end(toks, ap, rp - 1);
+                        let s0: i64 = if ap < ae && cap_arg_is_mode_kw(toks, src, ap) { ap + 1 } else { ap };
+                        if s0 < ae {
+                            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, s0, ae, inout df);
+                        }
+                        ap = ae + 1;
+                    }
+                    return;
+                }
+            }
+        }
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                unused_cap_expr_v2(inout bm, aeid, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+                ai += 1;
+            }
+        }
+        return;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        let lhs_id: i64 = fc2_expr_lhs(bm, ed).idx;
+        unused_cap_expr_v2(inout bm, lhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        let mtok: i64 = fc2_expr_aux(bm, ed);
+        if mtok >= 0 {
+            unused_cap_call_tok(toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, mtok, inout df);
+        }
+        let a_start: i64 = fc2_expr_arg_start(bm, ed);
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if a_start >= 0 && argc > 0 {
+            var ai: i64 = 0;
+            while ai < argc {
+                let aeid: i64 = fc2_expr_arg_expr_id(bm, a_start + ai);
+                unused_cap_expr_v2(inout bm, aeid, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+                ai += 1;
+            }
+        }
+        return;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_FIELD || op == FC2_EXPR_CAST || op == FC2_EXPR_TRY || op == FC2_EXPR_AWAIT || op == FC2_EXPR_CLOSURE || op == FC2_EXPR_MATCH_EXPR {
+        let lhs_id: i64 = fc2_expr_lhs(bm, ed).idx;
+        unused_cap_expr_v2(inout bm, lhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_IF_EXPR {
+        let lhs_id: i64 = fc2_expr_lhs(bm, ed).idx;
+        let rhs_id: i64 = fc2_expr_rhs(bm, ed).idx;
+        let aux_id: i64 = fc2_expr_aux(bm, ed);
+        unused_cap_expr_v2(inout bm, lhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        unused_cap_expr_v2(inout bm, rhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        unused_cap_expr_v2(inout bm, aux_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_INDEX || op == FC2_EXPR_SLICE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE || op == FC2_EXPR_STRUCT_UPDATE {
+        let lhs_id: i64 = fc2_expr_lhs(bm, ed).idx;
+        let rhs_id: i64 = fc2_expr_rhs(bm, ed).idx;
+        unused_cap_expr_v2(inout bm, lhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        unused_cap_expr_v2(inout bm, rhs_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_ARRAY_LIT || op == FC2_EXPR_TUPLE || op == FC2_EXPR_STRUCT_LIT {
+        let first_el: i64 = fc2_expr_lhs(bm, ed).idx;
+        let argc: i64 = fc2_expr_rhs(bm, ed).idx;
+        if first_el >= 0 && argc > 0 {
+            var ei: i64 = first_el;
+            while ei < eid {
+                unused_cap_expr_v2(inout bm, ei, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, depth + 1);
+                ei += 1;
+            }
+        }
+    }
+}
+
+fn unused_cap_span_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    fn_meta: i64, fn_count: i64,
+    edges: i64, inout local_head: i64,
+    udrop_names: i64, udrop_flags: i64, udrop_n: i64,
+    es: i64, ee: i64, inout df: i64
+) using (FFI) {
+    if es < 0 || es >= ee {
+        return;
+    }
+    if (ee - es) == 1 {
+        let qa: i64 = fmx_ast_a(toks, es);
+        let qb: i64 = fmx_ast_b(toks, es);
+        if cap_is_simd_ident_slice(src, qa, qb - qa) {
+            df = df | 16;
+        }
+        return;
+    }
+    if cap_tok_eq(toks, src, es, "parallel") {
+        df = df | 8;
+        let lb: i64 = cap_skip_to_lbrace(toks, es + 1, ee, false);
+        if lb < ee {
+            let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, ee - 1);
+            unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, sub_blk, inout df);
+        }
+        return;
+    }
+    if cap_tok_eq(toks, src, es, "with") || cap_tok_eq(toks, src, es, "raw") {
+        if cap_tok_eq(toks, src, es, "raw") {
+            df = df | parse_raw_cap_flags(toks, src, es);
+        }
+        let lb: i64 = cap_skip_to_lbrace(toks, es + 1, ee, false);
+        if lb < ee {
+            let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, ee - 1);
+            unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, sub_blk, inout df);
+        }
+        return;
+    }
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, es, ee, 0, inout root_id, 0, 0);
+    if root_id >= 0 {
+        unused_cap_expr_v2(inout bm, root_id, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, inout df, 0);
+    }
+}
+
+fn unused_cap_stmt_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    fn_meta: i64, fn_count: i64,
+    edges: i64, inout local_head: i64,
+    udrop_names: i64, udrop_flags: i64, udrop_n: i64,
+    sid: i64, inout df: i64
+) using (FFI) {
+    if sid < 0 {
+        return;
+    }
+    let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+    if sk == FC2_STMT_BLOCK {
+        let iblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, iblk, inout df);
+        return;
+    }
+    if sk == FC2_STMT_LOOP_LABELED {
+        let llblk: i64 = fc2_mod_stmt_p0(bm, sid);
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, llblk, inout df);
+        return;
+    }
+    if sk == FC2_STMT_UNSAFE_SCOPED {
+        let lb: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ublk: i64 = fc2_mod_stmt_p2(bm, sid);
+        let rflags: i64 = fc2_mod_stmt_a0(bm, sid);
+        if (rflags & 1) != 0 { df = df | 2; }
+        if (rflags & 2) != 0 { df = df | 4; }
+        var r: i64 = lb - 2;
+        while r >= 0 && !cap_tok_eq(toks, src, r, "raw") && (lb - r) < 32 {
+            if cap_tok_eq(toks, src, r, "FFI") { df = df | 1; }
+            r -= 1;
+        }
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, ublk, inout df);
+        return;
+    }
+    if sk == FC2_STMT_WHILE {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let wblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, cs, ce, inout df);
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, wblk, inout df);
+        return;
+    }
+    if sk == FC2_STMT_FOR_RANGE {
+        let fmode: i64 = fc2_mod_stmt_a2(bm, sid);
+        let fp1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let fa0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let fa1: i64 = fc2_mod_stmt_a1(bm, sid);
+        let fblk: i64 = fc2_mod_stmt_p2(bm, sid);
+        if fmode == 1 {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, fa0, fa1, inout df);
+        } else {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, fp1, fa0, inout df);
+        }
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, fblk, inout df);
+        return;
+    }
+    if sk == FC2_STMT_IF {
+        let cs: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ce: i64 = fc2_mod_stmt_p1(bm, sid);
+        let then_blk: i64 = fc2_mod_stmt_p2(bm, sid);
+        let else_blk: i64 = fc2_mod_stmt_a0(bm, sid);
+        let else_if_sid: i64 = fc2_mod_stmt_a1(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, cs, ce, inout df);
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, then_blk, inout df);
+        if else_blk >= 0 {
+            unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, else_blk, inout df);
+        }
+        if else_if_sid >= 0 {
+            unused_cap_stmt_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, else_if_sid, inout df);
+        }
+        return;
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        let ss: i64 = fc2_mod_stmt_p0(bm, sid);
+        let se: i64 = fc2_mod_stmt_p1(bm, sid);
+        let arm_start: i64 = fc2_mod_stmt_p2(bm, sid);
+        let arm_count: i64 = fc2_mod_stmt_a0(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, ss, se, inout df);
+        var ai: i64 = 0;
+        while ai < arm_count {
+            let ablk: i64 = fc2_match_arm_body(bm, arm_start + ai);
+            unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, ablk, inout df);
+            ai += 1;
+        }
+        return;
+    }
+    if sk == FC2_STMT_LET {
+        let ltype: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ls: i64 = fc2_mod_stmt_p2(bm, sid);
+        let le: i64 = fc2_mod_stmt_a0(bm, sid);
+        if ltype >= 0 {
+            df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, ltype);
+            let tqa: i64 = fmx_ast_a(toks, ltype);
+            let tqb: i64 = fmx_ast_b(toks, ltype);
+            if cap_is_simd_ident_slice(src, tqa, tqb - tqa) {
+                df = df | 16;
+            }
+        }
+        if ls >= 0 && le > ls {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, ls, le, inout df);
+        }
+        return;
+    }
+    if sk == FC2_STMT_LET_STRUCT {
+        let rs: i64 = fc2_mod_stmt_a0(bm, sid);
+        let re: i64 = fc2_mod_stmt_a1(bm, sid);
+        if rs >= 0 && re > rs {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, rs, re, inout df);
+        }
+        return;
+    }
+    if sk == FC2_STMT_LET_TUPLE {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        if rs >= 0 && re > rs {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, rs, re, inout df);
+        }
+        return;
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        let as_p: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ae_p: i64 = fc2_mod_stmt_p2(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, as_p, ae_p, inout df);
+        return;
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        let es: i64 = fc2_mod_stmt_p0(bm, sid);
+        let ee: i64 = fc2_mod_stmt_p1(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, es, ee, inout df);
+        return;
+    }
+    if sk == FC2_STMT_INOUT_BIND {
+        let rs: i64 = fc2_mod_stmt_p2(bm, sid);
+        let re: i64 = fc2_mod_stmt_a0(bm, sid);
+        unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, rs, re, inout df);
+        return;
+    }
+    if sk == FC2_STMT_BREAK {
+        let vp: i64 = fc2_mod_stmt_p1(bm, sid);
+        let ve: i64 = fc2_mod_stmt_p2(bm, sid);
+        if vp >= 0 && ve > vp {
+            unused_cap_span_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, vp, ve, inout df);
+        }
+    }
+}
+
+fn unused_cap_block_v2(
+    inout bm: FcoreV2Module,
+    toks: i64, src: i64,
+    ext_env: i64, ext_head: i64, cap_env: i64, cap_head: i64,
+    fn_meta: i64, fn_count: i64,
+    edges: i64, inout local_head: i64,
+    udrop_names: i64, udrop_flags: i64, udrop_n: i64,
+    bid: i64, inout df: i64
+) using (FFI) {
+    if bid < 0 {
+        return;
+    }
+    let cnt: i64 = fc2_mod_block_count(bm, bid);
+    var i: i64 = 0;
+    while i < cnt {
+        let sid: i64 = fc2_mod_block_item(bm, bid, i);
+        unused_cap_stmt_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, sid, inout df);
+        i += 1;
+    }
+}
+
 fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     let ext_env: i64 = fmx_ast_new();
     var ext_head: i64 = -1;
@@ -1428,87 +2417,8 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             }
         }
         var local_head: i64 = -1;
-        var q: i64 = body_lb + 1;
-        var prev_k: i64 = -1;
-        var prev_q: i64 = -2;
-        while q < body_end - 1 {
-            if prev_q != q - 1 {
-                prev_k = -1;
-            }
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_EOF {
-                break;
-            }
-            if qk == TOK_AT && tok_kind(toks, q + 1) == TOK_IDENT {
-                let is_s: i64 = fmx_ast_a(toks, q + 1);
-                let is_n: i64 = fmx_ast_b(toks, q + 1) - is_s;
-                let ifl: i64 = cap_intrinsic_flag_slice(src, is_s, is_n);
-                if ifl != 0 {
-                    df = df | ifl;
-                } else if cap_slice_eq(src, is_s, is_n, "cpu_has") {
-                    var ceid: i64 = -1;
-                    let _cnp: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, body_end - 1, 0, inout ceid, 0, 0);
-                    if ceid >= 0 && fc2_expr_op(bm, expr_id_new(ceid)) == FC2_EXPR_CPU_HAS {
-                        let feat_tok: i64 = fc2_expr_aux(bm, expr_id_new(ceid));
-                        if prescan_is_simd_cpu_has_feat(toks, src, feat_tok) {
-                            df = df | 16;
-                        }
-                    }
-                }
-            } else if qk == TOK_IDENT {
-                let qa: i64 = fmx_ast_a(toks, q);
-                let qb: i64 = fmx_ast_b(toks, q);
-                let qn: i64 = qb - qa;
-                let q1k: i64 = tok_kind(toks, q + 1);
-                if cap_is_let_or_var_slice(src, qa, qn) && q1k == TOK_IDENT && tok_kind(toks, q + 2) == TOK_COLON {
-                    df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, q + 3);
-                }
-                if q1k == TOK_LPAREN && cap_slice_eq(src, qa, qn, "raw") {
-                    df = df | parse_raw_cap_flags(toks, src, q);
-                }
-                if q1k == TOK_LBRACE && cap_slice_eq(src, qa, qn, "parallel") {
-                    df = df | 8;
-                }
-                if cap_is_simd_ident_slice(src, qa, qn) {
-                    df = df | 16;
-                }
-                let is_direct_call: bool = q1k == TOK_LPAREN;
-                let is_generic_call: bool = is_turbofish_call_at(toks, q);
-                if (is_direct_call || is_generic_call) && (q == 0 || prev_k != TOK_AT) {
-                    let cidx: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
-                    if cidx > 0 {
-                        let cfi: i64 = cidx - 1;
-                        df = df | fmx_ast_tag(fn_meta, cfi);
-                        let e: i64 = fmx_ast_push(edges, 0, cfi, local_head, 0);
-                        local_head = e;
-                    } else {
-                        var matched_method: bool = false;
-                        if is_dot_member_at(toks, q) {
-                            var mi: i64 = 0;
-                            while mi < fn_count {
-                                let mflags: i64 = fmx_ast_tag(fn_meta, mi);
-                                if mflags != 0 && tok_name_has_method_suffix(toks, src, fmx_ast_a(fn_meta, mi), q) {
-                                    df = df | mflags;
-                                    let me: i64 = fmx_ast_push(edges, 0, mi, local_head, 0);
-                                    local_head = me;
-                                    matched_method = true;
-                                }
-                                mi += 1;
-                            }
-                        }
-                        if !matched_method && env_lookup(ext_env, src, ext_head, qa, qb) > 0 {
-                            df = df | 1;
-                        }
-                    }
-                    if is_spawn_callee(toks, src, q) {
-                        df = df | 8;
-                    }
-                }
-            }
-            prev_k = qk;
-            prev_q = q;
-            q += 1;
-        }
+        let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, body_lb + 1, body_end - 1);
+        unused_cap_block_v2(inout bm, toks, src, ext_env, ext_head, cap_env, cap_head, fn_meta, fn_count, edges, inout local_head, udrop_names, udrop_flags, udrop_n, root_blk, inout df);
         fmx_ast_push(fn_direct, df, 0, 0, 0);
         fmx_ast_push(adj_heads, local_head, 0, 0, 0);
         fi += 1;
