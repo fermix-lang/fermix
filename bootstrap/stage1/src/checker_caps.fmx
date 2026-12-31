@@ -108,11 +108,16 @@ fn cap_skip_paren_or_bracket(toks: i64, p: i64, k: i64) -> i64 using (FFI) {
 fn cap_skip_to_lbrace(toks: i64, pos: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
     var p: i64 = pos;
     while limit < 0 || p < limit {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF || k == TOK_LBRACE || (stop_semi && k == TOK_SEMI) {
+        if fc2_is_eof_at(toks, p) || fc2_is_lbrace_at(toks, p) || (stop_semi && fc2_skip_opt_semi(toks, p) != p) {
             break;
         }
-        p = cap_skip_paren_or_bracket(toks, p, k);
+        if fc2_is_lparen_at(toks, p) {
+            p = fc2_skip_lparen_group(toks, p);
+        } else if fc2_is_lbracket_at(toks, p) {
+            p = fc2_skip_lbracket_group(toks, p);
+        } else {
+            p += 1;
+        }
     }
     return p;
 }
@@ -399,7 +404,7 @@ fn emit_diag_ident(
 
 // Resolves a capability identifier or `type Alias = using(...);` bundle (E4): 1=FFI, 2=Mem, 4=Asm, 8=Spawn
 fn resolve_cap_ident_flags(toks: i64, src: i64, ident_pos: i64, depth: i64) -> i64 using (FFI) {
-    if tok_kind(toks, ident_pos) != TOK_IDENT {
+    if !fc2_is_ident_at(toks, ident_pos) {
         return 0;
     }
     let s: i64 = fmx_ast_a(toks, ident_pos);
@@ -413,17 +418,16 @@ fn resolve_cap_ident_flags(toks: i64, src: i64, ident_pos: i64, depth: i64) -> i
     }
     var q: i64 = 0;
     while true {
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF {
+        if fc2_is_eof_at(toks, q) {
             break;
         }
-        if qk == TOK_LBRACE {
-            q = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
+        if fc2_is_lbrace_at(toks, q) {
+            q = fc2_skip_lbrace_group(toks, q);
             continue;
         }
-        if qk == TOK_IDENT && cap_tok_eq(toks, src, q, "type")
-            && tok_kind(toks, q + 1) == TOK_IDENT
-            && tok_kind(toks, q + 2) == TOK_EQ
+        if fc2_is_ident_at(toks, q) && cap_tok_eq(toks, src, q, "type")
+            && fc2_is_ident_at(toks, q + 1)
+            && fc2_is_eq_at(toks, q + 2)
             && fc2_tok_eq_cstr(toks, src, q + 3, "using") {
             if tok_eq_tok(toks, src, q + 1, ident_pos) {
                 return parse_using_flags_depth(toks, src, q + 3, depth + 1);
@@ -1034,35 +1038,32 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
                 let flags: i64 = cap_flags_from_v2_using(v2, toks, src, name_pos, skip_fn_ret(toks, src, rp));
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 var q: i64 = p + 1;
-                var prev_k: i64 = -1;
+                var prev_is_dot: bool = false;
                 var prev_q: i64 = -2;
                 while q < body_end - 1 {
                     if prev_q != q - 1 {
-                        prev_k = -1;
+                        prev_is_dot = false;
                     }
-                    let qk: i64 = tok_kind(toks, q);
-                    if qk == TOK_EOF {
+                    if fc2_is_eof_at(toks, q) {
                         break;
                     }
-                    if qk == TOK_IDENT && cap_tok_eq(toks, src, q, "raw") && prev_k != TOK_DOT {
+                    if fc2_is_ident_at(toks, q) && cap_tok_eq(toks, src, q, "raw") && !prev_is_dot {
                         let u_pos: i64 = q;
                         q += 1;
-                        let nk: i64 = tok_kind(toks, q);
-                        if nk == TOK_LBRACE {
+                        if fc2_is_lbrace_at(toks, q) {
                             emit_diag_with_hint(diag_out, src, toks, u_pos, "E2006", name_pos, "unscoped `raw { ... }` block is forbidden", "specify explicit capabilities such as `raw(Mem)`, `raw(FFI)`, or `raw(Asm)`");
                             errs += 1;
                             continue;
                         }
-                        if nk == TOK_LPAREN {
-                            let paren_end: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
+                        if fc2_is_lparen_at(toks, q) {
+                            let paren_end: i64 = fc2_skip_lparen_group(toks, q);
                             q += 1;
                             var cap_count: i64 = 0;
                             while q < paren_end - 1 {
-                                let ck: i64 = tok_kind(toks, q);
-                                if ck == TOK_EOF {
+                                if fc2_is_eof_at(toks, q) {
                                     break;
                                 }
-                                if ck == TOK_IDENT {
+                                if fc2_is_ident_at(toks, q) {
                                     cap_count += 1;
                                     errs += check_raw_cap(toks, src, diag_out, q, name_pos, flags);
                                 }
@@ -1079,7 +1080,7 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
                         errs += 1;
                         continue;
                     }
-                    prev_k = qk;
+                    prev_is_dot = fc2_is_dot_at(toks, q);
                     prev_q = q;
                     q += 1;
                 }
@@ -1098,31 +1099,32 @@ fn check_cap_body_range(
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
     var q: i64 = start_q;
-    var prev_k: i64 = -1;
+    var prev_is_dot: bool = false;
+    var prev_is_at: bool = false;
     var prev_q: i64 = -2;
     while q < end_q {
         if prev_q != q - 1 {
-            prev_k = -1;
+            prev_is_dot = false;
+            prev_is_at = false;
         }
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_EOF {
+        if fc2_is_eof_at(toks, q) {
             break;
         }
-        if qk == TOK_IDENT && cap_tok_eq(toks, src, q, "if") && (q == 0 || prev_k != TOK_DOT) {
+        let q_is_ident: bool = fc2_is_ident_at(toks, q);
+        if q_is_ident && cap_tok_eq(toks, src, q, "if") && (q == 0 || !prev_is_dot) {
             let lb: i64 = cap_skip_to_lbrace(toks, q + 1, end_q, false);
-            if lb < end_q && tok_kind(toks, lb) == TOK_LBRACE {
+            if lb < end_q && fc2_is_lbrace_at(toks, lb) {
                 let dis: i64 = cpu_has_discharged_flags(inout bm, toks, src, q + 1, lb);
                 if dis != 0 {
                     errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, q + 1, lb, flags);
-                    let then_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                    let then_end: i64 = fc2_skip_lbrace_group(toks, lb);
                     errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, lb + 1, then_end - 1, flags | dis);
                     q = then_end;
                     continue;
                 }
             }
         }
-        let q1k: i64 = tok_kind(toks, q + 1);
-        if qk == TOK_AT && q1k == TOK_IDENT && tok_kind(toks, q + 2) == TOK_LPAREN {
+        if fc2_is_at_at(toks, q) && fc2_is_ident_at(toks, q + 1) && fc2_is_lparen_at(toks, q + 2) {
             let is_s: i64 = fmx_ast_a(toks, q + 1);
             let is_n: i64 = fmx_ast_b(toks, q + 1) - is_s;
             if cap_is_io_intrinsic_slice(src, is_s, is_n) {
@@ -1132,9 +1134,9 @@ fn check_cap_body_range(
                 }
             }
         }
-        let is_direct_call: bool = qk == TOK_IDENT && q1k == TOK_LPAREN;
-        let is_generic_call: bool = qk == TOK_IDENT && is_turbofish_call_at(toks, q);
-        if (is_direct_call || is_generic_call) && (q == 0 || prev_k != TOK_AT) {
+        let is_direct_call: bool = q_is_ident && fc2_is_lparen_at(toks, q + 1);
+        let is_generic_call: bool = q_is_ident && is_turbofish_call_at(toks, q);
+        if (is_direct_call || is_generic_call) && (q == 0 || !prev_is_at) {
             let qa: i64 = fmx_ast_a(toks, q);
             let qb: i64 = fmx_ast_b(toks, q);
             if !has_flag_ffi(flags) {
@@ -1201,7 +1203,8 @@ fn check_cap_body_range(
                 }
             }
         }
-        prev_k = qk;
+        prev_is_dot = fc2_is_dot_at(toks, q);
+        prev_is_at = fc2_is_at_at(toks, q);
         prev_q = q;
         q += 1;
     }
@@ -1265,10 +1268,10 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
 // Check 3b: Strict-by-Default Unused Capability Diagnostics (`E2008`)
 fn parse_raw_cap_flags(toks: i64, src: i64, raw_pos: i64) -> i64 using (FFI) {
     var p: i64 = raw_pos + 1;
-    if tok_kind(toks, p) != TOK_LPAREN {
+    if !fc2_is_lparen_at(toks, p) {
         return 0;
     }
-    let end_p: i64 = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
+    let end_p: i64 = fc2_skip_lparen_group(toks, p);
     var flags: i64 = 0;
     p += 1;
     while p < end_p {
@@ -1429,17 +1432,16 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         }
         var local_head: i64 = -1;
         var q: i64 = body_lb + 1;
-        var prev_k: i64 = -1;
+        var prev_is_at: bool = false;
         var prev_q: i64 = -2;
         while q < body_end - 1 {
             if prev_q != q - 1 {
-                prev_k = -1;
+                prev_is_at = false;
             }
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_EOF {
+            if fc2_is_eof_at(toks, q) {
                 break;
             }
-            if qk == TOK_AT && tok_kind(toks, q + 1) == TOK_IDENT {
+            if fc2_is_at_at(toks, q) && fc2_is_ident_at(toks, q + 1) {
                 let is_s: i64 = fmx_ast_a(toks, q + 1);
                 let is_n: i64 = fmx_ast_b(toks, q + 1) - is_s;
                 let ifl: i64 = cap_intrinsic_flag_slice(src, is_s, is_n);
@@ -1455,26 +1457,26 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                         }
                     }
                 }
-            } else if qk == TOK_IDENT {
+            } else if fc2_is_ident_at(toks, q) {
                 let qa: i64 = fmx_ast_a(toks, q);
                 let qb: i64 = fmx_ast_b(toks, q);
                 let qn: i64 = qb - qa;
-                let q1k: i64 = tok_kind(toks, q + 1);
-                if cap_is_let_or_var_slice(src, qa, qn) && q1k == TOK_IDENT && tok_kind(toks, q + 2) == TOK_COLON {
+                let q1_is_lparen: bool = fc2_is_lparen_at(toks, q + 1);
+                if cap_is_let_or_var_slice(src, qa, qn) && fc2_is_ident_at(toks, q + 1) && fc2_is_colon_at(toks, q + 2) {
                     df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, q + 3);
                 }
-                if q1k == TOK_LPAREN && cap_slice_eq(src, qa, qn, "raw") {
+                if q1_is_lparen && cap_slice_eq(src, qa, qn, "raw") {
                     df = df | parse_raw_cap_flags(toks, src, q);
                 }
-                if q1k == TOK_LBRACE && cap_slice_eq(src, qa, qn, "parallel") {
+                if fc2_is_lbrace_at(toks, q + 1) && cap_slice_eq(src, qa, qn, "parallel") {
                     df = df | 8;
                 }
                 if cap_is_simd_ident_slice(src, qa, qn) {
                     df = df | 16;
                 }
-                let is_direct_call: bool = q1k == TOK_LPAREN;
+                let is_direct_call: bool = q1_is_lparen;
                 let is_generic_call: bool = is_turbofish_call_at(toks, q);
-                if (is_direct_call || is_generic_call) && (q == 0 || prev_k != TOK_AT) {
+                if (is_direct_call || is_generic_call) && (q == 0 || !prev_is_at) {
                     let cidx: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
                     if cidx > 0 {
                         let cfi: i64 = cidx - 1;
@@ -1505,7 +1507,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                     }
                 }
             }
-            prev_k = qk;
+            prev_is_at = fc2_is_at_at(toks, q);
             prev_q = q;
             q += 1;
         }
@@ -1598,31 +1600,14 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
 
 // Check 3c: Native Named Value `using(...)` & Scoped `with(...)` Verification (`#615` Slice 2)
 fn nu_chk_span_has_top_colon(toks: i64, start: i64, end_pos: i64) -> bool using (FFI) {
-    var dp: i64 = 0;
-    var db: i64 = 0;
-    var dc: i64 = 0;
-    var p: i64 = start;
-    while p < end_pos {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_LPAREN { dp += 1; }
-        else if tk == TOK_RPAREN { dp -= 1; }
-        else if tk == TOK_LBRACKET { db += 1; }
-        else if tk == TOK_RBRACKET { db -= 1; }
-        else if tk == TOK_LBRACE { dc += 1; }
-        else if tk == TOK_RBRACE { dc -= 1; }
-        else if tk == TOK_COLON && dp == 0 && db == 0 && dc == 0 {
-            return true;
-        }
-        p += 1;
-    }
-    return false;
+    let p: i64 = fc2_scan_balanced_until(toks, start, end_pos, TOK_COLON);
+    return p < end_pos && fc2_is_colon_at(toks, p);
 }
 
 fn nu_chk_has_legacy_postfix_inout(toks: i64, src: i64) -> bool using (FFI) {
     var p: i64 = 0;
     while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF {
+        if fc2_is_eof_at(toks, p) {
             break;
         }
         let rp: i64 = nu_clause_end(toks, src, p);
@@ -1630,7 +1615,7 @@ fn nu_chk_has_legacy_postfix_inout(toks: i64, src: i64) -> bool using (FFI) {
             let after_u: i64 = rp + 1;
             var q: i64 = p + 2;
             while q + 1 < rp {
-                if tok_kind(toks, q) == TOK_COLON && fc2_tok_eq_cstr(toks, src, q + 1, "inout") {
+                if fc2_is_colon_at(toks, q) && fc2_tok_eq_cstr(toks, src, q + 1, "inout") {
                     return true;
                 }
                 q += 1;
@@ -1718,7 +1703,7 @@ fn nu_chk_call_has_inout_arg(toks: i64, src: i64, args_s: i64, args_e: i64, var_
     var p: i64 = args_s;
     while p < args_e {
         let end_p: i64 = hir_find_arg_end(toks, p, args_e);
-        if p + 1 < end_p && fc2_tok_eq_cstr(toks, src, p, "inout") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if p + 1 < end_p && fc2_tok_eq_cstr(toks, src, p, "inout") && fc2_is_ident_at(toks, p + 1) {
             if tok_eq_tok(toks, src, p + 1, var_tok) {
                 return true;
             }
@@ -1842,25 +1827,27 @@ fn nu_chk_body(
     inout errs: i64
 ) using (FFI) {
     var p: i64 = start_tok;
-    var prev_k: i64 = -1;
-    var prev2_k: i64 = -1;
+    var prev_is_dot: bool = false;
+    var prev_is_ident: bool = false;
+    var prev2_is_ident: bool = false;
     var prev_p: i64 = -2;
     while p < end_tok {
         if prev_p != p - 1 {
-            prev_k = -1;
-            prev2_k = -1;
+            prev_is_dot = false;
+            prev_is_ident = false;
+            prev2_is_ident = false;
         }
         vt_head = nu_chk_maybe_push_let_type(toks, src, p, end_tok, vt_pool, vt_head);
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_IDENT {
+        let p_is_ident: bool = fc2_is_ident_at(toks, p);
+        if p_is_ident {
             let ps: i64 = fmx_ast_a(toks, p);
             let pn: i64 = fmx_ast_b(toks, p) - ps;
-            let p1k: i64 = tok_kind(toks, p + 1);
+            let p1_is_lparen: bool = fc2_is_lparen_at(toks, p + 1);
             // Scoped `with(...) { ... }` capability provider
-            if cap_slice_eq(src, ps, pn, "with") && p1k == TOK_LPAREN && (p == 0 || prev_k != TOK_DOT) {
-                let after_wp: i64 = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
+            if cap_slice_eq(src, ps, pn, "with") && p1_is_lparen && (p == 0 || !prev_is_dot) {
+                let after_wp: i64 = fc2_skip_lparen_group(toks, p + 1);
                 let wp_rp: i64 = after_wp - 1;
-                if tok_kind(toks, after_wp) != TOK_LBRACE {
+                if !fc2_is_lbrace_at(toks, after_wp) {
                     emit_diag(diag_out, src, toks, p, "E1007", cur_fn_name, "expected `{` block after `with(...)`");
                     errs += 1;
                     p = after_wp;
@@ -1952,12 +1939,12 @@ fn nu_chk_body(
             if with_depth > 0 && cap_slice_eq(src, ps, pn, "return") {
                 let r_end: i64 = fc2_scan_mod_semi(toks, p + 1, end_tok);
                 let r_len: i64 = r_end - (p + 1);
-                if r_len == 1 && p1k == TOK_IDENT {
+                if r_len == 1 && fc2_is_ident_at(toks, p + 1) {
                     if nu_chk_env_has_with_var_or_name(env_pool, env_top, toks, src, p + 1) {
                         emit_diag_ident(diag_out, src, toks, p + 1, "E1004", cur_fn_name, "`with(...)` capability binding `", p + 1, "` cannot escape its lexical scope");
                         errs += 1;
                     }
-                } else if r_len >= 4 && p1k == TOK_AT {
+                } else if r_len >= 4 && fc2_is_at_at(toks, p + 1) {
                     var reid: i64 = -1;
                     let _rnp: i64 = fc2_parse_expr_bin(inout bm, toks, src, p + 1, r_end, 0, inout reid, 0, 0);
                     if reid >= 0 {
@@ -1986,17 +1973,15 @@ fn nu_chk_body(
             }
 
             // Direct call site to a `fn` declaring named `using(...)` capabilities
-            if p1k == TOK_LPAREN {
+            if p1_is_lparen {
                 var is_method: bool = false;
-                if p > start_tok && prev_k >= 0 {
-                    if prev_k == TOK_DOT || (prev_k == TOK_IDENT && cap_tok_eq(toks, src, p - 1, "fn")) {
-                        is_method = true;
-                    }
+                if p > start_tok && (prev_is_dot || (prev_is_ident && cap_tok_eq(toks, src, p - 1, "fn"))) {
+                    is_method = true;
                 }
                 if is_method {
                     // Method call on a receiver whose type (e.g. `dyn Interface using (...)`)
                     // carries named capabilities: the capabilities are implicitly threaded.
-                    if p - 2 >= start_tok && prev_k == TOK_DOT && prev2_k == TOK_IDENT {
+                    if p - 2 >= start_tok && prev_is_dot && prev2_is_ident {
                         let recv_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p - 2);
                         if recv_type >= 0 {
                             let type_end: i64 = nu_chk_type_span_end(toks, recv_type, end_tok);
@@ -2076,7 +2061,7 @@ fn nu_chk_body(
 
             // Direct capability usage tracking for E2008
             if cur_fn_id >= 0 {
-                if !(p > start_tok && prev_k == TOK_DOT) {
+                if !(p > start_tok && prev_is_dot) {
                     let env_node: i64 = nu_chk_env_lookup(env_pool, env_top, toks, src, p);
                     if env_node >= 0 && (fmx_ast_tag(env_pool, env_node) / 2) == 0 {
                         nu_chk_mark_used(used_pool, inout used_head, toks, src, cur_fn_id, p);
@@ -2085,8 +2070,9 @@ fn nu_chk_body(
             }
         }
 
-        prev2_k = prev_k;
-        prev_k = pk;
+        prev2_is_ident = prev_is_ident;
+        prev_is_ident = p_is_ident;
+        prev_is_dot = fc2_is_dot_at(toks, p);
         prev_p = p;
         p += 1;
     }
@@ -2345,7 +2331,7 @@ fn drop_flags_for_type(
     src: i64,
     type_pos: i64
 ) -> i64 using (FFI) {
-    if type_pos < 0 || tok_kind(toks, type_pos) != TOK_IDENT {
+    if type_pos < 0 || !fc2_is_ident_at(toks, type_pos) {
         return 0;
     }
     var i: i64 = drop_n - 1;
