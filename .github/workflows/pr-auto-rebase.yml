@@ -1,0 +1,179 @@
+name: PR · Auto-Rebase Stale & Conflicting Branches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional specific PR number to rebase (leave empty to scan eligible open PRs)"
+        required: false
+        default: ""
+      max_prs:
+        description: "Maximum number of PRs to rebase in a single run"
+        required: false
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-auto-rebase-main
+  cancel-in-progress: false
+
+jobs:
+  auto-rebase:
+    name: Auto-Rebase Eligible PRs onto main
+    if: github.repository_owner == 'fermix-lang'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rebase eligible open PRs onto origin/main
+        env:
+          GH_TOKEN: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_PR: ${{ inputs.pr_number || '' }}
+          MAX_PRS: ${{ inputs.max_prs || '5' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+
+          python3 - << 'PYEOF'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["REPO"]
+          target_pr = os.environ.get("TARGET_PR", "").strip()
+          try:
+              max_prs = max(1, int(os.environ.get("MAX_PRS", "5") or "5"))
+          except ValueError:
+              max_prs = 5
+
+
+          def run(cmd, check=True):
+              return subprocess.run(cmd, text=True, capture_output=True, check=check)
+
+
+          def ensure_label(name, color, description):
+              res = run(["gh", "label", "create", name, "--color", color, "--description", description, "--force"], check=False)
+              if res.returncode != 0:
+                  print(f"Note: could not ensure label {name}: {res.stderr.strip()}")
+
+
+          run(["git", "fetch", "origin", "main"])
+          main_sha = run(["git", "rev-parse", "origin/main"]).stdout.strip()
+          print(f"origin/main is at {main_sha[:12]}")
+
+          fields = (
+              "number,headRefName,baseRefName,isDraft,mergeable,mergeStateStatus,"
+              "autoMergeRequest,labels,headRepository,headRepositoryOwner,statusCheckRollup"
+          )
+          raw = run(["gh", "pr", "list", "--state", "open", "--base", "main", "--limit", "50", "--json", fields]).stdout
+          prs = json.loads(raw)
+          prs.sort(key=lambda p: p["number"], reverse=True)
+
+          processed = 0
+          for pr in prs:
+              num = pr["number"]
+              if target_pr and str(num) != target_pr:
+                  continue
+              if pr.get("isDraft"):
+                  continue
+
+              head_owner = (pr.get("headRepositoryOwner") or {}).get("login", "")
+              head_repo = (pr.get("headRepository") or {}).get("name", "")
+              if f"{head_owner}/{head_repo}" != repo:
+                  continue
+
+              labels = {lb["name"] for lb in (pr.get("labels") or [])}
+              if not target_pr:
+                  if "no-auto-rebase" in labels or "rebase-conflict" in labels:
+                      continue
+                  if pr.get("autoMergeRequest") is None and "auto-rebase" not in labels:
+                      continue
+
+              mergeable = pr.get("mergeable") or ""
+              merge_state = pr.get("mergeStateStatus") or ""
+              checks = pr.get("statusCheckRollup") or []
+              has_failure = any(
+                  (c.get("conclusion") or c.get("state") or "").upper() in {"FAILURE", "ERROR", "TIMED_OUT"}
+                  for c in checks
+              )
+              in_progress = any(
+                  (c.get("status") or "").upper() in {"IN_PROGRESS", "QUEUED", "PENDING", "WAITING"}
+                  for c in checks
+              )
+
+              needs_rebase = (
+                  bool(target_pr)
+                  or "auto-rebase" in labels
+                  or mergeable == "CONFLICTING"
+                  or merge_state in {"DIRTY", "BEHIND"}
+                  or has_failure
+              )
+              if not needs_rebase:
+                  continue
+              if in_progress and mergeable != "CONFLICTING" and merge_state != "DIRTY" and not target_pr:
+                  print(f"Skipping PR #{num}: CI currently in progress")
+                  continue
+
+              branch = pr["headRefName"]
+              fetch_res = run(["git", "fetch", "origin", branch], check=False)
+              if fetch_res.returncode != 0:
+                  print(f"Skipping PR #{num} ({branch}): fetch failed: {fetch_res.stderr.strip()}")
+                  continue
+
+              anc = run(["git", "merge-base", "--is-ancestor", "origin/main", f"origin/{branch}"], check=False)
+              if anc.returncode == 0:
+                  print(f"Skipping PR #{num} ({branch}): already up-to-date with origin/main")
+                  continue
+
+              print(f"Rebasing PR #{num} ({branch}, mergeable={mergeable}, state={merge_state}, failed={has_failure})...")
+              run(["git", "checkout", "-B", branch, f"origin/{branch}"])
+              rb = run(["git", "rebase", "origin/main"], check=False)
+              if rb.returncode == 0:
+                  push = run(["git", "push", "--force-with-lease", "origin", f"HEAD:{branch}"], check=False)
+                  if push.returncode == 0:
+                      print(f"Rebased and pushed PR #{num} ({branch}) onto {main_sha[:12]}")
+                      if "rebase-conflict" in labels:
+                          run(["gh", "pr", "edit", str(num), "--remove-label", "rebase-conflict"], check=False)
+                      processed += 1
+                  else:
+                      print(f"Push failed for PR #{num} ({branch}): {push.stderr.strip()}")
+              else:
+                  conflicted = run(["git", "diff", "--name-only", "--diff-filter=U"], check=False).stdout.strip().splitlines()
+                  run(["git", "rebase", "--abort"], check=False)
+                  print(f"Rebase conflict on PR #{num} ({branch}): {conflicted}")
+                  ensure_label("rebase-conflict", "d93f0b", "Auto-rebase aborted due to merge conflicts with main")
+                  run(["gh", "pr", "edit", str(num), "--add-label", "rebase-conflict"], check=False)
+                  files_md = "\n".join(f"- `{f}`" for f in conflicted[:15]) if conflicted else "- (see rebase output)"
+                  body = (
+                      f"Auto-rebase onto `main` (`{main_sha[:12]}`) hit merge conflicts and was safely aborted.\n\n"
+                      f"Conflicting files:\n{files_md}\n\n"
+                      "Resolve the conflicts locally, push the updated branch, and remove the `rebase-conflict` label to re-enable auto-rebase."
+                  )
+                  run(["gh", "pr", "comment", str(num), "--body", body], check=False)
+                  processed += 1
+
+              run(["git", "checkout", "main"], check=False)
+              if not target_pr and processed >= max_prs:
+                  print(f"Reached max_prs={max_prs} cap for this run.")
+                  break
+
+          print(f"Done. Processed {processed} PR(s).")
+          PYEOF
