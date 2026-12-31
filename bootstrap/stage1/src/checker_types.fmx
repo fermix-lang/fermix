@@ -51,10 +51,7 @@ fn cty_ident_eq(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
 }
 
 fn cty_is_kw(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
-        return false;
-    }
-    return cty_ident_eq(toks, src, pos, kw);
+    return fc2_tok_eq_cstr(toks, src, pos, kw);
 }
 
 fn cty_kw_at(toks: i64, src: i64, pos: i64, k: i64, kw: str) -> bool using (FFI) {
