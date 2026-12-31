@@ -1479,6 +1479,12 @@ class FmxiSemanticDiffResult:
         }
 
 
+def _is_fmxi_closing_brace(line: str) -> bool:
+    """Return True when a stripped `.fmxi` line closes a block (`}`, `};`, or `} // ...`)."""
+    no_comment = line.split("//", 1)[0].strip()
+    return no_comment in ("}", "};")
+
+
 def parse_fmxi(text: str, *, ignore_provenance: bool = True) -> FmxiDocument:
     """Parse a `.fmxi` module interface file into structured ABI records."""
     cleaned = strip_provenance_header(text) if ignore_provenance else text
@@ -1548,7 +1554,7 @@ def parse_fmxi(text: str, *, ignore_provenance: bool = True) -> FmxiDocument:
                 while idx < total:
                     body_line = lines[idx].strip()
                     idx += 1
-                    if body_line == "}":
+                    if _is_fmxi_closing_brace(body_line):
                         break
                     if not body_line or body_line.startswith("//"):
                         continue
@@ -1576,7 +1582,7 @@ def parse_fmxi(text: str, *, ignore_provenance: bool = True) -> FmxiDocument:
             while idx < total:
                 body_line = lines[idx].strip()
                 idx += 1
-                if body_line == "}":
+                if _is_fmxi_closing_brace(body_line):
                     break
                 if not body_line or body_line.startswith("//"):
                     continue
@@ -1601,7 +1607,7 @@ def parse_fmxi(text: str, *, ignore_provenance: bool = True) -> FmxiDocument:
             while idx < total:
                 body_line = lines[idx].strip()
                 idx += 1
-                if body_line == "}":
+                if _is_fmxi_closing_brace(body_line):
                     break
                 if not body_line or body_line.startswith("//"):
                     continue
@@ -1639,7 +1645,7 @@ def parse_fmxi(text: str, *, ignore_provenance: bool = True) -> FmxiDocument:
             while idx < total:
                 body_line = lines[idx].strip()
                 idx += 1
-                if body_line == "}":
+                if _is_fmxi_closing_brace(body_line):
                     break
                 if not body_line or body_line.startswith("//"):
                     continue

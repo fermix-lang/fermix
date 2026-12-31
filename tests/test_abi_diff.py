@@ -1194,5 +1194,54 @@ pwt fmx_pwt_demo_Reader abi_minor=0 slots=2 hash=0xaaaa0000bbbb1111cccc2222dddd3
         self.assertIn("docs/abi.md", norm_report.abi.touched_files)
 
 
+    def test_fmxi_closing_brace_semicolon_and_inline_comment(self) -> None:
+        base_fmxi = """// fermix-module-interface v1.0
+abi_version = "FMX1";
+abi_magic = "FMX1";
+abi_major = 1;
+endian = "little";
+interface_hash = "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";
+
+@frozen pub struct Point {
+    pub x: i32,
+    pub y: i32,
+};
+
+pub enum Color {
+    Red = 0,
+    Blue = 1,
+} // end Color
+
+vwt fmx_vwt_demo_Point {
+    type = Point;
+    magic = "FMX1";
+    symbol = "fmx_vwt_demo_Point";
+}; // end vwt
+
+pwt fmx_pwt_demo_Drawable abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111cccc2222dddd3333eeee4444ffff55556666777788889999 {
+    slot[0]: draw() -> i32;
+} // end pwt
+
+@export("C") pub fn after_blocks(a: i32) -> i32;
+"""
+        parsed = abi_diff.parse_fmxi(base_fmxi)
+        self.assertIn("Point", parsed.structs)
+        self.assertIn("Color", parsed.enums)
+        self.assertIn("fmx_vwt_demo_Point", parsed.vwts)
+        self.assertIn("fmx_pwt_demo_Drawable", parsed.pwts)
+        self.assertIn("after_blocks", parsed.functions)
+
+        mutated_fn = base_fmxi.replace(
+            '@export("C") pub fn after_blocks(a: i32) -> i32;',
+            '@export("C") pub fn after_blocks(a: i64) -> i32;',
+        )
+        res = abi_diff.compare_fmxi_semantic(base_fmxi, mutated_fn)
+        self.assertFalse(res.is_compatible)
+        self.assertEqual(res.classification, abi_diff.ABI_CLASS_BREAKING)
+        self.assertTrue(
+            any("after_blocks" in r for r in res.breaking_reasons),
+            res.breaking_reasons,
+        )
+
 if __name__ == "__main__":
     unittest.main()
