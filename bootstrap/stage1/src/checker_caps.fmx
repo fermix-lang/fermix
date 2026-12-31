@@ -1718,21 +1718,20 @@ fn nu_chk_type_span_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
     var dp: i64 = 0;
     var db: i64 = 0;
     while p < limit {
-        let tk: i64 = tok_kind(toks, p);
-        if tk == TOK_EOF {
+        if fc2_is_eof_at(toks, p) {
             break;
         }
-        if tk == TOK_LPAREN {
+        if fc2_is_lparen_at(toks, p) {
             dp += 1;
-        } else if tk == TOK_RPAREN {
+        } else if fc2_is_rparen_at(toks, p) {
             if dp == 0 { break; }
             dp -= 1;
-        } else if tk == TOK_LBRACKET {
+        } else if fc2_is_lbracket_at(toks, p) {
             db += 1;
-        } else if tk == TOK_RBRACKET {
+        } else if fc2_is_rbracket_at(toks, p) {
             if db == 0 { break; }
             db -= 1;
-        } else if dp == 0 && db == 0 && (tk == TOK_COMMA || tk == TOK_EQ || tk == TOK_SEMI || tk == TOK_LBRACE || tk == TOK_RBRACE) {
+        } else if dp == 0 && db == 0 && (fc2_is_comma_at(toks, p) || fc2_is_eq_at(toks, p) || fc2_is_semi_at(toks, p) || fc2_is_lbrace_at(toks, p) || fc2_is_rbrace_at(toks, p)) {
             break;
         }
         p += 1;
