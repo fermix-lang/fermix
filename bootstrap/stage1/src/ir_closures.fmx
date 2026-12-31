@@ -44,7 +44,7 @@ fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
 fn core_parse_param_list_ir(toks: i64, src: i64, lp: i64, rp_end: i64, out_params: i64, skip_types: bool) -> i64 using (FFI) {
     var count: i64 = 0;
     var pp: i64 = lp + 1;
-    while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
+    while pp < rp_end - 1 && !fc2_is_eof_at(toks, pp) {
         var flags: i64 = 0;
         if fc2_tok_eq_cstr(toks, src, pp, "inout") {
             flags = flags | 1;
@@ -52,28 +52,27 @@ fn core_parse_param_list_ir(toks: i64, src: i64, lp: i64, rp_end: i64, out_param
         } else if fc2_tok_eq_cstr(toks, src, pp, "in") || fc2_tok_eq_cstr(toks, src, pp, "sink") || fc2_tok_eq_cstr(toks, src, pp, "let") || fc2_tok_eq_cstr(toks, src, pp, "var") {
             pp += 1;
         }
-        let pk: i64 = tok_kind(toks, pp);
-        let pnk: i64 = tok_kind(toks, pp + 1);
-        if pk == TOK_IDENT && pnk == TOK_COLON {
+        let pk_ident: bool = fc2_is_ident_at(toks, pp);
+        let pnk_colon: bool = fc2_is_colon_at(toks, pp + 1);
+        let pnk_comma: bool = fc2_is_comma_at(toks, pp + 1);
+        if pk_ident && pnk_colon {
             flags = flags | 2 | 4;
             let tpos: i64 = pp + 2;
             let epos: i64 = core_skip_type(toks, src, tpos);
             fmx_ast_push(out_params, flags, pp, tpos, epos);
             pp = epos;
         } else {
-            if pk == TOK_IDENT {
+            if pk_ident {
                 flags = flags | 4;
             }
-            if pnk == TOK_COMMA || pp + 1 == rp_end - 1 {
+            if pnk_comma || pp + 1 == rp_end - 1 {
                 flags = flags | 8;
             }
             let epos: i64 = if skip_types { core_skip_type(toks, src, pp) } else { pp + 1 };
             fmx_ast_push(out_params, flags, pp, pp, epos);
             pp = epos;
         }
-        if tok_kind(toks, pp) == TOK_COMMA {
-            pp += 1;
-        }
+        pp = fc2_skip_opt_comma(toks, pp);
         count += 1;
     }
     return count;
@@ -112,7 +111,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
         return -1;
     }
     // Case 1: `let f: fn(T...) -> R = fn(v) => ...`
-    if tok_kind(toks, cl_pos - 1) == TOK_EQ {
+    if fc2_is_eq_at(toks, cl_pos - 1) {
         var q: i64 = cl_pos - 2;
         var pd: i64 = 0;
         var bd: i64 = 0;
@@ -209,7 +208,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
             }
             bq -= 1;
         }
-        if bq >= 2 && fc2_is_member_base_at(toks, bq) && tok_kind(toks, bq - 2) == TOK_IDENT {
+        if bq >= 2 && fc2_is_member_base_at(toks, bq) && fc2_is_ident_at(toks, bq - 2) {
             callee_pos = bq - 2;
         }
     }
@@ -405,8 +404,7 @@ fn core_collect_closures_in_expr(
                     var t: i64 = body_s;
                     var prev_is_dot: bool = false;
                     while t < body_e {
-                        let tk: i64 = tok_kind(toks, t);
-                        if tk == TOK_IDENT && !prev_is_dot {
+                        if fc2_is_ident_at(toks, t) && !prev_is_dot {
                             var is_cl_p: bool = false;
                             var ci: i64 = 0;
                             while ci < lp_n {
@@ -449,7 +447,7 @@ fn core_collect_closures_in_expr(
                                 }
                             }
                         }
-                        prev_is_dot = tk == TOK_DOT;
+                        prev_is_dot = fc2_is_dot_at(toks, t);
                         t += 1;
                     }
 
@@ -788,19 +786,18 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
         let rb: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
         var q: i64 = lb + 1;
         while q < rb - 1 {
-            let qk: i64 = tok_kind(toks, q);
-            if qk == TOK_EOF {
+            if fc2_is_eof_at(toks, q) {
                 break;
             }
             let nk: i64 = tok_kind(toks, q + 1);
-            if qk == TOK_DOT && nk == TOK_DOT {
+            if fc2_is_dot_at(toks, q) && nk == TOK_DOT {
                 q = find_expr_arg_end(toks, q + 2, rb - 1);
                 if q < rb - 1 {
                     q += 1;
                 }
                 continue;
             }
-            if qk != TOK_IDENT {
+            if !fc2_is_ident_at(toks, q) {
                 return q;
             }
             if nk == TOK_COMMA {
@@ -1003,7 +1000,7 @@ fn core_validate_expr_span(
             }
         }
         // 4. Validate bare struct literals in expression-start position `= Type { ... }` / `return Type { ... }`
-        if k == TOK_IDENT && core_v2_is_declared_struct(v2, toks, src, bp) && tok_kind(toks, bp + 1) == TOK_LBRACE {
+        if k == TOK_IDENT && core_v2_is_declared_struct(v2, toks, src, bp) && fc2_is_lbrace_at(toks, bp + 1) {
             let is_range_eq: bool = prev_k == TOK_EQ && bp >= es + 2 && prev2_k == TOK_DOT && prev3_k == TOK_DOT;
             if (!is_range_eq && !is_cond && prev_k == TOK_EQ) || prev_k == TOK_LPAREN || prev_k == TOK_COMMA || at_ret_start {
                 let bad_f: i64 = core_validate_struct_lit_fields(toks, bp + 1);
