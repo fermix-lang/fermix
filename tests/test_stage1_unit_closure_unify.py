@@ -33,12 +33,12 @@ class UnitAndClosureContractTests(unittest.TestCase):
         self.assertIn("fn core_is_unit_type_tok(", text)
         self.assertIn('fc2_tok_eq_cstr(toks, src, pos, "unit")', text)
         self.assertIn(
-            "if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {",
+            "if fc2_is_lparen_at(toks, pos) && fc2_is_rparen_at(toks, pos + 1) {",
             text,
         )
         self.assertIn('return fc2_tok_eq_cstr(toks, src, pos, "void");', text)
-        self.assertIn("if k == TOK_LPAREN {", text)
-        self.assertIn("return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);", text)
+        self.assertIn("if fc2_is_lparen_at(toks, p) {", text)
+        self.assertIn("return fc2_skip_lparen_group(toks, p);", text)
 
     def test_abi_and_emitters_use_shared_unit_type_helper(self) -> None:
         abi_text = (SRC_DIR / "abi_ir.fmx").read_text(encoding="utf-8")
