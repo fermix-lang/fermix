@@ -121,9 +121,8 @@ fn ir_is_cmp_op(k: i64) -> bool {
 
 fn core_iv_init_param_type(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64, ty_pos: i64) -> i64 using (FFI) {
     while true {
-        let tk: i64 = tok_kind(toks, ty_pos);
         if fc2_is_lbracket_at(toks, ty_pos)
-            || (tk == TOK_AMP && fc2_is_lbracket_at(toks, ty_pos + 1)) {
+            || (fc2_is_amp_at(toks, ty_pos) && fc2_is_lbracket_at(toks, ty_pos + 1)) {
             return core_iv_push_or_narrow(iv, n_iv, toks, src, name_pos, true, 0, false, 0, 4);
         }
         if fc2_is_ident_at(toks, ty_pos) {
