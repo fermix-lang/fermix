@@ -117,33 +117,6 @@ fn ce_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return ce_tok_slice_is(src, s, len, "let") || ce_tok_slice_is(src, s, len, "var");
 }
 
-fn ce_is_param_mod_kw(toks: i64, src: i64, pos: i64, include_comptime: bool) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
-        return false;
-    }
-    let s: i64 = fmx_ast_a(toks, pos);
-    let len: i64 = fmx_ast_b(toks, pos) - s;
-    if ce_tok_slice_is(src, s, len, "in")
-        || ce_tok_slice_is(src, s, len, "inout")
-        || ce_tok_slice_is(src, s, len, "sink")
-        || ce_tok_slice_is(src, s, len, "let") {
-        return true;
-    }
-    if include_comptime {
-        return ce_tok_slice_is(src, s, len, "comptime");
-    }
-    return ce_tok_slice_is(src, s, len, "var");
-}
-
-fn ce_is_bool_lit_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
-        return false;
-    }
-    let s: i64 = fmx_ast_a(toks, pos);
-    let len: i64 = fmx_ast_b(toks, pos) - s;
-    return ce_tok_slice_is(src, s, len, "true") || ce_tok_slice_is(src, s, len, "false");
-}
-
 fn ce_is_comptime_for(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, pos, "comptime") && tok_is_kw(toks, src, pos + 1, "for");
 }
@@ -155,24 +128,6 @@ fn ce_is_asm_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     let s: i64 = fmx_ast_a(toks, pos + 1);
     let len: i64 = fmx_ast_b(toks, pos + 1) - s;
     return ce_tok_slice_is(src, s, len, "asm") || ce_tok_slice_is(src, s, len, "global_asm");
-}
-
-fn ce_find_call_arg_end(toks: i64, start_p: i64, limit: i64) -> i64 using (FFI) {
-    var a_end: i64 = start_p;
-    var nd: i64 = 0;
-    while a_end < limit {
-        let ak: i64 = tok_kind(toks, a_end);
-        if ak == TOK_EOF || (ak == TOK_COMMA && nd == 0) {
-            break;
-        }
-        if ak == TOK_LPAREN || ak == TOK_LBRACKET || ak == TOK_LBRACE {
-            nd += 1;
-        } else if ak == TOK_RPAREN || ak == TOK_RBRACKET || ak == TOK_RBRACE {
-            if nd > 0 { nd -= 1; }
-        }
-        a_end += 1;
-    }
-    return a_end;
 }
 
 fn ce_find_fn_ret_bang_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using (FFI) {
@@ -526,6 +481,320 @@ fn scan_closure_body_caps(
 }
 
 // Check 10b: Escaping `sink fn` Closure Capture Analysis (`E1002` use-after-sink, `E5001` non-Send)
+fn ce_owned_handle_closure(
+    inout cl_em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fname: i64,
+    fn_caps: i64,
+    drop_names: i64,
+    drop_flags_arr: i64,
+    drop_n: i64,
+    cap_names: i64,
+    cap_flags_arr: i64,
+    cap_n: i64,
+    locals: i64,
+    loc_n: i64,
+    moved: i64,
+    inout moved_n: i64,
+    bp: i64,
+    inout errs: i64
+) -> i64 using (FFI) {
+    let fn_tok: i64 = owned_closure_fn_pos(toks, src, bp);
+    let cl_end: i64 = core_skip_closure_end(toks, src, fn_tok);
+    let has_cap_list: bool = fn_tok > bp + 1;
+    let cap_s: i64 = if has_cap_list { bp + 2 } else { -1 };
+    let cap_e: i64 = if has_cap_list { fn_tok - 1 } else { -1 };
+    var has_non_send: bool = false;
+    if cap_s >= 0 && cap_s < cap_e {
+        var cp: i64 = cap_s;
+        while cp < cap_e {
+            let cap_ei_s: i64 = cl_em.n_exprs;
+            var cap_root: i64 = -1;
+            let cap_np: i64 = fc2_parse_expr_bin(inout cl_em, toks, src, cp, cap_e, 0, inout cap_root, 0, 0);
+            var cei: i64 = cap_ei_s;
+            while cei < cl_em.n_exprs {
+                let ceid: ExprId = expr_id_new(cei);
+                if fc2_expr_op(cl_em, ceid) == FC2_EXPR_IDENT {
+                    let cpos: i64 = fc2_expr_aux(cl_em, ceid);
+                    var mi: i64 = 0;
+                    while mi < moved_n {
+                        if tok_eq_tok(toks, src, fmx_ast_a(moved, mi), cpos) {
+                            emit_diag_ident(diag_out, src, toks, cpos, "E1002", fname, "use of moved value `", cpos, "` captured by `sink fn`");
+                            errs += 1;
+                            break;
+                        }
+                        mi += 1;
+                    }
+                    var li: i64 = loc_n - 1;
+                    while li >= 0 {
+                        if tok_eq_tok(toks, src, fmx_ast_a(locals, li), cpos) {
+                            if fmx_ast_tag(locals, li) != 0 {
+                                has_non_send = true;
+                            }
+                            fmx_ast_push(moved, 1, cpos, 0, 0);
+                            moved_n += 1;
+                            break;
+                        }
+                        li -= 1;
+                    }
+                }
+                cei += 1;
+            }
+            cp = if cap_np > cp { cap_np } else { cp + 1 };
+        }
+    }
+    let bstart: i64 = fn_tok + 1;
+    let crp: i64 = ce_skip_paren_or_bracket(toks, bstart, TOK_LPAREN);
+    let cl_params_ir: i64 = fmx_ast_new();
+    let cl_pcount: i64 = core_parse_param_list_ir(toks, src, bstart, crp, cl_params_ir, true);
+    var bscan: i64 = crp;
+    while bscan < cl_end {
+        let bei_s: i64 = cl_em.n_exprs;
+        var broot: i64 = -1;
+        let bnp: i64 = fc2_parse_expr_bin(inout cl_em, toks, src, bscan, cl_end, 0, inout broot, 0, 0);
+        var bei: i64 = bei_s;
+        while bei < cl_em.n_exprs {
+            let beid: ExprId = expr_id_new(bei);
+            if fc2_expr_op(cl_em, beid) == FC2_EXPR_IDENT {
+                let bt: i64 = fc2_expr_aux(cl_em, beid);
+                var is_param: bool = false;
+                var cpi: i64 = 0;
+                while cpi < cl_pcount {
+                    let pname_tok: i64 = fmx_ast_a(cl_params_ir, cpi);
+                    if fmx_ast_b(cl_params_ir, cpi) > pname_tok && tok_eq_tok(toks, src, pname_tok, bt) {
+                        is_param = true;
+                        break;
+                    }
+                    cpi += 1;
+                }
+                if !is_param {
+                    var li2: i64 = loc_n - 1;
+                    while li2 >= 0 {
+                        if tok_eq_tok(toks, src, fmx_ast_a(locals, li2), bt) {
+                            if fmx_ast_tag(locals, li2) != 0 {
+                                has_non_send = true;
+                            }
+                            var already_m: bool = false;
+                            var mi2: i64 = 0;
+                            while mi2 < moved_n {
+                                if tok_eq_tok(toks, src, fmx_ast_a(moved, mi2), bt) {
+                                    already_m = true;
+                                    break;
+                                }
+                                mi2 += 1;
+                            }
+                            if !already_m {
+                                fmx_ast_push(moved, 1, bt, 0, 0);
+                                moved_n += 1;
+                            }
+                            break;
+                        }
+                        li2 -= 1;
+                    }
+                }
+            }
+            bei += 1;
+        }
+        bscan = if bnp > bscan { bnp } else { bscan + 1 };
+    }
+    fmx_ast_free(cl_params_ir);
+    let cl_ret_end: i64 = skip_closure_ret(toks, src, crp);
+    let cl_using_pos: i64 = if core_skip_closure_using(toks, src, cl_ret_end) > cl_ret_end { cl_ret_end } else { -1 };
+    let cl_caps: i64 = parse_using_flags(toks, src, cl_using_pos);
+    if cl_caps != 0 {
+        errs += emit_missing_cap_diag(diag_out, src, toks, cl_using_pos, fname, cap_flags_missing(cl_caps, fn_caps), "closure `using(...)` clause");
+    }
+    let allowed_caps: i64 = fn_caps | cl_caps;
+    let body_caps: i64 = scan_closure_body_caps(inout cl_em, toks, src, fn_tok + 1, cl_end, cap_names, cap_flags_arr, cap_n);
+    let body_miss: i64 = cap_flags_missing(body_caps, allowed_caps);
+    if body_miss != 0 {
+        errs += emit_missing_cap_diag(diag_out, src, toks, fn_tok, fname, body_miss, "escaping `sink fn` closure body");
+    }
+    var mi_drop: i64 = 0;
+    while mi_drop < moved_n {
+        let mpos: i64 = fmx_ast_a(moved, mi_drop);
+        var li_d: i64 = loc_n - 1;
+        while li_d >= 0 {
+            if tok_eq_tok(toks, src, fmx_ast_a(locals, li_d), mpos) {
+                let dfl3: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, fmx_ast_b(locals, li_d));
+                if dfl3 != 0 {
+                    errs += emit_missing_cap_diag(diag_out, src, toks, mpos, fname, cap_flags_missing(dfl3, allowed_caps), "captured value `Drop`");
+                }
+                break;
+            }
+            li_d -= 1;
+        }
+        mi_drop += 1;
+    }
+    if moved_n > 0 && !has_flag_alloc(fn_caps) {
+        emit_diag_with_hint(diag_out, src, toks, bp, "E2001", fname, "escaping `sink fn` closure with captures requires `using (Alloc)` capability for heap boxing", "add `using (Alloc)` to the enclosing function signature");
+        errs += 1;
+    }
+    if has_non_send && bp >= 2 && (tok_is_kw(toks, src, bp - 2, "spawn") || tok_is_kw(toks, src, bp - 2, "parallel")) {
+        emit_diag(diag_out, src, toks, bp, "E5001", fname, "non-Send capture in escaping `sink fn` closure cannot cross thread boundary");
+        errs += 1;
+    }
+    return cl_end;
+}
+
+fn ce_owned_scan_span(
+    inout cl_em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fname: i64,
+    fn_caps: i64,
+    drop_names: i64,
+    drop_flags_arr: i64,
+    drop_n: i64,
+    cap_names: i64,
+    cap_flags_arr: i64,
+    cap_n: i64,
+    locals: i64,
+    loc_n: i64,
+    moved: i64,
+    inout moved_n: i64,
+    es: i64,
+    ee: i64,
+    inout errs: i64
+) using (FFI) {
+    if es < 0 || es >= ee { return; }
+    var p: i64 = es;
+    var skip_until: i64 = -1;
+    while p < ee {
+        let ei_s: i64 = cl_em.n_exprs;
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout cl_em, toks, src, p, ee, 0, inout root_id, 0, 0);
+        let ei_e: i64 = cl_em.n_exprs;
+        var ei: i64 = ei_s;
+        while ei < ei_e {
+            let eid: ExprId = expr_id_new(ei);
+            if fc2_expr_op(cl_em, eid) == FC2_EXPR_IDENT {
+                let aux: i64 = fc2_expr_aux(cl_em, eid);
+                if aux >= es && aux < ee && aux >= skip_until {
+                    if is_owned_closure_expr(toks, src, aux) {
+                        let cl_end: i64 = ce_owned_handle_closure(
+                            inout cl_em, toks, src, diag_out, fname, fn_caps,
+                            drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n,
+                            locals, loc_n, moved, inout moved_n, aux, inout errs
+                        );
+                        skip_until = cl_end;
+                        if cl_end > p {
+                            p = cl_end;
+                            break;
+                        }
+                    } else if moved_n > 0 {
+                        var mi3: i64 = 0;
+                        while mi3 < moved_n {
+                            if tok_eq_tok(toks, src, fmx_ast_a(moved, mi3), aux) {
+                                emit_diag_ident(diag_out, src, toks, aux, "E1002", fname, "use of moved value `", aux, "` after `sink fn` capture");
+                                errs += 1;
+                                break;
+                            }
+                            mi3 += 1;
+                        }
+                    }
+                }
+            }
+            ei += 1;
+        }
+        if p < skip_until {
+            p = skip_until;
+        } else {
+            p = if np > p { np } else { p + 1 };
+        }
+    }
+}
+
+fn ce_owned_walk_block(
+    inout cl_em: FcoreV2Module,
+    blk_id: i64,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fname: i64,
+    fn_caps: i64,
+    drop_names: i64,
+    drop_flags_arr: i64,
+    drop_n: i64,
+    cap_names: i64,
+    cap_flags_arr: i64,
+    cap_n: i64,
+    locals: i64,
+    inout loc_n: i64,
+    moved: i64,
+    inout moved_n: i64,
+    inout errs: i64
+) using (FFI) {
+    if blk_id < 0 { return; }
+    let cnt: i64 = fc2_mod_block_count(cl_em, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(cl_em, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(cl_em, sid);
+        let p0: i64 = fc2_mod_stmt_p0(cl_em, sid);
+        let p1: i64 = fc2_mod_stmt_p1(cl_em, sid);
+        let p2: i64 = fc2_mod_stmt_p2(cl_em, sid);
+        let a0: i64 = fc2_mod_stmt_a0(cl_em, sid);
+        let a1: i64 = fc2_mod_stmt_a1(cl_em, sid);
+        if sk == FC2_STMT_LET {
+            if p1 >= 0 {
+                let is_ptr: i64 = if tok_kind(toks, p1) == TOK_STAR { 1 } else { 0 };
+                fmx_ast_push(locals, is_ptr, p0, p1, 0);
+                loc_n += 1;
+                let dfl2: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, p1);
+                if dfl2 != 0 {
+                    errs += emit_missing_cap_diag(diag_out, src, toks, p0, fname, cap_flags_missing(dfl2, fn_caps), "local value `Drop`");
+                }
+            }
+            if a1 != 0 {
+                ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p2, a0, inout errs);
+            }
+        } else if sk == FC2_STMT_IF {
+            var cur_if: i64 = sid;
+            while cur_if >= 0 {
+                let cs: i64 = fc2_mod_stmt_p0(cl_em, cur_if);
+                let ce: i64 = fc2_mod_stmt_p1(cl_em, cur_if);
+                let tblk: i64 = fc2_mod_stmt_p2(cl_em, cur_if);
+                let eblk: i64 = fc2_mod_stmt_a0(cl_em, cur_if);
+                let nxt_if: i64 = fc2_mod_stmt_a1(cl_em, cur_if);
+                ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, cs, ce, inout errs);
+                ce_owned_walk_block(inout cl_em, tblk, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+                if eblk >= 0 {
+                    ce_owned_walk_block(inout cl_em, eblk, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+                }
+                cur_if = nxt_if;
+            }
+        } else if sk == FC2_STMT_WHILE {
+            ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p0, p1, inout errs);
+            ce_owned_walk_block(inout cl_em, p2, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+        } else if sk == FC2_STMT_UNSAFE_SCOPED {
+            ce_owned_walk_block(inout cl_em, p2, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            ce_owned_walk_block(inout cl_em, a1, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+        } else if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
+            ce_owned_walk_block(inout cl_em, p0, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p0, p1, inout errs);
+            var ai: i64 = 0;
+            while ai < a0 {
+                let ablk: i64 = fc2_match_arm_body(cl_em, p2 + ai);
+                ce_owned_walk_block(inout cl_em, ablk, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, inout loc_n, moved, inout moved_n, inout errs);
+                ai += 1;
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p1, p2, inout errs);
+        } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+            ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p0, p1, inout errs);
+        } else if sk == FC2_STMT_INOUT_BIND {
+            ce_owned_scan_span(inout cl_em, toks, src, diag_out, fname, fn_caps, drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n, locals, loc_n, moved, inout moved_n, p2, a0, inout errs);
+        }
+        bi += 1;
+    }
+}
+
 fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var cl_em: FcoreV2Module = fc2_module_new();
@@ -546,188 +815,43 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
         if !fc2_fn_hdr_is_subscript(v2, hi) && fname >= 0 && plp >= 0 && prp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
             let fn_using_pos: i64 = skip_fn_ret(toks, src, prp);
             let fn_caps: i64 = ce_flags_from_v2_using(v2, toks, src, fname, fn_using_pos);
-            if true {
-                let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
-                let locals: i64 = fmx_ast_new();
-                var loc_n: i64 = 0;
-                let fid_idx: i64 = cap_fn_sig_idx(v2, fname);
-                if fid_idx >= 0 {
-                    let fid: FnId = fn_id_new(fid_idx);
-                    let pcount: i64 = fc2_fn_param_count(v2, fid);
-                    var pi: i64 = 0;
-                    while pi < pcount {
-                        let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
-                        let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
-                        let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
-                        if sym_id_is_valid(pname) {
-                            let pp: i64 = pname.idx;
-                            let is_ptr: i64 = if type_id_is_valid(ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_PTR { 1 } else { 0 };
-                            fmx_ast_push(locals, is_ptr, pp, pp + 2, 0);
-                            loc_n += 1;
-                            if pmode == FC2_PM_SINK {
-                                let dfl: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, pp + 2);
-                                if dfl != 0 {
-                                    errs += emit_missing_cap_diag(diag_out, src, toks, pp, fname, cap_flags_missing(dfl, fn_caps), "`sink` parameter `Drop`");
-                                }
-                            }
-                        }
-                        pi += 1;
-                    }
-                }
-                let moved: i64 = fmx_ast_new();
-                var moved_n: i64 = 0;
-                var bp: i64 = q + 1;
-                while bp < brb - 1 {
-                    let bpk: i64 = tok_kind(toks, bp);
-                    let bp1k: i64 = if bpk == TOK_IDENT { tok_kind(toks, bp + 1) } else { TOK_EOF };
-                    if bpk == TOK_IDENT && ce_is_let_or_var(toks, src, bp) && bp1k == TOK_IDENT && tok_kind(toks, bp + 2) == TOK_COLON {
-                        let is_ptr: i64 = if tok_kind(toks, bp + 3) == TOK_STAR { 1 } else { 0 };
-                        fmx_ast_push(locals, is_ptr, bp + 1, bp + 3, 0);
+            let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
+            let locals: i64 = fmx_ast_new();
+            var loc_n: i64 = 0;
+            let fid_idx: i64 = cap_fn_sig_idx(v2, fname);
+            if fid_idx >= 0 {
+                let fid: FnId = fn_id_new(fid_idx);
+                let pcount: i64 = fc2_fn_param_count(v2, fid);
+                var pi: i64 = 0;
+                while pi < pcount {
+                    let pmode: i64 = fc2_fn_param_mode(v2, fid, pi);
+                    let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                    let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+                    if sym_id_is_valid(pname) {
+                        let pp: i64 = pname.idx;
+                        let is_ptr: i64 = if type_id_is_valid(ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_PTR { 1 } else { 0 };
+                        fmx_ast_push(locals, is_ptr, pp, pp + 2, 0);
                         loc_n += 1;
-                        let dfl2: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, bp + 3);
-                        if dfl2 != 0 {
-                            errs += emit_missing_cap_diag(diag_out, src, toks, bp + 1, fname, cap_flags_missing(dfl2, fn_caps), "local value `Drop`");
+                        if pmode == FC2_PM_SINK {
+                            let dfl: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, pp + 2);
+                            if dfl != 0 {
+                                errs += emit_missing_cap_diag(diag_out, src, toks, pp, fname, cap_flags_missing(dfl, fn_caps), "`sink` parameter `Drop`");
+                            }
                         }
                     }
-                    if bpk == TOK_IDENT && is_owned_closure_expr(toks, src, bp) {
-                        let fn_tok: i64 = owned_closure_fn_pos(toks, src, bp);
-                        let cl_end: i64 = core_skip_closure_end(toks, src, fn_tok);
-                        let cap_s: i64 = if bp1k == TOK_LBRACKET { bp + 2 } else { -1 };
-                        let cap_e: i64 = if cap_s >= 0 { fn_tok - 1 } else { -1 };
-                        var has_non_send: bool = false;
-                        if cap_s >= 0 {
-                            var cp: i64 = cap_s;
-                            while cp < cap_e {
-                                if tok_kind(toks, cp) == TOK_IDENT {
-                                    var mi: i64 = 0;
-                                    while mi < moved_n {
-                                        if tok_eq_tok(toks, src, fmx_ast_a(moved, mi), cp) {
-                                            emit_diag_ident(diag_out, src, toks, cp, "E1002", fname, "use of moved value `", cp, "` captured by `sink fn`");
-                                            errs += 1;
-                                            break;
-                                        }
-                                        mi += 1;
-                                    }
-                                    var li: i64 = loc_n - 1;
-                                    while li >= 0 {
-                                        if tok_eq_tok(toks, src, fmx_ast_a(locals, li), cp) {
-                                            if fmx_ast_tag(locals, li) != 0 {
-                                                has_non_send = true;
-                                            }
-                                            fmx_ast_push(moved, 1, cp, 0, 0);
-                                            moved_n += 1;
-                                            break;
-                                        }
-                                        li -= 1;
-                                    }
-                                }
-                                cp += 1;
-                            }
-                        }
-                        let bstart: i64 = fn_tok + 1;
-                        let crp: i64 = skip_balanced(toks, bstart, TOK_LPAREN, TOK_RPAREN);
-                        var bt: i64 = crp;
-                        while bt < cl_end {
-                            if tok_kind(toks, bt) == TOK_IDENT && (bt == crp || tok_kind(toks, bt - 1) != TOK_DOT) {
-                                var is_param: bool = false;
-                                var cp2: i64 = bstart + 1;
-                                while cp2 < crp - 1 {
-                                    if tok_kind(toks, cp2) == TOK_IDENT && tok_kind(toks, cp2 + 1) == TOK_COLON && tok_eq_tok(toks, src, cp2, bt) {
-                                        is_param = true;
-                                        break;
-                                    }
-                                    cp2 += 1;
-                                }
-                                if !is_param {
-                                    var li2: i64 = loc_n - 1;
-                                    while li2 >= 0 {
-                                        if tok_eq_tok(toks, src, fmx_ast_a(locals, li2), bt) {
-                                            if fmx_ast_tag(locals, li2) != 0 {
-                                                has_non_send = true;
-                                            }
-                                            var already_m: bool = false;
-                                            var mi2: i64 = 0;
-                                            while mi2 < moved_n {
-                                                if tok_eq_tok(toks, src, fmx_ast_a(moved, mi2), bt) {
-                                                    already_m = true;
-                                                    break;
-                                                }
-                                                mi2 += 1;
-                                            }
-                                            if !already_m {
-                                                fmx_ast_push(moved, 1, bt, 0, 0);
-                                                moved_n += 1;
-                                            }
-                                            break;
-                                        }
-                                        li2 -= 1;
-                                    }
-                                }
-                            }
-                            bt += 1;
-                        }
-                        var cl_using_pos: i64 = -1;
-                        var upq: i64 = crp;
-                        while upq < cl_end && tok_kind(toks, upq) != TOK_EOF {
-                            if tok_is_kw(toks, src, upq, "using") && tok_kind(toks, upq + 1) == TOK_LPAREN {
-                                cl_using_pos = upq;
-                                break;
-                            }
-                            upq += 1;
-                        }
-                        let cl_caps: i64 = parse_using_flags(toks, src, cl_using_pos);
-                        if cl_caps != 0 {
-                            errs += emit_missing_cap_diag(diag_out, src, toks, cl_using_pos, fname, cap_flags_missing(cl_caps, fn_caps), "closure `using(...)` clause");
-                        }
-                        let allowed_caps: i64 = fn_caps | cl_caps;
-                        let body_caps: i64 = scan_closure_body_caps(inout cl_em, toks, src, fn_tok + 1, cl_end, cap_names, cap_flags_arr, cap_n);
-                        let body_miss: i64 = cap_flags_missing(body_caps, allowed_caps);
-                        if body_miss != 0 {
-                            errs += emit_missing_cap_diag(diag_out, src, toks, fn_tok, fname, body_miss, "escaping `sink fn` closure body");
-                        }
-                        var mi_drop: i64 = 0;
-                        while mi_drop < moved_n {
-                            let mpos: i64 = fmx_ast_a(moved, mi_drop);
-                            var li_d: i64 = loc_n - 1;
-                            while li_d >= 0 {
-                                if tok_eq_tok(toks, src, fmx_ast_a(locals, li_d), mpos) {
-                                    let dfl3: i64 = drop_flags_for_type(drop_names, drop_flags_arr, drop_n, toks, src, fmx_ast_b(locals, li_d));
-                                    if dfl3 != 0 {
-                                        errs += emit_missing_cap_diag(diag_out, src, toks, mpos, fname, cap_flags_missing(dfl3, allowed_caps), "captured value `Drop`");
-                                    }
-                                    break;
-                                }
-                                li_d -= 1;
-                            }
-                            mi_drop += 1;
-                        }
-                        if moved_n > 0 && !has_flag_alloc(fn_caps) {
-                            emit_diag_with_hint(diag_out, src, toks, bp, "E2001", fname, "escaping `sink fn` closure with captures requires `using (Alloc)` capability for heap boxing", "add `using (Alloc)` to the enclosing function signature");
-                            errs += 1;
-                        }
-                        if has_non_send && bp >= 2 && (tok_is_kw(toks, src, bp - 2, "spawn") || tok_is_kw(toks, src, bp - 2, "parallel")) {
-                            emit_diag(diag_out, src, toks, bp, "E5001", fname, "non-Send capture in escaping `sink fn` closure cannot cross thread boundary");
-                            errs += 1;
-                        }
-                        bp = cl_end;
-                        continue;
-                    }
-                    if bpk == TOK_IDENT && moved_n > 0 && (bp == q + 1 || tok_kind(toks, bp - 1) != TOK_DOT) {
-                        var mi3: i64 = 0;
-                        while mi3 < moved_n {
-                            if tok_eq_tok(toks, src, fmx_ast_a(moved, mi3), bp) {
-                                emit_diag_ident(diag_out, src, toks, bp, "E1002", fname, "use of moved value `", bp, "` after `sink fn` capture");
-                                errs += 1;
-                                break;
-                            }
-                            mi3 += 1;
-                        }
-                    }
-                    bp += 1;
+                    pi += 1;
                 }
-                fmx_ast_free(moved);
-                fmx_ast_free(locals);
             }
+            let moved: i64 = fmx_ast_new();
+            var moved_n: i64 = 0;
+            let root_blk: i64 = fc2_lower_mod_block(inout cl_em, toks, src, q + 1, brb - 1);
+            ce_owned_walk_block(
+                inout cl_em, root_blk, toks, src, diag_out, fname, fn_caps,
+                drop_names, drop_flags_arr, drop_n, cap_names, cap_flags_arr, cap_n,
+                locals, inout loc_n, moved, inout moved_n, inout errs
+            );
+            fmx_ast_free(moved);
+            fmx_ast_free(locals);
         }
         hi += 1;
     }
@@ -2078,7 +2202,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             }
             if ce_tok_slice_is(src, ps, plen, "comptime") {
                 // `comptime for <ident> in <iterable> { ... }`
-                if tok_is_kw(toks, src, p + 1, "for") {
+                if ce_is_comptime_for(toks, src, p) {
                     var next_p: i64 = p + 2;
                     let cf_errs: i64 = ct_check_comptime_for(
                         cf_v2, inout ct_em,
@@ -2830,7 +2954,7 @@ fn check_fail_expr_compat(
     }
     // Case 3: Direct call `helper(...)` or `helper.[T](...)` returning a known concrete non-fallible type
     if op == FC2_EXPR_CALL {
-        if is_fail_stmt_end(tok_kind(toks, np)) {
+        if np >= end_p {
             let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
             if rtp >= 0 && !ce_fn_is_fallible_v2(v2, toks, src, aux) {
                 let ret_is_enum: bool = ctx_is_enum(ctx, toks, src, rtp);
@@ -2849,7 +2973,7 @@ fn check_fail_expr_compat(
         return 0;
     }
     // Case 4: Bare literal (`42`, `-1`, `true`, `false`, `"msg"`, `b"..."`) against enum/struct error type
-    if (decl_is_enum || decl_is_struct) && is_fail_stmt_end(tok_kind(toks, np)) {
+    if (decl_is_enum || decl_is_struct) && np >= end_p {
         let is_lit: bool = op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_FLOAT
             || op == FC2_EXPR_CONST_STR || op == FC2_EXPR_CONST_BOOL;
         var is_neg_lit: bool = false;
