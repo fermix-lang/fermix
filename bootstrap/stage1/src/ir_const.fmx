@@ -28,7 +28,7 @@ fn core_skip_balanced(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64
     }
     var p: i64 = pos + 1;
     var depth: i64 = 1;
-    while tok_kind(toks, p) != TOK_EOF && depth > 0 {
+    while !fc2_is_eof_at(toks, p) && depth > 0 {
         let k: i64 = tok_kind(toks, p);
         if k == open_tok {
             depth += 1;
@@ -41,7 +41,7 @@ fn core_skip_balanced(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64
 }
 
 fn core_is_fat_arrow(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_EQ && tok_kind(toks, pos + 1) == TOK_GT;
+    return fc2_is_eq_at(toks, pos) && tok_kind(toks, pos + 1) == TOK_GT;
 }
 
 fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -51,7 +51,7 @@ fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if fc2_tok_eq_cstr(toks, src, pos, "unit") {
         return true;
     }
-    if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {
+    if fc2_is_lparen_at(toks, pos) && tok_kind(toks, pos + 1) == TOK_RPAREN {
         return true;
     }
     return fc2_tok_eq_cstr(toks, src, pos, "void");
@@ -88,39 +88,38 @@ fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) 
 fn core_skip_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     while true {
         var p: i64 = pos;
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_STAR {
+        if fc2_is_star_at(toks, p) {
             p += 1;
             if fc2_tok_eq_cstr(toks, src, p, "var") {
                 p += 1;
             }
             return core_skip_type(toks, src, p);
         }
-        if k == TOK_LBRACKET {
+        if fc2_is_lbracket_at(toks, p) {
             return core_skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
         }
-        if k == TOK_LPAREN {
+        if fc2_is_lparen_at(toks, p) {
             return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         }
         if is_extern_c_fn_ptr_type(toks, src, p) {
             return core_skip_type(toks, src, p + 2);
         }
-        if fc2_tok_eq_cstr(toks, src, p, "sink") && fc2_tok_eq_cstr(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
+        if fc2_tok_eq_cstr(toks, src, p, "sink") && fc2_tok_eq_cstr(toks, src, p + 1, "fn") && fc2_is_lparen_at(toks, p + 2) {
             return core_skip_type(toks, src, p + 1);
         }
-        if fc2_tok_eq_cstr(toks, src, p, "fn") && tok_kind(toks, p + 1) == TOK_LPAREN {
+        if fc2_tok_eq_cstr(toks, src, p, "fn") && fc2_is_lparen_at(toks, p + 1) {
             p = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
             if tok_kind(toks, p) == TOK_ARROW {
                 p = core_skip_type(toks, src, p + 1);
             }
             return p;
         }
-        if k == TOK_IDENT {
+        if fc2_is_ident_at(toks, p) {
             p += 1;
             while fc2_is_dot_field_at(toks, p) {
                 p += 2;
             }
-            if tok_kind(toks, p) == TOK_LBRACKET {
+            if fc2_is_lbracket_at(toks, p) {
                 p = core_skip_balanced(toks, p, TOK_LBRACKET, TOK_RBRACKET);
             }
         }
@@ -134,7 +133,7 @@ fn core_find_expr_end(toks: i64, pos: i64, stop_at_lbrace: bool) -> i64 using (F
     var par: i64 = 0;
     var brk: i64 = 0;
     var brc: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
+    while !fc2_is_eof_at(toks, p) {
         let k: i64 = tok_kind(toks, p);
         if k == TOK_LPAREN {
             par += 1;
@@ -729,23 +728,20 @@ fn core_populate_const_env(
     var env_head: i64 = -1;
     var p: i64 = 0;
     while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
+        if fc2_is_eof_at(toks, p) {
             break;
         }
-        if pk == TOK_LBRACE {
-            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        if fc2_is_lbrace_at(toks, p) {
+            p = fc2_skip_lbrace_group(toks, p);
             continue;
         }
-        if fc2_tok_eq_cstr(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if fc2_tok_eq_cstr(toks, src, p, "const") && fc2_is_ident_at(toks, p + 1) {
             let cname: i64 = p + 1;
             var q: i64 = cname + 1;
-            var kq: i64 = tok_kind(toks, q);
-            while kq != TOK_EQ && kq != TOK_SEMI && kq != TOK_EOF {
+            while !fc2_is_eq_at(toks, q) && fc2_skip_opt_semi(toks, q) == q && !fc2_is_eof_at(toks, q) {
                 q += 1;
-                kq = tok_kind(toks, q);
             }
-            if kq == TOK_EQ {
+            if fc2_is_eq_at(toks, q) {
                 let rhs_s: i64 = q + 1;
                 let rhs_e: i64 = core_find_expr_end(toks, rhs_s, false);
                 let ev: i64 = core_eval_const_int_in(inout bm, toks, src, rhs_s, rhs_e, env, env_head, out_scratch);
@@ -760,16 +756,14 @@ fn core_populate_const_env(
     }
     if fn_lb >= 0 {
         var lp: i64 = fn_lb + 1;
-        while lp < expr_s && tok_kind(toks, lp) != TOK_EOF {
-            if fc2_tok_eq_cstr(toks, src, lp, "const") && tok_kind(toks, lp + 1) == TOK_IDENT {
+        while lp < expr_s && !fc2_is_eof_at(toks, lp) {
+            if fc2_tok_eq_cstr(toks, src, lp, "const") && fc2_is_ident_at(toks, lp + 1) {
                 let cname: i64 = lp + 1;
                 var q: i64 = cname + 1;
-                var kq: i64 = tok_kind(toks, q);
-                while q < expr_s && kq != TOK_EQ && kq != TOK_SEMI && kq != TOK_EOF {
+                while q < expr_s && !fc2_is_eq_at(toks, q) && fc2_skip_opt_semi(toks, q) == q && !fc2_is_eof_at(toks, q) {
                     q += 1;
-                    kq = tok_kind(toks, q);
                 }
-                if q < expr_s && kq == TOK_EQ {
+                if q < expr_s && fc2_is_eq_at(toks, q) {
                     let rhs_s: i64 = q + 1;
                     var rhs_e: i64 = core_find_expr_end(toks, rhs_s, false);
                     if rhs_e > expr_s {
@@ -855,27 +849,13 @@ fn core_fixed_array_elem_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 
 fn core_fixed_array_len_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     while true {
-        if src < 0 || tok_kind(toks, pos) != TOK_LBRACKET {
+        if src < 0 || !fc2_is_lbracket_at(toks, pos) {
             return -1;
         }
-        let end_p: i64 = core_skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
-        var p: i64 = pos + 1;
-        var depth: i64 = 0;
-        while p < end_p - 1 && tok_kind(toks, p) != TOK_EOF {
-            let k: i64 = tok_kind(toks, p);
-            if k == TOK_LBRACKET || k == TOK_LPAREN {
-                depth += 1;
-            } else if k == TOK_RBRACKET || k == TOK_RPAREN {
-                if depth > 0 {
-                    depth -= 1;
-                }
-            } else if k == TOK_SEMI && depth == 0 {
-                if p + 1 < end_p - 1 {
-                    return p + 1;
-                }
-                return -1;
-            }
-            p += 1;
+        let end_p: i64 = fc2_skip_lbracket_group(toks, pos);
+        let p: i64 = fc2_scan_balanced_until(toks, pos + 1, end_p - 1, TOK_SEMI);
+        if p < end_p - 1 && p + 1 < end_p - 1 {
+            return p + 1;
         }
         return -1;
     }
@@ -884,7 +864,7 @@ fn core_fixed_array_len_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 
 fn core_fixed_array_len_val(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     let lp: i64 = core_fixed_array_len_pos(toks, src, pos);
-    if lp >= 0 && tok_kind(toks, lp) == TOK_INT {
+    if lp >= 0 && fc2_is_int_at(toks, lp) {
         return fmx_ast_c(toks, lp);
     }
     return -1;
@@ -900,14 +880,14 @@ fn core_skip_fixed_array_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) 
 
 fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -> bool using (FFI) {
     while true {
-        if src < 0 || tok_kind(toks, lb) != TOK_LBRACE {
+        if src < 0 || !fc2_is_lbrace_at(toks, lb) {
             return false;
         }
-        let rb: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+        let rb: i64 = fc2_skip_lbrace_group(toks, lb);
         if end_limit >= 0 && rb > end_limit {
             return false;
         }
-        if lb + 1 >= rb - 1 || tok_kind(toks, lb + 1) != TOK_IDENT {
+        if lb + 1 >= rb - 1 || !fc2_is_ident_at(toks, lb + 1) {
             return false;
         }
         let k2: i64 = tok_kind(toks, lb + 2);
@@ -919,7 +899,7 @@ fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -
         // For field-shorthand struct literals `Point { x, y }`, require an uppercase type name
         // so `if flag { x }` is never mistaken for a struct literal.
         if is_shorthand_form {
-            if lb <= 0 || tok_kind(toks, lb - 1) != TOK_IDENT {
+            if lb <= 0 || !fc2_is_ident_at(toks, lb - 1) {
                 return false;
             }
             let b0: i64 = fmx_str_byte_at(src, fmx_ast_a(toks, lb - 1));
@@ -931,7 +911,7 @@ fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -
         var q: i64 = lb + 1;
         var depth: i64 = 0;
         var expect_field: bool = true;
-        while q < rb - 1 && tok_kind(toks, q) != TOK_EOF {
+        while q < rb - 1 && !fc2_is_eof_at(toks, q) {
             let k: i64 = tok_kind(toks, q);
             if depth == 0 && expect_field {
                 if k != TOK_IDENT {
@@ -976,10 +956,10 @@ fn core_is_bare_struct_lit_brace(toks: i64, src: i64, lb: i64, end_limit: i64) -
 // Returns the `TOK_LBRACE` position if `pos` starts `Type.{ ... }`, else -1.
 // Dotless `Type { ... }` is forbidden under strict LL(2) (checked separately by E1005).
 fn core_struct_lit_lbrace(toks: i64, src: i64, pos: i64, end_limit: i64) -> i64 using (FFI) {
-    if src < 0 || tok_kind(toks, pos) != TOK_IDENT {
+    if src < 0 || !fc2_is_ident_at(toks, pos) {
         return -1;
     }
-    if (end_limit < 0 || pos + 2 < end_limit) && tok_kind(toks, pos + 1) == TOK_DOT && tok_kind(toks, pos + 2) == TOK_LBRACE {
+    if (end_limit < 0 || pos + 2 < end_limit) && fc2_is_dot_at(toks, pos + 1) && fc2_is_lbrace_at(toks, pos + 2) {
         return pos + 2;
     }
     return -1;
