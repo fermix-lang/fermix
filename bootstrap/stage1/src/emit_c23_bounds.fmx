@@ -48,8 +48,8 @@ fn ecb_skip_opt_semi(stream: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn ecb_skip_opt_comma(stream: i64, pos: i64, limit: i64) -> i64 using (FFI) {
-    if (limit < 0 || pos < limit) && tok_kind(stream, pos) == TOK_COMMA {
-        return pos + 1;
+    if limit < 0 || pos < limit {
+        return ec_skip_comma(stream, pos);
     }
     return pos;
 }
@@ -79,25 +79,10 @@ fn ecb_is_monotonic_eq_rhs(stream: i64, src: i64, q: i64, var_tok: i64) -> bool 
 }
 
 fn is_fixed_array_type_pos(stream: i64, tp: i64) -> bool using (FFI) {
-    if tp < 0 || tok_kind(stream, tp) != TOK_LBRACKET {
+    if tp < 0 {
         return false;
     }
-    let rb: i64 = core_skip_balanced(stream, tp, TOK_LBRACKET, TOK_RBRACKET);
-    var q: i64 = tp + 1;
-    while q < rb - 1 {
-        let k: i64 = tok_kind(stream, q);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_LBRACKET {
-            q = core_skip_balanced(stream, q, TOK_LBRACKET, TOK_RBRACKET);
-        } else if k == TOK_SEMI {
-            return true;
-        } else {
-            q += 1;
-        }
-    }
-    return false;
+    return core_is_fixed_array_type(stream, 0, tp);
 }
 
 fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> bool using (FFI) {
@@ -133,9 +118,9 @@ fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> 
     while q < rb {
         let sfield_pos: i64 = q;
         let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, pos, sfield_pos);
-        let is_farr: bool = is_fixed_array_type_pos(stream, ftp);
+        let is_farr: bool = core_is_fixed_array_type(stream, src, ftp);
         q += 1;
-        if q < rb && tok_kind(stream, q) == TOK_COLON {
+        if q < rb && !fc2_is_expr_delim_at(stream, q) {
             q += 1;
             var fid_raw: i64 = -1;
             let fnp: i64 = fc2_parse_expr_bin(inout m, stream, src, q, rb, 0, inout fid_raw, 0, 0);
@@ -192,10 +177,10 @@ fn emit_struct_lit_split_array_copies(
     while p < lit_rb {
         let sfield_pos: i64 = p;
         let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, type_pos, sfield_pos);
-        let is_farr: bool = is_fixed_array_type_pos(stream, ftp);
+        let is_farr: bool = core_is_fixed_array_type(stream, src, ftp);
         p += 1;
         var has_colon: bool = false;
-        if p < lit_rb && tok_kind(stream, p) == TOK_COLON {
+        if p < lit_rb && !fc2_is_expr_delim_at(stream, p) {
             has_colon = true;
             p += 1;
         }
@@ -263,7 +248,7 @@ fn emit_struct_lit_split_array_copies(
                         break;
                     }
                     sp += 1;
-                    if sp < lit_rb && tok_kind(stream, sp) == TOK_COLON {
+                    if sp < lit_rb && !fc2_is_expr_delim_at(stream, sp) {
                         var dfid_raw: i64 = -1;
                         let dsp: i64 = fc2_parse_expr_bin(inout m, stream, src, sp + 1, lit_rb, 0, inout dfid_raw, 0, 0);
                         if dsp > sp + 1 {
@@ -318,10 +303,7 @@ fn emit_try_unwrapped_tail(
         p += 2;
     }
     let k: i64 = tok_kind(stream, p);
-    if k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE
-        || k == TOK_ANDAND || k == TOK_OROR || k == TOK_PLUS || k == TOK_MINUS
-        || k == TOK_STAR || k == TOK_SLASH || k == TOK_PERCENT
-        || k == TOK_PIPE || k == TOK_AMP || k == TOK_CARET || k == TOK_SHL || k == TOK_SHR {
+    if fc2_op_prec(k) > 0 {
         fmx_str_push_cstr(out, " ");
         emit_tok_text(stream, src, out, p);
         fmx_str_push_cstr(out, " (");
