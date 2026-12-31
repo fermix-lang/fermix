@@ -57,31 +57,31 @@ fn core_is_unit_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return tok_is_kw(toks, src, pos, "void");
 }
 
-fn core_parse_cap_bit(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    while true {
-        if tok_is_kw(toks, src, pos, "Mem") { return CORE_EFF_MEM; }
-        if tok_is_kw(toks, src, pos, "Asm") { return CORE_EFF_ASM; }
-        if tok_is_kw(toks, src, pos, "FFI") { return CORE_EFF_FFI; }
-        if tok_is_kw(toks, src, pos, "IO") { return CORE_EFF_IO; }
-        if tok_is_kw(toks, src, pos, "Alloc") { return CORE_EFF_ALLOC; }
-        if tok_is_kw(toks, src, pos, "Spawn") { return CORE_EFF_SPAWN; }
-        if tok_is_kw(toks, src, pos, "Simd") { return CORE_EFF_SIMD; }
-        if tok_is_kw(toks, src, pos, "Avx2") { return CORE_EFF_SIMD; }
+fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) {
+    if lparen_pos <= 0 {
         return CORE_EFF_NONE;
     }
-    return 0;
-}
-
-fn core_parse_cap_list(toks: i64, src: i64, lparen_pos: i64) -> i64 using (FFI) {
-    var mask: i64 = CORE_EFF_NONE;
-    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
-        return mask;
-    }
-    var p: i64 = lparen_pos + 1;
-    while tok_kind(toks, p) != TOK_RPAREN && tok_kind(toks, p) != TOK_EOF {
-        mask = mask | core_parse_cap_bit(toks, src, p);
-        p += 1;
-    }
+    var bm: FcoreV2Module = fc2_module_new();
+    var amod: AbiModule = AbiModule.{
+        types: fmx_ast_new(),
+        n_types: 0,
+        enums: fmx_ast_new(),
+        n_enums: 0,
+        variants: fmx_ast_new(),
+        n_variants: 0,
+        structs: fmx_ast_new(),
+        n_structs: 0,
+        fields: fmx_ast_new(),
+        n_fields: 0,
+        fns: fmx_ast_new(),
+        n_fns: 0,
+        fn_rets: fmx_ast_new(),
+        params: fmx_ast_new(),
+        n_params: 0,
+    };
+    let mask: i64 = fc2_record_using_clause(inout bm, inout amod, toks, src, -1, 0, lparen_pos - 1);
+    free_abi_module(amod);
+    fc2_module_free(bm);
     return mask;
 }
 
@@ -451,30 +451,18 @@ fn core_env_lookup(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i64)
 }
 
 fn core_find_enum_variant_count(toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
-    var p: i64 = 0;
+    let amod: AbiModule = extract_abi_module(toks, src, -1);
     var found_lb: i64 = -1;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF {
+    var ei: i64 = 0;
+    while ei < amod.n_enums {
+        let ename_pos: i64 = fmx_ast_a(amod.enums, ei);
+        if tok_eq_tok(toks, src, ename_pos, name_pos) {
+            found_lb = fc2_find_enum_brace(toks, ename_pos);
             break;
         }
-        if pk == TOK_LBRACE {
-            p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            continue;
-        }
-        if tok_is_kw(toks, src, p, "enum") && tok_kind(toks, p + 1) == TOK_IDENT {
-            let lb: i64 = fc2_find_enum_brace(toks, p + 1);
-            if lb >= 0 {
-                if tok_eq_tok(toks, src, p + 1, name_pos) {
-                    found_lb = lb;
-                    break;
-                }
-                p = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                continue;
-            }
-        }
-        p += 1;
+        ei += 1;
     }
+    free_abi_module(amod);
     if found_lb < 0 {
         return -1;
     }
@@ -906,7 +894,7 @@ fn core_fixed_array_len_val(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn core_skip_fixed_array_type(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if src >= 0 && tok_kind(toks, pos) == TOK_LBRACKET {
+    if src >= 0 {
         return core_skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
     }
     return pos;
@@ -1021,7 +1009,7 @@ fn core_fc2_is_pure_bitmask_expr(
         return true;
     }
     if op == FC2_EXPR_LOAD_REF {
-        let base_id: ExprId = expr_id_new(fmx_ast_tag(m.loads, aux));
+        let base_id: ExprId = fc2_load_base(m, load_id_new(aux));
         return core_fc2_is_pure_bitmask_expr(m, toks, src, base_id, lim, depth + 1);
     }
     if op == FC2_EXPR_CAST {
