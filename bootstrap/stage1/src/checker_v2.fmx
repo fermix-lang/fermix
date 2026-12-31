@@ -18,8 +18,9 @@ fn cv2_skip_any_balanced(toks: i64, src: i64, p: i64, k: i64) -> i64 using (FFI)
 }
 
 fn cv2_skip_if_kind(toks: i64, src: i64, p: i64, expected_k: i64) -> i64 using (FFI) {
-    let k: i64 = tok_kind(toks, p);
-    if k == expected_k { return cv2_skip_any_balanced(toks, src, p, k); }
+    if expected_k == TOK_LPAREN && fc2_is_lparen_at(toks, p) { return cv2_skip_any_balanced(toks, src, p, TOK_LPAREN); }
+    if expected_k == TOK_LBRACKET && fc2_is_lbracket_at(toks, p) { return cv2_skip_any_balanced(toks, src, p, TOK_LBRACKET); }
+    if expected_k == TOK_LBRACE && fc2_is_lbrace_at(toks, p) { return cv2_skip_any_balanced(toks, src, p, TOK_LBRACE); }
     return p;
 }
 
@@ -32,8 +33,7 @@ fn cv2_skip_asm_attr(toks: i64, src: i64, p: i64) -> i64 using (FFI) {
 
 fn cv2_is_standalone_ident(toks: i64, p: i64, start_p: i64) -> bool using (FFI) {
     if p == start_p { return true; }
-    let prev_k: i64 = tok_kind(toks, p - 1);
-    return prev_k != TOK_DOT && prev_k != TOK_AT && prev_k != TOK_COLON;
+    return !fc2_is_dot_at(toks, p - 1) && !fc2_is_at_at(toks, p - 1) && !fc2_is_colon_at(toks, p - 1);
 }
 
 fn check_v2_tok_in_list(arr: i64, n: i64, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -830,7 +830,7 @@ fn check_v2_hir_cfg_inout_sink_escape(
             if scan_s >= 0 && scan_e > scan_s {
                 var q: i64 = scan_s;
                 while q < scan_e {
-                    if prescan_is_kw_str(toks, src, q, "sink") && tok_kind(toks, q + 2) != TOK_COLON {
+                    if prescan_is_kw_str(toks, src, q, "sink") && !fc2_is_colon_at(toks, q + 2) {
                         let target_sym: i64 = hir_scope_lookup_tok(g, scope_h, q + 1);
                         if target_sym >= 0 {
                             let tfl: i64 = hir_sym_flags(g, target_sym);
@@ -1535,9 +1535,8 @@ fn si_scan_expr_for_borrows(
     }
     var rq: i64 = es;
     while rq < ee {
-        let rqk: i64 = tok_kind(toks, rq);
-        if rqk == TOK_EOF { break; }
-        if rqk == TOK_AT {
+        if fc2_is_eof_at(toks, rq) { break; }
+        if fc2_is_at_at(toks, rq) {
             let aq: i64 = cv2_skip_asm_attr(toks, src, rq);
             if aq != rq {
                 rq = aq;
@@ -1551,7 +1550,7 @@ fn si_scan_expr_for_borrows(
             rq += 1;
             continue;
         }
-        if rqk == TOK_IDENT {
+        if fc2_is_ident_at(toks, rq) {
             if prescan_is_kw_str(toks, src, rq, "sink") {
                 let cq: i64 = cv2_check_sink_closure(toks, src, diag_out, fn_name, rq, borrow_pool, borrow_head, inout errs);
                 if cq != rq {
