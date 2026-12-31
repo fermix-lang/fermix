@@ -10189,3 +10189,26 @@ fn fc2_check_global_const_eval(v2: FcoreV2Module, toks: i64, src: i64, inout out
     return err_kind;
 }
 
+
+// ============================================================================
+// Structured Postfix / Boundary Query Primitives (Wave 18)
+// ============================================================================
+
+fn fc2_skip_opt_semi(toks: i64, pos: i64) -> i64 using (FFI) {
+    if tok_kind(toks, pos) == TOK_SEMI {
+        return pos + 1;
+    }
+    return pos;
+}
+
+fn fc2_is_dot_field_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_DOT && tok_kind(toks, pos + 1) == TOK_IDENT;
+}
+
+fn fc2_binop_prec_at(toks: i64, pos: i64) -> i64 using (FFI) {
+    return fc2_op_prec(tok_kind(toks, pos));
+}
+
+fn fc2_is_member_base_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return pos >= 1 && tok_kind(toks, pos - 1) == TOK_DOT;
+}
