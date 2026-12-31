@@ -209,7 +209,7 @@ fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_po
             }
             bq -= 1;
         }
-        if bq >= 2 && tok_kind(toks, bq - 1) == TOK_DOT && tok_kind(toks, bq - 2) == TOK_IDENT {
+        if bq >= 2 && fc2_is_member_base_at(toks, bq) && tok_kind(toks, bq - 2) == TOK_IDENT {
             callee_pos = bq - 2;
         }
     }
