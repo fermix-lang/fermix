@@ -31,12 +31,12 @@ class UnitAndClosureContractTests(unittest.TestCase):
     def test_ir_const_defines_shared_unit_type_helper_and_skips_empty_tuple(self) -> None:
         text = (SRC_DIR / "ir_const.fmx").read_text(encoding="utf-8")
         self.assertIn("fn core_is_unit_type_tok(", text)
-        self.assertIn('tok_is_kw(toks, src, pos, "unit")', text)
+        self.assertIn('fc2_tok_eq_cstr(toks, src, pos, "unit")', text)
         self.assertIn(
             "if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {",
             text,
         )
-        self.assertIn('return tok_is_kw(toks, src, pos, "void");', text)
+        self.assertIn('return fc2_tok_eq_cstr(toks, src, pos, "void");', text)
         self.assertIn("if k == TOK_LPAREN {", text)
         self.assertIn("return core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);", text)
 
