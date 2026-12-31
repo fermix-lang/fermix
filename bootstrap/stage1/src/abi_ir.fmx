@@ -124,11 +124,11 @@ fn free_abi_module(amod: AbiModule) using (FFI) {
 
 fn abi_find_module_decl_name_pos(toks: i64, src: i64) -> i64 using (FFI) {
     var p: i64 = 0;
-    while tok_kind(toks, p) != TOK_EOF {
-        if fc2_tok_eq_cstr(toks, src, p, "module") && tok_kind(toks, p + 1) == TOK_IDENT {
+    while !fc2_is_eof_at(toks, p) {
+        if fc2_tok_eq_cstr(toks, src, p, "module") && fc2_is_ident_at(toks, p + 1) {
             return p + 1;
         }
-        if fc2_tok_eq_cstr(toks, src, p, "export") && fc2_tok_eq_cstr(toks, src, p + 1, "module") && tok_kind(toks, p + 2) == TOK_IDENT {
+        if fc2_tok_eq_cstr(toks, src, p, "export") && fc2_tok_eq_cstr(toks, src, p + 1, "module") && fc2_is_ident_at(toks, p + 2) {
             return p + 2;
         }
         if fc2_tok_eq_cstr(toks, src, p, "fn") || fc2_tok_eq_cstr(toks, src, p, "struct") || fc2_tok_eq_cstr(toks, src, p, "enum") {
@@ -141,23 +141,19 @@ fn abi_find_module_decl_name_pos(toks: i64, src: i64) -> i64 using (FFI) {
 
 fn abi_skip_to_brace_end(toks: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_LBRACE || pk == TOK_EOF { break; }
+    while !fc2_is_lbrace_at(toks, p) && !fc2_is_eof_at(toks, p) {
         p += 1;
     }
-    return skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+    return fc2_skip_lbrace_group(toks, p);
 }
 
 fn abi_skip_fn_like_decl(toks: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
-    var pk: i64 = tok_kind(toks, p);
-    while pk != TOK_LBRACE && pk != TOK_SEMI && pk != TOK_EOF {
+    while !fc2_is_lbrace_at(toks, p) && !fc2_is_semi_at(toks, p) && !fc2_is_eof_at(toks, p) {
         p += 1;
-        pk = tok_kind(toks, p);
     }
-    if pk == TOK_LBRACE {
-        return skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+    if fc2_is_lbrace_at(toks, p) {
+        return fc2_skip_lbrace_group(toks, p);
     }
     return p + 1;
 }
@@ -174,17 +170,17 @@ fn abi_is_pwt_member_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn abi_pwt_skip_after_sig(toks: i64, after_sig: i64) -> i64 using (FFI) {
-    if tok_kind(toks, after_sig) == TOK_LBRACE {
-        return skip_balanced(toks, after_sig, TOK_LBRACE, TOK_RBRACE);
+    if fc2_is_lbrace_at(toks, after_sig) {
+        return fc2_skip_lbrace_group(toks, after_sig);
     }
-    if tok_kind(toks, after_sig) == TOK_SEMI {
+    if fc2_is_semi_at(toks, after_sig) {
         return after_sig + 1;
     }
     return after_sig;
 }
 
 fn abi_pwt_emit_member_name(toks: i64, src: i64, mname: i64, ret_is_inout: bool, out: i64) using (FFI) {
-    if tok_kind(toks, mname) == TOK_IDENT {
+    if fc2_is_ident_at(toks, mname) {
         emit_tok_text(toks, src, out, mname);
     } else if ret_is_inout {
         fmx_str_push_cstr(out, "__subscript_mut");
@@ -194,7 +190,7 @@ fn abi_pwt_emit_member_name(toks: i64, src: i64, mname: i64, ret_is_inout: bool,
 }
 
 fn abi_classify_prim(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if tok_kind(toks, pos) != TOK_IDENT {
+    if !fc2_is_ident_at(toks, pos) {
         return -1;
     }
     let cty: i64 = c23_ir_type_from_tok(toks, src, pos);
@@ -222,25 +218,21 @@ fn abi_resolve_const_int(toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) 
     bm.default_i64_tid = type_id_new(0);
     bm.default_bool_tid = type_id_new(1);
     var p: i64 = 0;
-    var pk: i64 = tok_kind(toks, p);
-    while pk != TOK_EOF {
-        if pk == TOK_LBRACE {
-            p = skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
-            pk = tok_kind(toks, p);
+    while !fc2_is_eof_at(toks, p) {
+        if fc2_is_lbrace_at(toks, p) {
+            p = fc2_skip_lbrace_group(toks, p);
             continue;
         }
-        if fc2_tok_eq_cstr(toks, src, p, "const") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if fc2_tok_eq_cstr(toks, src, p, "const") && fc2_is_ident_at(toks, p + 1) {
             if tok_eq_tok(toks, src, p + 1, name_pos) {
                 var q: i64 = p + 2;
-                var qk: i64 = tok_kind(toks, q);
-                while qk != TOK_EQ && qk != TOK_SEMI && qk != TOK_EOF {
+                while !fc2_is_eq_at(toks, q) && !fc2_is_semi_at(toks, q) && !fc2_is_eof_at(toks, q) {
                     q += 1;
-                    qk = tok_kind(toks, q);
                 }
-                if qk == TOK_EQ {
+                if fc2_is_eq_at(toks, q) {
                     var raw_eid: i64 = -1;
                     let after_val: i64 = fc2_parse_expr_bin(inout bm, toks, src, q + 1, q + 8, 0, inout raw_eid, 0, 0);
-                    if raw_eid >= 0 && tok_kind(toks, after_val) == TOK_SEMI {
+                    if raw_eid >= 0 && fc2_is_semi_at(toks, after_val) {
                         let eid: ExprId = expr_id_new(raw_eid);
                         let op: i64 = fc2_expr_op(bm, eid);
                         if op == FC2_EXPR_CONST_INT {
@@ -261,7 +253,6 @@ fn abi_resolve_const_int(toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) 
             }
         }
         p += 1;
-        pk = tok_kind(toks, p);
     }
     fc2_module_free(bm);
     return -1;
@@ -289,17 +280,15 @@ fn abi_parse_type(
     pos: i64,
     inout out_tid: i64
 ) -> i64 using (FFI) {
-    let k: i64 = tok_kind(toks, pos);
-    let k1: i64 = tok_kind(toks, pos + 1);
-    if k == TOK_LPAREN && k1 == TOK_RPAREN {
+    if fc2_is_unit_type_at(toks, pos) {
         out_tid = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_VOID, 0, 0);
         return pos + 2;
     }
-    if fc2_tok_eq_cstr(toks, src, pos, "fn") && k1 == TOK_LPAREN {
+    if fc2_tok_eq_cstr(toks, src, pos, "fn") && fc2_is_lparen_at(toks, pos + 1) {
         out_tid = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_CLOSURE, 0, 0);
         return skip_c_type_tokens(toks, src, pos);
     }
-    if k == TOK_STAR {
+    if fc2_is_star_at(toks, pos) {
         var is_mut: i64 = 0;
         var next_p: i64 = pos + 1;
         if fc2_tok_eq_cstr(toks, src, next_p, "var") {
@@ -311,14 +300,14 @@ fn abi_parse_type(
         out_tid = abi_push_type(inout amod, AbiTypeKind.Ptr, inner_tid, is_mut, 0);
         return end_p;
     }
-    if k == TOK_LBRACKET {
-        let rb: i64 = skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
+    if fc2_is_lbracket_at(toks, pos) {
+        let rb: i64 = fc2_skip_lbracket_group(toks, pos);
         var elem_tid: i64 = -1;
         let after_elem: i64 = abi_parse_type(inout amod, toks, src, ctx, pos + 1, inout elem_tid);
-        if tok_kind(toks, after_elem) == TOK_SEMI {
+        if fc2_is_semi_at(toks, after_elem) {
             let len_pos: i64 = after_elem + 1;
             var len_val: i64 = -1;
-            if tok_kind(toks, len_pos) == TOK_INT {
+            if fc2_is_int_at(toks, len_pos) {
                 len_val = fmx_ast_c(toks, len_pos);
             }
             out_tid = abi_push_type(inout amod, AbiTypeKind.FixedArray, elem_tid, len_val, len_pos);
@@ -332,31 +321,30 @@ fn abi_parse_type(
         out_tid = abi_push_type(inout amod, AbiTypeKind.Prim, prim, 0, 0);
         return pos + 1;
     }
-    if k == TOK_IDENT {
-        if k1 == TOK_LBRACKET {
+    if fc2_is_ident_at(toks, pos) {
+        if fc2_is_lbracket_at(toks, pos + 1) {
             if fc2_tok_eq_cstr(toks, src, pos, "Simd") {
-                let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+                let rb: i64 = fc2_skip_lbracket_group(toks, pos + 1);
                 var elem_tid: i64 = -1;
                 let after_elem: i64 = abi_parse_type(inout amod, toks, src, ctx, pos + 2, inout elem_tid);
                 var lane_pos: i64 = after_elem;
-                if tok_kind(toks, lane_pos) == TOK_COMMA {
+                if fc2_is_comma_at(toks, lane_pos) {
                     lane_pos += 1;
                 }
-                let lk: i64 = tok_kind(toks, lane_pos);
                 var lanes: i64 = -1;
-                if lk == TOK_INT {
+                if fc2_is_int_at(toks, lane_pos) {
                     lanes = fmx_ast_c(toks, lane_pos);
-                } else if lk == TOK_IDENT {
+                } else if fc2_is_ident_at(toks, lane_pos) {
                     lanes = abi_resolve_const_int(toks, src, lane_pos);
                 }
                 out_tid = abi_push_type(inout amod, AbiTypeKind.Vector, elem_tid, lanes, lane_pos);
                 return rb;
             }
             if fc2_tok_eq_cstr(toks, src, pos, "BitSet") {
-                let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+                let rb: i64 = fc2_skip_lbracket_group(toks, pos + 1);
                 let enum_pos: i64 = pos + 2;
                 var back_pos: i64 = enum_pos + 1;
-                if tok_kind(toks, back_pos) == TOK_COMMA {
+                if fc2_is_comma_at(toks, back_pos) {
                     back_pos += 1;
                 }
                 var back_prim: i64 = abi_classify_prim(toks, src, back_pos);
@@ -367,7 +355,7 @@ fn abi_parse_type(
                 return rb;
             }
             if fc2_tok_eq_cstr(toks, src, pos, "Slice") {
-                let rb: i64 = skip_balanced(toks, pos + 1, TOK_LBRACKET, TOK_RBRACKET);
+                let rb: i64 = fc2_skip_lbracket_group(toks, pos + 1);
                 var elem_tid: i64 = -1;
                 let _after_elem: i64 = abi_parse_type(inout amod, toks, src, ctx, pos + 2, inout elem_tid);
                 out_tid = abi_push_type(inout amod, AbiTypeKind.Slice, elem_tid, 0, 0);
@@ -399,9 +387,8 @@ fn abi_parse_type(
 fn abi_extract_sig_params(toks: i64, src: i64, lp: i64, rp: i64, out_params: i64) -> i64 using (FFI) {
     var count: i64 = 0;
     var cur: i64 = lp + 1;
-    var ck: i64 = tok_kind(toks, cur);
-    while cur < rp - 1 && ck != TOK_EOF {
-        if ck == TOK_DOT && tok_kind(toks, cur + 1) == TOK_DOT && tok_kind(toks, cur + 2) == TOK_DOT {
+    while cur < rp - 1 && !fc2_is_eof_at(toks, cur) {
+        if fc2_is_ellipsis_at(toks, cur) {
             break;
         }
         var pmode: i64 = 0;
@@ -422,7 +409,7 @@ fn abi_extract_sig_params(toks: i64, src: i64, lp: i64, rp: i64, out_params: i64
         }
         let pname_pos: i64 = cur;
         cur += 1;
-        if tok_kind(toks, cur) == TOK_COLON {
+        if fc2_is_colon_at(toks, cur) {
             cur += 1;
         }
         let ptype_pos: i64 = cur;
@@ -432,10 +419,8 @@ fn abi_extract_sig_params(toks: i64, src: i64, lp: i64, rp: i64, out_params: i64
         }
         fmx_ast_push(out_params, 0, pmode, pname_pos, ptype_pos);
         count += 1;
-        ck = tok_kind(toks, cur);
-        if ck == TOK_COMMA {
+        if fc2_is_comma_at(toks, cur) {
             cur += 1;
-            ck = tok_kind(toks, cur);
         }
     }
     return count;
@@ -452,12 +437,11 @@ fn abi_extract_enum_variant_fields(
     inout out_first_vf: i64
 ) -> i64 using (FFI) {
     out_first_vf = amod.n_fields;
-    let vk: i64 = tok_kind(toks, vp + 1);
     var vfcount: i64 = 0;
-    if vk == TOK_LPAREN {
-        let rp: i64 = skip_balanced(toks, vp + 1, TOK_LPAREN, TOK_RPAREN);
+    if fc2_is_lparen_at(toks, vp + 1) {
+        let rp: i64 = fc2_skip_lparen_group(toks, vp + 1);
         var tp: i64 = vp + 2;
-        while tp < rp - 1 && tok_kind(toks, tp) != TOK_EOF {
+        while tp < rp - 1 && !fc2_is_eof_at(toks, tp) {
             let ftype_pos: i64 = tp;
             tp = skip_c_type_tokens(toks, src, tp);
             if tp <= ftype_pos {
@@ -466,19 +450,19 @@ fn abi_extract_enum_variant_fields(
             fmx_ast_push(amod.fields, 2, -1, ftype_pos, 0);
             amod.n_fields += 1;
             vfcount += 1;
-            if tok_kind(toks, tp) == TOK_COMMA {
+            if fc2_is_comma_at(toks, tp) {
                 tp += 1;
             }
         }
         return (vfcount * 4) + 1;
     }
-    if vk == TOK_LBRACE {
-        let vrb: i64 = skip_balanced(toks, vp + 1, TOK_LBRACE, TOK_RBRACE);
+    if fc2_is_lbrace_at(toks, vp + 1) {
+        let vrb: i64 = fc2_skip_lbrace_group(toks, vp + 1);
         var fp: i64 = vp + 2;
-        while fp < vrb - 1 && tok_kind(toks, fp) != TOK_EOF {
+        while fp < vrb - 1 && !fc2_is_eof_at(toks, fp) {
             let fname_pos: i64 = fp;
             fp += 1;
-            if tok_kind(toks, fp) == TOK_COLON {
+            if fc2_is_colon_at(toks, fp) {
                 fp += 1;
             }
             let ftype_pos: i64 = fp;
@@ -489,8 +473,7 @@ fn abi_extract_enum_variant_fields(
             fmx_ast_push(amod.fields, 2, fname_pos, ftype_pos, 0);
             amod.n_fields += 1;
             vfcount += 1;
-            let fk: i64 = tok_kind(toks, fp);
-            if fk == TOK_COMMA || fk == TOK_SEMI {
+            if fc2_is_comma_at(toks, fp) || fc2_is_semi_at(toks, fp) {
                 fp += 1;
             }
         }
@@ -528,10 +511,8 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
     // Pass 1: Extract all `enum` and `struct` declarations (order-preserving).
     var p: i64 = 0;
     var pending_packed: bool = false;
-    while true {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
-        if pk == TOK_AT {
+    while !fc2_is_eof_at(toks, p) {
+        if fc2_is_at_at(toks, p) {
             if fc2_classify_attr_kind(toks, src, p + 1) == FC2_ATTR_PACKED {
                 pending_packed = true;
             }
@@ -557,7 +538,7 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
             flags = flags | ABI_FLAG_PUB;
             fn_flags = fn_flags | ABI_FN_EXPORT_C;
             p += 1;
-            if tok_kind(toks, p) == TOK_STR {
+            if fc2_is_str_at(toks, p) {
                 p += 1;
             }
         }
@@ -568,12 +549,12 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
         if fc2_tok_eq_cstr(toks, src, p, "extern") {
             let ext_flags: i64 = fn_flags | ABI_FN_EXTERN_C;
             p += 1;
-            if tok_kind(toks, p) == TOK_STR {
+            if fc2_is_str_at(toks, p) {
                 p += 1;
             }
             if fc2_tok_eq_cstr(toks, src, p, "fn") {
                 let name_pos: i64 = p + 1;
-                if tok_kind(toks, name_pos + 1) == TOK_LPAREN {
+                if fc2_is_lparen_at(toks, name_pos + 1) {
                     fmx_ast_push(fc2.decls, FC2_DECL_FN, name_pos, ext_flags, 0);
                     fc2.n_decls += 1;
                 }
@@ -599,7 +580,7 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
                 p = abi_skip_to_brace_end(toks, name_pos);
                 continue;
             }
-            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = fc2_skip_lbrace_group(toks, lb);
             let edef_idx: i64 = amod.n_enums;
             let vstart: i64 = fc2.n_enum_variants;
             fc2_collect_enum_variants(inout fc2, toks, edef_idx, lb);
@@ -640,7 +621,7 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
                 p = abi_skip_to_brace_end(toks, name_pos);
                 continue;
             }
-            let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+            let rb: i64 = fc2_skip_lbrace_group(toks, lb);
             let sf_start: i64 = fc2_struct_field_count(fc2);
             fc2_collect_struct_fields(inout fc2, toks, src, amod.n_structs, lb, rb);
             let sf_end: i64 = fc2_struct_field_count(fc2);
@@ -673,7 +654,7 @@ fn extract_abi_module(toks: i64, src: i64, ctx: i64) -> AbiModule using (FFI) {
         if abi_is_pwt_member_kw(toks, src, p) {
             if fn_flags != 0 && fc2_tok_eq_cstr(toks, src, p, "fn") {
                 let name_pos: i64 = p + 1;
-                if tok_kind(toks, name_pos + 1) == TOK_LPAREN && !fc2_tok_eq_cstr(toks, src, name_pos, "main") {
+                if fc2_is_lparen_at(toks, name_pos + 1) && !fc2_tok_eq_cstr(toks, src, name_pos, "main") {
                     fmx_ast_push(fc2.decls, FC2_DECL_FN, name_pos, fn_flags, 0);
                     fc2.n_decls += 1;
                 }
@@ -1052,18 +1033,16 @@ fn abi_project_c_param(amod: AbiModule, toks: i64, src: i64, out: i64, pname_pos
 
 fn abi_is_declared_user_type(amod: AbiModule, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     var tp: i64 = pos;
-    var tk: i64 = tok_kind(toks, tp);
     while true {
-        if tk == TOK_STAR || tk == TOK_LBRACKET || fc2_tok_eq_cstr(toks, src, tp, "var") {
+        if fc2_is_star_at(toks, tp) || fc2_is_lbracket_at(toks, tp) || fc2_tok_eq_cstr(toks, src, tp, "var") {
             tp += 1;
-        } else if fc2_tok_eq_cstr(toks, src, tp, "Slice") && tok_kind(toks, tp + 1) == TOK_LBRACKET {
+        } else if fc2_tok_eq_cstr(toks, src, tp, "Slice") && fc2_is_lbracket_at(toks, tp + 1) {
             tp += 2;
         } else {
             break;
         }
-        tk = tok_kind(toks, tp);
     }
-    if tk != TOK_IDENT {
+    if !fc2_is_ident_at(toks, tp) {
         return false;
     }
     return fc2_find_abi_struct(amod, toks, src, tp) >= 0 || fc2_find_abi_enum(amod, toks, src, tp) >= 0;
@@ -1090,7 +1069,7 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
                 let type_kw: i64 = fmx_ast_a(v2.decls, di);
                 let rhs_pos: i64 = fmx_ast_c(v2.decls, di);
                 let is_pub: bool = type_kw > 0 && fc2_tok_eq_cstr(toks, src, type_kw - 1, "pub");
-                if (include_internal || is_pub) && fc2_tok_eq_cstr(toks, src, rhs_pos, "fn") && tok_kind(toks, rhs_pos + 1) == TOK_LPAREN {
+                if (include_internal || is_pub) && fc2_tok_eq_cstr(toks, src, rhs_pos, "fn") && fc2_is_lparen_at(toks, rhs_pos + 1) {
                     fc2_module_free(v2);
                     return true;
                 }
@@ -1122,7 +1101,7 @@ fn abi_emit_module_guard_ident(toks: i64, src: i64, ctx: i64, out: i64) using (F
     if mod_pos >= 0 {
         abi_emit_upper_span(src, fmx_ast_a(toks, mod_pos), fmx_ast_b(toks, mod_pos), out);
         var mp: i64 = mod_pos;
-        while (tok_kind(toks, mp + 1) == TOK_DOT || tok_kind(toks, mp + 1) == TOK_MINUS) && tok_kind(toks, mp + 2) == TOK_IDENT {
+        while (fc2_is_dot_at(toks, mp + 1) || fc2_is_minus_at(toks, mp + 1)) && fc2_is_ident_at(toks, mp + 2) {
             fmx_str_push_cstr(out, "_");
             mp += 2;
             abi_emit_upper_span(src, fmx_ast_a(toks, mp), fmx_ast_b(toks, mp), out);
@@ -1175,7 +1154,7 @@ fn abi_emit_module_ident(toks: i64, src: i64, ctx: i64, out: i64) using (FFI) {
     if mod_pos >= 0 {
         abi_emit_sanitized_mod_span(src, fmx_ast_a(toks, mod_pos), fmx_ast_b(toks, mod_pos), out);
         var mp: i64 = mod_pos;
-        while tok_kind(toks, mp + 1) == TOK_DOT && tok_kind(toks, mp + 2) == TOK_IDENT {
+        while fc2_is_dot_at(toks, mp + 1) && fc2_is_ident_at(toks, mp + 2) {
             fmx_str_push_cstr(out, "_");
             mp += 2;
             abi_emit_sanitized_mod_span(src, fmx_ast_a(toks, mp), fmx_ast_b(toks, mp), out);
@@ -1276,10 +1255,8 @@ fn abi_pwt_minor_ver(toks: i64, src: i64) -> i64 using (FFI) {
         return 0;
     }
     var q: i64 = mod_pos + 1;
-    while true {
-        let qk: i64 = tok_kind(toks, q);
-        if qk == TOK_SEMI || qk == TOK_LBRACE || qk == TOK_EOF { break; }
-        if fc2_tok_eq_cstr(toks, src, q, "abi") && tok_kind(toks, q + 1) == TOK_LPAREN && tok_kind(toks, q + 2) == TOK_STR {
+    while !fc2_is_semi_at(toks, q) && !fc2_is_lbrace_at(toks, q) && !fc2_is_eof_at(toks, q) {
+        if fc2_tok_eq_cstr(toks, src, q, "abi") && fc2_is_lparen_at(toks, q + 1) && fc2_is_str_at(toks, q + 2) {
             let s0: i64 = fmx_ast_a(toks, q + 2);
             let s1: i64 = fmx_ast_b(toks, q + 2);
             var k: i64 = s0;
@@ -1312,7 +1289,7 @@ fn abi_pwt_emit_hex_chunk(hex: i64, start: i64, count: i64, out: i64) using (FFI
 }
 
 fn abi_pwt_count_slots_and_sig(toks: i64, src: i64, lb: i64, sig_out: i64) -> i64 using (FFI) {
-    let rb: i64 = skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+    let rb: i64 = fc2_skip_lbrace_group(toks, lb);
     var fc2: FcoreV2Module = fc2_module_new();
     fc2_collect_iface_methods(inout fc2, toks, src, 0, lb, rb);
     let cnt: i64 = fc2.n_iface_methods;
@@ -1388,7 +1365,7 @@ fn abi_pwt_count_slots(toks: i64, src: i64, lb: i64) -> i64 using (FFI) {
 }
 
 fn abi_pwt_emit_default_expr(toks: i64, src: i64, body_lb: i64, out: i64) -> bool using (FFI) {
-    let body_rb: i64 = skip_balanced(toks, body_lb, TOK_LBRACE, TOK_RBRACE);
+    let body_rb: i64 = fc2_skip_lbrace_group(toks, body_lb);
     var fc2: FcoreV2Module = fc2_module_new();
     let blk: i64 = fc2_lower_mod_block(inout fc2, toks, src, body_lb + 1, body_rb - 1);
     let n: i64 = fc2_mod_block_count(fc2, blk);
@@ -1495,7 +1472,7 @@ fn abi_pwt_has_dyn_ifaces(toks: i64, src: i64, ctx: i64) -> bool using (FFI) {
 }
 
 fn abi_pwt_recv_is_mut(toks: i64, src: i64, lp: i64) -> bool using (FFI) {
-    if tok_kind(toks, lp) != TOK_LPAREN {
+    if !fc2_is_lparen_at(toks, lp) {
         return false;
     }
     let p: i64 = lp + 1;
@@ -1503,7 +1480,7 @@ fn abi_pwt_recv_is_mut(toks: i64, src: i64, lp: i64) -> bool using (FFI) {
 }
 
 fn abi_pwt_recv_is_inout(toks: i64, src: i64, lp: i64) -> bool using (FFI) {
-    if tok_kind(toks, lp) != TOK_LPAREN {
+    if !fc2_is_lparen_at(toks, lp) {
         return false;
     }
     return fc2_tok_eq_cstr(toks, src, lp + 1, "inout");
@@ -1524,10 +1501,9 @@ fn abi_emit_pwt_validate_fn(toks: i64, src: i64, ctx: i64, iname: i64, out: i64)
 fn abi_pwt_emit_fmxi_params(toks: i64, src: i64, lp: i64, rp: i64, out: i64) using (FFI) {
     var pp: i64 = lp + 1;
     while pp < rp - 1 {
-        let ppk: i64 = tok_kind(toks, pp);
-        if ppk == TOK_EOF { break; }
+        if fc2_is_eof_at(toks, pp) { break; }
         emit_tok_text(toks, src, out, pp);
-        if ppk == TOK_COLON || ppk == TOK_COMMA {
+        if fc2_is_colon_at(toks, pp) || fc2_is_comma_at(toks, pp) {
             fmx_str_push_cstr(out, " ");
         }
         pp += 1;
@@ -1901,7 +1877,7 @@ fn abi_compute_header_closure(amod: AbiModule, toks: i64, src: i64) -> AbiHeader
                     p += 1;
                 }
                 p += 1;
-                if tok_kind(toks, p) == TOK_COLON {
+                if fc2_is_colon_at(toks, p) {
                     p += 1;
                 }
                 let _end_p: i64 = abi_cl_walk_tok_type(inout m, toks, src, inout cl, p);
@@ -2164,15 +2140,15 @@ fn abi_emit_selected_aliases(amod: AbiModule, toks: i64, src: i64, out: i64, cl:
             let refs_user: bool = abi_is_declared_user_type(amod, toks, src, rhs_pos);
             if refs_user == after_structs {
                 fmx_str_push_cstr(out, "typedef ");
-                if tok_kind(toks, rhs_pos) == TOK_LBRACKET {
+                if fc2_is_lbracket_at(toks, rhs_pos) {
                     var ap: i64 = emit_c_type(toks, src, out, rhs_pos + 1);
                     fmx_str_push_cstr(out, " ");
                     emit_tok_text(toks, src, out, name_pos);
                     fmx_str_push_cstr(out, "[");
-                    if tok_kind(toks, ap) == TOK_SEMI {
+                    if fc2_is_semi_at(toks, ap) {
                         ap += 1;
                     }
-                    if tok_kind(toks, ap) != TOK_RBRACKET {
+                    if !fc2_is_rbracket_at(toks, ap) {
                         emit_expr(toks, src, out, ap);
                     }
                     fmx_str_push_cstr(out, "];\n");
@@ -2584,24 +2560,22 @@ fn abi_emit_resilient_struct_defs(
 }
 
 fn abi_type_stack_size(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if fc2_tok_eq_cstr(toks, src, pos, "BitSet") && tok_kind(toks, pos + 1) == TOK_LBRACKET {
+    if fc2_tok_eq_cstr(toks, src, pos, "BitSet") && fc2_is_lbracket_at(toks, pos + 1) {
         var bp: i64 = pos + 3;
-        if tok_kind(toks, bp) == TOK_COMMA { bp += 1; }
+        if fc2_is_comma_at(toks, bp) { bp += 1; }
         return abi_type_stack_size(toks, src, bp);
     }
     let prim: i64 = abi_classify_prim(toks, src, pos);
     if prim >= 0 && prim != ABI_PRIM_VOID && prim != ABI_PRIM_CLOSURE {
         return fc2_prim_size(prim);
     }
-    if tok_kind(toks, pos) == TOK_LBRACKET {
+    if fc2_is_lbracket_at(toks, pos) {
         let esz: i64 = abi_type_stack_size(toks, src, pos + 1);
         var q: i64 = pos + 1;
-        var qk: i64 = tok_kind(toks, q);
-        while qk != TOK_SEMI && qk != TOK_RBRACKET && qk != TOK_EOF {
+        while !fc2_is_semi_at(toks, q) && !fc2_is_rbracket_at(toks, q) && !fc2_is_eof_at(toks, q) {
             q += 1;
-            qk = tok_kind(toks, q);
         }
-        if qk == TOK_SEMI && tok_kind(toks, q + 1) == TOK_INT {
+        if fc2_is_semi_at(toks, q) && fc2_is_int_at(toks, q + 1) {
             let cnt: i64 = fmx_ast_c(toks, q + 1);
             if cnt > 0 {
                 return esz * cnt;
@@ -2935,8 +2909,8 @@ fn abi_struct_align(toks: i64, src: i64, sname_pos: i64) -> i64 using (FFI) {
     let end_attr: i64 = decl_attr_end(toks, src, sname_pos - 1);
     var ap: i64 = decl_attr_start(toks, end_attr);
     var align_val: i64 = 0;
-    while ap < end_attr && tok_kind(toks, ap) == TOK_AT {
-        if fc2_classify_attr_kind(toks, src, ap + 1) == FC2_ATTR_ALIGN && tok_kind(toks, ap + 2) == TOK_LPAREN && tok_kind(toks, ap + 3) == TOK_INT {
+    while ap < end_attr && fc2_is_at_at(toks, ap) {
+        if fc2_classify_attr_kind(toks, src, ap + 1) == FC2_ATTR_ALIGN && fc2_is_lparen_at(toks, ap + 2) && fc2_is_int_at(toks, ap + 3) {
             align_val = fmx_ast_c(toks, ap + 3);
         }
         ap = skip_decorator(toks, ap);
@@ -3643,7 +3617,7 @@ fn abi_emit_fmxi(amod: AbiModule, toks: i64, src: i64, ctx: i64, out: i64, pwt_b
 // ============================================================================
 
 fn abi_gen_emit_ty(toks: i64, src: i64, pos: i64, tp1: i64, tp2: i64, out: i64, is_rust: bool) -> i64 using (FFI) {
-    if tok_kind(toks, pos) == TOK_STAR {
+    if fc2_is_star_at(toks, pos) {
         let is_var: bool = fc2_tok_eq_cstr(toks, src, pos + 1, "var");
         let sub: i64 = if is_var { pos + 2 } else { pos + 1 };
         if is_rust {
@@ -3655,7 +3629,7 @@ fn abi_gen_emit_ty(toks: i64, src: i64, pos: i64, tp1: i64, tp2: i64, out: i64, 
         fmx_str_push_cstr(out, " *");
         return nx;
     }
-    if tok_kind(toks, pos) == TOK_LPAREN && tok_kind(toks, pos + 1) == TOK_RPAREN {
+    if fc2_is_unit_type_at(toks, pos) {
         fmx_str_push_cstr(out, if is_rust { "()" } else { "void" });
         return pos + 2;
     }
@@ -3685,7 +3659,7 @@ fn abi_emit_generic_preamble(out: i64, mode: i64) using (FFI) {
 
 fn abi_gen_emit_sig_body(toks: i64, src: i64, out: i64, name_pos: i64, tp1: i64, tp2: i64, lp: i64, rp: i64, mode: i64) using (FFI) {
     let is_rs: bool = mode == 2;
-    let has_arrow: bool = tok_kind(toks, rp) == TOK_ARROW;
+    let has_arrow: bool = fc2_is_arrow_at(toks, rp);
     if mode == 3 {
         fmx_str_push_cstr(out, "@export(\"C\") pub fn ");
         emit_tok_text(toks, src, out, name_pos);
@@ -3695,11 +3669,9 @@ fn abi_gen_emit_sig_body(toks: i64, src: i64, out: i64, name_pos: i64, tp1: i64,
         fmx_str_push_cstr(out, "](");
         var pp: i64 = lp + 1;
         while pp < rp - 1 {
-            let pk: i64 = tok_kind(toks, pp);
-            if pk == TOK_EOF { break; }
+            if fc2_is_eof_at(toks, pp) { break; }
             emit_tok_text(toks, src, out, pp);
-            let nk: i64 = tok_kind(toks, pp + 1);
-            if pp + 1 < rp - 1 && nk != TOK_COLON && nk != TOK_COMMA && pk != TOK_STAR { fmx_str_push_cstr(out, " "); }
+            if pp + 1 < rp - 1 && !fc2_is_colon_at(toks, pp + 1) && !fc2_is_comma_at(toks, pp + 1) && !fc2_is_star_at(toks, pp) { fmx_str_push_cstr(out, " "); }
             pp += 1;
         }
         fmx_str_push_cstr(out, ")");
@@ -3709,7 +3681,7 @@ fn abi_gen_emit_sig_body(toks: i64, src: i64, out: i64, name_pos: i64, tp1: i64,
             var rq: i64 = rp + 1;
             while rq < rt_end {
                 emit_tok_text(toks, src, out, rq);
-                if rq + 1 < rt_end && tok_kind(toks, rq) != TOK_STAR { fmx_str_push_cstr(out, " "); }
+                if rq + 1 < rt_end && !fc2_is_star_at(toks, rq) { fmx_str_push_cstr(out, " "); }
                 rq += 1;
             }
         }
