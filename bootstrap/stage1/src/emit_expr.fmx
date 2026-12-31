@@ -1328,6 +1328,27 @@ fn emit_unary_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
             fmx_str_push_cstr(out, "(");
             fmx_str_push_handle(out, tmp);
             fmx_str_push_cstr(out, ")");
+        } else if is_lit_neg && fmx_str_len(tmp) >= 1 && fmx_str_len(tmp) <= 18 {
+            var all_digits: bool = true;
+            var di: i64 = 0;
+            let tn: i64 = fmx_str_len(tmp);
+            while di < tn {
+                let dc: i64 = fmx_str_byte_at(tmp, di);
+                if dc < 48 || dc > 57 { all_digits = false; break; }
+                di += 1;
+            }
+            if all_digits {
+                fmx_str_push_cstr(out, "-");
+                fmx_str_push_handle(out, tmp);
+            } else {
+                fmx_str_push_cstr(out, "(-");
+                fmx_str_push_handle(out, tmp);
+                fmx_str_push_cstr(out, ")");
+            }
+        } else if fmx_str_len(tmp) > 0 && fmx_str_byte_at(tmp, 0) == 45 {
+            fmx_str_push_cstr(out, "-(");
+            fmx_str_push_handle(out, tmp);
+            fmx_str_push_cstr(out, ")");
         } else {
             fmx_str_push_cstr(out, "(-");
             fmx_str_push_handle(out, tmp);
@@ -1337,6 +1358,13 @@ fn emit_unary_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, 
         return next;
     }
     if k == TOK_BANG {
+        let bang_k: i64 = tok_kind(stream, pos + 1);
+        let bang_atom: bool = bang_k == TOK_IDENT;
+        if bang_atom {
+            fmx_str_push_cstr(out, "!");
+            let next: i64 = emit_unary_ctx(stream, src, out, pos + 1, ctx, fc, locals_head, cur_top);
+            return next;
+        }
         fmx_str_push_cstr(out, "(!");
         let next: i64 = emit_unary_ctx(stream, src, out, pos + 1, ctx, fc, locals_head, cur_top);
         fmx_str_push_cstr(out, ")");
@@ -2858,6 +2886,30 @@ fn emit_anf_binop_hoist(
     fmx_str_push_i64(out_var, cs);
 }
 
+fn anf_leaf_inline_ok(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> bool using (FFI) {
+    var p: i64 = start_pos;
+    while p < end_pos {
+        let k: i64 = tok_kind(stream, p);
+        if k == TOK_LBRACE || k == TOK_RBRACE || k == TOK_QUESTION
+            || k == TOK_ANDAND || k == TOK_OROR {
+            return false;
+        }
+        if k == TOK_IDENT {
+            let s: i64 = fmx_ast_a(stream, p);
+            let len: i64 = fmx_ast_b(stream, p) - s;
+            if ee_slice_eq(src, s, len, "if") || ee_slice_eq(src, s, len, "match")
+                || ee_slice_eq(src, s, len, "catch") || ee_slice_eq(src, s, len, "orelse")
+                || ee_slice_eq(src, s, len, "raw") || ee_slice_eq(src, s, len, "fn")
+                || ee_slice_eq(src, s, len, "try") || ee_slice_eq(src, s, len, "return")
+                || ee_slice_eq(src, s, len, "break") || ee_slice_eq(src, s, len, "continue") {
+                return false;
+            }
+        }
+        p += 1;
+    }
+    return true;
+}
+
 fn emit_anf_binop_seq(
     stream: i64, src: i64,
     out: i64,
@@ -2874,7 +2926,13 @@ fn emit_anf_binop_seq(
     let lhs_var: i64 = fmx_str_new();
     let rhs_var: i64 = fmx_str_new();
     emit_anf_binop_hoist(stream, src, out, start_pos, op_pos, ctx, fc, locals_head, cur_top, depth, lhs_var, 0);
-    emit_anf_binop_hoist(stream, src, out, op_pos + 1, end_pos, ctx, fc, locals_head, cur_top, depth, rhs_var, 0);
+    let rhs_leaf: bool = anf_binop_find_split(stream, src, op_pos + 1, end_pos) < 0
+        && anf_leaf_inline_ok(stream, src, op_pos + 1, end_pos);
+    if rhs_leaf {
+        emit_cast_ctx(stream, src, rhs_var, op_pos + 1, ctx, fc, locals_head, cur_top);
+    } else {
+        emit_anf_binop_hoist(stream, src, out, op_pos + 1, end_pos, ctx, fc, locals_head, cur_top, depth, rhs_var, 0);
+    }
     emit_indent(out, depth);
     if prefix_buf >= 0 {
         fmx_str_push_handle(out, prefix_buf);
