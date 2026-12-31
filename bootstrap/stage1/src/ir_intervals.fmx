@@ -1005,7 +1005,7 @@ fn ir_analyze_single_fn(inout bm: FcoreV2Module, inout itab: IrIntervalTables, f
                     let nsp: i64 = fc2_mod_stmt_p2(bm, sid);
                     let kw_tok: i64 = es - 1;
                     if is_ghost {
-                        if es < nsp && tok_kind(toks, es) == TOK_IDENT {
+                        if es < nsp {
                             if ir_ident_slice_eq(toks, src, es, "assert") {
                                 let cs: i64 = es + 1;
                                 let ce: i64 = fc2_scan_mod_semi(toks, cs, nsp);
@@ -1014,7 +1014,7 @@ fn ir_analyze_single_fn(inout bm: FcoreV2Module, inout itab: IrIntervalTables, f
                                 var wex: i64 = -1;
                                 if st != CORE_PROOF_PROVEN { wex = ir_it_push_extra(inout itab, wv, wval, wop, wrhs); }
                                 ir_it_push_contract(inout itab, CORE_CONTRACT_GHOST_ASSERT, fi, cs, ce, st, wex, kw_tok);
-                            } else if ir_ident_slice_eq(toks, src, es, "let") {
+                            } else {
                                 var gnp: i64 = es;
                                 let gsid: i64 = fc2_lower_mod_one_stmt(inout bm, toks, src, es, nsp, inout gnp);
                                 if gsid >= 0 && fc2_mod_stmt_kind(bm, gsid) == FC2_STMT_LET {
@@ -1297,12 +1297,13 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
         }
         let st: i64 = fmx_ast_a(toks, p);
         let ln: i64 = fmx_ast_b(toks, p) - st;
-        if fmx_str_slice_eq_cstr(src, st, ln, "raw") != 0 && tok_kind(toks, p + 1) == TOK_LPAREN {
-            p = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
-            if tok_kind(toks, p) == TOK_LBRACE {
-                p = core_skip_balanced(toks, p, TOK_LBRACE, TOK_RBRACE);
+        if fmx_str_slice_eq_cstr(src, st, ln, "raw") != 0 {
+            var raw_np: i64 = p + 1;
+            let raw_sid: i64 = fc2_lower_mod_raw(inout bm, toks, src, p, 999999999, inout raw_np);
+            if raw_sid >= 0 {
+                p = raw_np;
+                continue;
             }
-            continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "comptime") != 0 && tok_kind(toks, p + 1) == TOK_LBRACE {
             p = core_skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
@@ -1331,12 +1332,20 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
             continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "fn") != 0 {
-            let name_pos: i64 = p + 1;
-            if tok_kind(toks, name_pos) == TOK_IDENT {
-                fmx_ast_push(itab.fns, name_pos, -1, -1, 0);
-                itab.n_fns += 1;
+            let hi: i64 = fc2_record_fn_hdr(inout bm, toks, src, p + 1);
+            if hi >= 0 {
+                if !fc2_fn_hdr_is_unnamed_sub(bm, hi) {
+                    fmx_ast_push(itab.fns, fc2_fn_hdr_name(bm, hi), -1, -1, 0);
+                    itab.n_fns += 1;
+                }
+                if fc2_fn_hdr_has_block_body(bm, hi) {
+                    p = fc2_fn_hdr_body_end(bm, hi);
+                } else {
+                    p = ir_skip_item_body_or_semi(toks, fc2_fn_hdr_body_pos(bm, hi), -1);
+                }
+            } else {
+                p = ir_skip_item_body_or_semi(toks, p, -1);
             }
-            p = ir_skip_item_body_or_semi(toks, p, -1);
             continue;
         }
         if fmx_str_slice_eq_cstr(src, st, ln, "impl") != 0 {
