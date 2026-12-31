@@ -76,53 +76,44 @@ fn emit_struct_update_expr_ctx(
     locals_head: i64, cur_top: i64
 ) -> i64 using (FFI) {
     let after_rb: i64 = core_skip_balanced(stream, slit_lb, TOK_LBRACE, TOK_RBRACE);
-    let rb: i64 = after_rb - 1;
     let fields: i64 = fmx_ast_new();
     let fdefs: i64 = fmx_ast_new();
     let fcount: i64 = struct_lbrace_collect_fields(stream, src, slb, fields, fdefs);
 
     var upd_s: i64 = -1;
-    var upd_e: i64 = -1;
-    let item_s: i64 = fmx_ast_new();
-    let item_e: i64 = fmx_ast_new();
+    var simple_ident_base: bool = false;
+    let item_idx: i64 = fmx_ast_new();
     var n_items: i64 = 0;
 
-    var fp: i64 = slit_lb + 1;
-    while fp < rb {
-        let fpk: i64 = tok_kind(stream, fp);
-        if fpk == TOK_EOF {
-            break;
-        }
-        var fe: i64 = fp;
-        var fek: i64 = fpk;
-        while fe < rb && fek != TOK_COMMA && fek != TOK_EOF {
-            if fek == TOK_LPAREN { fe = core_skip_balanced(stream, fe, TOK_LPAREN, TOK_RPAREN); }
-            else if fek == TOK_LBRACKET { fe = core_skip_balanced(stream, fe, TOK_LBRACKET, TOK_RBRACKET); }
-            else if fek == TOK_LBRACE { fe = core_skip_balanced(stream, fe, TOK_LBRACE, TOK_RBRACE); }
-            else { fe += 1; }
-            fek = tok_kind(stream, fe);
-        }
-        if fe > fp {
-            if fpk == TOK_DOT && fp + 1 < fe && tok_kind(stream, fp + 1) == TOK_DOT && fp + 2 < fe && upd_s < 0 {
-                upd_s = fp + 2;
-                upd_e = fe;
-            } else {
-                fmx_ast_push(item_s, 1, fp, 0, 0);
-                fmx_ast_push(item_e, 1, fe, 0, 0);
-                n_items += 1;
+    var bm_u: FcoreV2Module = fc2_module_new();
+    bm_u.default_i64_tid = type_id_new(0);
+    bm_u.default_bool_tid = type_id_new(1);
+    var sl_eid: i64 = -1;
+    let _sl_np: i64 = fc2_parse_expr_primary(inout bm_u, stream, src, type_pos, after_rb, 0, inout sl_eid, 0);
+    let sl_eid_n: ExprId = expr_id_new(sl_eid);
+    let f_start: i64 = fc2_struct_lit_field_start(bm_u, sl_eid_n);
+    let f_count: i64 = fc2_struct_lit_field_count(bm_u, sl_eid_n);
+    var fi_l: i64 = 0;
+    while fi_l < f_count {
+        let idx_l: i64 = f_start + fi_l;
+        if fc2_struct_lit_field_is_spread(bm_u, idx_l) {
+            if upd_s < 0 {
+                upd_s = fc2_struct_lit_field_name_pos(bm_u, idx_l);
+                let u_ve: ExprId = fc2_struct_lit_field_val_expr(bm_u, idx_l);
+                simple_ident_base = expr_id_is_valid(u_ve) && fc2_expr_op(bm_u, u_ve) == FC2_EXPR_IDENT;
             }
+        } else {
+            fmx_ast_push(item_idx, 1, idx_l, 0, 0);
+            n_items += 1;
         }
-        fp = fe;
-        if fp < rb && fek == TOK_COMMA {
-            fp += 1;
-        }
+        fi_l += 1;
     }
 
     let provided: i64 = fmx_ast_new();
     var prov_n: i64 = 0;
     var ii: i64 = 0;
     while ii < n_items {
-        let is_p: i64 = fmx_ast_a(item_s, ii);
+        let is_p: i64 = fc2_struct_lit_field_name_pos(bm_u, fmx_ast_a(item_idx, ii));
         var fi: i64 = 0;
         while fi < fcount {
             if tok_eq_tok(stream, src, is_p, fmx_ast_a(fields, fi)) {
@@ -136,16 +127,6 @@ fn emit_struct_update_expr_ctx(
     }
 
     let is_drop: bool = ctx >= 0 && ctx_is_drop_type(ctx, stream, src, type_pos);
-    var simple_ident_base: bool = false;
-    if upd_s >= 0 && upd_e - upd_s == 1 {
-        var bm_u: FcoreV2Module = fc2_module_new();
-        bm_u.default_i64_tid = type_id_new(0);
-        bm_u.default_bool_tid = type_id_new(1);
-        var u_eid: i64 = -1;
-        let u_np: i64 = fc2_parse_expr_bin(inout bm_u, stream, src, upd_s, upd_e, 0, inout u_eid, 0, 0);
-        simple_ident_base = u_np == upd_e && u_eid >= 0 && fc2_expr_op(bm_u, expr_id_new(u_eid)) == FC2_EXPR_IDENT;
-        fc2_module_free(bm_u);
-    }
 
     if is_drop && simple_ident_base {
         // Avoid shallow-copying a Drop struct into a temp when all Drop fields are overridden.
@@ -157,11 +138,13 @@ fn emit_struct_update_expr_ctx(
         while ii < n_items {
             if !first_f { fmx_str_push_cstr(out, ", "); }
             first_f = false;
-            let f_pos: i64 = fmx_ast_a(item_s, ii);
+            let s_idx: i64 = fmx_ast_a(item_idx, ii);
+            let f_pos: i64 = fc2_struct_lit_field_name_pos(bm_u, s_idx);
+            let has_colon: bool = fc2_struct_lit_field_has_colon(bm_u, s_idx);
             fmx_str_push_cstr(out, ".");
             emit_c_ident(stream, src, out, f_pos);
             fmx_str_push_cstr(out, " = ");
-            if f_pos + 1 < fmx_ast_a(item_e, ii) && tok_kind(stream, f_pos + 1) == TOK_COLON {
+            if has_colon {
                 emit_expr_ctx(stream, src, out, f_pos + 2, ctx, fc, locals_head, cur_top);
             } else {
                 emit_primary_ctx(stream, src, out, f_pos, ctx, fc, locals_head, cur_top);
@@ -207,8 +190,9 @@ fn emit_struct_update_expr_ctx(
         fmx_str_push_cstr(out, "); ");
         ii = 0;
         while ii < n_items {
-            let f_pos: i64 = fmx_ast_a(item_s, ii);
-            let has_colon: bool = f_pos + 1 < fmx_ast_a(item_e, ii) && tok_kind(stream, f_pos + 1) == TOK_COLON;
+            let s_idx: i64 = fmx_ast_a(item_idx, ii);
+            let f_pos: i64 = fc2_struct_lit_field_name_pos(bm_u, s_idx);
+            let has_colon: bool = fc2_struct_lit_field_has_colon(bm_u, s_idx);
             let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, type_pos, f_pos);
             let is_farr: bool = is_fixed_array_type_pos(stream, ftp);
             if is_farr {
@@ -246,9 +230,9 @@ fn emit_struct_update_expr_ctx(
         fmx_str_free(tmp_buf);
     }
 
+    fc2_module_free(bm_u);
     fmx_ast_free(provided);
-    fmx_ast_free(item_e);
-    fmx_ast_free(item_s);
+    fmx_ast_free(item_idx);
     fmx_ast_free(fdefs);
     fmx_ast_free(fields);
     return after_rb;
@@ -1226,14 +1210,12 @@ fn signed_int_wrap_kind(stream: i64, src: i64, tp: i64) -> i64 using (FFI) {
     if tp == INFER_TY_I16 { return 2; }
     if tp == INFER_TY_I32 { return 3; }
     if tp == INFER_TY_I64 { return 4; }
-    if tp >= 0 && tp < INFER_TY_BASE && tok_kind(stream, tp) == TOK_IDENT {
-        let s: i64 = fmx_ast_a(stream, tp);
-        let len: i64 = fmx_ast_b(stream, tp) - s;
-        if ee_slice_eq(src, s, len, "i8") { return 1; }
-        if ee_slice_eq(src, s, len, "i16") { return 2; }
-        if ee_slice_eq(src, s, len, "i32") { return 3; }
-        if ee_slice_eq(src, s, len, "i64") { return 4; }
-        if ee_slice_eq(src, s, len, "isize") { return 5; }
+    if tp >= 0 && tp < INFER_TY_BASE {
+        if fc2_tok_eq_cstr(stream, src, tp, "i8") { return 1; }
+        if fc2_tok_eq_cstr(stream, src, tp, "i16") { return 2; }
+        if fc2_tok_eq_cstr(stream, src, tp, "i32") { return 3; }
+        if fc2_tok_eq_cstr(stream, src, tp, "i64") { return 4; }
+        if fc2_tok_eq_cstr(stream, src, tp, "isize") { return 5; }
     }
     return 0;
 }
@@ -2379,10 +2361,8 @@ fn fc2_is_plain_i64_or_bool_type(stream: i64, src: i64, tp: i64) -> bool using (
     if tp == INFER_TY_I64 || tp == INFER_TY_BOOL {
         return true;
     }
-    if tp >= 0 && tp < INFER_TY_BASE && tok_kind(stream, tp) == TOK_IDENT {
-        let s: i64 = fmx_ast_a(stream, tp);
-        let len: i64 = fmx_ast_b(stream, tp) - s;
-        return ee_slice_eq(src, s, len, "i64") || ee_slice_eq(src, s, len, "bool");
+    if tp >= 0 && tp < INFER_TY_BASE {
+        return fc2_tok_eq_cstr(stream, src, tp, "i64") || fc2_tok_eq_cstr(stream, src, tp, "bool");
     }
     return false;
 }
