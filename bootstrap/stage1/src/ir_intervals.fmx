@@ -122,14 +122,14 @@ fn ir_is_cmp_op(k: i64) -> bool {
 fn core_iv_init_param_type(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64, ty_pos: i64) -> i64 using (FFI) {
     while true {
         let tk: i64 = tok_kind(toks, ty_pos);
-        if tk == TOK_LBRACKET
-            || (tk == TOK_AMP && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET) {
+        if fc2_is_lbracket_at(toks, ty_pos)
+            || (tk == TOK_AMP && fc2_is_lbracket_at(toks, ty_pos + 1)) {
             return core_iv_push_or_narrow(iv, n_iv, toks, src, name_pos, true, 0, false, 0, 4);
         }
-        if tk == TOK_IDENT {
+        if fc2_is_ident_at(toks, ty_pos) {
             let st: i64 = fmx_ast_a(toks, ty_pos);
             let ln: i64 = fmx_ast_b(toks, ty_pos) - st;
-            if fmx_str_slice_eq_cstr(src, st, ln, "Slice") != 0 && tok_kind(toks, ty_pos + 1) == TOK_LBRACKET {
+            if fmx_str_slice_eq_cstr(src, st, ln, "Slice") != 0 && fc2_is_lbracket_at(toks, ty_pos + 1) {
                 return core_iv_push_or_narrow(iv, n_iv, toks, src, name_pos, true, 0, false, 0, 4);
             }
             if fmx_str_slice_eq_cstr(src, st, ln, "u8") != 0 {
@@ -904,9 +904,8 @@ fn ir_analyze_single_fn(inout bm: FcoreV2Module, inout itab: IrIntervalTables, f
         // 1. Initialize intervals from parameter types
         var pp: i64 = lp + 1;
         while pp < after_p - 1 {
-            var pk: i64 = tok_kind(toks, pp);
-            if pk == TOK_EOF { break; }
-            if pk == TOK_IDENT {
+            if fc2_is_eof_at(toks, pp) { break; }
+            if fc2_is_ident_at(toks, pp) {
                 let pst: i64 = fmx_ast_a(toks, pp);
                 let pln: i64 = fmx_ast_b(toks, pp) - pst;
                 if fmx_str_slice_eq_cstr(src, pst, pln, "inout") != 0
@@ -915,20 +914,18 @@ fn ir_analyze_single_fn(inout bm: FcoreV2Module, inout itab: IrIntervalTables, f
                     || fmx_str_slice_eq_cstr(src, pst, pln, "let") != 0
                     || fmx_str_slice_eq_cstr(src, pst, pln, "var") != 0 {
                     pp += 1;
-                    pk = tok_kind(toks, pp);
                 }
             }
-            if pp < after_p - 1 && pk == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON {
+            if pp < after_p - 1 && fc2_is_ident_at(toks, pp) && fc2_is_colon_at(toks, pp + 1) {
                 n_iv = core_iv_init_param_type(iv, n_iv, toks, src, pp, pp + 2);
             }
             while pp < after_p - 1 {
-                let sk: i64 = tok_kind(toks, pp);
-                if sk == TOK_COMMA || sk == TOK_EOF { break; }
-                if sk == TOK_LBRACKET { pp = core_skip_balanced(toks, pp, TOK_LBRACKET, TOK_RBRACKET); }
-                else if sk == TOK_LPAREN { pp = core_skip_balanced(toks, pp, TOK_LPAREN, TOK_RPAREN); }
+                if fc2_is_comma_at(toks, pp) || fc2_is_eof_at(toks, pp) { break; }
+                if fc2_is_lbracket_at(toks, pp) { pp = fc2_skip_lbracket_group(toks, pp); }
+                else if fc2_is_lparen_at(toks, pp) { pp = fc2_skip_lparen_group(toks, pp); }
                 else { pp += 1; }
             }
-            if tok_kind(toks, pp) == TOK_COMMA { pp += 1; }
+            pp = fc2_skip_opt_comma(toks, pp);
         }
 
         // 2. Analyze `where [static] requires(...)` and `ensures(...)` via FcoreV2 IR
@@ -1145,9 +1142,8 @@ fn ir_collect_module_matches(inout bm: FcoreV2Module, inout itab: IrIntervalTabl
     var n_penums: i64 = 0;
     var p: i64 = 0;
     while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_IDENT && ir_ident_slice_eq(toks, src, p, "enum") && tok_kind(toks, p + 1) == TOK_IDENT {
+        if fc2_is_eof_at(toks, p) { break; }
+        if fc2_is_ident_at(toks, p) && ir_ident_slice_eq(toks, src, p, "enum") && fc2_is_ident_at(toks, p + 1) {
             let ename_pos: i64 = p + 1;
             let lb: i64 = fc2_find_enum_brace(toks, ename_pos);
             if lb >= 0 {
@@ -1166,7 +1162,7 @@ fn ir_collect_module_matches(inout bm: FcoreV2Module, inout itab: IrIntervalTabl
                     fmx_ast_push(penums, ename_pos, 0, 0, 0);
                     n_penums += 1;
                 }
-                p = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
+                p = fc2_skip_lbrace_group(toks, lb);
                 continue;
             }
         }
@@ -1175,9 +1171,8 @@ fn ir_collect_module_matches(inout bm: FcoreV2Module, inout itab: IrIntervalTabl
 
     p = 0;
     while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_IDENT && ir_ident_slice_eq(toks, src, p, "match") && !fc2_is_member_base_at(toks, p) {
+        if fc2_is_eof_at(toks, p) { break; }
+        if fc2_is_ident_at(toks, p) && ir_ident_slice_eq(toks, src, p, "match") && !fc2_is_member_base_at(toks, p) {
             var match_next_p: i64 = p + 1;
             let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, p, 999999999, inout match_next_p);
             if msid >= 0 && fc2_mod_stmt_kind(bm, msid) == FC2_STMT_MATCH_STMT {
@@ -1244,29 +1239,24 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
     var impl_decl_seq: i64 = 0;
     var p: i64 = 0;
     while true {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_AT {
+        if fc2_is_eof_at(toks, p) { break; }
+        if fc2_is_at_at(toks, p) {
             let is_gasm: bool = fc2_tok_eq_cstr(toks, src, p + 1, "global_asm");
             p += 1;
-            if tok_kind(toks, p) == TOK_IDENT {
+            if fc2_is_ident_at(toks, p) {
                 p += 1;
             }
-            if tok_kind(toks, p) == TOK_LPAREN {
-                p = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-            }
+            p = fc2_skip_lparen_group(toks, p);
             if is_gasm {
                 if fc2_tok_eq_cstr(toks, src, p, "using") {
                     p += 1;
-                    if tok_kind(toks, p) == TOK_LPAREN {
-                        p = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-                    }
+                    p = fc2_skip_lparen_group(toks, p);
                 }
                 p = fc2_skip_opt_semi(toks, p);
             }
             continue;
         }
-        if k != TOK_IDENT {
+        if !fc2_is_ident_at(toks, p) {
             p += 1;
             continue;
         }
@@ -1280,8 +1270,8 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
                 continue;
             }
         }
-        if fmx_str_slice_eq_cstr(src, st, ln, "comptime") != 0 && tok_kind(toks, p + 1) == TOK_LBRACE {
-            p = core_skip_balanced(toks, p + 1, TOK_LBRACE, TOK_RBRACE);
+        if fmx_str_slice_eq_cstr(src, st, ln, "comptime") != 0 && fc2_is_lbrace_at(toks, p + 1) {
+            p = fc2_skip_lbrace_group(toks, p + 1);
             continue;
         }
         let is_export: bool = fmx_str_slice_eq_cstr(src, st, ln, "export") != 0;
@@ -1291,7 +1281,7 @@ fn ir_collect_fn_headers_and_intervals(inout itab: IrIntervalTables, toks: i64, 
         }
         if is_export || fmx_str_slice_eq_cstr(src, st, ln, "pub") != 0 {
             p += 1;
-            if tok_kind(toks, p) == TOK_STR {
+            if fc2_is_str_at(toks, p) {
                 p += 1;
             }
             continue;
