@@ -106,7 +106,7 @@ fn ce_is_let_or_var(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn ce_is_comptime_for(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_is_kw(toks, src, pos, "comptime") && tok_is_kw(toks, src, pos + 1, "for");
+    return fc2_tok_eq_cstr(toks, src, pos, "comptime") && fc2_tok_eq_cstr(toks, src, pos + 1, "for");
 }
 
 fn ce_is_asm_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
@@ -139,7 +139,7 @@ fn ce_find_fn_ret_bang_pos(toks: i64, ret_start: i64, ret_end: i64) -> i64 using
 }
 
 fn ce_is_fn_type_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    return tok_is_kw(toks, src, pos, "fn") && tok_kind(toks, pos + 1) == TOK_LPAREN;
+    return fc2_tok_eq_cstr(toks, src, pos, "fn") && tok_kind(toks, pos + 1) == TOK_LPAREN;
 }
 
 // Check E2: Non-escaping stack closures (`E1004`)
@@ -227,30 +227,25 @@ fn ce_closures_walk_block(
 
 fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var di: i64 = 0;
-    while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let sname: i64 = fmx_ast_b(v2.decls, di);
-            let q: i64 = ce_skip_to_lbrace_or_semi(toks, sname + 1);
-            let srb: i64 = ce_skip_if_lbrace(toks, q);
-            if srb > q {
-                var fp: i64 = q + 1;
-                while fp < srb - 1 {
-                    if tok_kind(toks, fp) == TOK_COLON {
-                        if ce_is_fn_type_at(toks, src, fp + 1) {
-                            emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping stack closure type `fn(...)` cannot be stored in a struct field");
-                            errs += 1;
-                        }
-                        if is_slice_type(toks, src, fp + 1) {
-                            emit_diag(diag_out, src, toks, fp + 1, "E1004", sname, "non-escaping slice view type `[T]` cannot be stored in a struct field");
-                            errs += 1;
-                        }
-                    }
-                    fp += 1;
+    let n_sfields: i64 = fc2_struct_field_count(v2);
+    var sfi: i64 = 0;
+    while sfi < n_sfields {
+        let owner_di: i64 = fc2_struct_field_owner(v2, sfi);
+        if owner_di >= 0 && owner_di < v2.n_decls && fmx_ast_tag(v2.decls, owner_di) == FC2_DECL_STRUCT {
+            let sname: i64 = fmx_ast_b(v2.decls, owner_di);
+            let ftype: i64 = fc2_struct_field_type_pos(v2, sfi);
+            if ftype >= 0 {
+                if ce_is_fn_type_at(toks, src, ftype) {
+                    emit_diag(diag_out, src, toks, ftype, "E1004", sname, "non-escaping stack closure type `fn(...)` cannot be stored in a struct field");
+                    errs += 1;
+                }
+                if is_slice_type(toks, src, ftype) {
+                    emit_diag(diag_out, src, toks, ftype, "E1004", sname, "non-escaping slice view type `[T]` cannot be stored in a struct field");
+                    errs += 1;
                 }
             }
         }
-        di += 1;
+        sfi += 1;
     }
 
     var hi: i64 = 0;
@@ -632,7 +627,7 @@ fn ce_owned_handle_closure(
         emit_diag_with_hint(diag_out, src, toks, bp, "E2001", fname, "escaping `sink fn` closure with captures requires `using (Alloc)` capability for heap boxing", "add `using (Alloc)` to the enclosing function signature");
         errs += 1;
     }
-    if has_non_send && bp >= 2 && (tok_is_kw(toks, src, bp - 2, "spawn") || tok_is_kw(toks, src, bp - 2, "parallel")) {
+    if has_non_send && bp >= 2 && (fc2_tok_eq_cstr(toks, src, bp - 2, "spawn") || fc2_tok_eq_cstr(toks, src, bp - 2, "parallel")) {
         emit_diag(diag_out, src, toks, bp, "E5001", fname, "non-Send capture in escaping `sink fn` closure cannot cross thread boundary");
         errs += 1;
     }
@@ -1827,7 +1822,7 @@ fn ct_check_comptime_for(
     inout out_next_p: i64
 ) -> i64 using (FFI) {
     let p: i64 = pos + 2;
-    if tok_kind(toks, p) != TOK_IDENT || !tok_is_kw(toks, src, p + 1, "in") {
+    if tok_kind(toks, p) != TOK_IDENT || !fc2_tok_eq_cstr(toks, src, p + 1, "in") {
         emit_diag_with_hint(
             diag_out, src, toks, pos, "E0401", cur_fn_pos,
             "invalid `comptime for` header (expected `comptime for <ident> in <iterable> { ... }`)",
@@ -2072,7 +2067,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
     var chi: i64 = 0;
     while chi < cf_v2.n_fn_hdrs {
         let fname: i64 = fc2_fn_hdr_name(cf_v2, chi);
-        if fname >= 2 && tok_is_kw(toks, src, fname - 2, "comptime") && tok_is_kw(toks, src, fname - 1, "fn") {
+        if fname >= 2 && fc2_tok_eq_cstr(toks, src, fname - 2, "comptime") && fc2_tok_eq_cstr(toks, src, fname - 1, "fn") {
             let lp: i64 = fc2_fn_hdr_lparen(cf_v2, chi);
             let rp: i64 = fc2_fn_hdr_after_params(cf_v2, chi);
             let lb: i64 = fc2_fn_hdr_body_pos(cf_v2, chi);
@@ -2650,7 +2645,7 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
         let df2: i64 = fmx_ast_c(v2.decls, di2);
         if dk2 == FC2_DECL_FN && (df2 & FC2_DFLAG_EXPORT) != 0 && (df2 & FC2_DFLAG_EXTERN) == 0 {
             let kw_fn: i64 = fmx_ast_b(v2.decls, di2);
-            let is_exp_c: bool = kw_fn >= 2 && tok_is_kw(toks, src, kw_fn - 2, "export") && tok_kind(toks, kw_fn - 1) == TOK_STR;
+            let is_exp_c: bool = kw_fn >= 2 && fc2_tok_eq_cstr(toks, src, kw_fn - 2, "export") && tok_kind(toks, kw_fn - 1) == TOK_STR;
             if is_exp_c {
                 let fn_pos: i64 = kw_fn + 1;
                 let fid_idx: i64 = cap_fn_sig_idx(v2, fn_pos);
@@ -3184,7 +3179,7 @@ fn cfir_walk_block(
             let es: i64 = fc2_mod_stmt_p0(em, sid);
             let ee: i64 = fc2_mod_stmt_p1(em, sid);
             let is_fail: i64 = fc2_mod_stmt_p2(em, sid);
-            let is_ret_fail: bool = is_fail == 0 && es < ee && tok_is_kw(toks, src, es, "fail");
+            let is_ret_fail: bool = is_fail == 0 && es < ee && fc2_tok_eq_cstr(toks, src, es, "fail");
             if is_fail != 0 || is_ret_fail {
                 let fail_pos: i64 = if is_fail != 0 { if es > 0 { es - 1 } else { es } } else { es };
                 let val_es: i64 = if is_fail != 0 { es } else { es + 1 };
