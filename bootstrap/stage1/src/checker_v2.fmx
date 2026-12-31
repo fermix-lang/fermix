@@ -23,15 +23,6 @@ fn cv2_skip_if_kind(toks: i64, src: i64, p: i64, expected_k: i64) -> i64 using (
     return p;
 }
 
-fn cv2_find_lbrace(toks: i64, start_p: i64) -> i64 using (FFI) {
-    var p: i64 = start_p;
-    while true {
-        if prescan_is_lbrace_tok(toks, p) || tok_kind(toks, p) == TOK_EOF { return p; }
-        p += 1;
-    }
-    return p;
-}
-
 fn cv2_skip_to_stop(toks: i64, src: i64, start_p: i64, limit: i64, s1: i64, s2: i64, s3: i64, skip_brace: bool) -> i64 using (FFI) {
     var p: i64 = start_p;
     while p < limit {
@@ -44,14 +35,6 @@ fn cv2_skip_to_stop(toks: i64, src: i64, start_p: i64, limit: i64, s1: i64, s2: 
         }
     }
     return p;
-}
-
-// Returns 0 = neither, 1 = `fn`, 2 = `subscript`.
-fn cv2_fn_or_sub_kind(toks: i64, src: i64, p: i64, allow_anon_sub: bool) -> i64 using (FFI) {
-    let nk: i64 = tok_kind(toks, p + 1);
-    if nk == TOK_IDENT && prescan_is_kw_str(toks, src, p, "fn") { return 1; }
-    if (nk == TOK_IDENT || (allow_anon_sub && nk == TOK_LPAREN)) && prescan_is_kw_str(toks, src, p, "subscript") { return 2; }
-    return 0;
 }
 
 fn cv2_skip_asm_attr(toks: i64, src: i64, p: i64) -> i64 using (FFI) {
@@ -448,8 +431,8 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     while di_td < v2.n_decls {
         if fmx_ast_tag(v2.decls, di_td) == FC2_DECL_ENUM {
             let tname: i64 = fmx_ast_b(v2.decls, di_td);
-            let tlb: i64 = cv2_find_lbrace(toks, tname);
-            if tname >= 0 && prescan_is_lbrace_tok(toks, tlb) {
+            let tlb: i64 = fc2_find_enum_brace(toks, tname);
+            if tname >= 0 && tlb >= 0 {
                 fmx_ast_push(type_defs, 2, tname, tlb, 0);
                 td_count += 1;
             }
@@ -679,7 +662,7 @@ fn check_v2_hir_cfg_inout_sink_escape(
             if scan_s >= 0 && scan_e > scan_s {
                 var q: i64 = scan_s;
                 while q < scan_e {
-                    if prescan_is_kw_str(toks, src, q, "sink") && tok_kind(toks, q + 1) == TOK_IDENT && tok_kind(toks, q + 2) != TOK_COLON {
+                    if prescan_is_kw_str(toks, src, q, "sink") && tok_kind(toks, q + 2) != TOK_COLON {
                         let target_sym: i64 = hir_scope_lookup_tok(g, scope_h, q + 1);
                         if target_sym >= 0 {
                             let tfl: i64 = hir_sym_flags(g, target_sym);
@@ -747,9 +730,308 @@ fn check_v2_hir_cfg_inout_sink_escape(
     return errs;
 }
 
+fn check_v2_proj_sink_state(
+    toks: i64,
+    src: i64,
+    pend_arr: i64,
+    pend_n: i64,
+    ntok: i64
+) -> i64 using (FFI) {
+    var pi: i64 = pend_n - 1;
+    while pi >= 0 {
+        if tok_eq_tok(toks, src, fmx_ast_b(pend_arr, pi), ntok) {
+            return fmx_ast_c(pend_arr, pi);
+        }
+        pi -= 1;
+    }
+    return -1;
+}
+
+fn check_v2_scan_proj_sink(
+    toks: i64,
+    src: i64,
+    es: i64,
+    ee: i64,
+    inout_params: i64,
+    ip_n: i64,
+    pend_arr: i64,
+    inout pend_n: i64
+) using (FFI) {
+    if ip_n <= 0 || es < 0 || ee <= es {
+        return;
+    }
+    var q: i64 = es;
+    while q < ee {
+        if prescan_is_kw_str(toks, src, q, "sink") && q + 1 < ee {
+            if check_v2_tok_in_list(inout_params, ip_n, toks, src, q + 1) {
+                if check_v2_proj_sink_state(toks, src, pend_arr, pend_n, q + 1) != 0 {
+                    fmx_ast_push(pend_arr, 0, q, q + 1, 0);
+                    pend_n += 1;
+                }
+            }
+        }
+        q += 1;
+    }
+}
+
+fn check_v2_flush_proj_sinks(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_name: i64,
+    pend_arr: i64,
+    inout pend_n: i64,
+    inout errs: i64
+) using (FFI) {
+    let orig_n: i64 = pend_n;
+    var pi: i64 = 0;
+    while pi < orig_n {
+        if fmx_ast_c(pend_arr, pi) == 0 {
+            let stok: i64 = fmx_ast_a(pend_arr, pi);
+            let ntok: i64 = fmx_ast_b(pend_arr, pi);
+            if check_v2_proj_sink_state(toks, src, pend_arr, pend_n, ntok) == 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, stok, "E1004", fn_name,
+                    "cannot move `inout` parameter `", ntok, "` via `sink`",
+                    "an `inout` parameter is borrowed and cannot escape via `sink`"
+                );
+                errs += 1;
+                fmx_ast_push(pend_arr, 0, stok, ntok, 1);
+                pend_n += 1;
+            }
+        }
+        pi += 1;
+    }
+}
+
+fn check_v2_projection_blk(
+    m: FcoreV2Module,
+    blk_id: i64,
+    inout em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_name: i64,
+    is_sub: bool,
+    expects_inout: bool,
+    ret_is_slice: bool,
+    mut_subs: i64,
+    ms_n: i64,
+    sink_handled_by_hir_cfg: bool,
+    inout_params: i64,
+    ip_n: i64,
+    pend_arr: i64,
+    inout pend_n: i64,
+    inout saw_yield: bool,
+    inout errs: i64
+) using (FFI) {
+    if blk_id < 0 {
+        return;
+    }
+    let cnt: i64 = fc2_mod_block_count(m, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(m, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(m, sid);
+        if sk == FC2_STMT_LET {
+            let ttype: i64 = fc2_mod_stmt_p1(m, sid);
+            let es: i64 = fc2_mod_stmt_p2(m, sid);
+            let ee: i64 = fc2_mod_stmt_a0(m, sid);
+            let has_init: i64 = fc2_mod_stmt_a1(m, sid);
+            if ttype >= 0 {
+                let ty_e: i64 = if has_init != 0 && es > ttype { es - 1 } else { skip_c_type_tokens(toks, src, ttype) };
+                let bref: i64 = scan_type_for_bare_ref(toks, src, ttype, ty_e);
+                if bref >= 0 {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, bref, "E1004", fn_name,
+                        "local binding cannot have bare or `inout` reference type",
+                        "use an owned value type instead"
+                    );
+                    errs += 1;
+                }
+            }
+            if has_init != 0 && es >= 0 && ee > es {
+                if prescan_is_kw_str(toks, src, es, "inout") {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, es, "E1004", fn_name,
+                        "cannot store `inout` borrow in local binding",
+                        "pass `inout` directly at the call site instead of binding it"
+                    );
+                    errs += 1;
+                } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, es, ee, mut_subs, ms_n) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, es, "E1004", fn_name,
+                        "cannot store non-escaping `-> inout` subscript projection in local binding",
+                        "use the projected element directly in an expression instead of binding the reference"
+                    );
+                    errs += 1;
+                }
+                if !sink_handled_by_hir_cfg && ip_n > 0 {
+                    check_v2_scan_proj_sink(toks, src, es, ee, inout_params, ip_n, pend_arr, inout pend_n);
+                }
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            let lhs_tok: i64 = fc2_mod_stmt_p0(m, sid);
+            let es: i64 = fc2_mod_stmt_p1(m, sid);
+            let ee: i64 = fc2_mod_stmt_p2(m, sid);
+            if sk == FC2_STMT_ASSIGN && !sink_handled_by_hir_cfg && ip_n > 0 && lhs_tok >= 0 {
+                if check_v2_proj_sink_state(toks, src, pend_arr, pend_n, lhs_tok) == 0 {
+                    fmx_ast_push(pend_arr, 0, -1, lhs_tok, 2);
+                    pend_n += 1;
+                }
+            }
+            if es >= 0 && ee > es {
+                if prescan_is_kw_str(toks, src, es, "inout") {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, es, "E1004", fn_name,
+                        "cannot assign `inout` borrow to a variable or element",
+                        "assign an owned value instead of an `inout` reference"
+                    );
+                    errs += 1;
+                }
+                if !sink_handled_by_hir_cfg && ip_n > 0 {
+                    check_v2_scan_proj_sink(toks, src, es, ee, inout_params, ip_n, pend_arr, inout pend_n);
+                }
+            }
+        } else if sk == FC2_STMT_RETURN {
+            let es: i64 = fc2_mod_stmt_p0(m, sid);
+            let ee: i64 = fc2_mod_stmt_p1(m, sid);
+            if es >= 0 && ee > es {
+                if prescan_is_kw_str(toks, src, es, "inout") {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, es, "E1004", fn_name,
+                        "cannot return an `inout` borrow from a function",
+                        "return an owned value instead of borrowing `inout`"
+                    );
+                    errs += 1;
+                } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, es, ee, mut_subs, ms_n) {
+                    emit_diag_with_hint(
+                        diag_out, src, toks, es, "E1004", fn_name,
+                        "cannot return non-escaping `-> inout` subscript projection from function",
+                        "return an owned value instead of a `subscript` projection"
+                    );
+                    errs += 1;
+                } else if !ret_is_slice {
+                    var slice_eid: i64 = -1;
+                    let _sp: i64 = fc2_parse_expr_primary(inout em, toks, src, es, ee, 0, inout slice_eid, 0);
+                    if slice_eid >= 0 && fc2_expr_op(em, expr_id_new(slice_eid)) == FC2_EXPR_SLICE {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, es, "E1004", fn_name,
+                            "non-escaping slice view cannot escape function scope via `return`",
+                            "pass an `inout [T]` output slice parameter instead of returning a sub-slice"
+                        );
+                        errs += 1;
+                    }
+                }
+                if !sink_handled_by_hir_cfg && ip_n > 0 {
+                    check_v2_scan_proj_sink(toks, src, es, ee, inout_params, ip_n, pend_arr, inout pend_n);
+                }
+            }
+            if !sink_handled_by_hir_cfg && ip_n > 0 {
+                check_v2_flush_proj_sinks(toks, src, diag_out, fn_name, pend_arr, inout pend_n, inout errs);
+            }
+        } else if sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+            let es: i64 = fc2_mod_stmt_p0(m, sid);
+            let ee: i64 = fc2_mod_stmt_p1(m, sid);
+            if es >= 0 && ee > es {
+                if prescan_is_kw_str(toks, src, es, "yield") {
+                    if !is_sub {
+                        emit_diag_with_hint(
+                            diag_out, src, toks, es, "E1009", fn_name,
+                            "`yield` is only valid inside a `subscript` projection",
+                            "use `return` inside regular `fn` or declare a `subscript`"
+                        );
+                        errs += 1;
+                    } else {
+                        saw_yield = true;
+                        let y_inout: bool = prescan_is_kw_str(toks, src, es + 1, "inout");
+                        if expects_inout && !y_inout {
+                            emit_diag_with_hint(
+                                diag_out, src, toks, es, "E1009", fn_name,
+                                "`-> inout` subscript must project with `yield inout <place>`",
+                                "change `yield <expr>` to `yield inout <place>`"
+                            );
+                            errs += 1;
+                        } else if !expects_inout && y_inout {
+                            emit_diag_with_hint(
+                                diag_out, src, toks, es, "E1009", fn_name,
+                                "immutable subscript cannot use `yield inout`",
+                                "change `yield inout <place>` to `yield <expr>` or declare `-> inout T`"
+                            );
+                            errs += 1;
+                        }
+                    }
+                }
+                if !sink_handled_by_hir_cfg && ip_n > 0 {
+                    check_v2_scan_proj_sink(toks, src, es, ee, inout_params, ip_n, pend_arr, inout pend_n);
+                }
+            }
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            let sub_blk: i64 = fc2_mod_stmt_p0(m, sid);
+            check_v2_projection_blk(m, sub_blk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+        } else if sk == FC2_STMT_UNSAFE_SCOPED {
+            let sub_blk: i64 = fc2_mod_stmt_p2(m, sid);
+            check_v2_projection_blk(m, sub_blk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+        } else if sk == FC2_STMT_IF {
+            let ces: i64 = fc2_mod_stmt_p0(m, sid);
+            let cee: i64 = fc2_mod_stmt_p1(m, sid);
+            let tblk: i64 = fc2_mod_stmt_p2(m, sid);
+            var cur_else_blk: i64 = fc2_mod_stmt_a0(m, sid);
+            var cur_else_if: i64 = fc2_mod_stmt_a1(m, sid);
+            if !sink_handled_by_hir_cfg && ip_n > 0 {
+                check_v2_scan_proj_sink(toks, src, ces, cee, inout_params, ip_n, pend_arr, inout pend_n);
+            }
+            check_v2_projection_blk(m, tblk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+            while cur_else_if >= 0 {
+                let ei_cs: i64 = fc2_mod_stmt_p0(m, cur_else_if);
+                let ei_ce: i64 = fc2_mod_stmt_p1(m, cur_else_if);
+                let ei_blk: i64 = fc2_mod_stmt_p2(m, cur_else_if);
+                let next_else_blk: i64 = fc2_mod_stmt_a0(m, cur_else_if);
+                let next_else_if: i64 = fc2_mod_stmt_a1(m, cur_else_if);
+                if !sink_handled_by_hir_cfg && ip_n > 0 {
+                    check_v2_scan_proj_sink(toks, src, ei_cs, ei_ce, inout_params, ip_n, pend_arr, inout pend_n);
+                }
+                check_v2_projection_blk(m, ei_blk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+                cur_else_blk = next_else_blk;
+                cur_else_if = next_else_if;
+            }
+            if cur_else_blk >= 0 {
+                check_v2_projection_blk(m, cur_else_blk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+            }
+        } else if sk == FC2_STMT_WHILE {
+            let ces: i64 = fc2_mod_stmt_p0(m, sid);
+            let cee: i64 = fc2_mod_stmt_p1(m, sid);
+            let wblk: i64 = fc2_mod_stmt_p2(m, sid);
+            if !sink_handled_by_hir_cfg && ip_n > 0 {
+                check_v2_scan_proj_sink(toks, src, ces, cee, inout_params, ip_n, pend_arr, inout pend_n);
+            }
+            check_v2_projection_blk(m, wblk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            let fblk: i64 = fc2_mod_stmt_p2(m, sid);
+            check_v2_projection_blk(m, fblk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            let ms_s: i64 = fc2_mod_stmt_p0(m, sid);
+            let ms_e: i64 = fc2_mod_stmt_p1(m, sid);
+            let arm_start: i64 = fc2_mod_stmt_p2(m, sid);
+            let arm_count: i64 = fc2_mod_stmt_a0(m, sid);
+            if !sink_handled_by_hir_cfg && ip_n > 0 {
+                check_v2_scan_proj_sink(toks, src, ms_s, ms_e, inout_params, ip_n, pend_arr, inout pend_n);
+            }
+            var ai: i64 = 0;
+            while ai < arm_count {
+                let ablk: i64 = fc2_match_arm_body(m, arm_start + ai);
+                check_v2_projection_blk(m, ablk, inout em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+                ai += 1;
+            }
+        }
+        bi += 1;
+    }
+}
+
 fn check_v2_single_fn_or_sub_projection(
     v2: FcoreV2Module,
     inout em: FcoreV2Module,
+    inout root_em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -759,16 +1041,12 @@ fn check_v2_single_fn_or_sub_projection(
     ms_n: i64,
     sink_handled_by_hir_cfg: bool
 ) -> i64 using (FFI) {
-    let dk: i64 = cv2_fn_or_sub_kind(toks, src, decl_kw_pos, true);
-    if dk == 0 {
-        return 0;
-    }
-    let is_fn: bool = dk == 1;
-    let is_sub: bool = dk == 2;
-    let fn_name: i64 = decl_kw_pos + 1;
     if hi < 0 {
         return 0;
     }
+    let is_sub: bool = fc2_fn_hdr_is_subscript(v2, hi);
+    let is_fn: bool = !is_sub;
+    let fn_name: i64 = decl_kw_pos + 1;
     let lp: i64 = fc2_fn_hdr_lparen(v2, hi);
     if lp < 0 {
         return 0;
@@ -825,165 +1103,20 @@ fn check_v2_single_fn_or_sub_projection(
     let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
     if fc2_fn_hdr_has_block_body(v2, hi) {
         let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
+        let pend_arr: i64 = fmx_ast_new();
+        var pend_n: i64 = 0;
         var saw_yield: bool = false;
-        var q: i64 = cur + 1;
-        while q < body_end - 1 {
-            let qk: i64 = tok_kind(toks, q);
-            let qprev: i64 = tok_kind(toks, q - 1);
-            let q1k: i64 = tok_kind(toks, q + 1);
-            let q2k: i64 = tok_kind(toks, q + 2);
-            if qk == TOK_EOF { break; }
-            if qk == TOK_AT {
-                let aq: i64 = cv2_skip_asm_attr(toks, src, q);
-                if aq != q {
-                    q = aq;
-                    continue;
-                }
-            }
-            if prescan_is_kw_str(toks, src, q, "yield") && (q == cur + 1 || qprev != TOK_DOT) {
-                if !is_sub {
-                    emit_diag_with_hint(
-                        diag_out, src, toks, q, "E1009", fn_name,
-                        "`yield` is only valid inside a `subscript` projection",
-                        "use `return` inside regular `fn` or declare a `subscript`"
-                    );
-                    errs += 1;
-                } else {
-                    saw_yield = true;
-                    let y_inout: bool = prescan_is_kw_str(toks, src, q + 1, "inout");
-                    if expects_inout && !y_inout {
-                        emit_diag_with_hint(
-                            diag_out, src, toks, q, "E1009", fn_name,
-                            "`-> inout` subscript must project with `yield inout <place>`",
-                            "change `yield <expr>` to `yield inout <place>`"
-                        );
-                        errs += 1;
-                    } else if !expects_inout && y_inout {
-                        emit_diag_with_hint(
-                            diag_out, src, toks, q, "E1009", fn_name,
-                            "immutable subscript cannot use `yield inout`",
-                            "change `yield inout <place>` to `yield <expr>` or declare `-> inout T`"
-                        );
-                        errs += 1;
-                    }
-                }
-                q += 1;
-                continue;
-            }
-            if qk == TOK_IDENT && (prescan_is_kw_str(toks, src, q, "let") || (prescan_is_kw_str(toks, src, q, "var") && qprev != TOK_STAR)) {
-                let k2: i64 = q2k;
-                if q1k == TOK_IDENT && (k2 == TOK_COLON || k2 == TOK_EQ) {
-                    var scan_p: i64 = q + 2;
-                    var scan_k: i64 = k2;
-                    if scan_k == TOK_COLON {
-                        let ty_s: i64 = scan_p + 1;
-                        let ty_e: i64 = cv2_skip_to_stop(toks, src, ty_s, body_end - 1, TOK_EQ, TOK_SEMI, TOK_EOF, false);
-                        let bref: i64 = scan_type_for_bare_ref(toks, src, ty_s, ty_e);
-                        if bref >= 0 {
-                            emit_diag_with_hint(
-                                diag_out, src, toks, bref, "E1004", fn_name,
-                                "local binding cannot have bare or `inout` reference type",
-                                "use an owned value type instead"
-                            );
-                            errs += 1;
-                        }
-                        scan_p = ty_e;
-                        scan_k = tok_kind(toks, scan_p);
-                    }
-                    if scan_k == TOK_EQ {
-                        let rhs_p: i64 = scan_p + 1;
-                        if prescan_is_kw_str(toks, src, rhs_p, "inout") {
-                            emit_diag_with_hint(
-                                diag_out, src, toks, rhs_p, "E1004", fn_name,
-                                "cannot store `inout` borrow in local binding",
-                                "pass `inout` directly at the call site instead of binding it"
-                            );
-                            errs += 1;
-                        } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, rhs_p, body_end - 1, mut_subs, ms_n) {
-                            emit_diag_with_hint(
-                                diag_out, src, toks, rhs_p, "E1004", fn_name,
-                                "cannot store non-escaping `-> inout` subscript projection in local binding",
-                                "use the projected element directly in an expression instead of binding the reference"
-                            );
-                            errs += 1;
-                        }
-                        q = rhs_p;
-                        continue;
-                    }
-                }
-            }
-            if prescan_is_kw_str(toks, src, q, "return") {
-                if prescan_is_kw_str(toks, src, q + 1, "inout") {
-                    emit_diag_with_hint(
-                        diag_out, src, toks, q + 1, "E1004", fn_name,
-                        "cannot return an `inout` borrow from a function",
-                        "return an owned value instead of borrowing `inout`"
-                    );
-                    errs += 1;
-                } else if check_v2_rhs_calls_mut_subscript(inout em, toks, src, q + 1, body_end - 1, mut_subs, ms_n) {
-                    emit_diag_with_hint(
-                        diag_out, src, toks, q + 1, "E1004", fn_name,
-                        "cannot return non-escaping `-> inout` subscript projection from function",
-                        "return an owned value instead of a `subscript` projection"
-                    );
-                    errs += 1;
-                } else if !ret_is_slice && q1k == TOK_IDENT && q2k == TOK_LBRACKET {
-                    var slice_eid: i64 = -1;
-                    let _sp: i64 = fc2_parse_expr_primary(inout em, toks, src, q + 1, body_end - 1, 0, inout slice_eid, 0);
-                    if slice_eid >= 0 && fc2_expr_op(em, expr_id_new(slice_eid)) == FC2_EXPR_SLICE {
-                        emit_diag_with_hint(
-                            diag_out, src, toks, q + 1, "E1004", fn_name,
-                            "non-escaping slice view cannot escape function scope via `return`",
-                            "pass an `inout [T]` output slice parameter instead of returning a sub-slice"
-                        );
-                        errs += 1;
-                    }
-                }
-            }
-            if prescan_is_kw_str(toks, src, q, "with") && q1k == TOK_LPAREN && (q == 0 || qprev != TOK_DOT) {
-                q = cv2_skip_any_balanced(toks, src, q + 1, TOK_LPAREN);
-                continue;
-            }
-            if qk == TOK_EQ && prescan_is_kw_str(toks, src, q + 1, "inout") {
-                emit_diag_with_hint(
-                    diag_out, src, toks, q + 1, "E1004", fn_name,
-                    "cannot assign `inout` borrow to a variable or element",
-                    "assign an owned value instead of an `inout` reference"
-                );
-                errs += 1;
-            }
-            if !sink_handled_by_hir_cfg && ip_n > 0 && prescan_is_kw_str(toks, src, q, "sink") && q1k == TOK_IDENT && q2k != TOK_COLON {
-                if check_v2_tok_in_list(inout_params, ip_n, toks, src, q + 1) {
-                    var reinit: bool = false;
-                    var r: i64 = q + 2;
-                    while r < body_end {
-                        if prescan_is_kw_str(toks, src, r, "return") {
-                            break;
-                        }
-                        if tok_kind(toks, r) == TOK_IDENT
-                            && tok_eq_tok(toks, src, r, q + 1)
-                            && r + 1 < body_end
-                            && tok_kind(toks, r + 1) == TOK_EQ
-                        {
-                            if cv2_is_standalone_ident(toks, r, 0) {
-                                reinit = true;
-                                break;
-                            }
-                        }
-                        r += 1;
-                    }
-                    if !reinit {
-                        emit_diag_ident_with_hint(
-                            diag_out, src, toks, q, "E1004", fn_name,
-                            "cannot move `inout` parameter `", q + 1, "` via `sink`",
-                            "an `inout` parameter is borrowed and cannot escape via `sink`"
-                        );
-                        errs += 1;
-                    }
-                }
-            }
-            q += 1;
+        let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name);
+        if existing_blk >= 0 {
+            check_v2_projection_blk(v2, existing_blk, inout root_em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
+        } else {
+            let local_blk: i64 = fc2_lower_mod_block(inout em, toks, src, cur + 1, body_end - 1);
+            check_v2_projection_blk(em, local_blk, inout root_em, toks, src, diag_out, fn_name, is_sub, expects_inout, ret_is_slice, mut_subs, ms_n, sink_handled_by_hir_cfg, inout_params, ip_n, pend_arr, inout pend_n, inout saw_yield, inout errs);
         }
+        if !sink_handled_by_hir_cfg && ip_n > 0 {
+            check_v2_flush_proj_sinks(toks, src, diag_out, fn_name, pend_arr, inout pend_n, inout errs);
+        }
+        fmx_ast_free(pend_arr);
         if is_sub && !saw_yield {
             if expects_inout {
                 emit_diag_with_hint(
@@ -1005,18 +1138,34 @@ fn check_v2_single_fn_or_sub_projection(
     return errs;
 }
 
-fn si_extract_root_tok(toks: i64, src: i64, rhs_s: i64, rhs_e: i64) -> i64 using (FFI) {
+fn si_extract_root_tok(inout em: FcoreV2Module, toks: i64, src: i64, rhs_s: i64, rhs_e: i64) -> i64 using (FFI) {
     var p: i64 = rhs_s;
-    while p < rhs_e {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_LPAREN || (k == TOK_IDENT && (prescan_is_kw_str(toks, src, p, "inout") || prescan_is_kw_str(toks, src, p, "in"))) {
-            p += 1;
-            continue;
+    while p < rhs_e && (prescan_is_kw_str(toks, src, p, "inout") || prescan_is_kw_str(toks, src, p, "in")) {
+        p += 1;
+    }
+    if p >= rhs_e {
+        return -1;
+    }
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_primary(inout em, toks, src, p, rhs_e, 0, inout root_id, 0);
+    var steps: i64 = 0;
+    while root_id >= 0 && steps < 32 {
+        let eid: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(em, eid);
+        if op == FC2_EXPR_IDENT {
+            return fc2_expr_aux(em, eid);
         }
-        if k == TOK_IDENT {
-            return p;
+        if op == FC2_EXPR_FIELD || op == FC2_EXPR_INDEX || op == FC2_EXPR_SLICE || op == FC2_EXPR_METHOD_CALL {
+            let lhs: ExprId = fc2_expr_lhs(em, eid);
+            root_id = lhs.idx;
+        } else if op == FC2_EXPR_LOAD_REF {
+            let lid: i64 = fc2_expr_aux(em, eid);
+            let base: ExprId = fc2_load_base(em, load_id_new(lid));
+            root_id = base.idx;
+        } else {
+            break;
         }
-        break;
+        steps += 1;
     }
     return -1;
 }
@@ -1066,35 +1215,26 @@ fn si_find_borrow_by_slot(borrow_pool: i64, borrow_head: i64, toks: i64, src: i6
     return -1;
 }
 
-fn si_bind_fn_params_mut(toks: i64, src: i64, lparen_pos: i64, mut_pool: i64) -> i64 using (FFI) {
+fn si_bind_fn_params_mut(v2: FcoreV2Module, toks: i64, src: i64, fn_name: i64, mut_pool: i64) -> i64 using (FFI) {
     var head: i64 = -1;
-    if tok_kind(toks, lparen_pos) != TOK_LPAREN {
+    let pfi: i64 = fc2_find_fn_idx(v2, toks, src, fn_name);
+    if pfi < 0 {
         return head;
     }
-    let rp_end: i64 = cv2_skip_any_balanced(toks, src, lparen_pos, TOK_LPAREN);
-    var p: i64 = lparen_pos + 1;
-    while p < rp_end - 1 {
-        let pk: i64 = tok_kind(toks, p);
-        if pk == TOK_EOF { break; }
+    let pfid: FnId = fn_id_new(pfi);
+    let pcount: i64 = fc2_fn_param_count(v2, pfid);
+    var pi: i64 = 0;
+    while pi < pcount {
+        let pmode: i64 = fc2_fn_param_mode(v2, pfid, pi);
+        let pname: SymId = fc2_fn_param_name_sym(v2, pfid, pi);
         var is_mut: i64 = 0;
-        if is_byref_param_attr(toks, src, p) {
-            is_mut = 0;
-            p += 2;
-        } else if pk == TOK_IDENT && (prescan_is_kw_str(toks, src, p, "inout") || prescan_is_kw_str(toks, src, p, "var") || prescan_is_kw_str(toks, src, p, "sink")) {
+        if pmode == FC2_PM_INOUT || pmode == FC2_PM_SINK {
             is_mut = 1;
-            p += 1;
-        } else if pk == TOK_IDENT && (prescan_is_kw_str(toks, src, p, "in") || prescan_is_kw_str(toks, src, p, "let")) {
-            is_mut = 0;
-            p += 1;
         }
-        if tok_kind(toks, p) == TOK_IDENT {
-            head = fmx_ast_push(mut_pool, is_mut, p, 0, head);
-            p += 1;
+        if pname.idx >= 0 {
+            head = fmx_ast_push(mut_pool, is_mut, pname.idx, 0, head);
         }
-        p = cv2_skip_to_stop(toks, src, p, rp_end - 1, TOK_COMMA, TOK_EOF, TOK_EOF, false);
-        if tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
-        }
+        pi += 1;
     }
     return head;
 }
@@ -1130,7 +1270,7 @@ fn si_check_sink_closure_capture(
     return errs;
 }
 
-// Checks `@ptr_of(slot)` / `@ptr_mut(slot)` at `p` (where `tok_kind(toks, p) == TOK_AT`).
+// Checks `@ptr_of(slot)` / `@ptr_mut(slot)` at `p` (where token at `p` is `@`).
 // Returns updated position (> p) if matched, otherwise `p`.
 fn cv2_check_ptr_escape(
     toks: i64,
@@ -1142,22 +1282,23 @@ fn cv2_check_ptr_escape(
     borrow_head: i64,
     inout errs: i64
 ) -> i64 using (FFI) {
-    if (prescan_is_kw_str(toks, src, p + 1, "ptr_of") || prescan_is_kw_str(toks, src, p + 1, "ptr_mut"))
-        && tok_kind(toks, p + 2) == TOK_LPAREN {
-        let rp_end: i64 = cv2_skip_any_balanced(toks, src, p + 2, TOK_LPAREN);
-        var ap: i64 = p + 3;
-        if prescan_is_kw_str(toks, src, ap, "inout") {
-            ap += 1;
+    if prescan_is_kw_str(toks, src, p + 1, "ptr_of") || prescan_is_kw_str(toks, src, p + 1, "ptr_mut") {
+        let rp_end: i64 = cv2_skip_if_kind(toks, src, p + 2, TOK_LPAREN);
+        if rp_end > p + 2 {
+            var ap: i64 = p + 3;
+            if prescan_is_kw_str(toks, src, ap, "inout") {
+                ap += 1;
+            }
+            if ap < rp_end - 1 && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, ap) >= 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, ap, "E1004", fn_name,
+                    "cannot take escaping pointer to scoped `inout` binding `", ap, "`",
+                    "keep the scoped `inout` binding within its lexical block"
+                );
+                errs += 1;
+            }
+            return rp_end;
         }
-        if ap < rp_end - 1 && tok_kind(toks, ap) == TOK_IDENT && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, ap) >= 0 {
-            emit_diag_ident_with_hint(
-                diag_out, src, toks, ap, "E1004", fn_name,
-                "cannot take escaping pointer to scoped `inout` binding `", ap, "`",
-                "keep the scoped `inout` binding within its lexical block"
-            );
-            errs += 1;
-        }
-        return rp_end;
     }
     return p;
 }
@@ -1174,16 +1315,18 @@ fn cv2_check_sink_closure(
     borrow_head: i64,
     inout errs: i64
 ) -> i64 using (FFI) {
-    if prescan_is_kw_str(toks, src, p + 1, "fn") && tok_kind(toks, p + 2) == TOK_LPAREN {
-        let cl_rp: i64 = cv2_skip_any_balanced(toks, src, p + 2, TOK_LPAREN);
-        var cl_b: i64 = skip_fn_ret(toks, src, cl_rp);
-        cl_b = skip_using_clause(toks, src, cl_b);
-        if prescan_is_lbrace_tok(toks, cl_b) {
-            let cl_end: i64 = cv2_skip_any_balanced(toks, src, cl_b, TOK_LBRACE);
-            if borrow_head >= 0 {
-                errs += si_check_sink_closure_capture(toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
+    if prescan_is_kw_str(toks, src, p + 1, "fn") {
+        let cl_rp: i64 = cv2_skip_if_kind(toks, src, p + 2, TOK_LPAREN);
+        if cl_rp > p + 2 {
+            var cl_b: i64 = skip_fn_ret(toks, src, cl_rp);
+            cl_b = skip_using_clause(toks, src, cl_b);
+            if prescan_is_lbrace_tok(toks, cl_b) {
+                let cl_end: i64 = cv2_skip_any_balanced(toks, src, cl_b, TOK_LBRACE);
+                if borrow_head >= 0 {
+                    errs += si_check_sink_closure_capture(toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
+                }
+                return cl_end;
             }
-            return cl_end;
         }
     }
     return p;
@@ -1249,7 +1392,7 @@ fn si_scan_expr_for_borrows(
                     rq = cq;
                     continue;
                 }
-                if rq + 1 < ee && tok_kind(toks, rq + 1) == TOK_IDENT && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, rq + 1) >= 0 {
+                if rq + 1 < ee && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, rq + 1) >= 0 {
                     emit_diag_ident_with_hint(
                         diag_out, src, toks, rq, "E1004", fn_name,
                         "cannot move scoped `inout` binding `", rq + 1, "` via `sink`",
@@ -1272,6 +1415,7 @@ fn si_scan_expr_for_borrows(
 fn check_v2_scoped_inout_blk(
     m: FcoreV2Module,
     blk_id: i64,
+    inout root_em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1296,7 +1440,7 @@ fn check_v2_scoped_inout_blk(
             let slot_tok: i64 = fc2_mod_stmt_p0(m, sid);
             let rhs_s: i64 = fc2_mod_stmt_p2(m, sid);
             let rhs_e: i64 = fc2_mod_stmt_a0(m, sid);
-            let root_tok: i64 = si_extract_root_tok(toks, src, rhs_s, rhs_e);
+            let root_tok: i64 = si_extract_root_tok(inout root_em, toks, src, rhs_s, rhs_e);
             if root_tok >= 0 {
                 let m_state: i64 = si_lookup_mut(mut_pool, mut_head, toks, src, root_tok);
                 if m_state == 0 {
@@ -1340,35 +1484,52 @@ fn check_v2_scoped_inout_blk(
         } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
             si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
         } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
-            errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p0(m, sid), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+            let sub_blk: i64 = fc2_mod_stmt_p0(m, sid);
+            errs += check_v2_scoped_inout_blk(m, sub_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
         } else if sk == FC2_STMT_UNSAFE_SCOPED {
-            errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p2(m, sid), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+            let sub_blk: i64 = fc2_mod_stmt_p2(m, sid);
+            errs += check_v2_scoped_inout_blk(m, sub_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
         } else if sk == FC2_STMT_IF {
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
-            errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p2(m, sid), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
-            var cur_else_if: i64 = fc2_mod_stmt_a1(m, sid);
+            let ces: i64 = fc2_mod_stmt_p0(m, sid);
+            let cee: i64 = fc2_mod_stmt_p1(m, sid);
+            let tblk: i64 = fc2_mod_stmt_p2(m, sid);
             var cur_else_blk: i64 = fc2_mod_stmt_a0(m, sid);
+            var cur_else_if: i64 = fc2_mod_stmt_a1(m, sid);
+            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
+            errs += check_v2_scoped_inout_blk(m, tblk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
             while cur_else_if >= 0 {
-                si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, cur_else_if), fc2_mod_stmt_p1(m, cur_else_if), -1, borrow_pool, borrow_head, inout errs);
-                errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p2(m, cur_else_if), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
-                cur_else_blk = fc2_mod_stmt_a0(m, cur_else_if);
-                cur_else_if = fc2_mod_stmt_a1(m, cur_else_if);
+                let ei_cs: i64 = fc2_mod_stmt_p0(m, cur_else_if);
+                let ei_ce: i64 = fc2_mod_stmt_p1(m, cur_else_if);
+                let ei_blk: i64 = fc2_mod_stmt_p2(m, cur_else_if);
+                let next_else_blk: i64 = fc2_mod_stmt_a0(m, cur_else_if);
+                let next_else_if: i64 = fc2_mod_stmt_a1(m, cur_else_if);
+                si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ei_cs, ei_ce, -1, borrow_pool, borrow_head, inout errs);
+                errs += check_v2_scoped_inout_blk(m, ei_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+                cur_else_blk = next_else_blk;
+                cur_else_if = next_else_if;
             }
             if cur_else_blk >= 0 {
-                errs += check_v2_scoped_inout_blk(m, cur_else_blk, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+                errs += check_v2_scoped_inout_blk(m, cur_else_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
             }
         } else if sk == FC2_STMT_WHILE {
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
-            errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p2(m, sid), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+            let ces: i64 = fc2_mod_stmt_p0(m, sid);
+            let cee: i64 = fc2_mod_stmt_p1(m, sid);
+            let wblk: i64 = fc2_mod_stmt_p2(m, sid);
+            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
+            errs += check_v2_scoped_inout_blk(m, wblk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
         } else if sk == FC2_STMT_FOR_RANGE {
-            errs += check_v2_scoped_inout_blk(m, fc2_mod_stmt_p2(m, sid), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+            let fblk: i64 = fc2_mod_stmt_p2(m, sid);
+            errs += check_v2_scoped_inout_blk(m, fblk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
         } else if sk == FC2_STMT_MATCH_STMT {
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
+            let ms_s: i64 = fc2_mod_stmt_p0(m, sid);
+            let ms_e: i64 = fc2_mod_stmt_p1(m, sid);
             let arm_start: i64 = fc2_mod_stmt_p2(m, sid);
             let arm_count: i64 = fc2_mod_stmt_a0(m, sid);
+            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ms_s, ms_e, -1, borrow_pool, borrow_head, inout errs);
             var ai: i64 = 0;
             while ai < arm_count {
-                errs += check_v2_scoped_inout_blk(m, fc2_match_arm_body(m, arm_start + ai), toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
+                let ablk: i64 = fc2_match_arm_body(m, arm_start + ai);
+                errs += check_v2_scoped_inout_blk(m, ablk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
                 ai += 1;
             }
         }
@@ -1377,8 +1538,8 @@ fn check_v2_scoped_inout_blk(
     return errs;
 }
 
-fn check_v2_scoped_inout_for_decl(v2: FcoreV2Module, inout em: FcoreV2Module, toks: i64, src: i64, diag_out: i64, decl_kw_pos: i64, hi: i64) -> i64 using (FFI) {
-    if hi < 0 || cv2_fn_or_sub_kind(toks, src, decl_kw_pos, false) == 0 {
+fn check_v2_scoped_inout_for_decl(v2: FcoreV2Module, inout em: FcoreV2Module, inout root_em: FcoreV2Module, toks: i64, src: i64, diag_out: i64, decl_kw_pos: i64, hi: i64) -> i64 using (FFI) {
+    if hi < 0 || fc2_fn_hdr_is_unnamed_sub(v2, hi) {
         return 0;
     }
     let fn_name: i64 = decl_kw_pos + 1;
@@ -1390,14 +1551,14 @@ fn check_v2_scoped_inout_for_decl(v2: FcoreV2Module, inout em: FcoreV2Module, to
     let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
     let mut_pool: i64 = fmx_ast_new();
     let borrow_pool: i64 = fmx_ast_new();
-    let mut_head: i64 = si_bind_fn_params_mut(toks, src, lp, mut_pool);
+    let mut_head: i64 = si_bind_fn_params_mut(v2, toks, src, fn_name, mut_pool);
     var errs: i64 = 0;
     let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name);
     if existing_blk >= 0 {
-        errs = check_v2_scoped_inout_blk(v2, existing_blk, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, -1);
+        errs = check_v2_scoped_inout_blk(v2, existing_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, -1);
     } else {
         let local_blk: i64 = fc2_lower_mod_block(inout em, toks, src, cur + 1, body_end - 1);
-        errs = check_v2_scoped_inout_blk(em, local_blk, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, -1);
+        errs = check_v2_scoped_inout_blk(em, local_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, -1);
     }
     fmx_ast_free(mut_pool);
     fmx_ast_free(borrow_pool);
@@ -1417,6 +1578,9 @@ fn check_v2_inout_and_projection_safety(
     var em: FcoreV2Module = fc2_module_new();
     em.default_i64_tid = type_id_new(0);
     em.default_bool_tid = type_id_new(1);
+    var root_em: FcoreV2Module = fc2_module_new();
+    root_em.default_i64_tid = type_id_new(0);
+    root_em.default_bool_tid = type_id_new(1);
 
     // 1. Collect all `-> inout` subscripts from structured `FcoreV2Module.fn_hdrs`.
     var hi: i64 = 0;
@@ -1453,19 +1617,20 @@ fn check_v2_inout_and_projection_safety(
             let dflags: i64 = fmx_ast_c(v2.decls, di);
             let fn_hi: i64 = fc2_find_fn_hdr(v2, decl_kw_pos + 1);
             let is_non_generic_fn: bool = (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_GENERIC) == 0;
-            errs += check_v2_single_fn_or_sub_projection(v2, inout em, toks, src, diag_out, decl_kw_pos, fn_hi, mut_subs, ms_n, is_non_generic_fn);
-            errs += check_v2_scoped_inout_for_decl(v2, inout em, toks, src, diag_out, decl_kw_pos, fn_hi);
+            errs += check_v2_single_fn_or_sub_projection(v2, inout em, inout root_em, toks, src, diag_out, decl_kw_pos, fn_hi, mut_subs, ms_n, is_non_generic_fn);
+            errs += check_v2_scoped_inout_for_decl(v2, inout em, inout root_em, toks, src, diag_out, decl_kw_pos, fn_hi);
         } else if dk == FC2_DECL_IMPL {
-            let ip: i64 = cv2_find_lbrace(toks, fmx_ast_a(v2.decls, di));
-            if prescan_is_lbrace_tok(toks, ip) {
-                let impl_end: i64 = cv2_skip_any_balanced(toks, src, ip, TOK_LBRACE);
+            let ibid: i64 = fc2_find_impl_binding_by_decl(v2, di);
+            if ibid >= 0 {
+                let ip: i64 = fc2_impl_body_lb(v2, ibid);
+                let impl_end: i64 = fc2_impl_body_rb(v2, ibid);
                 var mhi: i64 = 0;
                 while mhi < v2.n_fn_hdrs {
                     let hname: i64 = fc2_fn_hdr_name(v2, mhi);
                     if hname > ip && hname < impl_end {
                         let decl_kw_pos: i64 = hname - 1;
-                        errs += check_v2_single_fn_or_sub_projection(v2, inout em, toks, src, diag_out, decl_kw_pos, mhi, mut_subs, ms_n, false);
-                        errs += check_v2_scoped_inout_for_decl(v2, inout em, toks, src, diag_out, decl_kw_pos, mhi);
+                        errs += check_v2_single_fn_or_sub_projection(v2, inout em, inout root_em, toks, src, diag_out, decl_kw_pos, mhi, mut_subs, ms_n, false);
+                        errs += check_v2_scoped_inout_for_decl(v2, inout em, inout root_em, toks, src, diag_out, decl_kw_pos, mhi);
                     }
                     mhi += 1;
                 }
@@ -1474,6 +1639,7 @@ fn check_v2_inout_and_projection_safety(
         di += 1;
     }
 
+    fc2_module_free(root_em);
     fc2_module_free(em);
     fmx_ast_free(mut_subs);
     return errs;
