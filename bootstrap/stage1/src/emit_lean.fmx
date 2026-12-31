@@ -50,50 +50,84 @@ fn lean_tok_is_ident_eq(stream: i64, src: i64, pos: i64, kw: str) -> bool using 
     return lean_ident_eq(stream, src, pos, kw);
 }
 
-fn lean_fc2_idents_ok(lctx: LeanCtx, start_pos: i64, end_pos: i64, prop_mode: bool, allow_anf: bool) -> bool using (FFI) {
-    let stream: i64 = lctx.stream;
-    let src: i64 = lctx.src;
-    var p: i64 = start_pos;
-    var has_op: bool = false;
-    var has_anf_op: bool = false;
-    while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
-            break;
-        }
-        if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR || k == TOK_TILDE || k == TOK_BANG
+fn lean_expr_idents_ok_ir(
+    v2mod: FcoreV2Module,
+    lctx: LeanCtx,
+    eid: ExprId,
+    prop_mode: bool,
+    allow_anf: bool,
+    inout has_op: bool,
+    inout has_anf_op: bool,
+    depth: i64
+) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 32 {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(v2mod, eid);
+    if op == FC2_EXPR_BINOP {
+        let k: i64 = fc2_expr_aux(v2mod, eid);
+        if k == TOK_PLUS || k == TOK_MINUS || k == TOK_STAR
             || k == TOK_AMP || k == TOK_PIPE || k == TOK_CARET
             || k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE {
             has_op = true;
         } else if allow_anf && (k == TOK_SLASH || k == TOK_PERCENT || k == TOK_SHL || k == TOK_SHR || k == TOK_ANDAND || k == TOK_OROR) {
             has_op = true;
             has_anf_op = true;
-        } else if k == TOK_INT {
-            if fmx_ast_c(stream, p) < 0 {
-                return false;
-            }
-        } else if k == TOK_LPAREN || k == TOK_RPAREN {
-            // Pure scalar grouping.
-        } else if k == TOK_IDENT {
-            let st: i64 = fmx_ast_a(stream, p);
-            let slen: i64 = fmx_ast_b(stream, p) - st;
-            if !lean_slice_eq(src, st, slen, "true") && !lean_slice_eq(src, st, slen, "false") {
-                var vk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, stream, src, p);
-                if vk == 0 {
-                    vk = lean_lookup_param_kind(lctx.ptab, lctx.pn, stream, src, p);
-                }
-                if vk != 1 && vk != 2 {
-                    return false;
-                }
-                // Preserve legacy `(b = true)` coercion for bare bool idents in Prop mode.
-                if prop_mode && vk == 2 {
-                    return false;
-                }
-            }
         } else {
             return false;
         }
-        p += 1;
+        return lean_expr_idents_ok_ir(v2mod, lctx, fc2_expr_lhs(v2mod, eid), prop_mode, allow_anf, inout has_op, inout has_anf_op, depth + 1)
+            && lean_expr_idents_ok_ir(v2mod, lctx, fc2_expr_rhs(v2mod, eid), prop_mode, allow_anf, inout has_op, inout has_anf_op, depth + 1);
+    }
+    if op == FC2_EXPR_UNOP {
+        let k: i64 = fc2_expr_aux(v2mod, eid);
+        if k == TOK_MINUS || k == TOK_TILDE || k == TOK_BANG || k == TOK_PLUS {
+            has_op = true;
+            return lean_expr_idents_ok_ir(v2mod, lctx, fc2_expr_lhs(v2mod, eid), prop_mode, allow_anf, inout has_op, inout has_anf_op, depth + 1);
+        }
+        return false;
+    }
+    if op == FC2_EXPR_CONST_INT {
+        return fc2_expr_aux(v2mod, eid) >= 0;
+    }
+    if op == FC2_EXPR_CONST_BOOL {
+        return true;
+    }
+    if op == FC2_EXPR_IDENT {
+        let id_pos: i64 = fc2_expr_aux(v2mod, eid);
+        var vk: i64 = lean_lookup_param_kind(lctx.ltab, lctx.ln, lctx.stream, lctx.src, id_pos);
+        if vk == 0 {
+            vk = lean_lookup_param_kind(lctx.ptab, lctx.pn, lctx.stream, lctx.src, id_pos);
+        }
+        if vk != 1 && vk != 2 {
+            return false;
+        }
+        // Preserve legacy `(b = true)` coercion for bare bool idents in Prop mode.
+        if prop_mode && vk == 2 {
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn lean_fc2_idents_ok(inout v2mod: FcoreV2Module, lctx: LeanCtx, start_pos: i64, end_pos: i64, prop_mode: bool, allow_anf: bool) -> bool using (FFI) {
+    if start_pos >= end_pos {
+        return false;
+    }
+    var eid_i: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout v2mod, lctx.stream, lctx.src, start_pos, end_pos, 0, inout eid_i, 0, 0);
+    if np != end_pos {
+        return false;
+    }
+    let eid: ExprId = expr_id_new(eid_i);
+    if !expr_id_is_valid(eid) {
+        return false;
+    }
+    var has_op: bool = false;
+    var has_anf_op: bool = false;
+    if !lean_expr_idents_ok_ir(v2mod, lctx, eid, prop_mode, allow_anf, inout has_op, inout has_anf_op, 0) {
+        return false;
     }
     if allow_anf {
         return has_anf_op;
@@ -102,6 +136,7 @@ fn lean_fc2_idents_ok(lctx: LeanCtx, start_pos: i64, end_pos: i64, prop_mode: bo
 }
 
 fn lean_fc2_try_emit_pure_expr(
+    inout v2mod: FcoreV2Module,
     lctx: LeanCtx,
     out: i64,
     start_pos: i64,
@@ -109,13 +144,14 @@ fn lean_fc2_try_emit_pure_expr(
     bv_mode: bool,
     prop_mode: bool
 ) -> bool using (FFI) {
-    if !lean_fc2_idents_ok(lctx, start_pos, end_pos, prop_mode, false) {
+    if !lean_fc2_idents_ok(inout v2mod, lctx, start_pos, end_pos, prop_mode, false) {
         return false;
     }
     return fc2_try_emit_pure_expr_lean(lctx.stream, lctx.src, start_pos, end_pos, out, bv_mode, prop_mode);
 }
 
 fn lean_fc2_try_emit_anf_expr(
+    inout v2mod: FcoreV2Module,
     lctx: LeanCtx,
     out: i64,
     start_pos: i64,
@@ -123,7 +159,7 @@ fn lean_fc2_try_emit_anf_expr(
     bv_mode: bool,
     prop_mode: bool
 ) -> bool using (FFI) {
-    if !lean_fc2_idents_ok(lctx, start_pos, end_pos, prop_mode, true) {
+    if !lean_fc2_idents_ok(inout v2mod, lctx, start_pos, end_pos, prop_mode, true) {
         return false;
     }
     return fc2_try_emit_anf_expr_lean(lctx.stream, lctx.src, start_pos, end_pos, out, bv_mode, prop_mode);
@@ -472,24 +508,50 @@ fn lean_emit_int_lit(stream: i64, src: i64, out: i64, pos: i64) -> bool using (F
     return true;
 }
 
-fn lean_range_has_cmp_or_logic(stream: i64, start_pos: i64, end_pos: i64) -> bool using (FFI) {
-    var p: i64 = start_pos;
-    var depth: i64 = 0;
-    while p < end_pos {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF { break; }
-        if k == TOK_LBRACE || k == TOK_LBRACKET {
-            depth += 1;
-        } else if k == TOK_RBRACE || k == TOK_RBRACKET {
-            if depth > 0 { depth -= 1; }
-        } else if depth == 0 {
-            if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE || k == TOK_ANDAND || k == TOK_OROR || k == TOK_BANG {
+fn lean_expr_has_cmp_or_logic_ir(v2mod: FcoreV2Module, eid: ExprId, depth: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || depth > 24 { return false; }
+    let op: i64 = fc2_expr_op(v2mod, eid);
+    if op == FC2_EXPR_BINOP {
+        let k: i64 = fc2_expr_aux(v2mod, eid);
+        if k == TOK_LT || k == TOK_LE || k == TOK_GT || k == TOK_GE || k == TOK_EQEQ || k == TOK_NE || k == TOK_ANDAND || k == TOK_OROR {
+            return true;
+        }
+        return lean_expr_has_cmp_or_logic_ir(v2mod, fc2_expr_lhs(v2mod, eid), depth + 1)
+            || lean_expr_has_cmp_or_logic_ir(v2mod, fc2_expr_rhs(v2mod, eid), depth + 1);
+    }
+    if op == FC2_EXPR_UNOP {
+        if fc2_expr_aux(v2mod, eid) == TOK_BANG {
+            return true;
+        }
+        return lean_expr_has_cmp_or_logic_ir(v2mod, fc2_expr_lhs(v2mod, eid), depth + 1);
+    }
+    if op == FC2_EXPR_CALL || op == FC2_EXPR_METHOD_CALL || op == FC2_EXPR_AT_INTRINSIC {
+        if op == FC2_EXPR_METHOD_CALL && lean_expr_has_cmp_or_logic_ir(v2mod, fc2_expr_lhs(v2mod, eid), depth + 1) {
+            return true;
+        }
+        let arg_s: i64 = fc2_expr_arg_start(v2mod, eid);
+        let argc: i64 = fc2_expr_rhs(v2mod, eid).idx;
+        var ai: i64 = 0;
+        while ai < argc {
+            if lean_expr_has_cmp_or_logic_ir(v2mod, expr_id_new(fc2_expr_arg_expr_id(v2mod, arg_s + ai)), depth + 1) {
                 return true;
             }
+            ai += 1;
         }
-        p += 1;
+        return false;
+    }
+    if op == FC2_EXPR_FIELD || op == FC2_EXPR_CAST {
+        return lean_expr_has_cmp_or_logic_ir(v2mod, fc2_expr_lhs(v2mod, eid), depth + 1);
     }
     return false;
+}
+
+fn lean_range_has_cmp_or_logic(inout v2mod: FcoreV2Module, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> bool using (FFI) {
+    if start_pos >= end_pos { return false; }
+    var eid_i: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, start_pos, end_pos, 0, inout eid_i, 0, 0);
+    if eid_i < 0 { return false; }
+    return lean_expr_has_cmp_or_logic_ir(v2mod, expr_id_new(eid_i), 0);
 }
 
 fn lean_expr_has_bv_ops_ir(v2mod: FcoreV2Module, stream: i64, src: i64, eid: ExprId, depth: i64) -> bool using (FFI) {
@@ -806,13 +868,6 @@ fn lean_emit_trailing_fields(stream: i64, src: i64, out: i64, p_in: i64, end_pos
     return p;
 }
 
-fn lean_is_generic_call_hdr(stream: i64, p: i64) -> bool using (FFI) {
-    return tok_kind(stream, p + 2) == TOK_DOT
-        && tok_kind(stream, p + 3) == TOK_LBRACKET
-        && tok_kind(stream, p + 5) == TOK_RBRACKET
-        && tok_kind(stream, p + 6) == TOK_LPAREN;
-}
-
 fn lean_next_is_eq_op(stream: i64, p: i64, end_pos: i64) -> bool using (FFI) {
     return p < end_pos && (tok_kind(stream, p) == TOK_EQEQ || tok_kind(stream, p) == TOK_NE);
 }
@@ -861,6 +916,8 @@ fn lean_emit_bf_get_val(out: i64, b0: i64, off_v: i64, w_v: i64, bv_mode: bool) 
 }
 
 fn lean_extract_bf_get(
+    inout v2mod: FcoreV2Module,
+    at_eid: ExprId,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
@@ -874,25 +931,26 @@ fn lean_extract_bf_get(
 ) -> i64 using (FFI) {
     let stream: i64 = lctx.stream;
     let lp: i64 = p + 6;
-    let rp_end: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+    let rp_end: i64 = fc2_expr_flags(v2mod, at_eid);
     let lim: i64 = rp_end - 1;
+    let arg_s: i64 = fc2_expr_arg_start(v2mod, at_eid);
+    let argc: i64 = fc2_expr_rhs(v2mod, at_eid).idx;
+    if arg_s < 0 || argc != 3 { return -1; }
+    let a1_eid: ExprId = expr_id_new(fc2_expr_arg_expr_id(v2mod, arg_s + 1));
+    let a2_eid: ExprId = expr_id_new(fc2_expr_arg_expr_id(v2mod, arg_s + 2));
+    if !expr_id_is_valid(a1_eid) || !expr_id_is_valid(a2_eid) { return -1; }
+    if fc2_expr_op(v2mod, a1_eid) != FC2_EXPR_CONST_INT || fc2_expr_op(v2mod, a2_eid) != FC2_EXPR_CONST_INT { return -1; }
+    let off_v: i64 = fc2_expr_aux(v2mod, a1_eid);
+    let w_v: i64 = fc2_expr_aux(v2mod, a2_eid);
+    if off_v < 0 || off_v >= 64 || w_v < 1 || w_v > 64 { return -1; }
     let a0_s: i64 = lp + 1;
     let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
-    if a0_e <= a0_s || tok_kind(stream, a0_e) != TOK_COMMA { return -1; }
-    let a1_s: i64 = a0_e + 1;
-    let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
-    if a1_e != a1_s + 1 || tok_kind(stream, a1_s) != TOK_INT || tok_kind(stream, a1_e) != TOK_COMMA { return -1; }
-    let a2_s: i64 = a1_e + 1;
-    let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
-    if a2_e != a2_s + 1 || tok_kind(stream, a2_s) != TOK_INT { return -1; }
-    let off_v: i64 = fmx_ast_c(stream, a1_s);
-    let w_v: i64 = fmx_ast_c(stream, a2_s);
-    if off_v < 0 || off_v >= 64 || w_v < 1 || w_v > 64 { return -1; }
+    if a0_e <= a0_s { return -1; }
     let b0: i64 = fmx_str_new();
     let ok0: bool = if proj_mode {
-        lean_project_tokens_full(amod, stream, lctx.src, b0, a0_s, a0_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
+        lean_project_tokens_full(inout v2mod, amod, stream, lctx.src, b0, a0_s, a0_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
     } else {
-        lean_extract_expr(amod, lctx, b0, a0_s, a0_e, bv_mode, false)
+        lean_extract_expr(inout v2mod, amod, lctx, b0, a0_s, a0_e, bv_mode, false)
     };
     if !ok0 {
         fmx_str_free(b0);
@@ -964,6 +1022,8 @@ fn lean_emit_sat_wrap_op(out: i64, ak: i64, tcode: i64, b0: i64, b1: i64, bv_mod
 }
 
 fn lean_extract_arith_intrinsic(
+    inout v2mod: FcoreV2Module,
+    at_eid: ExprId,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
@@ -980,26 +1040,32 @@ fn lean_extract_arith_intrinsic(
     let src: i64 = lctx.src;
     let tcode: i64 = lean_int_type_code(stream, src, p + 4);
     if tcode == 0 { return -1; }
+    let argc: i64 = fc2_expr_rhs(v2mod, at_eid).idx;
+    if ak == 4 {
+        if argc != 3 { return -1; }
+    } else if argc != 2 {
+        return -1;
+    }
     let lp: i64 = p + 6;
-    let rp_end: i64 = core_skip_balanced(stream, lp, TOK_LPAREN, TOK_RPAREN);
+    let rp_end: i64 = fc2_expr_flags(v2mod, at_eid);
     let lim: i64 = rp_end - 1;
     let a0_s: i64 = lp + 1;
     let a0_e: i64 = lean_find_arg_end(stream, a0_s, lim);
-    if a0_e <= a0_s || tok_kind(stream, a0_e) != TOK_COMMA { return -1; }
+    if a0_e <= a0_s { return -1; }
     let a1_s: i64 = a0_e + 1;
     let a1_e: i64 = lean_find_arg_end(stream, a1_s, lim);
     if a1_e <= a1_s { return -1; }
     let b0: i64 = fmx_str_new();
     let b1: i64 = fmx_str_new();
     let ok0: bool = if proj_mode {
-        lean_project_tokens_full(amod, stream, src, b0, a0_s, a0_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
+        lean_project_tokens_full(inout v2mod, amod, stream, src, b0, a0_s, a0_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
     } else {
-        lean_extract_expr(amod, lctx, b0, a0_s, a0_e, bv_mode, false)
+        lean_extract_expr(inout v2mod, amod, lctx, b0, a0_s, a0_e, bv_mode, false)
     };
     let ok1: bool = if proj_mode {
-        lean_project_tokens_full(amod, stream, src, b1, a1_s, a1_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
+        lean_project_tokens_full(inout v2mod, amod, stream, src, b1, a1_s, a1_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
     } else {
-        lean_extract_expr(amod, lctx, b1, a1_s, a1_e, bv_mode, false)
+        lean_extract_expr(inout v2mod, amod, lctx, b1, a1_s, a1_e, bv_mode, false)
     };
     if !ok0 || !ok1 {
         fmx_str_free(b0);
@@ -1007,18 +1073,13 @@ fn lean_extract_arith_intrinsic(
         return -1;
     }
     if ak == 4 {
-        if tok_kind(stream, a1_e) != TOK_COMMA {
-            fmx_str_free(b0);
-            fmx_str_free(b1);
-            return -1;
-        }
         let a2_s: i64 = a1_e + 1;
         let a2_e: i64 = lean_find_arg_end(stream, a2_s, lim);
         let b2: i64 = fmx_str_new();
         let ok2: bool = if proj_mode {
-            lean_project_tokens_full(amod, stream, src, b2, a2_s, a2_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
+            lean_project_tokens_full(inout v2mod, amod, stream, src, b2, a2_s, a2_e, lctx.ptab, lctx.pn, lctx.efns, lctx.n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars)
         } else {
-            lean_extract_expr(amod, lctx, b2, a2_s, a2_e, bv_mode, false)
+            lean_extract_expr(inout v2mod, amod, lctx, b2, a2_s, a2_e, bv_mode, false)
         };
         if !ok2 {
             fmx_str_free(b0);
@@ -1056,7 +1117,7 @@ fn lean_extract_arith_intrinsic(
     return rp_end;
 }
 
-fn lean_extract_struct_lit(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, slit_lb: i64, end_pos: i64) -> i64 using (FFI) {
+fn lean_extract_struct_lit(inout v2mod: FcoreV2Module, amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, slit_lb: i64, end_pos: i64) -> i64 using (FFI) {
     let stream: i64 = lctx.stream;
     let src: i64 = lctx.src;
     let srb: i64 = core_skip_balanced(stream, slit_lb, TOK_LBRACE, TOK_RBRACE);
@@ -1082,7 +1143,7 @@ fn lean_extract_struct_lit(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, sli
         }
         lean_emit_ident(stream, src, out, fp);
         fmx_str_push_cstr(out, " := (");
-        if !lean_extract_expr(amod, lctx, out, fval_s, fval_e, false, false) {
+        if !lean_extract_expr(inout v2mod, amod, lctx, out, fval_s, fval_e, false, false) {
             return -1;
         }
         fmx_str_push_cstr(out, ")");
@@ -1103,6 +1164,7 @@ fn lean_extract_struct_lit(amod: AbiModule, lctx: LeanCtx, out: i64, p: i64, sli
 }
 
 fn lean_extract_fn_call(
+    inout v2mod: FcoreV2Module,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
@@ -1143,7 +1205,7 @@ fn lean_extract_fn_call(
             return -1;
         }
         fmx_str_push_cstr(call_buf, " (");
-        if !lean_extract_expr(amod, lctx, call_buf, ap, ae, bv_mode, false) {
+        if !lean_extract_expr(inout v2mod, amod, lctx, call_buf, ap, ae, bv_mode, false) {
             fmx_str_free(call_buf);
             return -1;
         }
@@ -1197,7 +1259,48 @@ fn lean_extract_ident_var(lctx: LeanCtx, out: i64, p_in: i64, end_pos: i64, prop
     return p;
 }
 
+fn lean_is_dot_field_at_p2(v2mod: FcoreV2Module, atom_eid: ExprId, p: i64) -> bool using (FFI) {
+    if !expr_id_is_valid(atom_eid) || fc2_expr_op(v2mod, atom_eid) != FC2_EXPR_LOAD_REF {
+        return false;
+    }
+    let lid_i: i64 = fc2_expr_aux(v2mod, atom_eid);
+    if fc2_load_field_pos(v2mod, lid_i) != p + 2 {
+        return false;
+    }
+    let base_e: ExprId = fc2_load_base(v2mod, load_id_new(lid_i));
+    return expr_id_is_valid(base_e) && fc2_expr_op(v2mod, base_e) == FC2_EXPR_IDENT && fc2_expr_aux(v2mod, base_e) == p;
+}
+
+fn lean_unwrap_atom_head(v2mod: FcoreV2Module, eid_in: ExprId) -> ExprId using (FFI) {
+    var head_eid: ExprId = eid_in;
+    var hd: i64 = 0;
+    while expr_id_is_valid(head_eid) && hd < 16 {
+        let hop: i64 = fc2_expr_op(v2mod, head_eid);
+        if hop == FC2_EXPR_FIELD || hop == FC2_EXPR_INDEX || hop == FC2_EXPR_CAST || hop == FC2_EXPR_METHOD_CALL {
+            head_eid = fc2_expr_lhs(v2mod, head_eid);
+            hd += 1;
+        } else if hop == FC2_EXPR_LOAD_REF {
+            head_eid = fc2_load_base(v2mod, load_id_new(fc2_expr_aux(v2mod, head_eid)));
+            hd += 1;
+        } else {
+            break;
+        }
+    }
+    return head_eid;
+}
+
+fn lean_unwrap_binop_lhs(v2mod: FcoreV2Module, eid_in: ExprId) -> ExprId using (FFI) {
+    var cur: ExprId = eid_in;
+    var d: i64 = 0;
+    while expr_id_is_valid(cur) && d < 32 && fc2_expr_op(v2mod, cur) == FC2_EXPR_BINOP {
+        cur = fc2_expr_lhs(v2mod, cur);
+        d += 1;
+    }
+    return cur;
+}
+
 fn lean_extract_ident_atom(
+    inout v2mod: FcoreV2Module,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
@@ -1209,31 +1312,29 @@ fn lean_extract_ident_atom(
 ) -> i64 using (FFI) {
     let stream: i64 = lctx.stream;
     let src: i64 = lctx.src;
-    var n1: i64 = TOK_EOF;
-    if p + 1 < end_pos {
-        n1 = tok_kind(stream, p + 1);
-    }
+    var atom_id: i64 = -1;
+    let _ap: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout atom_id, 0, 0);
+    let atom_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(atom_id));
+    // Unwrap trailing field/load/index/cast to inspect the head atom op at `p`.
+    let head_eid: ExprId = lean_unwrap_atom_head(v2mod, atom_eid);
     // 1. Unit enum variant: `Enum.Variant`
-    if p + 2 < end_pos && n1 == TOK_DOT && tok_kind(stream, p + 2) == TOK_IDENT && lean_is_unit_enum(amod, stream, src, p) {
+    if p + 2 < end_pos && lean_is_dot_field_at_p2(v2mod, atom_eid, p) && lean_is_unit_enum(amod, stream, src, p) {
         emit_tok_text(stream, src, out, p);
         fmx_str_push_cstr(out, ".");
         emit_tok_text(stream, src, out, p + 2);
         return p + 3;
     }
-    // 2. Struct literal: `StructName.{ field: expr, ... }` or `StructName { field: expr, ... }`
+    // 2. Struct literal: `StructName.{ field: expr, ... }`
     var slit_lb: i64 = -1;
     if !bv_mode && lean_is_emitted_struct(lctx.es, lctx.n_es, stream, src, p) {
         slit_lb = fc2_struct_lit_lbrace(stream, src, p, end_pos);
-        if slit_lb < 0 && n1 == TOK_LBRACE && tok_kind(stream, p + 2) == TOK_RBRACE {
-            slit_lb = p + 1;
-        }
     }
     if slit_lb >= 0 {
-        return lean_extract_struct_lit(amod, lctx, out, p, slit_lb, end_pos);
+        return lean_extract_struct_lit(inout v2mod, amod, lctx, out, p, slit_lb, end_pos);
     }
     // 3. Pure or TCB-opaque function call: `foo(e1, e2, ...)`
-    if n1 == TOK_LPAREN {
-        return lean_extract_fn_call(amod, lctx, out, p, end_pos, bv_mode, prop_mode, after_eq_op);
+    if expr_id_is_valid(head_eid) && fc2_expr_op(v2mod, head_eid) == FC2_EXPR_CALL && fc2_expr_aux(v2mod, head_eid) == p {
+        return lean_extract_fn_call(inout v2mod, amod, lctx, out, p, end_pos, bv_mode, prop_mode, after_eq_op);
     }
     // 4. Local variable or parameter lookup (locals shadow params)
     return lean_extract_ident_var(lctx, out, p, end_pos, prop_mode, after_eq_op);
@@ -1272,6 +1373,7 @@ fn lean_emit_expr_op(out: i64, k: i64, prev_atom: bool, bv_mode: bool, prop_mode
 }
 
 fn lean_extract_expr(
+    inout v2mod: FcoreV2Module,
     amod: AbiModule,
     lctx: LeanCtx,
     out: i64,
@@ -1288,9 +1390,9 @@ fn lean_extract_expr(
 
     // In value mode (def body), if the expression uses comparison/logical operators,
     // lift it cleanly to `Bool` via `decide (...)` with `prop_mode = true`.
-    if !prop_mode && lean_range_has_cmp_or_logic(stream, start_pos, end_pos) {
+    if !prop_mode && lean_range_has_cmp_or_logic(inout v2mod, stream, src, start_pos, end_pos) {
         let pbuf: i64 = fmx_str_new();
-        let ok_p: bool = lean_extract_expr(amod, lctx, pbuf, start_pos, end_pos, bv_mode, true);
+        let ok_p: bool = lean_extract_expr(inout v2mod, amod, lctx, pbuf, start_pos, end_pos, bv_mode, true);
         if !ok_p {
             fmx_str_free(pbuf);
             return false;
@@ -1303,11 +1405,11 @@ fn lean_extract_expr(
     }
 
     // Route verified pure-scalar expressions through F-Core v2 Table 3 (`FC2_EXPR -> Lean 4`).
-    if lean_fc2_try_emit_pure_expr(lctx, out, start_pos, end_pos, bv_mode, prop_mode) {
+    if lean_fc2_try_emit_pure_expr(inout v2mod, lctx, out, start_pos, end_pos, bv_mode, prop_mode) {
         return true;
     }
     // Route trapping (/ % << >>) and short-circuit (&& ||) scalar expressions through Table 3 ANF.
-    if lean_fc2_try_emit_anf_expr(lctx, out, start_pos, end_pos, bv_mode, prop_mode) {
+    if lean_fc2_try_emit_anf_expr(inout v2mod, lctx, out, start_pos, end_pos, bv_mode, prop_mode) {
         return true;
     }
 
@@ -1325,7 +1427,7 @@ fn lean_extract_expr(
                 return false;
             }
             fmx_str_push_cstr(out, "(");
-            if !lean_extract_expr(amod, lctx, out, p + 1, close_p - 1, bv_mode, prop_mode) {
+            if !lean_extract_expr(inout v2mod, amod, lctx, out, p + 1, close_p - 1, bv_mode, prop_mode) {
                 return false;
             }
             fmx_str_push_cstr(out, ")");
@@ -1335,17 +1437,24 @@ fn lean_extract_expr(
             continue;
         }
         if k == TOK_AT && p + 6 < end_pos {
-            if lean_tok_is_ident_eq(stream, src, p + 1, "bf_get") && lean_is_generic_call_hdr(stream, p) {
-                let np: i64 = lean_extract_bf_get(amod, lctx, out, p, bv_mode, false, -1, 0, -1, false);
+            var at_id: i64 = -1;
+            let _at_np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout at_id, 0, 0);
+            let at_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(at_id));
+            if !expr_id_is_valid(at_eid) || fc2_expr_op(v2mod, at_eid) != FC2_EXPR_AT_INTRINSIC {
+                return false;
+            }
+            let iname: i64 = fc2_expr_aux(v2mod, at_eid);
+            if lean_ident_eq(stream, src, iname, "bf_get") {
+                let np: i64 = lean_extract_bf_get(inout v2mod, at_eid, amod, lctx, out, p, bv_mode, false, -1, 0, -1, false);
                 if np < 0 { return false; }
                 p = np;
                 prev_atom = true;
                 after_eq_op = false;
                 continue;
             }
-            let ak: i64 = arith_intrinsic_kind(stream, src, p + 1);
-            if ak >= 1 && ak <= 7 && lean_is_generic_call_hdr(stream, p) {
-                let np: i64 = lean_extract_arith_intrinsic(amod, lctx, out, p, ak, bv_mode, false, -1, 0, -1, false);
+            let ak: i64 = arith_intrinsic_kind(stream, src, iname);
+            if ak >= 1 && ak <= 7 {
+                let np: i64 = lean_extract_arith_intrinsic(inout v2mod, at_eid, amod, lctx, out, p, ak, bv_mode, false, -1, 0, -1, false);
                 if np < 0 { return false; }
                 p = np;
                 prev_atom = true;
@@ -1381,7 +1490,7 @@ fn lean_extract_expr(
                 after_eq_op = false;
                 continue;
             }
-            let np: i64 = lean_extract_ident_atom(amod, lctx, out, p, end_pos, bv_mode, prop_mode, after_eq_op);
+            let np: i64 = lean_extract_ident_atom(inout v2mod, amod, lctx, out, p, end_pos, bv_mode, prop_mode, after_eq_op);
             if np < 0 { return false; }
             p = np;
             prev_atom = true;
@@ -1407,7 +1516,7 @@ fn lean_extract_expr(
 // ============================================================================
 
 fn lean_extract_mod_if(
-    bm: FcoreV2Module,
+    inout bm: FcoreV2Module,
     sid: i64,
     blk_id: i64,
     next_bi: i64,
@@ -1430,12 +1539,12 @@ fn lean_extract_mod_if(
         return false;
     }
     let cond_buf: i64 = fmx_str_new();
-    if !lean_extract_expr(amod, lctx, cond_buf, cs, ce, bv_mode, true) {
+    if !lean_extract_expr(inout bm, amod, lctx, cond_buf, cs, ce, bv_mode, true) {
         fmx_str_free(cond_buf);
         return false;
     }
     let then_buf: i64 = fmx_str_new();
-    if !lean_extract_mod_block_at(bm, then_blk, 0, amod, lctx, then_buf, bv_mode, depth + 1) {
+    if !lean_extract_mod_block_at(inout bm, then_blk, 0, amod, lctx, then_buf, bv_mode, depth + 1) {
         fmx_str_free(cond_buf);
         fmx_str_free(then_buf);
         return false;
@@ -1443,13 +1552,13 @@ fn lean_extract_mod_if(
     let else_buf: i64 = fmx_str_new();
     var ok_else: bool = false;
     if else_if_sid >= 0 {
-        ok_else = lean_extract_mod_if(bm, else_if_sid, blk_id, next_bi, n_items, amod, lctx, else_buf, bv_mode, depth + 1);
+        ok_else = lean_extract_mod_if(inout bm, else_if_sid, blk_id, next_bi, n_items, amod, lctx, else_buf, bv_mode, depth + 1);
     } else if else_blk >= 0 {
         if next_bi == n_items {
-            ok_else = lean_extract_mod_block_at(bm, else_blk, 0, amod, lctx, else_buf, bv_mode, depth + 1);
+            ok_else = lean_extract_mod_block_at(inout bm, else_blk, 0, amod, lctx, else_buf, bv_mode, depth + 1);
         }
     } else if next_bi < n_items {
-        ok_else = lean_extract_mod_block_at(bm, blk_id, next_bi, amod, lctx, else_buf, bv_mode, depth + 1);
+        ok_else = lean_extract_mod_block_at(inout bm, blk_id, next_bi, amod, lctx, else_buf, bv_mode, depth + 1);
     }
     if !ok_else {
         fmx_str_free(cond_buf);
@@ -1471,7 +1580,7 @@ fn lean_extract_mod_if(
 }
 
 fn lean_extract_mod_block_at(
-    bm: FcoreV2Module,
+    inout bm: FcoreV2Module,
     blk_id: i64,
     bi: i64,
     amod: AbiModule,
@@ -1502,7 +1611,7 @@ fn lean_extract_mod_block_at(
         if p2 != 0 || bi + 1 != n_items || p1 <= p0 {
             return false;
         }
-        return lean_extract_expr(amod, lctx, out, p0, p1, bv_mode, false);
+        return lean_extract_expr(inout bm, amod, lctx, out, p0, p1, bv_mode, false);
     }
 
     // 2. `let <id> (: <Type>)? = <expr>; <rest>` or `var <id> (: <Type>)? = <expr>; <rest>`
@@ -1533,7 +1642,7 @@ fn lean_extract_mod_block_at(
             }
         }
         let init_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, init_buf, p2, a0, bv_mode, false) {
+        if !lean_extract_expr(inout bm, amod, lctx, init_buf, p2, a0, bv_mode, false) {
             fmx_str_free(init_buf);
             return false;
         }
@@ -1557,7 +1666,7 @@ fn lean_extract_mod_block_at(
             n_es: lctx.n_es,
         };
         let rest_buf: i64 = fmx_str_new();
-        let ok_rest: bool = lean_extract_mod_block_at(bm, blk_id, bi + 1, amod, next_ctx, rest_buf, bv_mode, depth + 1);
+        let ok_rest: bool = lean_extract_mod_block_at(inout bm, blk_id, bi + 1, amod, next_ctx, rest_buf, bv_mode, depth + 1);
         fmx_ast_free(next_ltab);
         if !ok_rest {
             fmx_str_free(init_buf);
@@ -1583,12 +1692,12 @@ fn lean_extract_mod_block_at(
             return false;
         }
         let rhs_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, rhs_buf, p1, p2, bv_mode, false) {
+        if !lean_extract_expr(inout bm, amod, lctx, rhs_buf, p1, p2, bv_mode, false) {
             fmx_str_free(rhs_buf);
             return false;
         }
         let rest_buf: i64 = fmx_str_new();
-        if !lean_extract_mod_block_at(bm, blk_id, bi + 1, amod, lctx, rest_buf, bv_mode, depth + 1) {
+        if !lean_extract_mod_block_at(inout bm, blk_id, bi + 1, amod, lctx, rest_buf, bv_mode, depth + 1) {
             fmx_str_free(rhs_buf);
             fmx_str_free(rest_buf);
             return false;
@@ -1607,7 +1716,7 @@ fn lean_extract_mod_block_at(
 
     // 4. `if <cond> { <then> } (else if ... | else { <else> })? <rest>`
     if sk == FC2_STMT_IF {
-        return lean_extract_mod_if(bm, sid, blk_id, bi + 1, n_items, amod, lctx, out, bv_mode, depth);
+        return lean_extract_mod_if(inout bm, sid, blk_id, bi + 1, n_items, amod, lctx, out, bv_mode, depth);
     }
 
     // 5. `match <scrutinee> { pat => body, ... }`
@@ -1616,7 +1725,7 @@ fn lean_extract_mod_block_at(
             return false;
         }
         let scr_buf: i64 = fmx_str_new();
-        if !lean_extract_expr(amod, lctx, scr_buf, p0, p1, bv_mode, false) {
+        if !lean_extract_expr(inout bm, amod, lctx, scr_buf, p0, p1, bv_mode, false) {
             fmx_str_free(scr_buf);
             return false;
         }
@@ -1651,7 +1760,7 @@ fn lean_extract_mod_block_at(
                 return false;
             }
             fmx_str_push_cstr(arms_buf, " => ");
-            if !lean_extract_mod_block_at(bm, body_blk, 0, amod, lctx, arms_buf, bv_mode, depth + 1) {
+            if !lean_extract_mod_block_at(inout bm, body_blk, 0, amod, lctx, arms_buf, bv_mode, depth + 1) {
                 fmx_str_free(scr_buf);
                 fmx_str_free(arms_buf);
                 return false;
@@ -1670,7 +1779,7 @@ fn lean_extract_mod_block_at(
 
     // 6. Bare expression (e.g., inside a match arm `{ expr }`)
     if sk == FC2_STMT_EXPR && bi + 1 == n_items && p1 > p0 && fc2_scan_mod_semi(stream, p0, p1) >= p1 {
-        return lean_extract_expr(amod, lctx, out, p0, p1, bv_mode, false);
+        return lean_extract_expr(inout bm, amod, lctx, out, p0, p1, bv_mode, false);
     }
     return false;
 }
@@ -1689,7 +1798,7 @@ fn lean_extract_block(
     }
     var bm: FcoreV2Module = fc2_module_new();
     let root_blk: i64 = fc2_lower_mod_block(inout bm, lctx.stream, lctx.src, b_start, b_end);
-    let ok: bool = lean_extract_mod_block_at(bm, root_blk, 0, amod, lctx, out, bv_mode, depth);
+    let ok: bool = lean_extract_mod_block_at(inout bm, root_blk, 0, amod, lctx, out, bv_mode, depth);
     fc2_module_free(bm);
     return ok;
 }
@@ -1701,6 +1810,7 @@ fn lean_extract_block(
 // ============================================================================
 
 fn lean_project_tokens_full(
+    inout v2mod: FcoreV2Module,
     amod: AbiModule,
     stream: i64, src: i64,
     out: i64,
@@ -1731,7 +1841,7 @@ fn lean_project_tokens_full(
                 return false;
             }
             fmx_str_push_cstr(out, "(");
-            if !lean_project_tokens_full(amod, stream, src, out, p + 1, close_p - 1, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars) {
+            if !lean_project_tokens_full(inout v2mod, amod, stream, src, out, p + 1, close_p - 1, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars) {
                 return false;
             }
             fmx_str_push_cstr(out, ")");
@@ -1741,36 +1851,42 @@ fn lean_project_tokens_full(
             continue;
         }
         if k == TOK_AT && p + 6 < end_pos {
-            let is_bf_get: bool = lean_tok_is_ident_eq(stream, src, p + 1, "bf_get");
-            var ak: i64 = 0;
-            if !is_bf_get {
-                ak = arith_intrinsic_kind(stream, src, p + 1);
+            var at_id: i64 = -1;
+            let _at_np: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout at_id, 0, 0);
+            let at_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(at_id));
+            if expr_id_is_valid(at_eid) && fc2_expr_op(v2mod, at_eid) == FC2_EXPR_AT_INTRINSIC {
+                let iname: i64 = fc2_expr_aux(v2mod, at_eid);
+                let is_bf_get: bool = lean_ident_eq(stream, src, iname, "bf_get");
+                var ak: i64 = 0;
+                if !is_bf_get {
+                    ak = arith_intrinsic_kind(stream, src, iname);
+                }
+                if is_bf_get || (ak >= 1 && ak <= 7) {
+                    let lctx_p: LeanCtx = LeanCtx.{
+                        stream: stream,
+                        src: src,
+                        ptab: ptab,
+                        pn: pn,
+                        ltab: -1,
+                        ln: 0,
+                        efns: efns,
+                        n_efns: n_efns,
+                        es: -1,
+                        n_es: 0,
+                    };
+                    let np: i64 = if is_bf_get {
+                        lean_extract_bf_get(inout v2mod, at_eid, amod, lctx_p, out, p, bv_mode, true, result_buf, result_kind, step_var_pos, plain_int_vars)
+                    } else {
+                        lean_extract_arith_intrinsic(inout v2mod, at_eid, amod, lctx_p, out, p, ak, bv_mode, true, result_buf, result_kind, step_var_pos, plain_int_vars)
+                    };
+                    if np < 0 { return false; }
+                    p = np;
+                    prev_atom = true;
+                    after_eq_op = false;
+                    continue;
+                }
             }
-            if (is_bf_get || (ak >= 1 && ak <= 7)) && lean_is_generic_call_hdr(stream, p) {
-                let lctx_p: LeanCtx = LeanCtx.{
-                    stream: stream,
-                    src: src,
-                    ptab: ptab,
-                    pn: pn,
-                    ltab: -1,
-                    ln: 0,
-                    efns: efns,
-                    n_efns: n_efns,
-                    es: -1,
-                    n_es: 0,
-                };
-                let np: i64 = if is_bf_get {
-                    lean_extract_bf_get(amod, lctx_p, out, p, bv_mode, true, result_buf, result_kind, step_var_pos, plain_int_vars)
-                } else {
-                    lean_extract_arith_intrinsic(amod, lctx_p, out, p, ak, bv_mode, true, result_buf, result_kind, step_var_pos, plain_int_vars)
-                };
-                if np < 0 { return false; }
-                p = np;
-                prev_atom = true;
-                after_eq_op = false;
-                continue;
-            }
-            if is_bf_get { return false; }
+            if lean_tok_is_ident_eq(stream, src, p + 1, "bf_get") { return false; }
         }
         if k == TOK_INT {
             if bv_mode { fmx_str_push_cstr(out, "("); }
@@ -1820,10 +1936,13 @@ fn lean_project_tokens_full(
                 after_eq_op = false;
                 continue;
             }
-            var n1: i64 = TOK_EOF;
-            if p + 1 < end_pos { n1 = tok_kind(stream, p + 1); }
+            var atom_id: i64 = -1;
+            let _ap: i64 = fc2_parse_expr_bin(inout v2mod, stream, src, p, end_pos, 0, inout atom_id, 0, 0);
+            let atom_eid: ExprId = lean_unwrap_binop_lhs(v2mod, expr_id_new(atom_id));
+            let head_eid: ExprId = lean_unwrap_atom_head(v2mod, atom_eid);
+            let is_dot_field_at_p2: bool = lean_is_dot_field_at_p2(v2mod, atom_eid, p);
             // Unit enum variant `Enum.Variant`
-            if p + 2 < end_pos && n1 == TOK_DOT && tok_kind(stream, p + 2) == TOK_IDENT && lean_is_unit_enum(amod, stream, src, p) {
+            if p + 2 < end_pos && is_dot_field_at_p2 && lean_is_unit_enum(amod, stream, src, p) {
                 emit_tok_text(stream, src, out, p);
                 fmx_str_push_cstr(out, ".");
                 emit_tok_text(stream, src, out, p + 2);
@@ -1833,7 +1952,7 @@ fn lean_project_tokens_full(
                 continue;
             }
             // Pure / opaque function call in contract `foo(a, b)`
-            if efns >= 0 && n1 == TOK_LPAREN {
+            if efns >= 0 && expr_id_is_valid(head_eid) && fc2_expr_op(v2mod, head_eid) == FC2_EXPR_CALL && fc2_expr_aux(v2mod, head_eid) == p {
                 let fidx: i64 = lean_lookup_emitted_fn(efns, n_efns, stream, src, p);
                 if fidx >= 0 {
                     let ftag: i64 = fmx_ast_tag(efns, fidx);
@@ -1852,7 +1971,7 @@ fn lean_project_tokens_full(
                                 let ae: i64 = lean_find_arg_end(stream, ap, rp_end - 1);
                                 if ae <= ap { args_ok = false; break; }
                                 fmx_str_push_cstr(cbuf, " (");
-                                if !lean_project_tokens_full(amod, stream, src, cbuf, ap, ae, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars) {
+                                if !lean_project_tokens_full(inout v2mod, amod, stream, src, cbuf, ap, ae, ptab, pn, efns, n_efns, result_buf, result_kind, step_var_pos, bv_mode, plain_int_vars) {
                                     args_ok = false;
                                     break;
                                 }
@@ -1911,7 +2030,7 @@ fn lean_project_tokens_full(
                 after_eq_op = false;
                 continue;
             }
-            if pk == 3 && p + 2 < end_pos && n1 == TOK_DOT && lean_tok_is_ident_eq(stream, src, p + 2, "len") {
+            if pk == 3 && p + 2 < end_pos && is_dot_field_at_p2 && lean_ident_eq(stream, src, p + 2, "len") {
                 if bv_mode { return false; }
                 fmx_str_push_cstr(out, "(Int.ofNat ");
                 lean_emit_ident(stream, src, out, p);
@@ -2226,6 +2345,7 @@ fn lean_build_def_call(stream: i64, src: i64, out: i64, fn_name_pos: i64, ptab: 
 }
 
 fn lean_emit_tcb_boundary(
+    inout v2mod: FcoreV2Module,
     amod: AbiModule,
     stream: i64, src: i64,
     out: i64,
@@ -2273,7 +2393,7 @@ fn lean_emit_tcb_boundary(
         var ri: i64 = 0;
         while ri < n_req_ranges {
             let rbuf: i64 = fmx_str_new();
-            if lean_project_tokens_full(amod, stream, src, rbuf, fmx_ast_a(req_ranges, ri), fmx_ast_b(req_ranges, ri), ptab, pn, efns, new_n_efns, -1, 0, -1, false, true) {
+            if lean_project_tokens_full(inout v2mod, amod, stream, src, rbuf, fmx_ast_a(req_ranges, ri), fmx_ast_b(req_ranges, ri), ptab, pn, efns, new_n_efns, -1, 0, -1, false, true) {
                 fmx_ast_push(treqs, 1, rbuf, 0, 0);
                 n_treqs += 1;
             } else {
@@ -2284,7 +2404,7 @@ fn lean_emit_tcb_boundary(
         var ei: i64 = 0;
         while ei < n_ens {
             let ebuf: i64 = fmx_str_new();
-            if lean_project_tokens_full(amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei), fmx_ast_b(ens_ranges, ei), ptab, pn, efns, new_n_efns, call_buf, ret_kind, -1, false, true) {
+            if lean_project_tokens_full(inout v2mod, amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei), fmx_ast_b(ens_ranges, ei), ptab, pn, efns, new_n_efns, call_buf, ret_kind, -1, false, true) {
                 fmx_str_push_cstr(out, "-- [TCB Axiom: explicit contract assumed at FFI/hardware boundary]\naxiom ");
                 lean_emit_ident(stream, src, out, fn_name_pos);
                 fmx_str_push_cstr(out, "_spec_");
@@ -2493,7 +2613,7 @@ fn lean_emit_mod_block_loop_obligations(
                 let icode: i64 = lean_int_type_code(stream, src, ttype);
                 if icode > 0 {
                     let ibuf: i64 = fmx_str_new();
-                    if lean_project_tokens_full(amod, stream, src, ibuf, es, ee, ptab, pn, -1, 0, -1, 0, -1, false, false) {
+                    if lean_project_tokens_full(inout v2mod, amod, stream, src, ibuf, es, ee, ptab, pn, -1, 0, -1, 0, -1, false, false) {
                         fmx_ast_push(ptab, 1, vpos, icode, 0);
                         pn += 1;
                         fmx_ast_push(inits, 1, vpos, ibuf, 0);
@@ -2559,7 +2679,7 @@ fn lean_emit_mod_block_loop_obligations(
                         let inv_s: i64 = ip + 2;
                         let inv_e: i64 = after_inv - 1;
                         let inv_buf: i64 = fmx_str_new();
-                        if lean_project_tokens_full(amod, stream, src, inv_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, -1, false, false) {
+                        if lean_project_tokens_full(inout v2mod, amod, stream, src, inv_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, -1, false, false) {
                             fmx_str_push_cstr(out, "-- loop invariant (entry)\n");
                             lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
                             var ii: i64 = 0;
@@ -2584,7 +2704,7 @@ fn lean_emit_mod_block_loop_obligations(
                             if step_v >= 0 {
                                 let cond_buf: i64 = fmx_str_new();
                                 let inv_step_buf: i64 = fmx_str_new();
-                                if lean_project_tokens_full(amod, stream, src, cond_buf, cond_s, cond_e, ptab, pn, -1, 0, -1, 0, -1, false, false) && lean_project_tokens_full(amod, stream, src, inv_step_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, step_v, false, false) {
+                                if lean_project_tokens_full(inout v2mod, amod, stream, src, cond_buf, cond_s, cond_e, ptab, pn, -1, 0, -1, 0, -1, false, false) && lean_project_tokens_full(inout v2mod, amod, stream, src, inv_step_buf, inv_s, inv_e, ptab, pn, -1, 0, -1, 0, step_v, false, false) {
                                     fmx_str_push_cstr(out, "-- loop invariant (preservation)\n");
                                     lean_emit_theorem_header(amod, stream, src, out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
                                     fmx_str_push_cstr(out, "    (_h_cond : ");
@@ -2991,7 +3111,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         fmx_ast_push(req_ranges, st_flag, expr_s, expr_e, 0);
                         n_req_ranges += 1;
                         let buf: i64 = fmx_str_new();
-                        if lean_project_tokens_full(amod, stream, src, buf, expr_s, expr_e, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
+                        if lean_project_tokens_full(inout v2mod, amod, stream, src, buf, expr_s, expr_e, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
                             if is_static { fmx_ast_push(sreq_strs, 1, buf, 0, 0); n_sreqs += 1; }
                             else { fmx_ast_push(req_strs, 1, buf, 0, 0); n_reqs += 1; }
                         } else { fmx_str_free(buf); }
@@ -3007,7 +3127,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             let is_main_fn: bool = lean_ident_eq(stream, src, fn_name_pos, "main");
             if is_extern_fn && !fc2_fn_hdr_has_block_body(v2mod, hi_l) && !is_expr_fn_arrow(stream, cur) {
                 if all_params_pure && ret_kind > 0 && !is_main_fn {
-                    n_efns = lean_emit_tcb_boundary(amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, true);
+                    n_efns = lean_emit_tcb_boundary(inout v2mod, amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, true);
                 }
             } else if fc2_fn_hdr_has_block_body(v2mod, hi_l) || is_expr_fn_arrow(stream, cur) {
                 let is_expr_fn: bool = is_expr_fn_arrow(stream, cur);
@@ -3020,7 +3140,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 // (a) Explicit TCB Boundary for effectful FFI/Raw/MMIO/Asm functions
                 if is_tcb {
                     if all_params_pure && ret_kind > 0 && !is_main_fn {
-                        n_efns = lean_emit_tcb_boundary(amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, false);
+                        n_efns = lean_emit_tcb_boundary(inout v2mod, amod, stream, src, body_out, fn_name_pos, ptab, pn, ret_kind, ret_meta, req_ranges, n_req_ranges, ens_ranges, n_ens, efns, n_efns, false);
                     }
                 }
 
@@ -3057,7 +3177,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                     };
                     let def_body: i64 = fmx_str_new();
                     let ok_bv: bool = if want_bv {
-                        if is_expr_fn { lean_extract_expr(amod, lctx, def_body, body_s, body_e, true, false) }
+                        if is_expr_fn { lean_extract_expr(inout v2mod, amod, lctx, def_body, body_s, body_e, true, false) }
                         else { lean_extract_block(amod, lctx, def_body, body_s, body_e, true, 0) }
                     } else { false };
                     if ok_bv {
@@ -3067,7 +3187,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         fmx_str_free(def_body);
                         let def_body2: i64 = fmx_str_new();
                         let ok_int: bool = if is_expr_fn {
-                            lean_extract_expr(amod, lctx, def_body2, body_s, body_e, false, false)
+                            lean_extract_expr(inout v2mod, amod, lctx, def_body2, body_s, body_e, false, false)
                         } else {
                             lean_extract_block(amod, lctx, def_body2, body_s, body_e, false, 0)
                         };
@@ -3137,7 +3257,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         var rri: i64 = 0;
                         while rri < n_req_ranges {
                             let bbuf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, bbuf, fmx_ast_a(req_ranges, rri), fmx_ast_b(req_ranges, rri), ptab, pn, efns, n_efns, -1, 0, -1, true, false) {
+                            if lean_project_tokens_full(inout v2mod, amod, stream, src, bbuf, fmx_ast_a(req_ranges, rri), fmx_ast_b(req_ranges, rri), ptab, pn, efns, n_efns, -1, 0, -1, true, false) {
                                 fmx_ast_push(bv_reqs, 1, bbuf, 0, 0);
                                 n_bv_reqs += 1;
                             } else { fmx_str_free(bbuf); }
@@ -3146,7 +3266,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         var ei_bv: i64 = 0;
                         while ei_bv < n_ens {
                             let ebuf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei_bv), fmx_ast_b(ens_ranges, ei_bv), ptab, pn, efns, n_efns, def_call, ret_kind, -1, true, false) {
+                            if lean_project_tokens_full(inout v2mod, amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei_bv), fmx_ast_b(ens_ranges, ei_bv), ptab, pn, efns, n_efns, def_call, ret_kind, -1, true, false) {
                                 lean_emit_theorem_header(amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, bv_reqs, n_bv_reqs, true);
                                 fmx_str_push_cstr(body_out, "    : ");
                                 fmx_str_push_handle(body_out, ebuf);
@@ -3177,7 +3297,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                         var ei_ens: i64 = 0;
                         while ei_ens < n_ens {
                             let ebuf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei_ens), fmx_ast_b(ens_ranges, ei_ens), ptab, pn, efns, n_efns, def_call, ret_kind, -1, false, false) {
+                            if lean_project_tokens_full(inout v2mod, amod, stream, src, ebuf, fmx_ast_a(ens_ranges, ei_ens), fmx_ast_b(ens_ranges, ei_ens), ptab, pn, efns, n_efns, def_call, ret_kind, -1, false, false) {
                                 lean_emit_theorem_header(amod, stream, src, body_out, mod_name_pos, fn_name_pos, ob_id, ptab, pn, req_strs, n_reqs, false);
                                 fmx_str_push_cstr(body_out, "    : ");
                                 fmx_str_push_handle(body_out, ebuf);
@@ -3254,7 +3374,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                             let gcs: i64 = fmx_ast_tag(v2mod.interval_extras, cex);
                             let gce: i64 = fmx_ast_a(v2mod.interval_extras, cex);
                             let gbuf: i64 = fmx_str_new();
-                            if lean_project_tokens_full(amod, stream, src, gbuf, gcs, gce, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
+                            if lean_project_tokens_full(inout v2mod, amod, stream, src, gbuf, gcs, gce, ptab, pn, efns, n_efns, -1, 0, -1, false, false) {
                                 if ck == FC2_CONTRACT_OBSERVE {
                                     fmx_str_push_cstr(body_out, "-- ghost observe\n");
                                 } else {
