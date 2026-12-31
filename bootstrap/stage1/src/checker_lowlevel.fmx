@@ -72,30 +72,6 @@ fn cl_skip_turbofish_opt(toks: i64, p: i64) -> i64 using (FFI) {
     return p;
 }
 
-fn cl_skip_to_brace(toks: i64, p: i64) -> i64 using (FFI) {
-    var q: i64 = p;
-    while true {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LBRACE || k == TOK_EOF {
-            return q;
-        }
-        q += 1;
-    }
-    return q;
-}
-
-fn cl_skip_to_brace_or_semi(toks: i64, p: i64) -> i64 using (FFI) {
-    var q: i64 = p;
-    while true {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_LBRACE || k == TOK_SEMI || k == TOK_EOF {
-            return q;
-        }
-        q += 1;
-    }
-    return q;
-}
-
 fn cl_skip_item_end(toks: i64, p: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
     var q: i64 = p;
     while q < limit {
@@ -214,11 +190,15 @@ fn check_top_level_asm_block(inout bm: FcoreV2Module, toks: i64, src: i64, diag_
         if k == TOK_EOF {
             break;
         }
-        if k == TOK_AT && tok_is_kw(toks, src, q + 1, "global_asm") {
-            errs += check_global_asm_call(inout bm, toks, src, diag_out, q, rb - 1);
-            q = skip_decorator(toks, q);
-            q = skip_using_clause(toks, src, q);
-            continue;
+        if k == TOK_AT {
+            var ga_eid: i64 = -1;
+            let _ga_np: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, rb - 1, 0, inout ga_eid, 0, 0);
+            if ga_eid >= 0 && fc2_expr_at_intrinsic_kind(bm, toks, src, expr_id_new(ga_eid)) == FC2_INTRIN_GLOBAL_ASM {
+                errs += check_global_asm_call(inout bm, toks, src, diag_out, q, rb - 1);
+                q = skip_decorator(toks, q);
+                q = skip_using_clause(toks, src, q);
+                continue;
+            }
         }
         var rp_end: i64 = -1;
         var rb_end: i64 = -1;
@@ -549,9 +529,9 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
                 emit_diag_ident(diag_out, src, toks, bf_arg - 3, "E1006", sname, "`@bitfield` struct `", sname, "` requires unsigned backing type `u8`/`u16`/`u32`/`u64`");
                 errs += 1;
             }
-            let lb: i64 = cl_skip_to_brace(toks, sname + 1);
-            let rb: i64 = cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE);
-            if rb > lb {
+            let lb: i64 = fc2_decl_body_lbrace(v2, decl_id_new(di));
+            let rb: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+            if lb >= 0 && rb > lb {
                 var eff_bits: i64 = bf_bits;
                 if eff_bits == 0 { eff_bits = 32; }
                 let ranges: i64 = fmx_ast_new();
@@ -623,7 +603,7 @@ fn is_atomic_order_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return false;
 }
 
-fn check_asm_args(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64, end_p: i64) -> i64 using (FFI) {
+fn check_asm_args(v2: FcoreV2Module, inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q: i64, fn_pos: i64, end_p: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var raw_eid: i64 = -1;
     let _np: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, end_p, 0, inout raw_eid, 0, 0);
@@ -640,9 +620,9 @@ fn check_asm_args(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, q
     }
     var fn_lb: i64 = -1;
     if fn_pos >= 0 {
-        let fp: i64 = cl_skip_to_brace_or_semi(toks, fn_pos + 1);
-        if tok_kind(toks, fp) == TOK_LBRACE {
-            fn_lb = fp;
+        let di: i64 = fc2_decl_find_by_fn_name(v2, fn_pos);
+        if di >= 0 {
+            fn_lb = fc2_decl_body_lbrace(v2, decl_id_new(di));
         }
     }
     var ci: i64 = 1;
@@ -983,56 +963,58 @@ fn cl_p32_scan_span(
         }
         if k == TOK_AT {
             let q1: i64 = q + 1;
+            var at_eid: i64 = -1;
+            let _at_np: i64 = fc2_parse_expr_bin(inout bm, toks, src, q, end_p, 0, inout at_eid, 0, 0);
+            let at_ex: ExprId = expr_id_new(at_eid);
+            let at_ik: i64 = if at_eid >= 0 { fc2_expr_at_intrinsic_kind(bm, toks, src, at_ex) } else { FC2_INTRIN_UNKNOWN };
             // `@bf_get` / `@bf_set` validation (#43 P3.2)
-            let is_bf_set: bool = tok_is_kw(toks, src, q1, "bf_set");
-            if is_bf_set || tok_is_kw(toks, src, q1, "bf_get") {
+            let is_bf_set: bool = at_ik == FC2_INTRIN_BF_SET;
+            if is_bf_set || at_ik == FC2_INTRIN_BF_GET {
                 var bbits: i64 = 0;
                 let _lp: i64 = cl_check_bitfield_turbofish(toks, src, q + 2, inout bbits);
                 if bbits == 0 {
                     emit_diag_ident(diag_out, src, toks, q, "E1006", fn_pos, "`@", q1, "` requires unsigned fixed-width type `.[u8|u16|u32|u64]`");
                     errs += 1;
                 }
-                var bf_as: i64 = -1;
-                var bf_ac: i64 = 0;
-                if cl_p32_parse_at_intrinsic(inout bm, toks, src, q, end_p, inout bf_as, inout bf_ac) {
-                    var exp_a: i64 = 3;
-                    if is_bf_set { exp_a = 4; }
-                    if bf_ac != exp_a {
-                        emit_diag_ident(diag_out, src, toks, q, "E1007", fn_pos, "argument count mismatch in `@", q1, "`");
+                let bf_as: i64 = fc2_expr_arg_start(bm, at_ex);
+                let bf_ac: i64 = fc2_expr_rhs(bm, at_ex).idx;
+                var exp_a: i64 = 3;
+                if is_bf_set { exp_a = 4; }
+                if bf_ac != exp_a {
+                    emit_diag_ident(diag_out, src, toks, q, "E1007", fn_pos, "argument count mismatch in `@", q1, "`");
+                    errs += 1;
+                } else if bbits > 0 && bf_as >= 0 {
+                    let a1_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 1));
+                    let a2_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 2));
+                    let off_ok: bool = fc2_expr_op(bm, a1_id) == FC2_EXPR_CONST_INT;
+                    let w_ok: bool = fc2_expr_op(bm, a2_id) == FC2_EXPR_CONST_INT;
+                    if !off_ok || !w_ok {
+                        emit_diag_ident(diag_out, src, toks, q, "E3003", fn_pos, "`@", q1, "` offset and width must be integer constants");
                         errs += 1;
-                    } else if bbits > 0 && bf_as >= 0 {
-                        let a1_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 1));
-                        let a2_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 2));
-                        let off_ok: bool = fc2_expr_op(bm, a1_id) == FC2_EXPR_CONST_INT;
-                        let w_ok: bool = fc2_expr_op(bm, a2_id) == FC2_EXPR_CONST_INT;
-                        if !off_ok || !w_ok {
-                            emit_diag_ident(diag_out, src, toks, q, "E3003", fn_pos, "`@", q1, "` offset and width must be integer constants");
+                    } else {
+                        let off_v: i64 = fc2_expr_aux(bm, a1_id);
+                        let w_v: i64 = fc2_expr_aux(bm, a2_id);
+                        if off_v < 0 || w_v < 1 || off_v + w_v > bbits {
+                            emit_diag_ident(diag_out, src, toks, q, "E3003", fn_pos, "bitfield range exceeds backing width in `@", q1, "`");
                             errs += 1;
-                        } else {
-                            let off_v: i64 = fc2_expr_aux(bm, a1_id);
-                            let w_v: i64 = fc2_expr_aux(bm, a2_id);
-                            if off_v < 0 || w_v < 1 || off_v + w_v > bbits {
-                                emit_diag_ident(diag_out, src, toks, q, "E3003", fn_pos, "bitfield range exceeds backing width in `@", q1, "`");
-                                errs += 1;
-                            } else if is_bf_set {
-                                let a3_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 3));
-                                let a3_op: i64 = fc2_expr_op(bm, a3_id);
-                                var has_cval: bool = false;
-                                var cval: i64 = 0;
-                                if a3_op == FC2_EXPR_CONST_INT {
+                        } else if is_bf_set {
+                            let a3_id: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, bf_as + 3));
+                            let a3_op: i64 = fc2_expr_op(bm, a3_id);
+                            var has_cval: bool = false;
+                            var cval: i64 = 0;
+                            if a3_op == FC2_EXPR_CONST_INT {
+                                has_cval = true;
+                                cval = fc2_expr_aux(bm, a3_id);
+                            } else if a3_op == FC2_EXPR_UNOP && fc2_expr_aux(bm, a3_id) == TOK_MINUS {
+                                let sub_id: ExprId = fc2_expr_lhs(bm, a3_id);
+                                if fc2_expr_op(bm, sub_id) == FC2_EXPR_CONST_INT {
                                     has_cval = true;
-                                    cval = fc2_expr_aux(bm, a3_id);
-                                } else if a3_op == FC2_EXPR_UNOP && fc2_expr_aux(bm, a3_id) == TOK_MINUS {
-                                    let sub_id: ExprId = fc2_expr_lhs(bm, a3_id);
-                                    if fc2_expr_op(bm, sub_id) == FC2_EXPR_CONST_INT {
-                                        has_cval = true;
-                                        cval = -fc2_expr_aux(bm, sub_id);
-                                    }
+                                    cval = -fc2_expr_aux(bm, sub_id);
                                 }
-                                if has_cval && (cval < 0 || (w_v < 63 && cval > bf_max_val(w_v))) {
-                                    emit_diag(diag_out, src, toks, q, "E3003", fn_pos, "constant value exceeds bitfield width in `@bf_set`");
-                                    errs += 1;
-                                }
+                            }
+                            if has_cval && (cval < 0 || (w_v < 63 && cval > bf_max_val(w_v))) {
+                                emit_diag(diag_out, src, toks, q, "E3003", fn_pos, "constant value exceeds bitfield width in `@bf_set`");
+                                errs += 1;
                             }
                         }
                     }
@@ -1063,12 +1045,12 @@ fn cl_p32_scan_span(
                 }
             }
             // `@global_asm(...)` is only allowed at module top level
-            if tok_is_kw(toks, src, q1, "global_asm") {
+            if at_ik == FC2_INTRIN_GLOBAL_ASM {
                 emit_diag(diag_out, src, toks, q, "E1006", fn_pos, "`@global_asm(...)` is only permitted at module top level; use `@asm(...)` inside functions");
                 errs += 1;
             }
             // `@asm(...)` requires enclosing `raw(Asm)` + valid template/clauses (#32)
-            if tok_is_kw(toks, src, q1, "asm") {
+            if at_ik == FC2_INTRIN_ASM {
                 if raw_asm_depth == 0 {
                     emit_diag_with_hint(
                         diag_out,
@@ -1082,7 +1064,7 @@ fn cl_p32_scan_span(
                     );
                     errs += 1;
                 }
-                errs += check_asm_args(inout bm, toks, src, diag_out, q, fn_pos, end_p);
+                errs += check_asm_args(v2, inout bm, toks, src, diag_out, q, fn_pos, end_p);
             }
             // `@atomic_*` explicit memory ordering validation (#32)
             if tok_is_kw(toks, src, q1, "atomic_fence") || tok_is_kw(toks, src, q1, "atomic_load") || tok_is_kw(toks, src, q1, "atomic_store") || tok_is_kw(toks, src, q1, "atomic_fetch_add") {
@@ -2456,12 +2438,9 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                 if g_hi >= 0 && fc2_fn_hdr_has_block_body(v2, g_hi) {
                     gen_scope_end = fc2_fn_hdr_body_end(v2, g_hi);
                 } else {
-                    let sb: i64 = cl_skip_to_brace_or_semi(toks, fmx_ast_b(v2.decls, di_s) + 1);
-                    let sb_end: i64 = cl_skip_balanced_opt(toks, sb, TOK_LBRACE, TOK_RBRACE);
-                    if sb_end > sb {
-                        gen_scope_end = sb_end;
-                    } else {
-                        gen_scope_end = sb + 1;
+                    let d_end: i64 = fc2_decl_end_pos(v2, decl_id_new(di_s));
+                    if d_end >= 0 {
+                        gen_scope_end = d_end;
                     }
                 }
             }
@@ -2564,34 +2543,21 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             let is_pub: bool = (df & FC2_DFLAG_PUB) != 0;
             let is_res: bool = is_explicit_resilient || (mod_resilient && is_pub && !is_explicit_frozen);
             if is_res && sname_pos >= 0 && tok_kind(toks, sname_pos) == TOK_IDENT {
-                let lb: i64 = cl_skip_to_brace(toks, sname_pos + 1);
-                let rb: i64 = cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE);
-                if rb > lb {
-                    var fp: i64 = lb + 1;
-                    while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
-                        while tok_kind(toks, fp) == TOK_AT {
-                            fp = skip_decorator(toks, fp);
-                        }
-                        if tok_is_kw(toks, src, fp, "pub") {
-                            fp += 1;
-                        }
-                        if fp < rb - 1 && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
-                            let fty: i64 = fp + 2;
-                            if cl_is_type_app(toks, src, fty, "Simd") {
-                                emit_diag_ident_with_hint(
-                                    diag_out, src, toks, fty, "E6002", sname_pos,
-                                    "cannot store by-value `Simd[T, N]` field in `resilient struct` `", sname_pos, "` (violates VWT/C89 ABI hygiene)",
-                                    "store a pointer/slice or wrap in a `frozen struct` with a fixed layout instead"
-                                );
-                                errs += 1;
-                            }
-                        }
-                        fp = cl_skip_item_end(toks, fp, rb - 1, true);
-                        let fk: i64 = tok_kind(toks, fp);
-                        if fk == TOK_COMMA || fk == TOK_SEMI {
-                            fp += 1;
+                let n_sf: i64 = fc2_struct_field_count(v2);
+                var sfi: i64 = 0;
+                while sfi < n_sf {
+                    if fc2_struct_field_owner(v2, sfi) == di {
+                        let fty: i64 = fc2_struct_field_type_pos(v2, sfi);
+                        if fty >= 0 && cl_is_type_app(toks, src, fty, "Simd") {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, fty, "E6002", sname_pos,
+                                "cannot store by-value `Simd[T, N]` field in `resilient struct` `", sname_pos, "` (violates VWT/C89 ABI hygiene)",
+                                "store a pointer/slice or wrap in a `frozen struct` with a fixed layout instead"
+                            );
+                            errs += 1;
                         }
                     }
+                    sfi += 1;
                 }
             }
         } else if dk == FC2_DECL_FN && (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN)) != 0 {
@@ -2856,20 +2822,14 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let df: i64 = fmx_ast_c(v2.decls, di);
         if dk == FC2_DECL_STRUCT {
             let sname_pos: i64 = fmx_ast_b(v2.decls, di);
-            let lb: i64 = cl_skip_to_brace(toks, sname_pos + 1);
-            let rb: i64 = if sname_pos >= 0 { cl_skip_balanced_opt(toks, lb, TOK_LBRACE, TOK_RBRACE) } else { lb };
-            if rb > lb {
-                var fp: i64 = lb + 1;
-                while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
-                    while tok_kind(toks, fp) == TOK_AT {
-                        fp = skip_decorator(toks, fp);
-                    }
-                    if tok_is_kw(toks, src, fp, "pub") {
-                        fp += 1;
-                    }
-                    if fp < rb - 1 && tok_kind(toks, fp) == TOK_IDENT && tok_kind(toks, fp + 1) == TOK_COLON {
-                        let fty: i64 = fp + 2;
-                        let fe: i64 = cl_skip_item_end(toks, fty, rb - 1, true);
+            let s_end: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+            let n_sf: i64 = fc2_struct_field_count(v2);
+            var sfi: i64 = 0;
+            while sfi < n_sf {
+                if fc2_struct_field_owner(v2, sfi) == di {
+                    let fty: i64 = fc2_struct_field_type_pos(v2, sfi);
+                    if fty >= 0 {
+                        let fe: i64 = if s_end > fty { cl_skip_item_end(toks, fty, s_end - 1, true) } else { fty + 1 };
                         let vpos: i64 = vla_span_contains_type(toks, src, fty, fe);
                         if vpos >= 0 {
                             emit_diag_ident_with_hint(
@@ -2879,15 +2839,9 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                             );
                             errs += 1;
                         }
-                        fp = fe;
-                        let fk: i64 = tok_kind(toks, fp);
-                        if fk == TOK_COMMA || fk == TOK_SEMI {
-                            fp += 1;
-                        }
-                        continue;
                     }
-                    fp += 1;
                 }
+                sfi += 1;
             }
         } else if dk == FC2_DECL_FN {
             let is_c_abi_fn: bool = (df & (FC2_DFLAG_EXPORT | FC2_DFLAG_EXTERN)) != 0 || fc2_decl_has_attr(v2, toks, src, di, "export");
