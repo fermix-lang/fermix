@@ -592,6 +592,108 @@ json.dump({"file": "audit_target.fcore2", "diagnostics": diags}, sys.stdout)
             self.assertNotEqual(proc.returncode, 0, f"expected fail-closed for {payload!r}")
             self.assertTrue(proc.stderr.strip(), f"expected stderr for {payload!r}")
 
+    def test_empty_file_string_falls_back_to_default_file(self) -> None:
+        payload = {
+            "file": "default.fmx",
+            "diagnostics": [
+                {
+                    "file": "",
+                    "code": "E1001",
+                    "severity": "error",
+                    "message": "empty diag file should fall back",
+                    "span": {"start_line": 2, "start_col": 1},
+                    "labels": [
+                        {
+                            "file": "",
+                            "span": {"start_line": 1, "start_col": 1},
+                            "message": "label falls back to default",
+                        }
+                    ],
+                }
+            ],
+        }
+        proc = _run_adapter(json.dumps(payload))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
+        result = sarif["runs"][0]["results"][0]
+        self.assertEqual(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "default.fmx",
+        )
+        self.assertEqual(
+            result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "default.fmx",
+        )
+
+    def test_empty_file_string_falls_back_to_span_file(self) -> None:
+        payload = {
+            "file": "default.fmx",
+            "diagnostics": [
+                {
+                    "file": "",
+                    "code": "E1002",
+                    "severity": "warning",
+                    "message": "empty diag file should prefer span file",
+                    "span": {
+                        "file": "span_target.fmx",
+                        "start_line": 5,
+                        "start_col": 3,
+                    },
+                    "labels": [
+                        {
+                            "span": {"start_line": 6, "start_col": 1},
+                            "message": "inherits resolved span URI",
+                        }
+                    ],
+                }
+            ],
+        }
+        proc = _run_adapter(json.dumps(payload))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
+        result = sarif["runs"][0]["results"][0]
+        self.assertEqual(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "span_target.fmx",
+        )
+        self.assertEqual(
+            result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "span_target.fmx",
+        )
+
+    def test_empty_envelope_file_omits_artifact_location(self) -> None:
+        payload = {
+            "file": "",
+            "diagnostics": [
+                {
+                    "code": "E1003",
+                    "severity": "error",
+                    "message": "no usable file URI",
+                    "span": {"start_line": 4, "start_col": 2},
+                    "labels": [
+                        {
+                            "file": "",
+                            "span": {"start_line": 1, "start_col": 1},
+                            "message": "also no usable URI",
+                        }
+                    ],
+                }
+            ],
+        }
+        proc = _run_adapter(json.dumps(payload))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sarif = json.loads(proc.stdout)
+        _assert_valid_sarif_2_1_0(self, sarif)
+        result = sarif["runs"][0]["results"][0]
+        phys = result["locations"][0]["physicalLocation"]
+        self.assertNotIn("artifactLocation", phys)
+        self.assertEqual(phys["region"], {"startLine": 4, "startColumn": 2})
+        rel_phys = result["relatedLocations"][0]["physicalLocation"]
+        self.assertNotIn("artifactLocation", rel_phys)
+        self.assertEqual(rel_phys["region"], {"startLine": 1, "startColumn": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

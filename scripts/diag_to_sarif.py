@@ -68,8 +68,11 @@ def _normalize_input(
         raw_diags = payload["diagnostics"]
         if not isinstance(raw_diags, list):
             raise TypeError("'diagnostics' field must be a JSON array")
+        raw_default_file = payload.get("file")
         default_file = (
-            payload.get("file") if isinstance(payload.get("file"), str) else None
+            raw_default_file
+            if isinstance(raw_default_file, str) and raw_default_file
+            else None
         )
         items = []
         for idx, entry in enumerate(raw_diags):
@@ -199,7 +202,7 @@ def _extract_related_locations(
             span = label.get("span")
             if isinstance(span, dict) and isinstance(span.get("file"), str) and span["file"]:
                 label_uri = span["file"]
-            else:
+            elif isinstance(default_uri, str) and default_uri:
                 label_uri = default_uri
 
         physical_location: dict[str, Any] = {}
@@ -252,7 +255,16 @@ def diagnostics_to_sarif(payload: object) -> dict[str, Any]:
             "message": {"text": message_text},
         }
 
-        uri = diag.get("file") if isinstance(diag.get("file"), str) else default_file
+        uri: str | None = None
+        raw_file = diag.get("file")
+        if isinstance(raw_file, str) and raw_file:
+            uri = raw_file
+        else:
+            span = diag.get("span")
+            if isinstance(span, dict) and isinstance(span.get("file"), str) and span["file"]:
+                uri = span["file"]
+            elif isinstance(default_file, str) and default_file:
+                uri = default_file
         region = _extract_region(diag)
         if uri is not None or region is not None:
             physical_location: dict[str, Any] = {}
