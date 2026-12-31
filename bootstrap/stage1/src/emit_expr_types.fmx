@@ -86,9 +86,6 @@ fn et_classify_prim(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn et_is_param_mod(stream: i64, src: i64, pos: i64, include_let_var: bool) -> bool using (FFI) {
-    if tok_kind(stream, pos) != TOK_IDENT {
-        return false;
-    }
     if et_tok_slice_eq(stream, src, pos, "inout")
         || et_tok_slice_eq(stream, src, pos, "in")
         || et_tok_slice_eq(stream, src, pos, "sink") {
@@ -102,14 +99,14 @@ fn et_is_param_mod(stream: i64, src: i64, pos: i64, include_let_var: bool) -> bo
 
 fn et_skip_decl_header(stream: i64, src: i64, pos: i64, kind_kw: str, allow_abi_mod: bool) -> i64 using (FFI) {
     var p: i64 = pos;
-    if tok_kind(stream, p) == TOK_IDENT && et_tok_slice_eq(stream, src, p, "pub") {
+    if et_tok_slice_eq(stream, src, p, "pub") {
         p += 1;
     }
-    if allow_abi_mod && tok_kind(stream, p) == TOK_IDENT
+    if allow_abi_mod
         && (et_tok_slice_eq(stream, src, p, "frozen") || et_tok_slice_eq(stream, src, p, "resilient")) {
         p += 1;
     }
-    if tok_kind(stream, p) == TOK_IDENT && et_tok_slice_eq(stream, src, p, kind_kw) {
+    if et_tok_slice_eq(stream, src, p, kind_kw) {
         p += 1;
     }
     return p;
@@ -123,12 +120,18 @@ fn skip_c_type_tokens(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
         if et_tok_slice_eq(stream, src, fp, "sink") {
             fp += 1;
         }
-        if tok_is_kw(stream, src, fp, "fn") && tok_kind(stream, fp + 1) == TOK_LPAREN {
-            var p: i64 = core_skip_type(stream, src, fp);
-            if tok_kind(stream, p) == TOK_BANG {
-                p = skip_c_type_tokens(stream, src, p + 1);
+        if tok_is_kw(stream, src, fp, "fn") {
+            var em: FcoreV2Module = fc2_module_new();
+            let hi: i64 = fc2_record_fn_hdr(inout em, stream, src, fp);
+            let has_err: bool = hi >= 0 && fc2_fn_hdr_res_err(em, hi) >= 0;
+            fc2_module_free(em);
+            if hi >= 0 {
+                var p: i64 = core_skip_type(stream, src, fp);
+                if has_err {
+                    p = skip_c_type_tokens(stream, src, p + 1);
+                }
+                return skip_using_clause(stream, src, p);
             }
-            return skip_using_clause(stream, src, p);
         }
     }
     return core_skip_type(stream, src, pos);
@@ -686,7 +689,7 @@ fn decl_attr_end(stream: i64, src: i64, decl_pos: i64) -> i64 using (FFI) {
                 || et_tok_slice_eq(stream, src, p - 1, "resilient")
             ) {
                 p -= 1;
-            } else if p >= 2 && pk == TOK_STR && (tok_is_kw(stream, src, p - 2, "export") || tok_is_kw(stream, src, p - 2, "extern")) {
+            } else if p >= 2 && pk == TOK_STR && (fc2_classify_attr_kind(stream, src, p - 2) == FC2_ATTR_EXPORT || fc2_classify_attr_kind(stream, src, p - 2) == FC2_ATTR_EXTERN) {
                 p -= 2;
             } else {
                 break;
@@ -746,8 +749,8 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
         if !is_struct {
             var sp: i64 = end_attr;
             while sp < decl_pos {
-                if tok_kind(stream, sp) == TOK_IDENT
-                    && (et_tok_slice_eq(stream, src, sp, "export") || et_tok_slice_eq(stream, src, sp, "extern"))
+                let sak: i64 = fc2_classify_attr_kind(stream, src, sp);
+                if (sak == FC2_ATTR_EXPORT || sak == FC2_ATTR_EXTERN)
                     && tok_kind(stream, sp + 1) == TOK_STR
                     && tok_str_content_eq(stream, src, sp + 1, "efiapi") {
                     fmx_str_push_cstr(out, "FMX_MS_ABI ");
@@ -758,22 +761,38 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
             }
         }
         var ap: i64 = decl_attr_start(stream, end_attr);
-        while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
-            let k2: i64 = tok_kind(stream, ap + 2);
-            if k2 == TOK_DOT {
-                ap = skip_decorator(stream, ap);
-                continue;
-            }
-            if tok_kind(stream, ap + 1) == TOK_IDENT {
-                let k3: i64 = tok_kind(stream, ap + 3);
+        if ap < end_attr {
+            var em: FcoreV2Module = fc2_module_new();
+            while ap < end_attr && tok_kind(stream, ap) == TOK_AT {
+                let k2: i64 = tok_kind(stream, ap + 2);
+                if k2 == TOK_DOT {
+                    ap = skip_decorator(stream, ap);
+                    continue;
+                }
                 let ak: i64 = fc2_classify_attr_kind(stream, src, ap + 1);
-                if !is_struct && ak == FC2_ATTR_SECTION && k2 == TOK_LPAREN && k3 == TOK_STR {
+                var a0_op: i64 = -1;
+                var a0_aux: i64 = -1;
+                if k2 == TOK_LPAREN && (ak == FC2_ATTR_SECTION || ak == FC2_ATTR_ALIGN || ak == FC2_ATTR_CALLING_CONV) {
+                    var attr_eid: i64 = -1;
+                    let _ep: i64 = fc2_parse_expr_primary(inout em, stream, src, ap, end_attr, 0, inout attr_eid, 0);
+                    if attr_eid >= 0 && fc2_expr_op(em, expr_id_new(attr_eid)) == FC2_EXPR_AT_INTRINSIC
+                        && fc2_expr_rhs(em, expr_id_new(attr_eid)).idx >= 1 {
+                        let a_start: i64 = fc2_expr_arg_start(em, expr_id_new(attr_eid));
+                        let a0_raw: i64 = fc2_expr_arg_expr_id(em, a_start);
+                        if a0_raw >= 0 {
+                            let a0_id: ExprId = expr_id_new(a0_raw);
+                            a0_op = fc2_expr_op(em, a0_id);
+                            a0_aux = fc2_expr_aux(em, a0_id);
+                        }
+                    }
+                }
+                if !is_struct && ak == FC2_ATTR_SECTION && a0_op == FC2_EXPR_CONST_STR {
                     fmx_str_push_cstr(out, "__attribute__((section(");
-                    emit_tok_text(stream, src, out, ap + 3);
+                    emit_tok_text(stream, src, out, a0_aux);
                     fmx_str_push_cstr(out, "))) ");
-                } else if ak == FC2_ATTR_ALIGN && k2 == TOK_LPAREN && k3 == TOK_INT {
+                } else if ak == FC2_ATTR_ALIGN && a0_op == FC2_EXPR_CONST_INT {
                     fmx_str_push_cstr(out, "__attribute__((aligned(");
-                    fmx_str_push_i64(out, fmx_ast_c(stream, ap + 3));
+                    fmx_str_push_i64(out, a0_aux);
                     fmx_str_push_cstr(out, "))) ");
                 } else if is_struct && ak == FC2_ATTR_PACKED {
                     fmx_str_push_cstr(out, "FMX_PACKED ");
@@ -785,16 +804,17 @@ fn emit_decl_attrs(stream: i64, src: i64, out: i64, decl_pos: i64, is_struct: bo
                     fmx_str_push_cstr(out, "FMX_WEAK ");
                 } else if !is_struct && ak == FC2_ATTR_FLATTEN {
                     fmx_str_push_cstr(out, "FMX_FLATTEN ");
-                } else if !is_struct && !emitted_ms_abi && ak == FC2_ATTR_CALLING_CONV && k2 == TOK_LPAREN && k3 == TOK_STR {
-                    if tok_str_content_eq(stream, src, ap + 3, "ms_abi") || tok_str_content_eq(stream, src, ap + 3, "efiapi") {
+                } else if !is_struct && !emitted_ms_abi && ak == FC2_ATTR_CALLING_CONV && a0_op == FC2_EXPR_CONST_STR {
+                    if tok_str_content_eq(stream, src, a0_aux, "ms_abi") || tok_str_content_eq(stream, src, a0_aux, "efiapi") {
                         fmx_str_push_cstr(out, "FMX_MS_ABI ");
                         emitted_ms_abi = true;
                     }
                 } else if !is_struct && ak == FC2_ATTR_CUSTOM && et_tok_slice_eq(stream, src, ap + 1, "interrupt") {
                     fmx_str_push_cstr(out, "FMX_INTERRUPT ");
                 }
+                ap = skip_decorator(stream, ap);
             }
-            ap = skip_decorator(stream, ap);
+            fc2_module_free(em);
         }
         break;
     }
@@ -816,12 +836,32 @@ fn decl_find_attr_pos(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> i
 }
 
 fn emit_decl_link_name(stream: i64, src: i64, out: i64, decl_pos: i64) using (FFI) {
-    let ap: i64 = decl_find_attr_pos(stream, src, decl_pos, "link_name");
-    if ap >= 0 && tok_kind(stream, ap + 2) == TOK_LPAREN && tok_kind(stream, ap + 3) == TOK_STR {
-        fmx_str_push_cstr(out, " FMX_LINK_NAME(");
-        emit_tok_text(stream, src, out, ap + 3);
-        fmx_str_push_cstr(out, ")");
+    let end_attr: i64 = decl_attr_end(stream, src, decl_pos);
+    var ap: i64 = decl_attr_start(stream, end_attr);
+    if ap >= end_attr {
+        return;
     }
+    var em: FcoreV2Module = fc2_module_new();
+    while ap < end_attr {
+        let ak: i64 = fc2_classify_attr_kind(stream, src, ap + 1);
+        if ak == FC2_ATTR_LINK_NAME {
+            var eid: i64 = -1;
+            let _ep: i64 = fc2_parse_expr_primary(inout em, stream, src, ap, end_attr, 0, inout eid, 0);
+            if eid >= 0 && fc2_expr_op(em, expr_id_new(eid)) == FC2_EXPR_AT_INTRINSIC
+                && fc2_expr_rhs(em, expr_id_new(eid)).idx >= 1 {
+                let a_start: i64 = fc2_expr_arg_start(em, expr_id_new(eid));
+                let a0_raw: i64 = fc2_expr_arg_expr_id(em, a_start);
+                if a0_raw >= 0 && fc2_expr_op(em, expr_id_new(a0_raw)) == FC2_EXPR_CONST_STR {
+                    fmx_str_push_cstr(out, " FMX_LINK_NAME(");
+                    emit_tok_text(stream, src, out, fc2_expr_aux(em, expr_id_new(a0_raw)));
+                    fmx_str_push_cstr(out, ")");
+                    break;
+                }
+            }
+        }
+        ap = skip_decorator(stream, ap);
+    }
+    fc2_module_free(em);
 }
 
 fn emit_embed_bytes_literal(stream: i64, src: i64, out: i64, ctx: i64, str_pos: i64) -> i64 using (FFI) {
@@ -868,10 +908,8 @@ fn decl_has_attr(stream: i64, src: i64, decl_pos: i64, attr_name: str) -> bool u
 fn emit_struct_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = et_skip_decl_header(stream, src, pos, "struct", true);
     let name_pos: i64 = p;
-    p += 1;
-    if tok_kind(stream, p) == TOK_LBRACE {
-        p += 1;
-    }
+    let struct_lb: i64 = fc2_find_enum_brace(stream, name_pos);
+    p = if struct_lb >= 0 { struct_lb + 1 } else { p + 1 };
 
     let attr_buf: i64 = fmx_str_new();
     emit_decl_attrs(stream, src, attr_buf, pos, true);
@@ -1160,8 +1198,9 @@ fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (
     let name_pos: i64 = p;
     p += 1;
     let lb: i64 = p;
-    let end_p: i64 = if tok_kind(stream, lb) == TOK_LBRACE {
-        core_skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE)
+    let found_lb: i64 = fc2_find_enum_brace(stream, name_pos);
+    let end_p: i64 = if found_lb >= 0 {
+        core_skip_balanced(stream, found_lb, TOK_LBRACE, TOK_RBRACE)
     } else {
         lb
     };
@@ -1189,7 +1228,8 @@ fn emit_interface_decl(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (
         };
         let has_ret: bool = hi >= 0 && fc2_fn_hdr_has_ret(im, hi);
         let is_unnamed_sub: bool = hi >= 0 && fc2_fn_hdr_is_unnamed_sub(im, hi);
-        let recv_mut: bool = tok_kind(stream, lp + 1) == TOK_IDENT && (et_tok_slice_eq(stream, src, lp + 1, "inout") || et_tok_slice_eq(stream, src, lp + 1, "sink"));
+        let recv_mut: bool = et_is_param_mod(stream, src, lp + 1, false)
+            && !et_tok_slice_eq(stream, src, lp + 1, "in");
         fmx_str_push_cstr(out, "    ");
         if has_ret {
             if ret_is_inout {
