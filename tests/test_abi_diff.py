@@ -607,6 +607,75 @@ new file mode 100644
         self.assertIn("L3 · 测试与熵健康", md)
         self.assertLess(md.index("<details>"), md.index("## Fermix PR ABI & Structured Diff Summary"))
 
+    def test_parse_unified_diff_ignores_header_prefixes_inside_hunk(self) -> None:
+        diff_text = (
+            "diff --git a/bootstrap/stage1/src/checker.fmx b/bootstrap/stage1/src/checker.fmx\n"
+            "--- a/bootstrap/stage1/src/checker.fmx\n"
+            "+++ b/bootstrap/stage1/src/checker.fmx\n"
+            "@@ -10,2 +10,3 @@\n"
+            "--- /dev/null\n"
+            "--- old_val\n"
+            "+++ /dev/null\n"
+            "+++ counter;\n"
+            "@@ -20,1 +21,1 @@\n"
+            "+++ second_hunk;\n"
+            "diff --git a/runtime/fermix_std.c b/runtime/fermix_std.c\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/runtime/fermix_std.c\n"
+            "@@ -0,0 +1 @@\n"
+            "+int ok = 1;\n"
+            "diff --git a/docs/old.md b/docs/new.md\n"
+            "rename from docs/old.md\n"
+            "rename to docs/new.md\n"
+            "--- a/docs/old.md\n"
+            "+++ b/docs/new.md\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            "+new\n"
+            "diff --git a/docs/removed.md b/docs/removed.md\n"
+            "deleted file mode 100644\n"
+            "--- a/docs/removed.md\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-bye\n"
+        )
+        records = abi_diff.parse_unified_diff(diff_text)
+        self.assertEqual(len(records), 4)
+
+        first = records[0]
+        self.assertEqual(first.path, "bootstrap/stage1/src/checker.fmx")
+        self.assertEqual(first.status, "modified")
+        self.assertEqual(first.old_path, "bootstrap/stage1/src/checker.fmx")
+        self.assertEqual(first.new_path, "bootstrap/stage1/src/checker.fmx")
+        self.assertEqual(
+            first.added_lines,
+            ("++ /dev/null", "++ counter;", "++ second_hunk;"),
+        )
+        self.assertEqual(first.removed_lines, ("-- /dev/null", "-- old_val"))
+
+        added = records[1]
+        self.assertEqual(added.path, "runtime/fermix_std.c")
+        self.assertEqual(added.status, "added")
+        self.assertEqual(added.old_path, "/dev/null")
+        self.assertEqual(added.new_path, "runtime/fermix_std.c")
+        self.assertEqual(added.added_lines, ("int ok = 1;",))
+
+        renamed = records[2]
+        self.assertEqual(renamed.path, "docs/new.md")
+        self.assertEqual(renamed.status, "renamed")
+        self.assertEqual(renamed.old_path, "docs/old.md")
+        self.assertEqual(renamed.new_path, "docs/new.md")
+        self.assertEqual(renamed.removed_lines, ("old",))
+        self.assertEqual(renamed.added_lines, ("new",))
+
+        deleted = records[3]
+        self.assertEqual(deleted.path, "docs/removed.md")
+        self.assertEqual(deleted.status, "deleted")
+        self.assertEqual(deleted.old_path, "docs/removed.md")
+        self.assertEqual(deleted.new_path, "/dev/null")
+        self.assertEqual(deleted.removed_lines, ("bye",))
+
 
 
 class SemanticFmxiDiffTests(unittest.TestCase):

@@ -548,9 +548,10 @@ def parse_unified_diff(diff_text: str) -> list[FileDiff]:
     cur_added: list[str] = []
     cur_removed: list[str] = []
     in_file = False
+    in_hunk = False
 
     def flush() -> None:
-        nonlocal cur_old, cur_new, cur_status, cur_added, cur_removed, in_file
+        nonlocal cur_old, cur_new, cur_status, cur_added, cur_removed, in_file, in_hunk
         if not in_file:
             return
         path = cur_new if cur_new and cur_new != "/dev/null" else (cur_old or "")
@@ -571,11 +572,13 @@ def parse_unified_diff(diff_text: str) -> list[FileDiff]:
         cur_added = []
         cur_removed = []
         in_file = False
+        in_hunk = False
 
     for line in diff_text.splitlines():
         if line.startswith("diff --git "):
             flush()
             in_file = True
+            in_hunk = False
             parts = line.split(" ", 3)
             if len(parts) == 4:
                 cur_old = _strip_diff_prefix(parts[2])
@@ -583,37 +586,41 @@ def parse_unified_diff(diff_text: str) -> list[FileDiff]:
             continue
         if not in_file:
             continue
-        if line.startswith("new file mode "):
-            cur_status = "added"
-            continue
-        if line.startswith("deleted file mode "):
-            cur_status = "deleted"
-            continue
-        if line.startswith("rename from "):
-            cur_status = "renamed"
-            cur_old = line[len("rename from ") :].strip()
-            continue
-        if line.startswith("rename to "):
-            cur_status = "renamed"
-            cur_new = line[len("rename to ") :].strip()
-            continue
-        if line.startswith("--- "):
-            raw = line[4:].strip()
-            if raw == "/dev/null":
-                cur_old = "/dev/null"
+        if not in_hunk:
+            if line.startswith("new file mode "):
                 cur_status = "added"
-            else:
-                cur_old = _strip_diff_prefix(raw)
-            continue
-        if line.startswith("+++ "):
-            raw = line[4:].strip()
-            if raw == "/dev/null":
-                cur_new = "/dev/null"
+                continue
+            if line.startswith("deleted file mode "):
                 cur_status = "deleted"
-            else:
-                cur_new = _strip_diff_prefix(raw)
+                continue
+            if line.startswith("rename from "):
+                cur_status = "renamed"
+                cur_old = line[len("rename from ") :].strip()
+                continue
+            if line.startswith("rename to "):
+                cur_status = "renamed"
+                cur_new = line[len("rename to ") :].strip()
+                continue
+            if line.startswith("--- "):
+                raw = line[4:].strip()
+                if raw == "/dev/null":
+                    cur_old = "/dev/null"
+                    cur_status = "added"
+                else:
+                    cur_old = _strip_diff_prefix(raw)
+                continue
+            if line.startswith("+++ "):
+                raw = line[4:].strip()
+                if raw == "/dev/null":
+                    cur_new = "/dev/null"
+                    cur_status = "deleted"
+                else:
+                    cur_new = _strip_diff_prefix(raw)
+                continue
+        if line.startswith("@@"):
+            in_hunk = True
             continue
-        if line.startswith(("@@", "\\ ")):
+        if line.startswith("\\ "):
             continue
         if line.startswith("+"):
             cur_added.append(line[1:])
