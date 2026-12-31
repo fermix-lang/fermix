@@ -1045,9 +1045,10 @@ fn core_fc2_is_pure_bitmask_expr(
         if aux < 0 {
             return false;
         }
-        if !tok_is_kw(toks, src, aux, "wrap_add")
-            && !tok_is_kw(toks, src, aux, "wrap_sub")
-            && !tok_is_kw(toks, src, aux, "wrap_mul") {
+        let ik: i64 = fc2_expr_at_intrinsic_kind(m, toks, src, eid);
+        if ik != FC2_INTRIN_WRAP_ADD
+            && ik != FC2_INTRIN_WRAP_SUB
+            && ik != FC2_INTRIN_WRAP_MUL {
             return false;
         }
         let arg_start: i64 = fc2_expr_lhs(m, eid).idx;
