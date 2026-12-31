@@ -56,60 +56,6 @@ fn ei_skip_any_group(stream: i64, p: i64, k: i64) -> i64 using (FFI) {
     return ei_skip_paren_or_brack(stream, p, k);
 }
 
-fn ei_skip_to_lbrace(stream: i64, start: i64, end: i64) -> i64 using (FFI) {
-    var scan: i64 = start;
-    while scan < end {
-        let sk: i64 = tok_kind(stream, scan);
-        if sk == TOK_LBRACE {
-            return scan;
-        }
-        if sk == TOK_EOF {
-            return -1;
-        }
-        let next_p: i64 = ei_skip_paren_or_brack(stream, scan, sk);
-        if next_p >= 0 {
-            scan = next_p;
-        } else {
-            scan += 1;
-        }
-    }
-    return -1;
-}
-
-fn ei_skip_to_arm_end(stream: i64, start: i64, limit: i64) -> i64 using (FFI) {
-    var ae: i64 = start;
-    while ae < limit {
-        let ak: i64 = tok_kind(stream, ae);
-        if ak == TOK_COMMA || ak == TOK_RBRACE || ak == TOK_EOF {
-            break;
-        }
-        let next_p: i64 = ei_skip_any_group(stream, ae, ak);
-        if next_p >= 0 {
-            ae = next_p;
-        } else {
-            ae += 1;
-        }
-    }
-    return ae;
-}
-
-fn ei_skip_to_comma_sep(stream: i64, start: i64, limit: i64, stop_semi: bool, stop_rbrace: bool) -> i64 using (FFI) {
-    var fp: i64 = start;
-    while limit < 0 || fp < limit {
-        let fk: i64 = tok_kind(stream, fp);
-        if fk == TOK_COMMA || fk == TOK_EOF || (stop_semi && fk == TOK_SEMI) || (stop_rbrace && fk == TOK_RBRACE) {
-            break;
-        }
-        let next_p: i64 = ei_skip_paren_or_brack(stream, fp, fk);
-        if next_p >= 0 {
-            fp = next_p;
-        } else {
-            fp += 1;
-        }
-    }
-    return fp;
-}
-
 fn ei_skip_enum_variant_field(stream: i64, start: i64, limit: i64) -> i64 using (FFI) {
     var tp: i64 = start;
     var depth_p: i64 = 0;
@@ -420,31 +366,20 @@ fn infer_postfix_chain_type(
                     let gs_lb: i64 = fmx_ast_tag(gs_arr, gs_idx);
                     let tp1: i64 = fmx_ast_b(gs_arr, gs_idx);
                     let tp2: i64 = fmx_ast_c(gs_arr, gs_idx);
-                    let gs_rb: i64 = core_skip_balanced(stream, gs_lb, TOK_LBRACE, TOK_RBRACE) - 1;
+                    let gs_rb_end: i64 = core_skip_balanced(stream, gs_lb, TOK_LBRACE, TOK_RBRACE);
+                    var sm: FcoreV2Module = fc2_module_new();
+                    fc2_collect_struct_fields(inout sm, stream, src, gs_idx, gs_lb, gs_rb_end);
+                    let n_fields: i64 = fc2_struct_field_count(sm);
                     var ftp: i64 = -1;
-                    var fp: i64 = gs_lb + 1;
-                    while fp < gs_rb {
-                        var fpk: i64 = tok_kind(stream, fp);
-                        if fpk == TOK_EOF {
+                    var fi: i64 = 0;
+                    while fi < n_fields {
+                        if tok_eq_tok(stream, src, fc2_struct_field_name_pos(sm, fi), q + 1) {
+                            ftp = fc2_struct_field_type_pos(sm, fi);
                             break;
                         }
-                        if fpk == TOK_IDENT && ei_ident_eq(stream, src, fp, "pub") {
-                            fp += 1;
-                            fpk = tok_kind(stream, fp);
-                        }
-                        if fpk == TOK_IDENT && tok_kind(stream, fp + 1) == TOK_COLON {
-                            if tok_eq_tok(stream, src, fp, q + 1) {
-                                ftp = fp + 2;
-                                break;
-                            }
-                            fp = ei_skip_to_comma_sep(stream, fp + 2, gs_rb, false, false);
-                            if tok_kind(stream, fp) == TOK_COMMA {
-                                fp += 1;
-                            }
-                            continue;
-                        }
-                        fp += 1;
+                        fi += 1;
                     }
+                    fc2_module_free(sm);
                     if ftp >= 0 {
                         let stp: i64 = ctx_resolve_subst(stream, src, ftp, tp1, ta1, tp2, ta2);
                         cur_tp = resolve_type_pos(stream, src, fc, stp);
@@ -784,8 +719,8 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
             return INFER_TY_U64;
         }
         if ei_slice_eq(src, poff, plen, "if") {
-            let lb: i64 = ei_skip_to_lbrace(stream, p + 1, end);
-            if lb >= 0 {
+            let lb: i64 = core_find_expr_end(stream, p + 1, true);
+            if lb < end && tok_kind(stream, lb) == TOK_LBRACE {
                 let rb: i64 = core_skip_balanced(stream, lb, TOK_LBRACE, TOK_RBRACE);
                 return ei_block_tail_type_rb(stream, src, lb, rb, ctx, fc, locals_head);
             }
@@ -1250,28 +1185,22 @@ fn lookup_struct_field_array_len(ctx: i64, stream: i64, src: i64, struct_type_po
     while si < sd_n {
         if tok_eq_tok(stream, src, fmx_ast_a(sd_arr, si), struct_type_pos) {
             let slb: i64 = fmx_ast_b(sd_arr, si);
-            var fp: i64 = slb + 1;
-            while true {
-                let fpk: i64 = tok_kind(stream, fp);
-                if fpk == TOK_RBRACE || fpk == TOK_EOF {
+            let srb_end: i64 = core_skip_balanced(stream, slb, TOK_LBRACE, TOK_RBRACE);
+            var sm: FcoreV2Module = fc2_module_new();
+            fc2_collect_struct_fields(inout sm, stream, src, si, slb, srb_end);
+            let n_fields: i64 = fc2_struct_field_count(sm);
+            var ftp: i64 = -1;
+            var fi: i64 = 0;
+            while fi < n_fields {
+                if tok_eq_tok(stream, src, fc2_struct_field_name_pos(sm, fi), field_pos) {
+                    ftp = fc2_struct_field_type_pos(sm, fi);
                     break;
                 }
-                if ei_tok_is_kw_k(stream, src, fp, fpk, "pub") {
-                    fp += 1;
-                }
-                let fname_pos: i64 = fp;
-                fp += 1;
-                if tok_kind(stream, fp) == TOK_COLON {
-                    fp += 1;
-                }
-                if tok_eq_tok(stream, src, fname_pos, field_pos) {
-                    return resolve_fixed_array_len(stream, src, fp);
-                }
-                fp = ei_skip_to_comma_sep(stream, fp, -1, true, true);
-                let sepk: i64 = tok_kind(stream, fp);
-                if sepk == TOK_COMMA || sepk == TOK_SEMI {
-                    fp += 1;
-                }
+                fi += 1;
+            }
+            fc2_module_free(sm);
+            if ftp >= 0 {
+                return resolve_fixed_array_len(stream, src, ftp);
             }
             return -1;
         }
