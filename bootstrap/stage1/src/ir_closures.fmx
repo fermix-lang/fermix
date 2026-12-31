@@ -46,10 +46,10 @@ fn core_parse_param_list_ir(toks: i64, src: i64, lp: i64, rp_end: i64, out_param
     var pp: i64 = lp + 1;
     while pp < rp_end - 1 && tok_kind(toks, pp) != TOK_EOF {
         var flags: i64 = 0;
-        if tok_is_kw(toks, src, pp, "inout") {
+        if fc2_tok_eq_cstr(toks, src, pp, "inout") {
             flags = flags | 1;
             pp += 1;
-        } else if tok_is_kw(toks, src, pp, "in") || tok_is_kw(toks, src, pp, "sink") || tok_is_kw(toks, src, pp, "let") || tok_is_kw(toks, src, pp, "var") {
+        } else if fc2_tok_eq_cstr(toks, src, pp, "in") || fc2_tok_eq_cstr(toks, src, pp, "sink") || fc2_tok_eq_cstr(toks, src, pp, "let") || fc2_tok_eq_cstr(toks, src, pp, "var") {
             pp += 1;
         }
         let pk: i64 = tok_kind(toks, pp);
