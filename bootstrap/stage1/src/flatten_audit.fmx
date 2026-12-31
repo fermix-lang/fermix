@@ -500,19 +500,69 @@ fn flatten_range_has_slice_len(toks: i64, src: i64, start_p: i64, end_p: i64, ar
     return found;
 }
 
-fn flatten_var_mutated_in_range(toks: i64, src: i64, start_p: i64, end_p: i64, ident_tok: i64) -> bool using (FFI) {
-    var q: i64 = start_p;
-    while q + 1 < end_p {
-        if tok_kind(toks, q) == TOK_IDENT && tok_eq_tok(toks, src, q, ident_tok)
-            && (q == start_p || tok_kind(toks, q - 1) != TOK_DOT) {
-            let nk: i64 = tok_kind(toks, q + 1);
-            if nk == TOK_EQ || nk == TOK_PLUS_EQ || nk == TOK_MINUS_EQ || nk == TOK_STAR_EQ || nk == TOK_SLASH_EQ || nk == TOK_PERCENT_EQ || nk == TOK_AMP_EQ || nk == TOK_PIPE_EQ {
+fn flatten_mod_block_mutates_var(fm: FcoreV2Module, blk_id: i64, toks: i64, src: i64, ident_tok: i64, depth: i64) -> bool using (FFI) {
+    if blk_id < 0 || depth > 32 {
+        return false;
+    }
+    let cnt: i64 = fc2_mod_block_count(fm, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(fm, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(fm, sid);
+        let p0: i64 = fc2_mod_stmt_p0(fm, sid);
+        let p2: i64 = fc2_mod_stmt_p2(fm, sid);
+        let a0: i64 = fc2_mod_stmt_a0(fm, sid);
+        let a1: i64 = fc2_mod_stmt_a1(fm, sid);
+        if sk == FC2_STMT_ASSIGN {
+            if tok_eq_tok(toks, src, p0, ident_tok) {
+                return true;
+            }
+        } else if sk == FC2_STMT_ASSIGN_OP {
+            if a1 != TOK_CARET_EQ && a1 != TOK_SHL_EQ && a1 != TOK_SHR_EQ
+                && tok_eq_tok(toks, src, p0, ident_tok) {
+                return true;
+            }
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_UNSAFE_SCOPED {
+            if flatten_mod_block_mutates_var(fm, p0, toks, src, ident_tok, depth + 1) {
+                return true;
+            }
+        } else if sk == FC2_STMT_IF {
+            if flatten_mod_block_mutates_var(fm, p2, toks, src, ident_tok, depth + 1) {
+                return true;
+            }
+            if a1 >= 0 {
+                let ei_blk: i64 = fc2_mod_stmt_p2(fm, a1);
+                if flatten_mod_block_mutates_var(fm, ei_blk, toks, src, ident_tok, depth + 1) {
+                    return true;
+                }
+            } else if a0 >= 0 && flatten_mod_block_mutates_var(fm, a0, toks, src, ident_tok, depth + 1) {
+                return true;
+            }
+        } else if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE {
+            if flatten_mod_block_mutates_var(fm, p2, toks, src, ident_tok, depth + 1) {
                 return true;
             }
         }
-        q += 1;
+        bi += 1;
     }
     return false;
+}
+
+fn flatten_var_mutated_in_range(toks: i64, src: i64, start_p: i64, end_p: i64, ident_tok: i64) -> bool using (FFI) {
+    if start_p >= end_p {
+        return false;
+    }
+    var fm: FcoreV2Module = fc2_module_new();
+    fm.default_i64_tid = type_id_new(0);
+    fm.default_bool_tid = type_id_new(1);
+    var next_sp: i64 = start_p;
+    let first_sid: i64 = fc2_lower_mod_one_stmt(inout fm, toks, src, start_p, end_p, inout next_sp);
+    let first_sk: i64 = if first_sid >= 0 { fc2_mod_stmt_kind(fm, first_sid) } else { -1 };
+    let blk_s: i64 = if first_sk == FC2_STMT_BLOCK && next_sp > end_p { start_p + 1 } else { start_p };
+    let blk_id: i64 = fc2_lower_mod_block(inout fm, toks, src, blk_s, end_p);
+    let res: bool = flatten_mod_block_mutates_var(fm, blk_id, toks, src, ident_tok, 0);
+    fc2_module_free(fm);
+    return res;
 }
 
 fn flatten_block_always_returns(toks: i64, src: i64, lb: i64, rb_end: i64) -> bool using (FFI) {
@@ -648,19 +698,22 @@ fn flatten_var_nonneg_monotonic(toks: i64, src: i64, body_lb: i64, scope_lb: i64
         let q1k: i64 = tok_kind(toks, q + 1);
         if (prescan_is_kw_str(toks, src, q, "let") || prescan_is_kw_str(toks, src, q, "var"))
             && q1k == TOK_IDENT && tok_eq_tok(toks, src, q + 1, var_tok) {
-            var ep: i64 = q + 2;
-            var epk: i64 = -1;
-            while ep < scope_end {
-                epk = tok_kind(toks, ep);
-                if epk == TOK_EQ || epk == TOK_SEMI { break; }
-                ep += 1;
-            }
-            if q < scope_lb && ep < scope_end && epk == TOK_EQ
-                && tok_kind(toks, ep + 1) == TOK_INT && fmx_ast_c(toks, ep + 1) >= 0
-                && tok_kind(toks, ep + 2) == TOK_SEMI {
-                has_init = true;
-                q = ep + 3;
-                continue;
+            var lnext: i64 = q;
+            let lsid: i64 = fc2_lower_mod_one_stmt(inout fm, toks, src, q, scope_end, inout lnext);
+            if lsid >= 0 && fc2_mod_stmt_kind(fm, lsid) == FC2_STMT_LET
+                && fc2_mod_stmt_a1(fm, lsid) == 1 && q < scope_lb {
+                let les: i64 = fc2_mod_stmt_p2(fm, lsid);
+                let lee: i64 = fc2_mod_stmt_a0(fm, lsid);
+                var lroot: i64 = -1;
+                let lnp: i64 = fc2_parse_expr_bin_strict(inout fm, toks, src, les, lee, -1, inout lroot, 0, 0);
+                if lnp == lee && lroot >= 0 {
+                    let le: ExprId = expr_id_new(lroot);
+                    if fc2_expr_op(fm, le) == FC2_EXPR_CONST_INT && fc2_expr_aux(fm, le) >= 0 {
+                        has_init = true;
+                        q = lnext;
+                        continue;
+                    }
+                }
             }
             ok = false;
             break;
@@ -2082,18 +2135,37 @@ fn flatten_guard_has_slice_and_idents(
 }
 
 fn flatten_index_proven_by_loop(
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     q: i64,
     fixed_n: i64,
     idx_s: i64,
-    idx_sk: i64,
     idx_e: i64,
+    idx_root: i64,
     loops: i64,
     n_loops: i64,
     guards: i64,
     n_guards: i64
 ) -> bool using (FFI) {
+    let has_idx: bool = idx_root >= 0;
+    let idx_op: i64 = if has_idx { fc2_expr_op(em, expr_id_new(idx_root)) } else { -1 };
+    let idx_is_ident: bool = idx_s + 1 == idx_e && idx_op == FC2_EXPR_IDENT;
+    var idx_is_add_idents: bool = false;
+    var add_l_tok: i64 = -1;
+    var add_r_tok: i64 = -1;
+    if idx_s + 3 == idx_e && idx_op == FC2_EXPR_BINOP && fc2_expr_aux(em, expr_id_new(idx_root)) == TOK_PLUS {
+        let le: ExprId = fc2_expr_lhs(em, expr_id_new(idx_root));
+        let ri: ExprId = fc2_expr_rhs(em, expr_id_new(idx_root));
+        if fc2_expr_op(em, le) == FC2_EXPR_IDENT && fc2_expr_op(em, ri) == FC2_EXPR_IDENT {
+            idx_is_add_idents = true;
+            add_l_tok = fc2_expr_aux(em, le);
+            add_r_tok = fc2_expr_aux(em, ri);
+        }
+    }
+    if !idx_is_ident && !idx_is_add_idents {
+        return false;
+    }
     var li: i64 = 0;
     while li < n_loops {
         let iv_t: i64 = fmx_ast_tag(loops, li);
@@ -2101,29 +2173,46 @@ fn flatten_index_proven_by_loop(
         let l_lb: i64 = fmx_ast_b(loops, li);
         let l_end: i64 = fmx_ast_c(loops, li);
         if q > l_lb && q < l_end {
-            let bnd_k: i64 = tok_kind(toks, bnd_t);
-            if idx_s + 1 == idx_e && idx_sk == TOK_IDENT && tok_eq_tok(toks, src, idx_s, iv_t) {
-                if tok_eq_tok(toks, src, bnd_t, q) && tok_kind(toks, bnd_t + 1) == TOK_DOT && prescan_is_kw_str(toks, src, bnd_t + 2, "len") {
+            var b_root: i64 = -1;
+            let b_np: i64 = fc2_parse_expr_bin_strict(inout em, toks, src, bnd_t, l_lb, -1, inout b_root, 0, 0);
+            var b_op: i64 = -1;
+            var b_aux: i64 = -1;
+            var b_is_q_len: bool = false;
+            if b_np > bnd_t && b_root >= 0 {
+                let be: ExprId = expr_id_new(b_root);
+                b_op = fc2_expr_op(em, be);
+                b_aux = fc2_expr_aux(em, be);
+                if b_op == FC2_EXPR_LOAD_REF {
+                    let fpos: i64 = fc2_load_field_pos(em, b_aux);
+                    if fpos == bnd_t + 2 && prescan_is_kw_str(toks, src, fpos, "len") {
+                        let base_e: ExprId = fc2_load_base(em, load_id_new(b_aux));
+                        if fc2_expr_op(em, base_e) == FC2_EXPR_IDENT && tok_eq_tok(toks, src, fc2_expr_aux(em, base_e), q) {
+                            b_is_q_len = true;
+                        }
+                    }
+                }
+            }
+            if idx_is_ident && tok_eq_tok(toks, src, idx_s, iv_t) {
+                if b_is_q_len {
                     return true;
                 }
-                if fixed_n > 0 && bnd_k == TOK_INT && fmx_ast_c(toks, bnd_t) <= fixed_n {
+                if fixed_n > 0 && b_op == FC2_EXPR_CONST_INT && b_aux <= fixed_n {
                     return true;
                 }
-                if bnd_k == TOK_IDENT
+                if b_op == FC2_EXPR_IDENT
                     && !flatten_var_mutated_in_range(toks, src, l_lb, l_end, bnd_t)
                     && flatten_guard_has_slice_and_idents(toks, src, q, guards, n_guards, q, bnd_t, -1) {
                     return true;
                 }
             }
-            if idx_s + 3 == idx_e && tok_kind(toks, idx_s + 1) == TOK_PLUS
-                && idx_sk == TOK_IDENT && tok_kind(toks, idx_s + 2) == TOK_IDENT {
+            if idx_is_add_idents {
                 var base_t: i64 = -1;
-                if tok_eq_tok(toks, src, idx_s + 2, iv_t) {
-                    base_t = idx_s;
-                } else if tok_eq_tok(toks, src, idx_s, iv_t) {
-                    base_t = idx_s + 2;
+                if tok_eq_tok(toks, src, add_r_tok, iv_t) {
+                    base_t = add_l_tok;
+                } else if tok_eq_tok(toks, src, add_l_tok, iv_t) {
+                    base_t = add_r_tok;
                 }
-                if base_t >= 0 && bnd_k == TOK_IDENT
+                if base_t >= 0 && b_op == FC2_EXPR_IDENT
                     && !flatten_var_mutated_in_range(toks, src, l_lb, l_end, base_t)
                     && !flatten_var_mutated_in_range(toks, src, l_lb, l_end, bnd_t)
                     && flatten_guard_has_slice_and_idents(toks, src, q, guards, n_guards, q, base_t, bnd_t) {
@@ -2142,12 +2231,12 @@ fn flatten_index_proven_by_guard(
     q: i64,
     fixed_n: i64,
     idx_s: i64,
-    idx_sk: i64,
+    idx_is_ident: bool,
     idx_e: i64,
     guards: i64,
     n_guards: i64
 ) -> bool using (FFI) {
-    if idx_s + 1 != idx_e || idx_sk != TOK_IDENT {
+    if idx_s + 1 != idx_e || !idx_is_ident {
         return false;
     }
     var gi: i64 = 0;
@@ -2251,14 +2340,27 @@ fn flatten_index_is_proven(
     if sub_dd >= 0 {
         return flatten_subslice_proven(g, body_lb, q, fixed_n, idx_s, sub_dd, idx_e, guards, n_guards, cwins, n_cwins);
     }
-    let idx_sk: i64 = tok_kind(toks, idx_s);
-    if idx_s + 1 == idx_e && idx_sk == TOK_INT {
-        let kv: i64 = fmx_ast_c(toks, idx_s);
+    var em: FcoreV2Module = fc2_module_new();
+    em.default_i64_tid = type_id_new(0);
+    em.default_bool_tid = type_id_new(1);
+    var idx_root: i64 = -1;
+    let idx_np: i64 = if idx_s < idx_e {
+        fc2_parse_expr_bin_strict(inout em, toks, src, idx_s, idx_e, -1, inout idx_root, 0, 0)
+    } else {
+        idx_s
+    };
+    let idx_full_ok: bool = idx_np == idx_e && idx_root >= 0;
+    let idx_op: i64 = if idx_full_ok { fc2_expr_op(em, expr_id_new(idx_root)) } else { -1 };
+    let idx_is_ident: bool = idx_s + 1 == idx_e && idx_op == FC2_EXPR_IDENT;
+    if idx_s + 1 == idx_e && idx_op == FC2_EXPR_CONST_INT {
+        let kv: i64 = fc2_expr_aux(em, expr_id_new(idx_root));
         if kv >= 0 {
             if fixed_n > 0 && kv < fixed_n {
+                fc2_module_free(em);
                 return true;
             }
             if flatten_guards_prove_slice_min_len(toks, src, q, q, kv + 1, guards, n_guards) {
+                fc2_module_free(em);
                 return true;
             }
         }
@@ -2266,41 +2368,33 @@ fn flatten_index_is_proven(
     if fixed_n > 0 && idx_s + 2 < idx_e {
         let bmax: i64 = core_eval_bitmask_upper_bound(toks, src, idx_s, idx_e);
         if bmax >= 0 && bmax < fixed_n {
+            fc2_module_free(em);
             return true;
         }
     }
     // Bug #8: Guarded unsigned subtraction `x - k` requires BOTH lower bound `lo(x) >= k` AND upper bound `x <= fixed_n + k - 1`
-    if idx_s + 3 == idx_e && idx_sk == TOK_IDENT {
-        var em: FcoreV2Module = fc2_module_new();
-        em.default_i64_tid = type_id_new(0);
-        em.default_bool_tid = type_id_new(1);
-        var root: i64 = -1;
-        let np: i64 = fc2_parse_expr_bin_strict(inout em, toks, src, idx_s, idx_e, -1, inout root, 0, 0);
-        var sub_ok: bool = false;
-        if np == idx_e && root >= 0 {
-            let re: ExprId = expr_id_new(root);
-            if fc2_expr_op(em, re) == FC2_EXPR_BINOP && fc2_expr_aux(em, re) == TOK_MINUS {
-                let le: ExprId = fc2_expr_lhs(em, re);
-                let ri: ExprId = fc2_expr_rhs(em, re);
-                if fc2_expr_op(em, le) == FC2_EXPR_IDENT && fc2_expr_op(em, ri) == FC2_EXPR_CONST_INT {
-                    let kv: i64 = fc2_expr_aux(em, ri);
-                    if kv > 0 {
-                        let lo_ok: bool = flatten_guards_prove_var_ge_int(toks, src, q, fc2_expr_aux(em, le), kv, guards, n_guards);
-                        let hi_ok: bool = fixed_n > 0 && flatten_guards_prove_var_le_int(toks, src, q, fc2_expr_aux(em, le), fixed_n + kv - 1, guards, n_guards);
-                        sub_ok = lo_ok && hi_ok;
-                    }
+    if idx_s + 3 == idx_e && idx_op == FC2_EXPR_BINOP && fc2_expr_aux(em, expr_id_new(idx_root)) == TOK_MINUS {
+        let re: ExprId = expr_id_new(idx_root);
+        let le: ExprId = fc2_expr_lhs(em, re);
+        let ri: ExprId = fc2_expr_rhs(em, re);
+        if fc2_expr_op(em, le) == FC2_EXPR_IDENT && fc2_expr_op(em, ri) == FC2_EXPR_CONST_INT {
+            let kv: i64 = fc2_expr_aux(em, ri);
+            if kv > 0 {
+                let lo_ok: bool = flatten_guards_prove_var_ge_int(toks, src, q, fc2_expr_aux(em, le), kv, guards, n_guards);
+                let hi_ok: bool = fixed_n > 0 && flatten_guards_prove_var_le_int(toks, src, q, fc2_expr_aux(em, le), fixed_n + kv - 1, guards, n_guards);
+                if lo_ok && hi_ok {
+                    fc2_module_free(em);
+                    return true;
                 }
             }
         }
-        fc2_module_free(em);
-        if sub_ok {
-            return true;
-        }
     }
-    if flatten_index_proven_by_loop(toks, src, q, fixed_n, idx_s, idx_sk, idx_e, loops, n_loops, guards, n_guards) {
+    let loop_ok: bool = flatten_index_proven_by_loop(inout em, toks, src, q, fixed_n, idx_s, idx_e, if idx_full_ok { idx_root } else { -1 }, loops, n_loops, guards, n_guards);
+    fc2_module_free(em);
+    if loop_ok {
         return true;
     }
-    if flatten_index_proven_by_guard(toks, src, q, fixed_n, idx_s, idx_sk, idx_e, guards, n_guards) {
+    if flatten_index_proven_by_guard(toks, src, q, fixed_n, idx_s, idx_is_ident, idx_e, guards, n_guards) {
         return true;
     }
     return flatten_index_proven_by_cwin(toks, src, q, idx_s, idx_e, cwins, n_cwins);
@@ -2628,6 +2722,9 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
     let ns_arr: i64 = fmx_ast_new();
     var total_errs: i64 = 0;
     var last_fn_kw: i64 = -1;
+    var egen_fm: FcoreV2Module = fc2_module_new();
+    egen_fm.default_i64_tid = type_id_new(0);
+    egen_fm.default_bool_tid = type_id_new(1);
 
     while true {
         var di_out: i64 = -1;
@@ -2707,25 +2804,16 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                         total_errs += 1;
                     }
                     if egen_count > 0 {
-                        var bq: i64 = q + 1;
-                        while bq < body_end - 1 {
-                            if tok_kind(toks, bq) == TOK_IDENT {
-                                let bqm1: i64 = if bq > 0 { tok_kind(toks, bq - 1) } else { -1 };
-                                let bqp1: i64 = tok_kind(toks, bq + 1);
-                                if bqm1 != TOK_DOT && bqm1 != TOK_AT
-                                    && (bqp1 == TOK_LPAREN || (bqp1 == TOK_DOT && tok_kind(toks, bq + 2) == TOK_LBRACKET)) {
-                                    var egi: i64 = 0;
-                                    while egi < egen_count {
-                                        if tok_eq_tok(toks, src, bq, fmx_ast_tag(egen_arr, egi)) {
-                                            emit_diag_ident(diag_out, src, toks, bq, "E6001", name_pos, "`@flatten` function `", name_pos, "` cannot call cross-boundary ABI-erased `@export` resilient generic (VWT dictionary indirection violates zero-overhead flattening)");
-                                            total_errs += 1;
-                                            break;
-                                        }
-                                        egi += 1;
-                                    }
-                                }
+                        let blk_id: i64 = fc2_lower_mod_block(inout egen_fm, toks, src, q + 1, body_end - 1);
+                        var egi: i64 = 0;
+                        while egi < egen_count {
+                            let eg_tok: i64 = fmx_ast_tag(egen_arr, egi);
+                            if fc2_mod_block_calls_fn(egen_fm, blk_id, toks, src, eg_tok) {
+                                emit_diag_ident(diag_out, src, toks, eg_tok, "E6001", name_pos, "`@flatten` function `", name_pos, "` cannot call cross-boundary ABI-erased `@export` resilient generic (VWT dictionary indirection violates zero-overhead flattening)");
+                                total_errs += 1;
+                                break;
                             }
-                            bq += 1;
+                            egi += 1;
                         }
                     }
                     total_errs += check_flatten_large_byval_params(toks, src, diag_out, ctx, name_pos, lparen_pos, allow_const_ptr);
@@ -2778,6 +2866,7 @@ fn check_flatten_audit_module(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i
                     fmx_ast_free(g.edges);
         }
     }
+    fc2_module_free(egen_fm);
     fc2_module_free(v2);
     fmx_ast_free(egen_arr);
     fmx_ast_free(ns_arr);
