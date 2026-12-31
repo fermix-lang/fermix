@@ -586,6 +586,105 @@ fn ecs_skip_paren_or_bracket(stream: i64, p: i64, k: i64) -> i64 using (FFI) {
     return p + 1;
 }
 
+fn catch_arm_uses_binding(stream: i64, src: i64, arm_pos: i64, var_pos: i64) -> bool using (FFI) {
+    if var_pos < 0 {
+        return false;
+    }
+    var paren: i64 = 0;
+    var brack: i64 = 0;
+    var brace: i64 = 0;
+    var started: bool = false;
+    var i: i64 = arm_pos;
+    while tok_kind(stream, i) != TOK_EOF {
+        let k: i64 = tok_kind(stream, i);
+        if started && paren == 0 && brack == 0 && brace == 0 {
+            if k == TOK_SEMI || k == TOK_COMMA || k == TOK_RBRACE
+                || k == TOK_RPAREN || k == TOK_RBRACKET {
+                break;
+            }
+        }
+        if k == TOK_LBRACE {
+            brace += 1;
+        } else if k == TOK_RBRACE {
+            if brace == 0 {
+                break;
+            }
+            brace -= 1;
+        } else if k == TOK_LPAREN {
+            paren += 1;
+        } else if k == TOK_RPAREN {
+            if paren > 0 { paren -= 1; }
+        } else if k == TOK_LBRACKET {
+            brack += 1;
+        } else if k == TOK_RBRACKET {
+            if brack > 0 { brack -= 1; }
+        }
+        if k == TOK_IDENT && tok_eq_tok(stream, src, i, var_pos) {
+            return true;
+        }
+        started = true;
+        if k == TOK_RBRACE && brace == 0 && paren == 0 && brack == 0 {
+            break;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn emit_assign_paren_value(out: i64, val_buf: i64) using (FFI) {
+    let n: i64 = fmx_str_len(val_buf);
+    var lit_start: i64 = 0;
+    if n > 0 && fmx_str_byte_at(val_buf, 0) == 45 {
+        lit_start = 1;
+    }
+    if lit_start < n {
+        var lit_only: bool = true;
+        var li: i64 = lit_start;
+        while li < n {
+            let lc: i64 = fmx_str_byte_at(val_buf, li);
+            if lc < 48 || lc > 57 {
+                lit_only = false;
+                break;
+            }
+            li += 1;
+        }
+        if lit_only {
+            fmx_str_push_handle(out, val_buf);
+            return;
+        }
+    }
+    var unwrap: bool = n >= 2
+        && fmx_str_byte_at(val_buf, 0) == 40
+        && fmx_str_byte_at(val_buf, n - 1) == 41;
+    if unwrap {
+        var d: i64 = 0;
+        var i: i64 = 0;
+        while i < n {
+            let c: i64 = fmx_str_byte_at(val_buf, i);
+            if c == 40 {
+                d += 1;
+            } else if c == 41 {
+                d -= 1;
+                if d < 0 { unwrap = false; break; }
+                if d == 0 && i != n - 1 { unwrap = false; break; }
+            }
+            i += 1;
+        }
+        if d != 0 { unwrap = false; }
+    }
+    if unwrap {
+        var j: i64 = 1;
+        while j < n - 1 {
+            fmx_str_push_byte(out, fmx_str_byte_at(val_buf, j));
+            j += 1;
+        }
+    } else {
+        fmx_str_push_cstr(out, "(");
+        fmx_str_push_handle(out, val_buf);
+        fmx_str_push_cstr(out, ")");
+    }
+}
+
 fn catch_arm_diverges(stream: i64, src: i64, pos: i64, in_switch: bool) -> bool using (FFI) {
     if is_catch_direct_jump_kw(stream, src, pos) {
         return true;
@@ -810,9 +909,9 @@ fn emit_assign_block_body(stream: i64, src: i64,
                         cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
                         emit_indent(out, depth + 2);
                         emit_assign_target_name(stream, src, out, assign_target);
-                        fmx_str_push_cstr(out, " = (");
-                        fmx_str_push_handle(out, fb_buf);
-                        fmx_str_push_cstr(out, ");\n");
+                        fmx_str_push_cstr(out, " = ");
+                        emit_assign_paren_value(out, fb_buf);
+                        fmx_str_push_cstr(out, ";\n");
                         fmx_str_free(fb_buf);
                     }
                 }
@@ -857,7 +956,7 @@ fn emit_assign_block_body(stream: i64, src: i64,
                 fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
                 fmx_str_push_i64(out, try_id);
                 fmx_str_push_cstr(out, ".is_ok)) {\n");
-                if err_var_pos >= 0 {
+                if err_var_pos >= 0 && catch_arm_uses_binding(stream, src, cp, err_var_pos) {
                     emit_indent(out, depth + 2);
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
                     emit_tok_text(stream, src, out, err_var_pos);
@@ -899,9 +998,9 @@ fn emit_assign_block_body(stream: i64, src: i64,
                             cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
                             emit_indent(out, depth + 2);
                             emit_assign_target_name(stream, src, out, assign_target);
-                            fmx_str_push_cstr(out, " = (");
-                            fmx_str_push_handle(out, fb_buf);
-                            fmx_str_push_cstr(out, ");\n");
+                            fmx_str_push_cstr(out, " = ");
+                            emit_assign_paren_value(out, fb_buf);
+                            fmx_str_push_cstr(out, ";\n");
                             fmx_str_free(fb_buf);
                         }
                     }
@@ -1154,7 +1253,7 @@ fn emit_match_arm_expr(stream: i64, src: i64,
         fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
         fmx_str_push_i64(out, try_id);
         fmx_str_push_cstr(out, ".is_ok)) {\n");
-        if err_var_pos >= 0 {
+        if err_var_pos >= 0 && catch_arm_uses_binding(stream, src, cp, err_var_pos) {
             emit_indent(out, depth + 2);
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
             emit_tok_text(stream, src, out, err_var_pos);
@@ -1198,9 +1297,9 @@ fn emit_match_arm_expr(stream: i64, src: i64,
                     cp = emit_expr_ctx(stream, src, fb_buf, cp, ctx, fc, locals_head, cur_top);
                     emit_indent(out, depth + 2);
                     emit_assign_target_name(stream, src, out, assign_target);
-                    fmx_str_push_cstr(out, " = (");
-                    fmx_str_push_handle(out, fb_buf);
-                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_push_cstr(out, " = ");
+                    emit_assign_paren_value(out, fb_buf);
+                    fmx_str_push_cstr(out, ";\n");
                     fmx_str_free(fb_buf);
                 }
             }
@@ -1543,14 +1642,23 @@ fn emit_match_stmt(stream: i64, src: i64,
         return next_p;
     }
 
+    let omit_payload_wrap: bool = is_payload && is_return && depth == 1 && scope_depth == 1;
     if is_payload {
-        emit_indent(out, depth);
-        fmx_str_push_cstr(out, "{\n");
-        emit_indent(out, depth + 1);
+        if !omit_payload_wrap {
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "{\n");
+            emit_indent(out, depth + 1);
+        } else {
+            emit_indent(out, depth);
+        }
         fmx_str_push_cstr(out, "auto __fmx_match = ");
         fmx_str_push_handle(out, scrut_buf);
         fmx_str_push_cstr(out, ";\n");
-        emit_indent(out, depth + 1);
+        if !omit_payload_wrap {
+            emit_indent(out, depth + 1);
+        } else {
+            emit_indent(out, depth);
+        }
         fmx_str_push_cstr(out, "switch (__fmx_match.tag) {\n");
     } else if is_bool_match {
         emit_indent(out, depth);
@@ -1571,7 +1679,7 @@ fn emit_match_stmt(stream: i64, src: i64,
 
     var has_default: bool = false;
     var sw_depth: i64 = depth;
-    if is_payload {
+    if is_payload && !omit_payload_wrap {
         sw_depth = depth + 1;
     }
     var pm: FcoreV2Module = fc2_module_new();
@@ -1719,7 +1827,7 @@ fn emit_match_stmt(stream: i64, src: i64,
     }
 
     fc2_module_free(pm);
-    if is_payload {
+    if is_payload && !omit_payload_wrap {
         emit_indent(out, depth + 1);
         fmx_str_push_cstr(out, "}\n");
         emit_indent(out, depth);
@@ -2656,7 +2764,7 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
             fmx_str_push_i64(out, try_id);
             fmx_str_push_cstr(out, ".is_ok)) {\n");
-            if err_var_pos >= 0 {
+            if err_var_pos >= 0 && catch_arm_uses_binding(stream, src, p, err_var_pos) {
                 emit_indent(out, depth + 1);
                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
                 emit_tok_text(stream, src, out, err_var_pos);
@@ -2692,7 +2800,7 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
             fmx_str_push_cstr(out, "if (FMX_UNLIKELY(!__fmx_try_");
             fmx_str_push_i64(out, try_id);
             fmx_str_push_cstr(out, ".is_ok)) {\n");
-            if err_var_pos >= 0 {
+            if err_var_pos >= 0 && catch_arm_uses_binding(stream, src, p, err_var_pos) {
                 emit_indent(out, depth + 2);
                 fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED auto ");
                 emit_tok_text(stream, src, out, err_var_pos);
@@ -2715,9 +2823,9 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
                     p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
                     emit_indent(out, depth + 2);
                     emit_tok_text(stream, src, out, name_pos);
-                    fmx_str_push_cstr(out, " = (");
-                    fmx_str_push_handle(out, fb_buf);
-                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_push_cstr(out, " = ");
+                    emit_assign_paren_value(out, fb_buf);
+                    fmx_str_push_cstr(out, ";\n");
                     fmx_str_free(fb_buf);
                 }
             }
@@ -2804,9 +2912,9 @@ fn emit_scalar_eq_init(stream: i64, src: i64,
                     p = emit_expr_ctx(stream, src, fb_buf, p, ctx, fc, locals_head, cur_top);
                     emit_indent(out, depth + 2);
                     emit_c_ident(stream, src, out, name_pos);
-                    fmx_str_push_cstr(out, " = (");
-                    fmx_str_push_handle(out, fb_buf);
-                    fmx_str_push_cstr(out, ");\n");
+                    fmx_str_push_cstr(out, " = ");
+                    emit_assign_paren_value(out, fb_buf);
+                    fmx_str_push_cstr(out, ";\n");
                     fmx_str_free(fb_buf);
                 }
             }
