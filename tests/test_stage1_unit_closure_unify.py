@@ -59,7 +59,7 @@ class UnitAndClosureContractTests(unittest.TestCase):
         c23_stmt_text = (SRC_DIR / "emit_c23_stmt.fmx").read_text(encoding="utf-8")
         self.assertIn("core_is_unit_type_tok(stream, src, fc_res_ok(fc))", c23_stmt_text)
         self.assertIn("core_is_unit_type_tok(stream, src, ok_tp)", c23_stmt_text)
-        self.assertIn('else if tok_is_kw(stream, src, p, "unit") {', c23_stmt_text)
+        self.assertIn('else if fc2_tok_eq_cstr(stream, src, p, "unit") {', c23_stmt_text)
 
         emit_c23_text = (SRC_DIR / "emit_c23.fmx").read_text(encoding="utf-8")
         self.assertIn("!core_is_unit_type_tok(stream, src, ret_pos)", emit_c23_text)
