@@ -50,7 +50,8 @@ fn fc2_fact_unwrap_idx_cast(m: FcoreV2Module, toks: i64, src: i64, eid: i64) -> 
     var cur: i64 = eid;
     if cur >= 0 && fc2_expr_op(m, expr_id_new(cur)) == FC2_EXPR_CAST {
         let tpos: i64 = fc2_expr_aux(m, expr_id_new(cur));
-        if tpos >= 0 && (tok_is_kw(toks, src, tpos, "i64") || tok_is_kw(toks, src, tpos, "usize") || tok_is_kw(toks, src, tpos, "u64")) {
+        let cprim: i64 = fc2_parse_int_suffix_prim(toks, src, tpos, tpos + 1);
+        if cprim == ABI_PRIM_I64 || cprim == ABI_PRIM_USIZE || cprim == ABI_PRIM_U64 {
             let inner: ExprId = fc2_expr_lhs(m, expr_id_new(cur));
             if expr_id_is_valid(inner) {
                 cur = inner.idx;
@@ -354,20 +355,18 @@ fn core_env_has_idx_lt_arr(env: i64, env_head: i64, toks: i64, src: i64, idx_pos
 }
 
 fn core_match_slice_len_tok(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 using (FFI) {
-    var s: i64 = raw_s;
-    var e: i64 = raw_e;
-    while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
-        s += 1;
-        e -= 1;
-    }
-    let n: i64 = e - s;
-    if (n != 3 && n != 5) || tok_kind(toks, s) != TOK_IDENT || tok_kind(toks, s + 1) != TOK_DOT || !tok_is_kw(toks, src, s + 2, "len") {
+    if raw_s >= raw_e {
         return -1;
     }
-    if n == 3 || (tok_is_kw(toks, src, s + 3, "as") && (tok_is_kw(toks, src, s + 4, "i64") || tok_is_kw(toks, src, s + 4, "usize") || tok_is_kw(toks, src, s + 4, "u64"))) {
-        return s;
+    var m: FcoreV2Module = fc2_module_new();
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin_strict(inout m, toks, src, raw_s, raw_e, -1, inout root_id, 0, 0);
+    var res: i64 = -1;
+    if root_id >= 0 && np == raw_e {
+        res = fc2_fact_slice_len_tok(m, toks, src, root_id, true);
     }
-    return -1;
+    fc2_module_free(m);
+    return res;
 }
 
 fn core_env_is_var_le_slice(env: i64, env_head: i64, toks: i64, src: i64, var_pos: i64, sl_pos: i64) -> bool using (FFI) {
@@ -850,52 +849,35 @@ fn core_collect_guard_facts(toks: i64, src: i64, raw_s: i64, raw_e: i64, env: i6
     return core_collect_guard_facts_ext(toks, src, raw_s, raw_e, env, env_head, false);
 }
 
-fn core_eval_index_interval(
+fn core_eval_index_interval_ir(
+    m: FcoreV2Module,
     toks: i64,
     src: i64,
-    raw_s: i64,
-    raw_e: i64,
+    eid: i64,
     env: i64,
     cur_env: i64,
     depth: i64,
     inout out_lo: i64,
     inout out_hi: i64
 ) -> bool using (FFI) {
-    while true {
-        if depth > 8 || raw_s >= raw_e {
-            return false;
-        }
-        var s: i64 = raw_s;
-        var e: i64 = raw_e;
-        while s < e && tok_kind(toks, s) == TOK_LPAREN && core_skip_balanced(toks, s, TOK_LPAREN, TOK_RPAREN) == e {
-            s += 1;
-            e -= 1;
-        }
-        if s >= e {
-            return false;
-        }
-        // Safe non-wrapping cast: `<expr> as <int_type>` when inner interval is already non-negative and fits target
-        if e - s >= 3 && tok_is_kw(toks, src, e - 2, "as") && tok_kind(toks, e - 1) == TOK_IDENT {
+    if depth > 8 || eid < 0 {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(m, expr_id_new(eid));
+    // Safe non-wrapping cast: `<expr> as <int_type>` when inner interval is already non-negative and fits target
+    if op == FC2_EXPR_CAST {
+        let tpos: i64 = fc2_expr_aux(m, expr_id_new(eid));
+        let inner: ExprId = fc2_expr_lhs(m, expr_id_new(eid));
+        if tpos >= 0 && expr_id_is_valid(inner) {
             var ilo: i64 = 0;
             var ihi: i64 = 0;
-            if core_eval_index_interval(toks, src, s, e - 2, env, cur_env, depth + 1, inout ilo, inout ihi) {
+            if core_eval_index_interval_ir(m, toks, src, inner.idx, env, cur_env, depth + 1, inout ilo, inout ihi) {
                 if ilo >= 0 {
-                    if tok_is_kw(toks, src, e - 1, "usize") || tok_is_kw(toks, src, e - 1, "u64") || tok_is_kw(toks, src, e - 1, "i64") {
-                        out_lo = ilo;
-                        out_hi = ihi;
-                        return true;
-                    }
-                    if tok_is_kw(toks, src, e - 1, "u32") && ihi <= 4294967295 {
-                        out_lo = ilo;
-                        out_hi = ihi;
-                        return true;
-                    }
-                    if tok_is_kw(toks, src, e - 1, "u16") && ihi <= 65535 {
-                        out_lo = ilo;
-                        out_hi = ihi;
-                        return true;
-                    }
-                    if tok_is_kw(toks, src, e - 1, "u8") && ihi <= 255 {
+                    let cprim: i64 = fc2_parse_int_suffix_prim(toks, src, tpos, tpos + 1);
+                    if cprim == ABI_PRIM_USIZE || cprim == ABI_PRIM_U64 || cprim == ABI_PRIM_I64
+                        || (cprim == ABI_PRIM_U32 && ihi <= 4294967295)
+                        || (cprim == ABI_PRIM_U16 && ihi <= 65535)
+                        || (cprim == ABI_PRIM_U8 && ihi <= 255) {
                         out_lo = ilo;
                         out_hi = ihi;
                         return true;
@@ -903,75 +885,73 @@ fn core_eval_index_interval(
                 }
             }
         }
-        // 1. Exact constant integer expression `[c, c]`
-        let scratch: i64 = fmx_ast_new();
-        let ev: i64 = core_eval_const_int(toks, src, s, e, env, cur_env, scratch);
-        var is_const: bool = false;
-        var cval: i64 = 0;
-        if fmx_ast_tag(scratch, ev) != 0 && fmx_ast_b(scratch, ev) == e {
-            is_const = true;
-            cval = fmx_ast_a(scratch, ev);
-        }
-        fmx_ast_free(scratch);
-        if is_const {
-            out_lo = cval;
-            out_hi = cval;
-            return true;
-        }
-        // 2. Bitmask expression `expr & M` -> `[0, M]`
-        let bm: i64 = core_eval_bitmask_upper_bound(toks, src, s, e);
-        if bm >= 0 {
-            out_lo = 0;
-            out_hi = bm;
-            return true;
-        }
-        // 3. Single identifier with proven `[lo, ub]`
-        if s + 1 == e && tok_kind(toks, s) == TOK_IDENT {
-            let ub: i64 = core_env_lookup_bitmask_max(env, cur_env, toks, src, s);
-            if ub >= 0 {
-                let lb: i64 = core_env_lookup_interval_lo(env, cur_env, toks, src, s);
-                out_lo = lb;
-                out_hi = ub;
+        return false;
+    }
+    // 1. Exact constant integer literal `[c, c]`
+    if op == FC2_EXPR_CONST_INT {
+        let cval: i64 = fc2_expr_aux(m, expr_id_new(eid));
+        out_lo = cval;
+        out_hi = cval;
+        return true;
+    }
+    // 2. Single identifier with constant value or proven `[lo, ub]` in env
+    if op == FC2_EXPR_IDENT {
+        let id_pos: i64 = fc2_expr_aux(m, expr_id_new(eid));
+        if env >= 0 && cur_env >= 0 {
+            let entry: i64 = core_env_lookup(env, cur_env, toks, src, id_pos);
+            if entry >= 0 && fmx_ast_b(env, entry) == 0 {
+                let cval: i64 = fmx_ast_a(env, entry);
+                out_lo = cval;
+                out_hi = cval;
                 return true;
+            }
+        }
+        let ub: i64 = core_env_lookup_bitmask_max(env, cur_env, toks, src, id_pos);
+        if ub >= 0 {
+            let lb: i64 = core_env_lookup_interval_lo(env, cur_env, toks, src, id_pos);
+            out_lo = lb;
+            out_hi = ub;
+            return true;
+        }
+        return false;
+    }
+    // 3. Binary `+`, `-`, `*`, `&`
+    if op == FC2_EXPR_BINOP {
+        let bop: i64 = fc2_expr_aux(m, expr_id_new(eid));
+        let lid: ExprId = fc2_expr_lhs(m, expr_id_new(eid));
+        let rid: i64 = fc2_expr_rhs(m, expr_id_new(eid)).idx;
+        if !expr_id_is_valid(lid) || rid < 0 {
+            return false;
+        }
+        if bop == TOK_AMP {
+            if fc2_expr_op(m, expr_id_new(rid)) == FC2_EXPR_CONST_INT {
+                let mval: i64 = fc2_expr_aux(m, expr_id_new(rid));
+                if mval >= 0 {
+                    out_lo = 0;
+                    out_hi = mval;
+                    return true;
+                }
+            }
+            if fc2_expr_op(m, lid) == FC2_EXPR_CONST_INT {
+                let mval: i64 = fc2_expr_aux(m, lid);
+                if mval >= 0 {
+                    out_lo = 0;
+                    out_hi = mval;
+                    return true;
+                }
             }
             return false;
         }
-        // 4. Top-level binary `+`, `-`, or `*` (right-to-left for left-associativity)
-        var split: i64 = -1;
-        var split_op: i64 = 0;
-        var split_mul: i64 = -1;
-        var par: i64 = 0;
-        var brk: i64 = 0;
-        var p: i64 = s;
-        while p < e {
-            let k: i64 = tok_kind(toks, p);
-            if k == TOK_LPAREN { par += 1; }
-            else if k == TOK_RPAREN && par > 0 { par -= 1; }
-            else if k == TOK_LBRACKET { brk += 1; }
-            else if k == TOK_RBRACKET && brk > 0 { brk -= 1; }
-            else if par == 0 && brk == 0 && p > s {
-                if k == TOK_PLUS || k == TOK_MINUS {
-                    split = p;
-                    split_op = k;
-                } else if k == TOK_STAR {
-                    split_mul = p;
-                }
-            }
-            p += 1;
-        }
-        if split < 0 && split_mul >= 0 {
-            split = split_mul;
-            split_op = TOK_STAR;
-        }
-        if split > s && split + 1 < e {
+        if bop == TOK_PLUS || bop == TOK_MINUS || bop == TOK_STAR {
             var llo: i64 = 0;
             var lhi: i64 = 0;
             var rlo: i64 = 0;
             var rhi: i64 = 0;
-            if core_eval_index_interval(toks, src, s, split, env, cur_env, depth + 1, inout llo, inout lhi) && core_eval_index_interval(toks, src, split + 1, e, env, cur_env, depth + 1, inout rlo, inout rhi) {
+            if core_eval_index_interval_ir(m, toks, src, lid.idx, env, cur_env, depth + 1, inout llo, inout lhi)
+                && core_eval_index_interval_ir(m, toks, src, rid, env, cur_env, depth + 1, inout rlo, inout rhi) {
                 let liv: Bv64Interval = bv64_iv_make(llo, lhi);
                 let riv: Bv64Interval = bv64_iv_make(rlo, rhi);
-                if split_op == TOK_PLUS {
+                if bop == TOK_PLUS {
                     if llo >= 0 && rlo >= 0 {
                         let res: Bv64Interval = bv64_iv_add(liv, riv);
                         if !bv64_iv_is_bot(res) && !bv64_iv_is_top(res) && res.lo >= 0 {
@@ -980,7 +960,7 @@ fn core_eval_index_interval(
                             return true;
                         }
                     }
-                } else if split_op == TOK_MINUS {
+                } else if bop == TOK_MINUS {
                     // Soundness: NEVER eliminate unsigned/signed subtraction without proven `llo >= rhi`
                     if llo >= rhi && rlo >= 0 {
                         let res: Bv64Interval = bv64_iv_sub(liv, riv);
@@ -990,7 +970,7 @@ fn core_eval_index_interval(
                             return true;
                         }
                     }
-                } else if split_op == TOK_STAR {
+                } else if bop == TOK_STAR {
                     if llo >= 0 && rlo >= 0 {
                         let res: Bv64Interval = bv64_iv_mul(liv, riv);
                         if !bv64_iv_is_bot(res) && !bv64_iv_is_top(res) && res.lo >= 0 {
@@ -1002,9 +982,56 @@ fn core_eval_index_interval(
                 }
             }
         }
-        return false;
     }
     return false;
+}
+
+fn core_eval_index_interval(
+    toks: i64,
+    src: i64,
+    raw_s: i64,
+    raw_e: i64,
+    env: i64,
+    cur_env: i64,
+    depth: i64,
+    inout out_lo: i64,
+    inout out_hi: i64
+) -> bool using (FFI) {
+    if depth > 8 || raw_s >= raw_e {
+        return false;
+    }
+    // 1. Exact constant integer expression `[c, c]`
+    let scratch: i64 = fmx_ast_new();
+    let ev: i64 = core_eval_const_int(toks, src, raw_s, raw_e, env, cur_env, scratch);
+    var is_const: bool = false;
+    var cval: i64 = 0;
+    if fmx_ast_tag(scratch, ev) != 0 && fmx_ast_b(scratch, ev) == raw_e {
+        is_const = true;
+        cval = fmx_ast_a(scratch, ev);
+    }
+    fmx_ast_free(scratch);
+    if is_const {
+        out_lo = cval;
+        out_hi = cval;
+        return true;
+    }
+    // 2. Bitmask expression `expr & M` -> `[0, M]`
+    let bm: i64 = core_eval_bitmask_upper_bound(toks, src, raw_s, raw_e);
+    if bm >= 0 {
+        out_lo = 0;
+        out_hi = bm;
+        return true;
+    }
+    // 3. Parse once into FcoreV2 IR and evaluate recursively
+    var m: FcoreV2Module = fc2_module_new();
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin_strict(inout m, toks, src, raw_s, raw_e, -1, inout root_id, 0, 0);
+    var ok: bool = false;
+    if root_id >= 0 && np == raw_e {
+        ok = core_eval_index_interval_ir(m, toks, src, root_id, env, cur_env, depth, inout out_lo, inout out_hi);
+    }
+    fc2_module_free(m);
+    return ok;
 }
 
 fn core_prove_bounds_assert(
