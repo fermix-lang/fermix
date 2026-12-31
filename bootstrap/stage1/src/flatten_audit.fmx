@@ -237,7 +237,7 @@ fn flatten_collect_extern_fns(v2: FcoreV2Module, ext_arr: i64, egen_arr: i64, in
 }
 
 fn flatten_is_extern_fn(toks: i64, src: i64, ext_arr: i64, ext_count: i64, tok_pos: i64) -> bool using (FFI) {
-    if tok_pos < 0 || tok_kind(toks, tok_pos) != TOK_IDENT {
+    if tok_pos < 0 {
         return false;
     }
     var i: i64 = 0;
@@ -294,34 +294,28 @@ fn flatten_parse_extra_using_mask(v2: FcoreV2Module, toks: i64, src: i64, name_p
 }
 
 fn flatten_fixed_array_len(toks: i64, src: i64, arr_type_tok: i64) -> i64 using (FFI) {
-    if arr_type_tok < 0 || tok_kind(toks, arr_type_tok) != TOK_LBRACKET {
+    if arr_type_tok < 0 {
         return -1;
     }
-    let rb: i64 = skip_slice_type(toks, src, arr_type_tok);
-    var q: i64 = arr_type_tok + 1;
-    var depth: i64 = 0;
-    while q < rb - 1 {
-        let tk: i64 = tok_kind(toks, q);
-        if tk == TOK_LBRACKET || tk == TOK_LPAREN {
-            depth += 1;
-        } else if tk == TOK_RBRACKET || tk == TOK_RPAREN {
-            if depth > 0 { depth -= 1; }
-        } else if tk == TOK_SEMI && depth == 0 {
-            if tok_kind(toks, q + 1) == TOK_INT && q + 2 == rb - 1 {
-                return fmx_ast_c(toks, q + 1);
-            }
-            let scratch: i64 = fmx_ast_new();
-            let ev: i64 = core_eval_module_const_int(toks, src, q + 1, rb - 1, -1, scratch);
-            var res: i64 = -1;
-            if fmx_ast_tag(scratch, ev) != 0 {
-                res = fmx_ast_a(scratch, ev);
-            }
-            fmx_ast_free(scratch);
-            return res;
-        }
-        q += 1;
+    let len_pos: i64 = core_fixed_array_len_pos(toks, src, arr_type_tok);
+    if len_pos < 0 {
+        return -1;
     }
-    return -1;
+    let rb: i64 = core_skip_fixed_array_type(toks, src, arr_type_tok);
+    if len_pos + 1 == rb - 1 {
+        let lit_v: i64 = core_fixed_array_len_val(toks, src, arr_type_tok);
+        if lit_v >= 0 {
+            return lit_v;
+        }
+    }
+    let scratch: i64 = fmx_ast_new();
+    let ev: i64 = core_eval_module_const_int(toks, src, len_pos, rb - 1, -1, scratch);
+    var res: i64 = -1;
+    if fmx_ast_tag(scratch, ev) != 0 {
+        res = fmx_ast_a(scratch, ev);
+    }
+    fmx_ast_free(scratch);
+    return res;
 }
 
 
@@ -565,14 +559,14 @@ fn flatten_match_slice_len(toks: i64, src: i64, raw_s: i64, raw_e: i64) -> i64 u
 }
 
 fn flatten_is_unsigned_type_tok(toks: i64, src: i64, tp: i64) -> bool using (FFI) {
-    if tp < 0 || tok_kind(toks, tp) != TOK_IDENT {
+    if tp < 0 {
         return false;
     }
-    return prescan_is_kw_str(toks, src, tp, "usize")
-        || prescan_is_kw_str(toks, src, tp, "u8")
-        || prescan_is_kw_str(toks, src, tp, "u16")
-        || prescan_is_kw_str(toks, src, tp, "u32")
-        || prescan_is_kw_str(toks, src, tp, "u64");
+    return fc2_tok_eq_cstr(toks, src, tp, "usize")
+        || fc2_tok_eq_cstr(toks, src, tp, "u8")
+        || fc2_tok_eq_cstr(toks, src, tp, "u16")
+        || fc2_tok_eq_cstr(toks, src, tp, "u32")
+        || fc2_tok_eq_cstr(toks, src, tp, "u64");
 }
 
 fn flatten_cond_has_nonneg(toks: i64, src: i64, start_p: i64, end_p: i64, var_tok: i64) -> bool using (FFI) {
@@ -2101,11 +2095,9 @@ fn flatten_analyze_call_site(
             let rp: i64 = prescan_dot_enum_closure_rp_end(toks, q + 1);
             var ap: i64 = q + 2;
             while ap < rp - 1 {
-                if tok_kind(toks, ap) == TOK_IDENT {
-                    let asym: i64 = flatten_find_sym(g, ap);
-                    if flatten_sym_is_raw_ptr(g, asym) {
-                        flatten_raise_esc(inout fa, asym, FLATTEN_ESC_GLOBAL, ap);
-                    }
+                let asym: i64 = flatten_find_sym(g, ap);
+                if flatten_sym_is_raw_ptr(g, asym) {
+                    flatten_raise_esc(inout fa, asym, FLATTEN_ESC_GLOBAL, ap);
                 }
                 ap += 1;
             }
