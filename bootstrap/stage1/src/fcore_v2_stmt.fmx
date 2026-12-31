@@ -34,9 +34,14 @@ const FC2_STMT_LET_TUPLE: i64 = 18;
 const FC2_STMT_ERASED: i64 = 19;
 const FC2_STMT_INOUT_BIND: i64 = 20;
 const FC2_STMT_LET_STRUCT: i64 = 21;
+const FC2_STMT_COMPTIME_IF: i64 = 22;
+const FC2_STMT_COMPTIME_FOR: i64 = 23;
+const FC2_STMT_ASM: i64 = 24;
+const FC2_STMT_CONST_LOCAL: i64 = 25;
+const FC2_STMT_RAW_BLOCK: i64 = 26;
 
 const FC2_STMT_KIND_MIN: i64 = 1;
-const FC2_STMT_KIND_MAX: i64 = 21;
+const FC2_STMT_KIND_MAX: i64 = 26;
 
 // ---- Binding Mutability Flags (FC2_STMT_LET aux word) ----
 const FC2_LET_IMMUT: i64 = 0;
@@ -320,6 +325,52 @@ fn fc2_stmt_push_comptime_block(inout a: Fc2StmtArena, body_blk: BlockId) -> Stm
     return fc2_stmt_push_raw(inout a, FC2_STMT_COMPTIME_BLOCK, body_blk.idx, 0, 0, 0);
 }
 
+fn fc2_stmt_push_comptime_if(
+    inout a: Fc2StmtArena,
+    cond: StmtExprRef,
+    then_blk: BlockId,
+    else_blk: BlockId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_COMPTIME_IF, cond.idx, then_blk.idx, else_blk.idx, 0);
+}
+
+fn fc2_stmt_push_comptime_for(
+    inout a: Fc2StmtArena,
+    var_sym: StmtSymId,
+    iter_expr: StmtExprRef,
+    body_blk: BlockId,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_COMPTIME_FOR, var_sym.idx, iter_expr.idx, body_blk.idx, 0);
+}
+
+fn fc2_stmt_push_asm(
+    inout a: Fc2StmtArena,
+    asm_expr: StmtExprRef,
+    clobber_sym: StmtSymId,
+    is_volatile: i64,
+) -> StmtId using (FFI) {
+    let flags: i64 = if is_volatile != 0 { 1 } else { 0 };
+    return fc2_stmt_push_raw(inout a, FC2_STMT_ASM, asm_expr.idx, clobber_sym.idx, flags, flags);
+}
+
+fn fc2_stmt_push_const_local(
+    inout a: Fc2StmtArena,
+    sym: StmtSymId,
+    ty: StmtTypeRef,
+    init_expr: StmtExprRef,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_CONST_LOCAL, sym.idx, ty.idx, init_expr.idx, FC2_LET_IMMUT);
+}
+
+fn fc2_stmt_push_raw_block(
+    inout a: Fc2StmtArena,
+    body_blk: BlockId,
+    tag_sym: StmtSymId,
+    flags: i64,
+) -> StmtId using (FFI) {
+    return fc2_stmt_push_raw(inout a, FC2_STMT_RAW_BLOCK, body_blk.idx, tag_sym.idx, 0, flags);
+}
+
 // ---- Block Builders ----
 fn fc2_stmt_block_begin(a: Fc2StmtArena) -> i64 {
     return a.n_block_items;
@@ -373,6 +424,80 @@ fn fc2_block_item(a: Fc2StmtArena, bid: BlockId, offset: i64) -> StmtId using (F
     let idx: i64 = first + offset;
     if idx < 0 || idx >= a.n_block_items { return stmt_id_none(); }
     return stmt_id_new(fmx_ast_tag(a.block_items, idx));
+}
+
+// ---- Structured Query Helpers ----
+fn fc2_stmt_is_control_flow(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    let kind: i64 = fc2_stmt_kind(a, sid);
+    return kind == FC2_STMT_IF
+        || kind == FC2_STMT_WHILE
+        || kind == FC2_STMT_RETURN
+        || kind == FC2_STMT_BREAK
+        || kind == FC2_STMT_CONTINUE
+        || kind == FC2_STMT_FOR_RANGE
+        || kind == FC2_STMT_MATCH_STMT
+        || kind == FC2_STMT_LOOP_LABELED
+        || kind == FC2_STMT_COMPTIME_IF
+        || kind == FC2_STMT_COMPTIME_FOR;
+}
+
+fn fc2_stmt_is_comptime(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    let kind: i64 = fc2_stmt_kind(a, sid);
+    return kind == FC2_STMT_COMPTIME_BLOCK
+        || kind == FC2_STMT_COMPTIME_IF
+        || kind == FC2_STMT_COMPTIME_FOR
+        || kind == FC2_STMT_CONST_LOCAL;
+}
+
+fn fc2_stmt_has_label(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    if !fc2_stmt_is_valid(a, sid) { return false; }
+    let kind: i64 = fmx_ast_tag(a.stmts, sid.idx);
+    if kind == FC2_STMT_LOOP_LABELED {
+        let p0: i64 = fmx_ast_a(a.stmts, sid.idx);
+        return p0 >= 0 && p0 < a.n_syms;
+    }
+    if kind == FC2_STMT_RAW_BLOCK {
+        let p1: i64 = fmx_ast_b(a.stmts, sid.idx);
+        return p1 >= 0 && p1 < a.n_syms;
+    }
+    return false;
+}
+
+fn fc2_stmt_label_sym(a: Fc2StmtArena, sid: StmtId) -> StmtSymId using (FFI) {
+    if !fc2_stmt_is_valid(a, sid) { return stmt_sym_id_none(); }
+    let kind: i64 = fmx_ast_tag(a.stmts, sid.idx);
+    if kind == FC2_STMT_LOOP_LABELED {
+        let p0: i64 = fmx_ast_a(a.stmts, sid.idx);
+        if p0 >= 0 && p0 < a.n_syms { return stmt_sym_id_new(p0); }
+        return stmt_sym_id_none();
+    }
+    if kind == FC2_STMT_RAW_BLOCK {
+        let p1: i64 = fmx_ast_b(a.stmts, sid.idx);
+        if p1 >= 0 && p1 < a.n_syms { return stmt_sym_id_new(p1); }
+        return stmt_sym_id_none();
+    }
+    return stmt_sym_id_none();
+}
+
+fn fc2_stmt_is_binding(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    let kind: i64 = fc2_stmt_kind(a, sid);
+    return kind == FC2_STMT_LET
+        || kind == FC2_STMT_LET_TUPLE
+        || kind == FC2_STMT_LET_STRUCT
+        || kind == FC2_STMT_INOUT_BIND
+        || kind == FC2_STMT_CONST_LOCAL;
+}
+
+fn fc2_stmt_is_block_like(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    let kind: i64 = fc2_stmt_kind(a, sid);
+    return kind == FC2_STMT_BLOCK
+        || kind == FC2_STMT_UNSAFE_SCOPED
+        || kind == FC2_STMT_COMPTIME_BLOCK
+        || kind == FC2_STMT_RAW_BLOCK;
+}
+
+fn fc2_stmt_is_asm(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    return fc2_stmt_kind(a, sid) == FC2_STMT_ASM;
 }
 
 // ---- Structural Verifier ----
@@ -450,6 +575,24 @@ fn fc2_stmt_verify(a: Fc2StmtArena) -> bool using (FFI) {
             if p1 != -1 && (p1 < 0 || p1 >= a.n_syms) { return false; }
         } else if kind == FC2_STMT_COMPTIME_BLOCK {
             if p0 < 0 || p0 >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_COMPTIME_IF {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 < 0 || p1 >= a.n_blocks { return false; }
+            if p2 != -1 && (p2 < 0 || p2 >= a.n_blocks) { return false; }
+        } else if kind == FC2_STMT_COMPTIME_FOR {
+            if p0 < 0 || p0 >= a.n_syms { return false; }
+            if p1 < 0 || p1 >= a.n_exprs { return false; }
+            if p2 < 0 || p2 >= a.n_blocks { return false; }
+        } else if kind == FC2_STMT_ASM {
+            if p0 < 0 || p0 >= a.n_exprs { return false; }
+            if p1 != -1 && (p1 < 0 || p1 >= a.n_syms) { return false; }
+        } else if kind == FC2_STMT_CONST_LOCAL {
+            if p0 < 0 || p0 >= a.n_syms { return false; }
+            if p1 < 0 || p1 >= a.n_types { return false; }
+            if p2 < 0 || p2 >= a.n_exprs { return false; }
+        } else if kind == FC2_STMT_RAW_BLOCK {
+            if p0 < 0 || p0 >= a.n_blocks { return false; }
+            if p1 != -1 && (p1 < 0 || p1 >= a.n_syms) { return false; }
         }
         si = si + 1;
     }
@@ -637,6 +780,64 @@ fn fc2_stmt_emit_c23(
         fmx_str_push_cstr(out, ";\n");
         return true;
     } else if kind == FC2_STMT_BLOCK {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "{\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p0), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    } else if kind == FC2_STMT_COMPTIME_IF {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "/* comptime */ if (");
+        if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, ") {\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p1), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        if p2 != -1 {
+            fmx_str_push_cstr(out, "} else {\n");
+            if !fc2_stmt_emit_block_c23(a, block_id_new(p2), out, indent + 1, depth + 1) {
+                return false;
+            }
+            fc2_stmt_emit_indent(out, indent);
+        }
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    } else if kind == FC2_STMT_COMPTIME_FOR {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "/* comptime for */\n");
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "{\n");
+        if !fc2_stmt_emit_block_c23(a, block_id_new(p2), out, indent + 1, depth + 1) {
+            return false;
+        }
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "}\n");
+        return true;
+    } else if kind == FC2_STMT_ASM {
+        fc2_stmt_emit_indent(out, indent);
+        if p2 != 0 {
+            fmx_str_push_cstr(out, "__asm__ volatile (");
+        } else {
+            fmx_str_push_cstr(out, "__asm__ (");
+        }
+        if !fc2_stmt_emit_expr(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, ");\n");
+        return true;
+    } else if kind == FC2_STMT_CONST_LOCAL {
+        fc2_stmt_emit_indent(out, indent);
+        fmx_str_push_cstr(out, "const ");
+        if !fc2_stmt_emit_type(a, p1, out) { return false; }
+        fmx_str_push_cstr(out, " ");
+        if !fc2_stmt_emit_sym(a, p0, out) { return false; }
+        fmx_str_push_cstr(out, " = ");
+        if !fc2_stmt_emit_expr(a, p2, out) { return false; }
+        fmx_str_push_cstr(out, ";\n");
+        return true;
+    } else if kind == FC2_STMT_RAW_BLOCK {
         fc2_stmt_emit_indent(out, indent);
         fmx_str_push_cstr(out, "{\n");
         if !fc2_stmt_emit_block_c23(a, block_id_new(p0), out, indent + 1, depth + 1) {
