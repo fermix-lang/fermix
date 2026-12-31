@@ -83,7 +83,7 @@ fn ei_is_dot_bracket_type(stream: i64, p: i64, end: i64) -> bool using (FFI) {
     return fc2_is_dot_at(stream, p)
         && fc2_is_lbracket_at(stream, p + 1)
         && fc2_is_ident_at(stream, p + 2)
-        && tok_kind(stream, p + 3) == TOK_RBRACKET;
+        && fc2_is_rbracket_at(stream, p + 3);
 }
 
 fn ei_is_pure_int_lit(stream: i64, src: i64, s: i64, e: i64, allow_plus: bool) -> bool using (FFI) {
@@ -92,7 +92,7 @@ fn ei_is_pure_int_lit(stream: i64, src: i64, s: i64, e: i64, allow_plus: bool) -
         return false;
     }
     var parse_s: i64 = s;
-    if n == 2 && allow_plus && tok_kind(stream, s) == TOK_PLUS {
+    if n == 2 && allow_plus && fc2_is_plus_at(stream, s) {
         parse_s = s + 1;
     }
     if parse_s + 1 < e && tok_num_suffix_pos(stream, src, parse_s) >= 0 {
@@ -410,18 +410,24 @@ fn infer_postfix_chain_type(
 fn find_infer_expr_end(stream: i64, src: i64, pos: i64) -> i64 using (FFI) {
     var p: i64 = pos;
     while true {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF || k == TOK_SEMI || k == TOK_COMMA || k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE || k == TOK_QUESTION {
+        if fc2_is_eof_at(stream, p) || fc2_is_semi_at(stream, p) || fc2_is_comma_at(stream, p) || fc2_is_rparen_at(stream, p) || fc2_is_rbracket_at(stream, p) || fc2_is_rbrace_at(stream, p) || fc2_is_question_at(stream, p) {
             return p;
         }
-        if k == TOK_IDENT {
+        if fc2_is_ident_at(stream, p) {
             let off: i64 = fmx_ast_a(stream, p);
             let len: i64 = fmx_ast_b(stream, p) - off;
             if ei_slice_eq(src, off, len, "catch") || ei_slice_eq(src, off, len, "orelse") {
                 return p;
             }
         }
-        let next_p: i64 = ei_skip_any_group(stream, p, k);
+        var next_p: i64 = -1;
+        if fc2_is_lbrace_at(stream, p) {
+            next_p = ei_skip_any_group(stream, p, TOK_LBRACE);
+        } else if fc2_is_lparen_at(stream, p) {
+            next_p = ei_skip_any_group(stream, p, TOK_LPAREN);
+        } else if fc2_is_lbracket_at(stream, p) {
+            next_p = ei_skip_any_group(stream, p, TOK_LBRACKET);
+        }
         if next_p >= 0 {
             p = next_p;
         } else {
@@ -630,10 +636,8 @@ fn infer_match_arm_bind_type(pm: FcoreV2Module, pid: i64, ctx: i64, stream: i64,
 fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i64, locals_head: i64) -> i64 using (FFI) {
     while true {
     var p: i64 = start;
-    var k: i64 = TOK_EOF;
     while p < end {
-        k = tok_kind(stream, p);
-        if k != TOK_MINUS && k != TOK_PLUS && k != TOK_TILDE {
+        if !fc2_is_minus_at(stream, p) && !fc2_is_plus_at(stream, p) && !fc2_is_tilde_at(stream, p) {
             break;
         }
         p += 1;
@@ -641,7 +645,7 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
     if p >= end {
         return -1;
     }
-    if k == TOK_IDENT {
+    if fc2_is_ident_at(stream, p) {
         let poff: i64 = fmx_ast_a(stream, p);
         let plen: i64 = fmx_ast_b(stream, p) - poff;
         if fc2_is_lparen_at(stream, p + 1) && (ei_slice_eq(src, poff, plen, "reduce_add") || ei_slice_eq(src, poff, plen, "simd_reduce_add")) {
@@ -879,34 +883,34 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
         }
         return -1;
     }
-    if k == TOK_BANG {
+    if fc2_is_bang_at(stream, p) {
         return INFER_TY_BOOL;
     }
-    if k == TOK_LPAREN {
+    if fc2_is_lparen_at(stream, p) {
         let rp: i64 = core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
         if rp == end {
             return infer_expr_type_range(stream, src, p + 1, rp - 1, ctx, fc, locals_head);
         }
         return -1;
     }
-    if k == TOK_INT {
+    if fc2_is_int_at(stream, p) {
         let sp: i64 = tok_num_suffix_pos(stream, src, p);
         if sp >= 0 {
             return sp;
         }
         return INFER_TY_I64;
     }
-    if k == TOK_FLOAT {
+    if fc2_is_float_at(stream, p) {
         let sp: i64 = tok_num_suffix_pos(stream, src, p);
         if sp >= 0 {
             return sp;
         }
         return INFER_TY_F64;
     }
-    if k == TOK_STR {
+    if fc2_is_str_at(stream, p) {
         return INFER_TY_STR;
     }
-    if k == TOK_AT && p + 1 < end {
+    if fc2_is_at_at(stream, p) && p + 1 < end {
         if fc2_is_ident_at(stream, p + 1) {
             let aoff: i64 = fmx_ast_a(stream, p + 1);
             let alen: i64 = fmx_ast_b(stream, p + 1) - aoff;
@@ -1037,18 +1041,24 @@ fn infer_expr_type_range(stream: i64, src: i64, start: i64, end: i64, ctx: i64, 
     var last_as_tp: i64 = -1;
     var has_bool_op: bool = false;
     while p < end {
-        let k: i64 = tok_kind(stream, p);
-        if k == TOK_EOF {
+        if fc2_is_eof_at(stream, p) {
             break;
         }
-        let next_p: i64 = ei_skip_any_group(stream, p, k);
-        if next_p >= 0 {
-            p = next_p;
+        if fc2_is_lbrace_at(stream, p) {
+            p = ei_skip_any_group(stream, p, TOK_LBRACE);
             continue;
         }
-        if k == TOK_EQEQ || k == TOK_NE || k == TOK_LT || k == TOK_LE || k == TOK_GE || k == TOK_ANDAND || k == TOK_OROR {
+        if fc2_is_lparen_at(stream, p) {
+            p = ei_skip_any_group(stream, p, TOK_LPAREN);
+            continue;
+        }
+        if fc2_is_lbracket_at(stream, p) {
+            p = ei_skip_any_group(stream, p, TOK_LBRACKET);
+            continue;
+        }
+        if fc2_is_bool_binop_at(stream, p) && !fc2_is_gt_at(stream, p) {
             has_bool_op = true;
-        } else if k == TOK_IDENT {
+        } else if fc2_is_ident_at(stream, p) {
             let off: i64 = fmx_ast_a(stream, p);
             let len: i64 = fmx_ast_b(stream, p) - off;
             if ei_slice_eq(src, off, len, "in") {
