@@ -528,6 +528,22 @@ class TestCryptoRegistryAndEnvelope(unittest.TestCase):
             with self.assertRaises(crypto_registry.CryptoPolicyError):
                 crypto_registry.compute_signing_transcript(**args)
 
+    def test_envelope_sig_bytes_rejects_trailing_newline(self) -> None:
+        key_id = "0123456789abcdef" * 2
+        for bad_sig in ("a" * 127 + "\n", "a" * 128 + "\n"):
+            envelope = {
+                "alg_id": 0x0003,
+                "hash_id": 0x01,
+                "flags": 0,
+                "sig_len": 64,
+                "key_id": key_id,
+                "sig_bytes": bad_sig,
+            }
+            with self.subTest(sig_len=len(bad_sig)):
+                with self.assertRaises(crypto_registry.CryptoPolicyError) as ctx:
+                    crypto_registry.validate_signing_envelope_dict(envelope)
+                self.assertEqual(ctx.exception.code, "ENVELOPE_MALFORMED")
+
 
 class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
     def test_security_allow_caps_and_sig_metadata_in_manifest_and_lock(self) -> None:
