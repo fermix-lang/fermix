@@ -331,7 +331,7 @@ fn contract_is_cmp_op(op_tk: i64) -> bool {
 }
 
 fn contract_trim_outer_parens(stream: i64, inout s: i64, inout e: i64) using (FFI) {
-    while s < e && tok_kind(stream, s) == TOK_LPAREN && skip_balanced(stream, s, TOK_LPAREN, TOK_RPAREN) == e {
+    while s < e && fc2_is_lparen_at(stream, s) && fc2_skip_lparen_group(stream, s) == e {
         s += 1;
         e -= 1;
     }
@@ -440,20 +440,18 @@ fn fn_is_inline_candidate(ctx: i64, name_pos: i64) -> bool using (FFI) {
 
 fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i64) -> i64 using (FFI) {
     let lparen_pos: i64 = fn_name_pos + 1;
-    if tok_kind(stream, lparen_pos) != TOK_LPAREN {
+    if !fc2_is_lparen_at(stream, lparen_pos) {
         return -1;
     }
+    let after_lp: i64 = fc2_skip_lparen_group(stream, lparen_pos);
+    let param_end: i64 = after_lp - 1;
     var p: i64 = lparen_pos + 1;
     var idx: i64 = 0;
-    while true {
-        let tk: i64 = tok_kind(stream, p);
-        if tk == TOK_RPAREN || tk == TOK_EOF {
-            break;
-        }
+    while p < param_end && !fc2_is_eof_at(stream, p) {
         if fc2_tok_eq_cstr(stream, src, p, "in") || fc2_tok_eq_cstr(stream, src, p, "let") {
             p += 1;
         }
-        if tok_kind(stream, p) == TOK_IDENT && tok_kind(stream, p + 1) == TOK_COLON {
+        if fc2_is_ident_at(stream, p) && fc2_is_colon_at(stream, p + 1) {
             if tok_eq_tok(stream, src, p, ident_pos) {
                 return idx;
             }
@@ -464,9 +462,7 @@ fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i
                 p = skip_type_simple(stream, tp);
             }
             idx += 1;
-            if tok_kind(stream, p) == TOK_COMMA {
-                p += 1;
-            }
+            p = fc2_skip_opt_comma(stream, p);
         } else {
             return -1;
         }
@@ -475,36 +471,23 @@ fn contract_find_param_idx(stream: i64, src: i64, fn_name_pos: i64, ident_pos: i
 }
 
 fn contract_get_call_arg_span(stream: i64, call_lparen: i64, target_idx: i64, inout out_s: i64, inout out_e: i64) -> bool using (FFI) {
+    if !fc2_is_lparen_at(stream, call_lparen) {
+        return false;
+    }
+    let after_lp: i64 = fc2_skip_lparen_group(stream, call_lparen);
+    let call_end: i64 = after_lp - 1;
     var p: i64 = call_lparen + 1;
     var idx: i64 = 0;
-    while true {
-        var tk: i64 = tok_kind(stream, p);
-        if tk == TOK_RPAREN || tk == TOK_EOF {
-            break;
-        }
+    while p < call_end && !fc2_is_eof_at(stream, p) {
         let arg_s: i64 = p;
-        while tk != TOK_COMMA && tk != TOK_RPAREN && tk != TOK_EOF {
-            if tk == TOK_LPAREN {
-                p = skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
-            } else if tk == TOK_LBRACKET {
-                p = skip_balanced(stream, p, TOK_LBRACKET, TOK_RBRACKET);
-            } else if tk == TOK_LBRACE {
-                p = skip_balanced(stream, p, TOK_LBRACE, TOK_RBRACE);
-            } else {
-                p += 1;
-            }
-            tk = tok_kind(stream, p);
-        }
-        let arg_e: i64 = p;
+        let arg_e: i64 = fc2_scan_balanced_until(stream, p, call_end, TOK_COMMA);
         if idx == target_idx {
             out_s = arg_s;
             out_e = arg_e;
             return arg_s < arg_e;
         }
         idx += 1;
-        if tk == TOK_COMMA {
-            p += 1;
-        }
+        p = fc2_skip_opt_comma(stream, arg_e);
     }
     return false;
 }
