@@ -1045,10 +1045,10 @@ fn core_prove_bounds_assert(
     if idx_start < 2 {
         return CORE_PROOF_UNKNOWN;
     }
-    if idx_start >= 3 && tok_kind(toks, idx_start - 3) == TOK_DOT {
+    let arr_pos: i64 = idx_start - 2;
+    if fc2_is_member_base_at(toks, arr_pos) {
         return CORE_PROOF_UNKNOWN;
     }
-    let arr_pos: i64 = idx_start - 2;
     var proven: bool = false;
     var is_ident_index: bool = false;
     var m: FcoreV2Module = fc2_module_new();
