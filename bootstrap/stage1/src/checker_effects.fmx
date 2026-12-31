@@ -314,13 +314,19 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                 // Track local closure variable names (params + let/var bindings with `fn(...)` type)
                 let cl_vars: i64 = fmx_ast_new();
                 var cv_n: i64 = 0;
-                var pp: i64 = plp + 1;
-                while pp < prp - 1 {
-                    if tok_kind(toks, pp) == TOK_IDENT && tok_kind(toks, pp + 1) == TOK_COLON && ce_is_fn_type_at(toks, src, pp + 2) {
-                        fmx_ast_push(cl_vars, 1, pp, 0, 0);
-                        cv_n += 1;
+                let cl_fid_idx: i64 = cap_fn_sig_idx(v2, fname);
+                if cl_fid_idx >= 0 {
+                    let cl_fid: FnId = fn_id_new(cl_fid_idx);
+                    let cl_pcount: i64 = fc2_fn_param_count(v2, cl_fid);
+                    var pi: i64 = 0;
+                    while pi < cl_pcount {
+                        let pname: SymId = fc2_fn_param_name_sym(v2, cl_fid, pi);
+                        if sym_id_is_valid(pname) && ce_is_fn_type_at(toks, src, pname.idx + 2) {
+                            fmx_ast_push(cl_vars, 1, pname.idx, 0, 0);
+                            cv_n += 1;
+                        }
+                        pi += 1;
                     }
-                    pp += 1;
                 }
                 var bm: FcoreV2Module = fc2_module_new();
                 let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, q + 1, brb - 1);
@@ -451,6 +457,7 @@ fn collect_cap_map(v2: FcoreV2Module, toks: i64, src: i64, names: i64, flags_arr
 }
 
 fn scan_closure_body_caps(
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     start_q: i64,
@@ -460,55 +467,60 @@ fn scan_closure_body_caps(
     cap_n: i64
 ) -> i64 using (FFI) {
     var req: i64 = 0;
-    var t: i64 = start_q;
-    while t < end_q {
-        let k: i64 = tok_kind(toks, t);
-        if k == TOK_EOF { break; }
-        if k == TOK_AT && tok_kind(toks, t + 1) == TOK_IDENT {
-            let ns: i64 = fmx_ast_a(toks, t + 1);
-            let nlen: i64 = fmx_ast_b(toks, t + 1) - ns;
-            if ce_tok_slice_is(src, ns, nlen, "heap_alloc")
-                || ce_tok_slice_is(src, ns, nlen, "heap_realloc")
-                || ce_tok_slice_is(src, ns, nlen, "heap_free")
-                || ce_tok_slice_is(src, ns, nlen, "mmio_read")
-                || ce_tok_slice_is(src, ns, nlen, "mmio_write")
-                || ce_tok_slice_is(src, ns, nlen, "ptr_of")
-                || ce_tok_slice_is(src, ns, nlen, "ptr_mut")
-                || ce_tok_slice_is(src, ns, nlen, "ptr_to_int")
-                || ce_tok_slice_is(src, ns, nlen, "int_to_ptr")
-                || ce_tok_slice_is(src, ns, nlen, "volatile_read")
-                || ce_tok_slice_is(src, ns, nlen, "volatile_write")
-                || ce_tok_slice_is(src, ns, nlen, "atomic_fence")
-                || ce_tok_slice_is(src, ns, nlen, "atomic_load")
-                || ce_tok_slice_is(src, ns, nlen, "atomic_store")
-                || ce_tok_slice_is(src, ns, nlen, "atomic_fetch_add") {
-                req = req | 2;
-            } else if ce_tok_slice_is(src, ns, nlen, "asm") || ce_tok_slice_is(src, ns, nlen, "global_asm") {
-                req = req | 4;
-            } else if ce_tok_slice_is(src, ns, nlen, "print") || ce_tok_slice_is(src, ns, nlen, "print_kv") || ce_tok_slice_is(src, ns, nlen, "println") {
-                req = req | 64;
-            } else if ce_tok_slice_is(src, ns, nlen, "cpu_has") && tok_kind(toks, t + 3) == TOK_IDENT
-                && prescan_is_simd_cpu_has_feat(toks, src, t + 3) {
-                req = req | 16;
-            }
-        } else if k == TOK_IDENT {
-            let nk: i64 = tok_kind(toks, t + 1);
-            let ts: i64 = fmx_ast_a(toks, t);
-            let tlen: i64 = fmx_ast_b(toks, t) - ts;
-            if nk == TOK_LPAREN && ce_tok_slice_is(src, ts, tlen, "raw") {
-                req = req | parse_raw_cap_flags(toks, src, t);
-            }
-            if nk == TOK_LBRACE && ce_tok_slice_is(src, ts, tlen, "parallel") {
-                req = req | 8;
-            }
-            if t == 0 || tok_kind(toks, t - 1) != TOK_AT {
-                let is_call: bool = nk == TOK_LPAREN || (nk == TOK_DOT && tok_kind(toks, t + 2) == TOK_LBRACKET);
-                if is_call {
-                    req = req | cap_map_lookup(cap_names, cap_flags_arr, cap_n, toks, src, t);
+    var p: i64 = start_q;
+    while p < end_q {
+        let ei_start: i64 = em.n_exprs;
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, end_q, 0, inout root_id, 0, 0);
+        var ei: i64 = ei_start;
+        while ei < em.n_exprs {
+            let eid: ExprId = expr_id_new(ei);
+            let op: i64 = fc2_expr_op(em, eid);
+            let aux: i64 = fc2_expr_aux(em, eid);
+            if op == FC2_EXPR_AT_INTRINSIC && aux >= 0 {
+                let ns: i64 = fmx_ast_a(toks, aux);
+                let nlen: i64 = fmx_ast_b(toks, aux) - ns;
+                if ce_tok_slice_is(src, ns, nlen, "heap_alloc")
+                    || ce_tok_slice_is(src, ns, nlen, "heap_realloc")
+                    || ce_tok_slice_is(src, ns, nlen, "heap_free")
+                    || ce_tok_slice_is(src, ns, nlen, "mmio_read")
+                    || ce_tok_slice_is(src, ns, nlen, "mmio_write")
+                    || ce_tok_slice_is(src, ns, nlen, "ptr_of")
+                    || ce_tok_slice_is(src, ns, nlen, "ptr_mut")
+                    || ce_tok_slice_is(src, ns, nlen, "ptr_to_int")
+                    || ce_tok_slice_is(src, ns, nlen, "int_to_ptr")
+                    || ce_tok_slice_is(src, ns, nlen, "volatile_read")
+                    || ce_tok_slice_is(src, ns, nlen, "volatile_write")
+                    || ce_tok_slice_is(src, ns, nlen, "atomic_fence")
+                    || ce_tok_slice_is(src, ns, nlen, "atomic_load")
+                    || ce_tok_slice_is(src, ns, nlen, "atomic_store")
+                    || ce_tok_slice_is(src, ns, nlen, "atomic_fetch_add") {
+                    req = req | 2;
+                } else if ce_tok_slice_is(src, ns, nlen, "asm") || ce_tok_slice_is(src, ns, nlen, "global_asm") {
+                    req = req | 4;
+                } else if ce_tok_slice_is(src, ns, nlen, "print") || ce_tok_slice_is(src, ns, nlen, "print_kv") || ce_tok_slice_is(src, ns, nlen, "println") {
+                    req = req | 64;
+                }
+            } else if op == FC2_EXPR_CPU_HAS && aux >= 0 {
+                if prescan_is_simd_cpu_has_feat(toks, src, aux) {
+                    req = req | 16;
+                }
+            } else if op == FC2_EXPR_CALL && aux >= 0 {
+                if fc2_expr_call_is_raw(em, toks, src, eid) {
+                    req = req | parse_raw_cap_flags(toks, src, aux);
+                } else {
+                    req = req | cap_map_lookup(cap_names, cap_flags_arr, cap_n, toks, src, aux);
+                }
+            } else if op == FC2_EXPR_IDENT && aux >= 0 && tok_kind(toks, aux + 1) == TOK_LBRACE {
+                let ts: i64 = fmx_ast_a(toks, aux);
+                let tlen: i64 = fmx_ast_b(toks, aux) - ts;
+                if ce_tok_slice_is(src, ts, tlen, "parallel") {
+                    req = req | 8;
                 }
             }
+            ei += 1;
         }
-        t += 1;
+        p = if np > p { np } else { p + 1 };
     }
     return req;
 }
@@ -516,6 +528,9 @@ fn scan_closure_body_caps(
 // Check 10b: Escaping `sink fn` Closure Capture Analysis (`E1002` use-after-sink, `E5001` non-Send)
 fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
+    var cl_em: FcoreV2Module = fc2_module_new();
+    cl_em.default_i64_tid = type_id_new(0);
+    cl_em.default_bool_tid = type_id_new(1);
     let drop_names: i64 = fmx_ast_new();
     let drop_flags_arr: i64 = fmx_ast_new();
     let drop_n: i64 = collect_drop_map(v2, toks, src, drop_names, drop_flags_arr);
@@ -665,7 +680,7 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                             errs += emit_missing_cap_diag(diag_out, src, toks, cl_using_pos, fname, cap_flags_missing(cl_caps, fn_caps), "closure `using(...)` clause");
                         }
                         let allowed_caps: i64 = fn_caps | cl_caps;
-                        let body_caps: i64 = scan_closure_body_caps(toks, src, fn_tok + 1, cl_end, cap_names, cap_flags_arr, cap_n);
+                        let body_caps: i64 = scan_closure_body_caps(inout cl_em, toks, src, fn_tok + 1, cl_end, cap_names, cap_flags_arr, cap_n);
                         let body_miss: i64 = cap_flags_missing(body_caps, allowed_caps);
                         if body_miss != 0 {
                             errs += emit_missing_cap_diag(diag_out, src, toks, fn_tok, fname, body_miss, "escaping `sink fn` closure body");
@@ -720,6 +735,7 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
     fmx_ast_free(cap_names);
     fmx_ast_free(drop_flags_arr);
     fmx_ast_free(drop_names);
+    fc2_module_free(cl_em);
     return errs;
 }
 
@@ -1187,37 +1203,6 @@ fn emit_comptime_const_cycle_diag(diag_out: i64, src: i64, toks: i64, pos: i64) 
     );
 }
 
-fn ct_parse_int_tok(toks: i64, src: i64, pos: i64, inout out_val: i64) -> bool using (FFI) {
-    if tok_kind(toks, pos) != TOK_INT {
-        return false;
-    }
-    let s: i64 = fmx_ast_a(toks, pos);
-    let e: i64 = fmx_ast_b(toks, pos);
-    var v: i64 = 0;
-    var base: i64 = 10;
-    var i: i64 = s;
-    if i + 1 < e && fmx_str_byte_at(src, i) == 48 {
-        let ch: i64 = fmx_str_byte_at(src, i + 1);
-        if ch == 120 || ch == 88 { base = 16; i += 2; }
-        else if ch == 98 || ch == 66 { base = 2; i += 2; }
-        else if ch == 111 || ch == 79 { base = 8; i += 2; }
-    }
-    while i < e {
-        let c: i64 = fmx_str_byte_at(src, i);
-        if c == 95 { i += 1; continue; }
-        if c == 105 || c == 117 || c == 73 || c == 85 { break; }
-        var d: i64 = -1;
-        if c >= 48 && c <= 57 { d = c - 48; }
-        else if base == 16 && c >= 97 && c <= 102 { d = c - 97 + 10; }
-        else if base == 16 && c >= 65 && c <= 70 { d = c - 65 + 10; }
-        if d < 0 || d >= base { break; }
-        v = v * base + d;
-        i += 1;
-    }
-    out_val = v;
-    return true;
-}
-
 // `env` arena nodes: (name_tok, val, prev_idx, 0)
 fn ct_env_lookup(env: i64, head: i64, toks: i64, src: i64, name_tok: i64, inout out_val: i64) -> bool using (FFI) {
     var cur: i64 = head;
@@ -1254,10 +1239,12 @@ fn ct_consume_step(inout fuel_used: i64, fuel_limit: i64, inout err_kind: i64) -
     return true;
 }
 
-fn ct_eval_call(
+fn ct_eval_call_ir(
+    cf_v2: FcoreV2Module,
+    em: FcoreV2Module,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
-    fi: i64, arg_lp: i64, arg_rp: i64,
+    fi: i64, arg_start: i64, argc: i64, call_pos: i64,
     env: i64, env_head: i64,
     depth: i64,
     inout fuel_used: i64, fuel_limit: i64,
@@ -1266,62 +1253,171 @@ fn ct_eval_call(
 ) -> bool using (FFI) {
     if depth >= MAX_COMPTIME_DEPTH {
         err_kind = 2; // recursion depth exhausted
-        err_pos = arg_lp;
+        err_pos = call_pos;
         return false;
     }
     if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
-        err_pos = arg_lp;
+        err_pos = call_pos;
         return false;
     }
-    let fn_lp: i64 = fmx_ast_a(ct_fns, fi);
     let fn_lb: i64 = fmx_ast_b(ct_fns, fi);
-    let fn_rp: i64 = fmx_ast_c(ct_fns, fi);
     let fn_rb: i64 = fmx_ast_tag(ct_fns, fi + 1);
+    var fid_idx: i64 = -1;
+    var fsi: i64 = 0;
+    while fsi < cf_v2.n_fn_sigs {
+        let fnsym: SymId = fc2_fn_name_sym(cf_v2, fn_id_new(fsi));
+        if sym_id_is_valid(fnsym) && tok_eq_tok(toks, src, fnsym.idx, call_pos) {
+            fid_idx = fsi;
+            break;
+        }
+        fsi += 1;
+    }
+    if fid_idx < 0 {
+        return false;
+    }
+    let fid: FnId = fn_id_new(fid_idx);
+    let pcount: i64 = fc2_fn_param_count(cf_v2, fid);
+    if argc < pcount || (pcount > 0 && arg_start < 0) {
+        return false;
+    }
 
-    // Evaluate arguments in caller env and bind to callee parameter names
+    // Evaluate arguments in caller env from FC2_EXPR_CALL args and bind to callee parameter names
     var callee_head: i64 = -1;
-    var pp: i64 = fn_lp + 1;
-    var ap: i64 = arg_lp + 1;
-    while pp < fn_rp - 1 && tok_kind(toks, pp) != TOK_EOF {
-        pp = skip_byref_param_attr(toks, src, pp);
-        if ce_is_param_mod_kw(toks, src, pp, true) {
-            pp += 1;
-            continue;
-        }
-        if tok_kind(toks, pp) != TOK_IDENT {
-            pp += 1;
-            continue;
-        }
-        let pname: i64 = pp;
-        // Advance past param declaration to next `,` or `)`
-        pp = skip_param_to_comma(toks, pp + 1, fn_rp);
-
-        // Find matching argument span `[a_start, a_end)`
-        if ap >= arg_rp - 1 {
+    var pi: i64 = 0;
+    while pi < pcount {
+        let pname_sym: SymId = fc2_fn_param_name_sym(cf_v2, fid, pi);
+        if !sym_id_is_valid(pname_sym) {
             return false;
         }
-        let a_start: i64 = ap;
-        let a_end: i64 = ce_find_call_arg_end(toks, ap, arg_rp - 1);
+        let arg_eid: ExprId = expr_id_new(fc2_expr_arg_expr_id(em, arg_start + pi));
         var aval: i64 = 0;
-        var acur: i64 = a_start;
-        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout acur, a_end, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout aval) {
+        if !ct_eval_expr_id(cf_v2, em, arg_eid, toks, src, ct_fns, n_ct_fns, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout aval) {
             return false;
         }
-        callee_head = fmx_ast_push(env, pname, aval, callee_head, 0);
-        ap = a_end;
-        if ap < arg_rp - 1 && tok_kind(toks, ap) == TOK_COMMA { ap += 1; }
+        callee_head = fmx_ast_push(env, pname_sym.idx, aval, callee_head, 0);
+        pi += 1;
     }
 
     var ret_val: i64 = 0;
     var has_ret: bool = false;
-    if !ct_eval_block(toks, src, ct_fns, n_ct_fns, fn_lb, fn_rb, env, inout callee_head, depth + 1, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+    if !ct_eval_block(cf_v2, toks, src, ct_fns, n_ct_fns, fn_lb, fn_rb, env, inout callee_head, depth + 1, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
         return false;
     }
     out_val = ret_val;
     return true;
 }
 
-fn ct_eval_primary(
+fn ct_eval_expr_id(
+    cf_v2: FcoreV2Module,
+    em: FcoreV2Module,
+    eid: ExprId,
+    toks: i64, src: i64,
+    ct_fns: i64, n_ct_fns: i64,
+    env: i64, env_head: i64,
+    depth: i64,
+    inout fuel_used: i64, fuel_limit: i64,
+    inout err_kind: i64, inout err_pos: i64,
+    inout out_val: i64
+) -> bool using (FFI) {
+    if !expr_id_is_valid(eid) || eid.idx >= em.n_exprs || err_kind != 0 {
+        return false;
+    }
+    let op: i64 = fc2_expr_op(em, eid);
+    let aux: i64 = fc2_expr_aux(em, eid);
+    if op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_BOOL {
+        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+            err_pos = fc2_expr_op_pos(em, eid);
+            return false;
+        }
+        out_val = aux;
+        return true;
+    }
+    if op == FC2_EXPR_IDENT {
+        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+            err_pos = aux;
+            return false;
+        }
+        return ct_env_lookup(env, env_head, toks, src, aux, inout out_val);
+    }
+    if op == FC2_EXPR_UNOP {
+        var inner: i64 = 0;
+        if !ct_eval_expr_id(cf_v2, em, fc2_expr_lhs(em, eid), toks, src, ct_fns, n_ct_fns, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout inner) {
+            return false;
+        }
+        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) {
+            err_pos = fc2_expr_op_pos(em, eid);
+            return false;
+        }
+        if aux == TOK_MINUS { out_val = 0 - inner; return true; }
+        if aux == TOK_BANG { out_val = if inner == 0 { 1 } else { 0 }; return true; }
+        if aux == TOK_TILDE { out_val = -1 - inner; return true; }
+        return false;
+    }
+    if op == FC2_EXPR_CALL {
+        let fi: i64 = ct_find_fn(ct_fns, n_ct_fns, toks, src, aux);
+        if fi < 0 {
+            return false;
+        }
+        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+        let argc: i64 = fc2_expr_rhs(em, eid).idx;
+        return ct_eval_call_ir(cf_v2, em, toks, src, ct_fns, n_ct_fns, fi, arg_start, argc, aux, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout out_val);
+    }
+    if op == FC2_EXPR_BINOP {
+        let lhs_id: ExprId = fc2_expr_lhs(em, eid);
+        let rhs_id: ExprId = fc2_expr_rhs(em, eid);
+        let op_pos: i64 = fc2_expr_op_pos(em, eid);
+        var lv: i64 = 0;
+        if !ct_eval_expr_id(cf_v2, em, lhs_id, toks, src, ct_fns, n_ct_fns, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout lv) {
+            return false;
+        }
+        if aux == TOK_ANDAND && lv == 0 {
+            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = op_pos; return false; }
+            out_val = 0;
+            return true;
+        }
+        if aux == TOK_OROR && lv != 0 {
+            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = op_pos; return false; }
+            out_val = 1;
+            return true;
+        }
+        var rv: i64 = 0;
+        if !ct_eval_expr_id(cf_v2, em, rhs_id, toks, src, ct_fns, n_ct_fns, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rv) {
+            return false;
+        }
+        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = op_pos; return false; }
+        if aux == TOK_ANDAND || aux == TOK_OROR {
+            out_val = if rv != 0 { 1 } else { 0 };
+            return true;
+        }
+        if aux == TOK_PLUS { out_val = lv + rv; return true; }
+        if aux == TOK_MINUS { out_val = lv - rv; return true; }
+        if aux == TOK_STAR { out_val = lv * rv; return true; }
+        if aux == TOK_SLASH {
+            if rv == 0 { err_kind = 3; err_pos = op_pos; return false; }
+            if lv == CORE_BV64_MIN && rv == -1 { err_kind = 4; err_pos = op_pos; return false; }
+            out_val = lv / rv;
+            return true;
+        }
+        if aux == TOK_PERCENT {
+            if rv == 0 { err_kind = 3; err_pos = op_pos; return false; }
+            if lv == CORE_BV64_MIN && rv == -1 { err_kind = 4; err_pos = op_pos; return false; }
+            out_val = lv % rv;
+            return true;
+        }
+        if aux == TOK_LT { out_val = if lv < rv { 1 } else { 0 }; return true; }
+        if aux == TOK_LE { out_val = if lv <= rv { 1 } else { 0 }; return true; }
+        if aux == TOK_GT { out_val = if lv > rv { 1 } else { 0 }; return true; }
+        if aux == TOK_GE { out_val = if lv >= rv { 1 } else { 0 }; return true; }
+        if aux == TOK_EQEQ { out_val = if lv == rv { 1 } else { 0 }; return true; }
+        if aux == TOK_NE { out_val = if lv != rv { 1 } else { 0 }; return true; }
+        return false;
+    }
+    return false;
+}
+
+fn ct_eval_expr(
+    cf_v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
     inout p: i64, end_pos: i64,
@@ -1334,255 +1430,18 @@ fn ct_eval_primary(
     if p >= end_pos || err_kind != 0 {
         return false;
     }
-    let k: i64 = tok_kind(toks, p);
-    if k == TOK_MINUS {
-        p += 1;
-        var inner: i64 = 0;
-        if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout inner) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        out_val = 0 - inner;
-        return true;
-    }
-    if k == TOK_BANG {
-        p += 1;
-        var inner: i64 = 0;
-        if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout inner) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        out_val = if inner == 0 { 1 } else { 0 };
-        return true;
-    }
-    if k == TOK_TILDE {
-        p += 1;
-        var inner: i64 = 0;
-        if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout inner) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        out_val = -1 - inner;
-        return true;
-    }
-    if k == TOK_LPAREN {
-        let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
-        var inner_p: i64 = p + 1;
-        let ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout inner_p, rp - 1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout out_val);
-        p = rp;
-        return ok;
-    }
-    if k == TOK_INT {
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        let ok: bool = ct_parse_int_tok(toks, src, p, inout out_val);
-        p += 1;
-        return ok;
-    }
-    if k == TOK_IDENT {
-        let ps: i64 = fmx_ast_a(toks, p);
-        let plen: i64 = fmx_ast_b(toks, p) - ps;
-        if ce_tok_slice_is(src, ps, plen, "true") {
-            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-            out_val = 1;
-            p += 1;
-            return true;
-        }
-        if ce_tok_slice_is(src, ps, plen, "false") {
-            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-            out_val = 0;
-            p += 1;
-            return true;
-        }
-        if p + 1 < end_pos && tok_kind(toks, p + 1) == TOK_LPAREN {
-            let fi: i64 = ct_find_fn(ct_fns, n_ct_fns, toks, src, p);
-            if fi >= 0 {
-                let arg_lp: i64 = p + 1;
-                let arg_rp: i64 = skip_balanced(toks, arg_lp, TOK_LPAREN, TOK_RPAREN);
-                let ok: bool = ct_eval_call(toks, src, ct_fns, n_ct_fns, fi, arg_lp, arg_rp, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout out_val);
-                p = arg_rp;
-                return ok;
-            }
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        if ct_env_lookup(env, env_head, toks, src, p, inout out_val) {
-            p += 1;
-            return true;
-        }
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, end_pos, 0, inout root_id, 0, 0);
+    if root_id < 0 || np <= p {
         return false;
     }
-    return false;
-}
-
-fn ct_eval_mul(
-    toks: i64, src: i64,
-    ct_fns: i64, n_ct_fns: i64,
-    inout p: i64, end_pos: i64,
-    env: i64, env_head: i64,
-    depth: i64,
-    inout fuel_used: i64, fuel_limit: i64,
-    inout err_kind: i64, inout err_pos: i64,
-    inout out_val: i64
-) -> bool using (FFI) {
-    var acc: i64 = 0;
-    if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout acc) {
-        return false;
-    }
-    while p < end_pos && err_kind == 0 {
-        let op: i64 = tok_kind(toks, p);
-        if op != TOK_STAR && op != TOK_SLASH && op != TOK_PERCENT {
-            break;
-        }
-        let op_pos: i64 = p;
-        p += 1;
-        var rhs: i64 = 0;
-        if !ct_eval_primary(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        if op == TOK_STAR {
-            acc = acc * rhs;
-        } else if op == TOK_SLASH {
-            if rhs == 0 {
-                err_kind = 3;
-                err_pos = op_pos;
-                return false;
-            }
-            if acc == CORE_BV64_MIN && rhs == -1 {
-                err_kind = 4;
-                err_pos = op_pos;
-                return false;
-            }
-            acc = acc / rhs;
-        } else {
-            if rhs == 0 {
-                err_kind = 3;
-                err_pos = op_pos;
-                return false;
-            }
-            if acc == CORE_BV64_MIN && rhs == -1 {
-                err_kind = 4;
-                err_pos = op_pos;
-                return false;
-            }
-            acc = acc % rhs;
-        }
-    }
-    out_val = acc;
-    return true;
-}
-
-fn ct_eval_add(
-    toks: i64, src: i64,
-    ct_fns: i64, n_ct_fns: i64,
-    inout p: i64, end_pos: i64,
-    env: i64, env_head: i64,
-    depth: i64,
-    inout fuel_used: i64, fuel_limit: i64,
-    inout err_kind: i64, inout err_pos: i64,
-    inout out_val: i64
-) -> bool using (FFI) {
-    var acc: i64 = 0;
-    if !ct_eval_mul(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout acc) {
-        return false;
-    }
-    while p < end_pos && err_kind == 0 {
-        let op: i64 = tok_kind(toks, p);
-        if op != TOK_PLUS && op != TOK_MINUS {
-            break;
-        }
-        p += 1;
-        var rhs: i64 = 0;
-        if !ct_eval_mul(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        if op == TOK_PLUS { acc = acc + rhs; }
-        else { acc = acc - rhs; }
-    }
-    out_val = acc;
-    return true;
-}
-
-fn ct_eval_cmp(
-    toks: i64, src: i64,
-    ct_fns: i64, n_ct_fns: i64,
-    inout p: i64, end_pos: i64,
-    env: i64, env_head: i64,
-    depth: i64,
-    inout fuel_used: i64, fuel_limit: i64,
-    inout err_kind: i64, inout err_pos: i64,
-    inout out_val: i64
-) -> bool using (FFI) {
-    var acc: i64 = 0;
-    if !ct_eval_add(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout acc) {
-        return false;
-    }
-    while p < end_pos && err_kind == 0 {
-        let op: i64 = tok_kind(toks, p);
-        if op != TOK_LT && op != TOK_LE && op != TOK_GT && op != TOK_GE && op != TOK_EQEQ && op != TOK_NE {
-            break;
-        }
-        p += 1;
-        var rhs: i64 = 0;
-        if !ct_eval_add(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        if op == TOK_LT { acc = if acc < rhs { 1 } else { 0 }; }
-        else if op == TOK_LE { acc = if acc <= rhs { 1 } else { 0 }; }
-        else if op == TOK_GT { acc = if acc > rhs { 1 } else { 0 }; }
-        else if op == TOK_GE { acc = if acc >= rhs { 1 } else { 0 }; }
-        else if op == TOK_EQEQ { acc = if acc == rhs { 1 } else { 0 }; }
-        else { acc = if acc != rhs { 1 } else { 0 }; }
-    }
-    out_val = acc;
-    return true;
-}
-
-fn ct_eval_expr(
-    toks: i64, src: i64,
-    ct_fns: i64, n_ct_fns: i64,
-    inout p: i64, end_pos: i64,
-    env: i64, env_head: i64,
-    depth: i64,
-    inout fuel_used: i64, fuel_limit: i64,
-    inout err_kind: i64, inout err_pos: i64,
-    inout out_val: i64
-) -> bool using (FFI) {
-    var acc: i64 = 0;
-    if !ct_eval_cmp(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout acc) {
-        return false;
-    }
-    while p < end_pos && err_kind == 0 {
-        let op: i64 = tok_kind(toks, p);
-        if op != TOK_ANDAND && op != TOK_OROR {
-            break;
-        }
-        p += 1;
-        if op == TOK_ANDAND && acc == 0 {
-            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-            out_val = 0;
-            return true;
-        }
-        if op == TOK_OROR && acc != 0 {
-            if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-            out_val = 1;
-            return true;
-        }
-        var rhs: i64 = 0;
-        if !ct_eval_cmp(toks, src, ct_fns, n_ct_fns, inout p, end_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
-            return false;
-        }
-        if !ct_consume_step(inout fuel_used, fuel_limit, inout err_kind) { err_pos = p; return false; }
-        acc = if rhs != 0 { 1 } else { 0 };
-    }
-    out_val = acc;
-    return true;
+    p = np;
+    return ct_eval_expr_id(cf_v2, em, expr_id_new(root_id), toks, src, ct_fns, n_ct_fns, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout out_val);
 }
 
 fn ct_eval_mod_if(
-    bm: FcoreV2Module,
+    cf_v2: FcoreV2Module,
+    inout bm: FcoreV2Module,
     sid: i64,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
@@ -1601,18 +1460,18 @@ fn ct_eval_mod_if(
         let else_if_sid: i64 = fc2_mod_stmt_a1(bm, cur_sid);
         var cond_val: i64 = 0;
         var cp: i64 = cs;
-        if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, ce, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
+        if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout cp, ce, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
             return false;
         }
         if cond_val != 0 {
-            return ct_eval_mod_block(bm, then_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+            return ct_eval_mod_block(cf_v2, inout bm, then_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
         }
         if else_if_sid >= 0 {
             cur_sid = else_if_sid;
             continue;
         }
         if else_blk >= 0 {
-            return ct_eval_mod_block(bm, else_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+            return ct_eval_mod_block(cf_v2, inout bm, else_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
         }
         return true;
     }
@@ -1620,7 +1479,8 @@ fn ct_eval_mod_if(
 }
 
 fn ct_eval_mod_block(
-    bm: FcoreV2Module,
+    cf_v2: FcoreV2Module,
+    inout bm: FcoreV2Module,
     blk_id: i64,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
@@ -1649,7 +1509,7 @@ fn ct_eval_mod_block(
             if a1 == 0 { return false; }
             var val: i64 = 0;
             var ec: i64 = p2;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, a0, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
+            if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout ec, a0, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
                 return false;
             }
             env_head = fmx_ast_push(env, p0, val, env_head, 0);
@@ -1659,7 +1519,7 @@ fn ct_eval_mod_block(
             if p2 != 0 { return false; }
             var val: i64 = 0;
             var ec: i64 = p0;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
+            if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout val) {
                 return false;
             }
             ret_val = val;
@@ -1667,7 +1527,7 @@ fn ct_eval_mod_block(
             return true;
         }
         if sk == FC2_STMT_IF {
-            if !ct_eval_mod_if(bm, sid, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+            if !ct_eval_mod_if(cf_v2, inout bm, sid, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
                 return false;
             }
             continue;
@@ -1680,13 +1540,13 @@ fn ct_eval_mod_block(
                 }
                 var cond_val: i64 = 0;
                 var cp: i64 = p0;
-                if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout cp, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
+                if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout cp, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cond_val) {
                     return false;
                 }
                 if cond_val == 0 {
                     break;
                 }
-                if !ct_eval_mod_block(bm, p2, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+                if !ct_eval_mod_block(cf_v2, inout bm, p2, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
                     return false;
                 }
             }
@@ -1703,7 +1563,7 @@ fn ct_eval_mod_block(
             }
             var rhs: i64 = 0;
             var ec: i64 = p1;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p2, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
+            if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout ec, p2, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rhs) {
                 return false;
             }
             var cur_v: i64 = 0;
@@ -1728,7 +1588,7 @@ fn ct_eval_mod_block(
             continue;
         }
         if sk == FC2_STMT_BLOCK {
-            if !ct_eval_mod_block(bm, p0, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
+            if !ct_eval_mod_block(cf_v2, inout bm, p0, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret) {
                 return false;
             }
             continue;
@@ -1736,7 +1596,7 @@ fn ct_eval_mod_block(
         if sk == FC2_STMT_EXPR {
             var dummy: i64 = 0;
             var ec: i64 = p0;
-            if !ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout dummy) {
+            if !ct_eval_expr(cf_v2, inout bm, toks, src, ct_fns, n_ct_fns, inout ec, p1, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout dummy) {
                 return false;
             }
             continue;
@@ -1747,6 +1607,7 @@ fn ct_eval_mod_block(
 }
 
 fn ct_eval_block(
+    cf_v2: FcoreV2Module,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
     lb: i64, rb: i64,
@@ -1757,8 +1618,10 @@ fn ct_eval_block(
     inout ret_val: i64, inout has_ret: bool
 ) -> bool using (FFI) {
     var bm: FcoreV2Module = fc2_module_new();
+    bm.default_i64_tid = type_id_new(0);
+    bm.default_bool_tid = type_id_new(1);
     let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, rb - 1);
-    let ok: bool = ct_eval_mod_block(bm, root_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
+    let ok: bool = ct_eval_mod_block(cf_v2, inout bm, root_blk, toks, src, ct_fns, n_ct_fns, env, inout env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout ret_val, inout has_ret);
     fc2_module_free(bm);
     return ok;
 }
@@ -1797,6 +1660,8 @@ fn ct_charge_fallback_fuel(
 }
 
 fn ct_check_nested_comptime_for(
+    cf_v2: FcoreV2Module,
+    inout ct_em: FcoreV2Module,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
     body_lb: i64, body_rb: i64,
@@ -1810,6 +1675,7 @@ fn ct_check_nested_comptime_for(
         if ce_is_comptime_for(toks, src, bp) {
             var next_bp: i64 = bp + 2;
             let nerrs: i64 = ct_check_comptime_for(
+                cf_v2, inout ct_em,
                 toks, src, ct_fns, n_ct_fns, bp, env, iter_head, depth + 1,
                 inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_bp
             );
@@ -1825,6 +1691,8 @@ fn ct_check_nested_comptime_for(
 }
 
 fn ct_check_comptime_for(
+    cf_v2: FcoreV2Module,
+    inout ct_em: FcoreV2Module,
     toks: i64, src: i64,
     ct_fns: i64, n_ct_fns: i64,
     pos: i64,
@@ -1856,11 +1724,9 @@ fn ct_check_comptime_for(
     var err_kind: i64 = 0;
     var err_pos: i64 = -1;
 
-    var fm: FcoreV2Module = fc2_module_new();
     var for_end: i64 = pos + 2;
-    let fsid: i64 = fc2_lower_mod_for(inout fm, toks, src, pos + 1, pos + 1048576, inout for_end);
+    let fsid: i64 = fc2_lower_mod_for(inout ct_em, toks, src, pos + 1, pos + 1048576, inout for_end);
     if fsid < 0 {
-        fc2_module_free(fm);
         if tok_kind(toks, iter_s) == TOK_LBRACKET {
             emit_diag_with_hint(
                 diag_out, src, toks, for_end, "E0401", cur_fn_pos,
@@ -1877,11 +1743,10 @@ fn ct_check_comptime_for(
         out_next_p = for_end;
         return 1;
     }
-    let fmode: i64 = fc2_mod_stmt_a2(fm, fsid);
-    let f_a0: i64 = fc2_mod_stmt_a0(fm, fsid);
-    let f_a1: i64 = fc2_mod_stmt_a1(fm, fsid);
-    let f_rb: i64 = fc2_mod_stmt_end(fm, fsid);
-    fc2_module_free(fm);
+    let fmode: i64 = fc2_mod_stmt_a2(ct_em, fsid);
+    let f_a0: i64 = fc2_mod_stmt_a0(ct_em, fsid);
+    let f_a1: i64 = fc2_mod_stmt_a1(ct_em, fsid);
+    let f_rb: i64 = fc2_mod_stmt_end(ct_em, fsid);
 
     // Case A: Array literal `[c0, c1, ...]`
     if fmode == 0 && tok_kind(toks, iter_s) == TOK_LBRACKET {
@@ -1910,7 +1775,7 @@ fn ct_check_comptime_for(
             if ee > ep {
                 var ec: i64 = ep;
                 var eval_v: i64 = 0;
-                let ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout eval_v);
+                let ok: bool = ct_eval_expr(cf_v2, inout ct_em, toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout eval_v);
                 if err_kind == 2 {
                     emit_comptime_depth_diag(diag_out, src, toks, ep, cur_fn_pos, MAX_COMPTIME_DEPTH);
                     fmx_ast_free(elems);
@@ -1948,6 +1813,7 @@ fn ct_check_comptime_for(
                 let val: i64 = fmx_ast_tag(elems, idx);
                 let iter_head: i64 = fmx_ast_push(env, var_tok, val, env_head, 0);
                 let nerrs: i64 = ct_check_nested_comptime_for(
+                    cf_v2, inout ct_em,
                     toks, src, ct_fns, n_ct_fns, body_lb, body_rb, env, iter_head,
                     depth, inout fuel_used, fuel_limit, diag_out, cur_fn_pos
                 );
@@ -1991,7 +1857,7 @@ fn ct_check_comptime_for(
 
     var lo_c: i64 = iter_s;
     var lo_val: i64 = 0;
-    let lo_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout lo_c, dot_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout lo_val);
+    let lo_ok: bool = ct_eval_expr(cf_v2, inout ct_em, toks, src, ct_fns, n_ct_fns, inout lo_c, dot_pos, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout lo_val);
     if err_kind == 2 {
         emit_comptime_depth_diag(diag_out, src, toks, iter_s, cur_fn_pos, MAX_COMPTIME_DEPTH);
         return 1;
@@ -2011,7 +1877,7 @@ fn ct_check_comptime_for(
 
     var hi_c: i64 = hi_s;
     var hi_val: i64 = 0;
-    let hi_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout hi_c, hi_e, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout hi_val);
+    let hi_ok: bool = ct_eval_expr(cf_v2, inout ct_em, toks, src, ct_fns, n_ct_fns, inout hi_c, hi_e, env, env_head, depth, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout hi_val);
     if err_kind == 2 {
         emit_comptime_depth_diag(diag_out, src, toks, hi_s, cur_fn_pos, MAX_COMPTIME_DEPTH);
         return 1;
@@ -2039,6 +1905,7 @@ fn ct_check_comptime_for(
         if has_nested {
             let iter_head: i64 = fmx_ast_push(env, var_tok, cur, env_head, 0);
             let nerrs: i64 = ct_check_nested_comptime_for(
+                cf_v2, inout ct_em,
                 toks, src, ct_fns, n_ct_fns, body_lb, body_rb, env, iter_head,
                 depth, inout fuel_used, fuel_limit, diag_out, cur_fn_pos
             );
@@ -2073,6 +1940,9 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
     }
 
     // Pass 1: Collect `comptime fn` definitions from FcoreV2 fn header/span tables
+    var ct_em: FcoreV2Module = fc2_module_new();
+    ct_em.default_i64_tid = type_id_new(0);
+    ct_em.default_bool_tid = type_id_new(1);
     let ct_fns: i64 = fmx_ast_new();
     var n_ct_fns: i64 = 0;
     var chi: i64 = 0;
@@ -2159,29 +2029,33 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                     var ec: i64 = es;
                     var cval: i64 = 0;
                     let saved_fuel: i64 = fuel_used;
-                    let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cval);
+                    let eval_ok: bool = ct_eval_expr(cf_v2, inout ct_em, toks, src, ct_fns, n_ct_fns, inout ec, ee, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout cval);
                     if err_kind == 2 {
                         emit_comptime_depth_diag(diag_out, src, toks, cpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 1 {
                         emit_comptime_fuel_diag(diag_out, src, toks, cpos, cur_fn_pos, fuel_limit);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 3 {
                         emit_comptime_div_zero_diag(diag_out, src, toks, err_pos, cur_fn_pos);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 4 {
                         emit_comptime_div_overflow_diag(diag_out, src, toks, err_pos, cur_fn_pos);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if eval_ok {
@@ -2192,6 +2066,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                         if !ct_charge_fallback_fuel(toks, src, diag_out, cpos, cur_fn_pos, es, ee, inout fuel_used, fuel_limit) {
                             fmx_ast_free(env);
                             fmx_ast_free(ct_fns);
+                            fc2_module_free(ct_em);
                             return 1;
                         }
                     }
@@ -2206,12 +2081,14 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                 if tok_is_kw(toks, src, p + 1, "for") {
                     var next_p: i64 = p + 2;
                     let cf_errs: i64 = ct_check_comptime_for(
+                        cf_v2, inout ct_em,
                         toks, src, ct_fns, n_ct_fns, p, env, env_head, 0,
                         inout fuel_used, fuel_limit, diag_out, cur_fn_pos, inout next_p
                     );
                     if cf_errs > 0 {
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return cf_errs;
                     }
                     p = next_p;
@@ -2225,29 +2102,33 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                     var block_head: i64 = env_head;
                     var rval: i64 = 0;
                     var has_r: bool = false;
-                    let eval_ok: bool = ct_eval_block(toks, src, ct_fns, n_ct_fns, blb, bend, env, inout block_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rval, inout has_r);
+                    let eval_ok: bool = ct_eval_block(cf_v2, toks, src, ct_fns, n_ct_fns, blb, bend, env, inout block_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout rval, inout has_r);
                     if err_kind == 2 {
                         emit_comptime_depth_diag(diag_out, src, toks, p, cur_fn_pos, MAX_COMPTIME_DEPTH);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 1 {
                         emit_comptime_fuel_diag(diag_out, src, toks, p, cur_fn_pos, fuel_limit);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 3 {
                         emit_comptime_div_zero_diag(diag_out, src, toks, err_pos, cur_fn_pos);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if err_kind == 4 {
                         emit_comptime_div_overflow_diag(diag_out, src, toks, err_pos, cur_fn_pos);
                         fmx_ast_free(env);
                         fmx_ast_free(ct_fns);
+                        fc2_module_free(ct_em);
                         return 1;
                     }
                     if !eval_ok {
@@ -2255,6 +2136,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                         if !ct_charge_fallback_fuel(toks, src, diag_out, p, cur_fn_pos, blb + 1, bend - 1, inout fuel_used, fuel_limit) {
                             fmx_ast_free(env);
                             fmx_ast_free(ct_fns);
+                            fc2_module_free(ct_em);
                             return 1;
                         }
                     }
@@ -2287,17 +2169,19 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                             let saved_fuel: i64 = fuel_used;
                             var wc: i64 = cs;
                             var wval: i64 = 0;
-                            let eval_ok: bool = ct_eval_expr(toks, src, ct_fns, n_ct_fns, inout wc, ce, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
+                            let eval_ok: bool = ct_eval_expr(cf_v2, inout ct_em, toks, src, ct_fns, n_ct_fns, inout wc, ce, env, env_head, 0, inout fuel_used, fuel_limit, inout err_kind, inout err_pos, inout wval);
                             if err_kind == 2 {
                                 emit_comptime_depth_diag(diag_out, src, toks, wpos, cur_fn_pos, MAX_COMPTIME_DEPTH);
                                 fmx_ast_free(env);
                                 fmx_ast_free(ct_fns);
+                                fc2_module_free(ct_em);
                                 return 1;
                             }
                             if err_kind == 1 {
                                 emit_comptime_fuel_diag(diag_out, src, toks, wpos, cur_fn_pos, fuel_limit);
                                 fmx_ast_free(env);
                                 fmx_ast_free(ct_fns);
+                                fc2_module_free(ct_em);
                                 return 1;
                             }
                             if !eval_ok {
@@ -2305,6 +2189,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                                 if !ct_charge_fallback_fuel(toks, src, diag_out, wpos, cur_fn_pos, cs, ce, inout fuel_used, fuel_limit) {
                                     fmx_ast_free(env);
                                     fmx_ast_free(ct_fns);
+                                    fc2_module_free(ct_em);
                                     return 1;
                                 }
                             }
@@ -2323,6 +2208,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
     }
     fmx_ast_free(env);
     fmx_ast_free(ct_fns);
+    fc2_module_free(ct_em);
     return 0;
 }
 
@@ -2382,7 +2268,20 @@ fn check_core_lowering_and_exprs(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
 // ============================================================================
 // Check 13: Unhandled Fallible Calls (`E2002`, SPEC.md §3.6)
 // ============================================================================
+fn ce_fn_is_fallible_v2(v2: FcoreV2Module, toks: i64, src: i64, name_tok: i64) -> bool using (FFI) {
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let hname: i64 = fc2_fn_hdr_name(v2, hi);
+        if hname >= 0 && tok_eq_tok(toks, src, hname, name_tok) {
+            return fc2_fn_hdr_res_err(v2, hi) >= 0;
+        }
+        hi += 1;
+    }
+    return false;
+}
+
 fn ce_check_fallible_expr(
+    v2: FcoreV2Module,
     em: FcoreV2Module,
     toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64,
     eid: ExprId,
@@ -2396,20 +2295,19 @@ fn ce_check_fallible_expr(
     let rhs: ExprId = fc2_expr_rhs(em, eid);
     let aux: i64 = fc2_expr_aux(em, eid);
     if op == FC2_EXPR_TRY {
-        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
+        return ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
     }
     if op == FC2_EXPR_CATCH {
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
         return errs;
     }
     if op == FC2_EXPR_AWAIT {
-        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, handled, depth + 1);
+        return ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, handled, depth + 1);
     }
     if op == FC2_EXPR_CALL {
         if !handled && aux >= 0 && !is_non_call_kw(toks, src, aux) {
-            let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
-            if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) == TOK_BANG {
+            if ce_fn_is_fallible_v2(v2, toks, src, aux) {
                 emit_diag_ident_with_hint(
                     diag_out, src, toks, aux, "E2002", fn_pos,
                     "unhandled fallible call to `", aux, "` returning `T ! E`",
@@ -2422,41 +2320,41 @@ fn ce_check_fallible_expr(
         let argc: i64 = rhs.idx;
         var ai: i64 = 0;
         while ai < argc && arg_s >= 0 {
-            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
             ai += 1;
         }
         return errs;
     }
     if op == FC2_EXPR_METHOD_CALL {
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
         let arg_s: i64 = fc2_expr_arg_start(em, eid);
         let argc: i64 = rhs.idx;
         var ai: i64 = 0;
         while ai < argc && arg_s >= 0 {
-            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
             ai += 1;
         }
         return errs;
     }
     if op == FC2_EXPR_BINOP || op == FC2_EXPR_ORELSE || op == FC2_EXPR_RANGE {
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
         return errs;
     }
     if op == FC2_EXPR_UNOP || op == FC2_EXPR_CAST {
-        return ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        return ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
     }
     if op == FC2_EXPR_IF_EXPR {
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, rhs, false, depth + 1);
         if aux >= 0 {
-            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(aux), false, depth + 1);
+            errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, expr_id_new(aux), false, depth + 1);
         }
         return errs;
     }
     if op == FC2_EXPR_LOAD_REF && aux >= 0 {
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, fc2_load_base(em, load_id_new(aux)), false, depth + 1);
-        errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, fc2_load_offset(em, aux), false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, fc2_load_base(em, load_id_new(aux)), false, depth + 1);
+        errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, fc2_load_offset(em, aux), false, depth + 1);
         return errs;
     }
     if op == FC2_EXPR_AT_INTRINSIC && aux >= 0 && !ce_is_asm_at(toks, src, aux - 1) {
@@ -2464,7 +2362,7 @@ fn ce_check_fallible_expr(
         let argc: i64 = rhs.idx;
         var ai: i64 = 0;
         while ai < argc && arg_s >= 0 {
-            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
+            errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, expr_id_new(fc2_expr_arg_expr_id(em, arg_s + ai)), false, depth + 1);
             ai += 1;
         }
         return errs;
@@ -2472,7 +2370,7 @@ fn ce_check_fallible_expr(
     return 0;
 }
 
-fn ce_check_fallible_span(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, start: i64, end: i64) -> i64 using (FFI) {
+fn ce_check_fallible_span(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64, start: i64, end: i64) -> i64 using (FFI) {
     if start < 0 || start >= end { return 0; }
     var em: FcoreV2Module = fc2_module_new();
     em.default_i64_tid = type_id_new(0);
@@ -2483,7 +2381,7 @@ fn ce_check_fallible_span(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: 
         var root_id: i64 = -1;
         let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, end, 0, inout root_id, 0, 0);
         if root_id >= 0 {
-            errs += ce_check_fallible_expr(em, toks, src, diag_out, ctx, fn_pos, expr_id_new(root_id), false, 0);
+            errs += ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, expr_id_new(root_id), false, 0);
         }
         p = if np > p { np } else { p + 1 };
     }
@@ -2491,7 +2389,7 @@ fn ce_check_fallible_span(toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: 
     return errs;
 }
 
-fn ce_check_fallible_stmt(st: FcoreV2Module, sid: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
+fn ce_check_fallible_stmt(v2: FcoreV2Module, st: FcoreV2Module, sid: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
     if sid < 0 { return 0; }
     let sk: i64 = fc2_mod_stmt_kind(st, sid);
     let p0: i64 = fc2_mod_stmt_p0(st, sid);
@@ -2500,47 +2398,47 @@ fn ce_check_fallible_stmt(st: FcoreV2Module, sid: i64, toks: i64, src: i64, diag
     let a0: i64 = fc2_mod_stmt_a0(st, sid);
     let a1: i64 = fc2_mod_stmt_a1(st, sid);
     if sk == FC2_STMT_LET {
-        return if a1 != 0 { ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p2, a0) } else { 0 };
+        return if a1 != 0 { ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p2, a0) } else { 0 };
     }
     if sk == FC2_STMT_IF {
-        var errs: i64 = ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
-        errs += ce_check_fallible_block(st, p2, toks, src, diag_out, ctx, fn_pos);
-        if a0 >= 0 { errs += ce_check_fallible_block(st, a0, toks, src, diag_out, ctx, fn_pos); }
-        if a1 >= 0 { errs += ce_check_fallible_stmt(st, a1, toks, src, diag_out, ctx, fn_pos); }
+        var errs: i64 = ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p0, p1);
+        errs += ce_check_fallible_block(v2, st, p2, toks, src, diag_out, ctx, fn_pos);
+        if a0 >= 0 { errs += ce_check_fallible_block(v2, st, a0, toks, src, diag_out, ctx, fn_pos); }
+        if a1 >= 0 { errs += ce_check_fallible_stmt(v2, st, a1, toks, src, diag_out, ctx, fn_pos); }
         return errs;
     }
     if sk == FC2_STMT_WHILE {
-        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1)
-            + ce_check_fallible_block(st, p2, toks, src, diag_out, ctx, fn_pos);
+        return ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p0, p1)
+            + ce_check_fallible_block(v2, st, p2, toks, src, diag_out, ctx, fn_pos);
     }
     if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
-        return ce_check_fallible_block(st, p0, toks, src, diag_out, ctx, fn_pos);
+        return ce_check_fallible_block(v2, st, p0, toks, src, diag_out, ctx, fn_pos);
     }
     if sk == FC2_STMT_MATCH_STMT {
-        var errs: i64 = ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
+        var errs: i64 = ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p0, p1);
         var ai: i64 = 0;
         while ai < a0 {
-            errs += ce_check_fallible_block(st, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, ctx, fn_pos);
+            errs += ce_check_fallible_block(v2, st, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, ctx, fn_pos);
             ai += 1;
         }
         return errs;
     }
     if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
-        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p1, p2);
+        return ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p1, p2);
     }
     if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
-        return ce_check_fallible_span(toks, src, diag_out, ctx, fn_pos, p0, p1);
+        return ce_check_fallible_span(v2, toks, src, diag_out, ctx, fn_pos, p0, p1);
     }
     return 0;
 }
 
-fn ce_check_fallible_block(st: FcoreV2Module, blk_id: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
+fn ce_check_fallible_block(v2: FcoreV2Module, st: FcoreV2Module, blk_id: i64, toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64) -> i64 using (FFI) {
     if blk_id < 0 { return 0; }
     var errs: i64 = 0;
     let cnt: i64 = fc2_mod_block_count(st, blk_id);
     var bi: i64 = 0;
     while bi < cnt {
-        errs += ce_check_fallible_stmt(st, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, ctx, fn_pos);
+        errs += ce_check_fallible_stmt(v2, st, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, ctx, fn_pos);
         bi += 1;
     }
     return errs;
@@ -2556,7 +2454,7 @@ fn check_unhandled_fallible_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_o
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             var st: FcoreV2Module = fc2_module_new();
             let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_end - 1);
-            errs += ce_check_fallible_block(st, root_blk, toks, src, diag_out, ctx, fn_pos);
+            errs += ce_check_fallible_block(v2, st, root_blk, toks, src, diag_out, ctx, fn_pos);
             fc2_module_free(st);
         }
         hi += 1;
@@ -2602,19 +2500,16 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
     var di: i64 = 0;
     while di < v2.n_decls {
         if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let kw_pos: i64 = fmx_ast_a(v2.decls, di);
             let sname_p: i64 = fmx_ast_b(v2.decls, di);
             let df: i64 = fmx_ast_c(v2.decls, di);
-            let is_frozen: bool = tok_is_kw(toks, src, kw_pos, "frozen");
-            if !is_frozen && sname_p >= 0 {
-                let is_res: bool = tok_is_kw(toks, src, kw_pos, "resilient");
+            if sname_p >= 0 {
+                let stid: TypeId = fc2_find_existing_type(v2, toks, src, FC2_TY_STRUCT, sname_p, 0);
                 let is_pub_or_exp: bool = (df & (FC2_DFLAG_PUB | FC2_DFLAG_EXPORT)) != 0;
-                var skind: i64 = 2;
-                if is_res || (mod_resilient && is_pub_or_exp) {
-                    skind = 1;
+                let skind: i64 = ce_non_frozen_struct_kind_tid(v2, mod_resilient && is_pub_or_exp, stid);
+                if skind != 0 {
+                    fmx_ast_push(res_arr, skind, sname_p, 0, 0);
+                    res_n += 1;
                 }
-                fmx_ast_push(res_arr, skind, sname_p, 0, 0);
-                res_n += 1;
             }
         }
         di += 1;
@@ -2937,7 +2832,7 @@ fn check_fail_expr_compat(
     if op == FC2_EXPR_CALL {
         if is_fail_stmt_end(tok_kind(toks, np)) {
             let rtp: i64 = ctx_find_fn_ret(ctx, toks, src, aux);
-            if rtp >= 0 && tok_kind(toks, skip_type_simple(toks, rtp)) != TOK_BANG {
+            if rtp >= 0 && !ce_fn_is_fallible_v2(v2, toks, src, aux) {
                 let ret_is_enum: bool = ctx_is_enum(ctx, toks, src, rtp);
                 let ret_is_struct: bool = ctx_find_struct_lbrace(ctx, toks, src, rtp) >= 0;
                 let ret_is_prim: bool = is_prim_err_type_tok(toks, src, rtp);
@@ -3655,7 +3550,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
                             var fu: i64 = 0;
                             var ek: i64 = 0;
                             var ep: i64 = -1;
-                            if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                            if ct_eval_expr(v2, inout em, toks, src, ct_fns, 0, inout rcur, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
                                 fmx_ast_push(reqs, fn_pos, pidx, op_k, rval);
                                 n_reqs += 1;
                                 matched_param = true;
@@ -3681,7 +3576,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
                         var fu: i64 = 0;
                         var ek: i64 = 0;
                         var ep: i64 = -1;
-                        let ok: bool = ct_eval_expr(toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
+                        let ok: bool = ct_eval_expr(v2, inout em, toks, src, ct_fns, 0, inout ec, ce, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout pv);
                         if !ok {
                             emit_diag_with_hint(
                                 diag_out, src, toks, req_kw, "E3007", fn_pos,
@@ -3735,7 +3630,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
                             var fu: i64 = 0;
                             var ek: i64 = 0;
                             var ep: i64 = -1;
-                            if ct_eval_expr(toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
+                            if ct_eval_expr(v2, inout em, toks, src, ct_fns, 0, inout rcur, ge, const_env, const_head, 0, inout fu, 100000, inout ek, inout ep, inout rval) {
                                 fmx_ast_push(guards, gs, gop, rval, 0);
                                 n_guards += 1;
                             }
