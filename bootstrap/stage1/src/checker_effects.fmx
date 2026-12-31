@@ -83,18 +83,6 @@ fn ce_skip_to_lbrace_or_semi(toks: i64, pos: i64) -> i64 using (FFI) {
     return q;
 }
 
-fn ce_skip_to_semi(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
-    var q: i64 = pos;
-    while q < limit {
-        let k: i64 = tok_kind(toks, q);
-        if k == TOK_SEMI || k == TOK_EOF {
-            return q;
-        }
-        q += 1;
-    }
-    return q;
-}
-
 fn ce_skip_if_lbrace(toks: i64, pos: i64) -> i64 using (FFI) {
     if tok_kind(toks, pos) == TOK_LBRACE {
         return skip_fn_body(toks, pos);
@@ -156,7 +144,7 @@ fn ce_is_fn_type_at(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 
 // Check E2: Non-escaping stack closures (`E1004`)
 fn ce_closures_walk_block(
-    bm: FcoreV2Module,
+    inout bm: FcoreV2Module,
     blk_id: i64,
     toks: i64,
     src: i64,
@@ -172,52 +160,64 @@ fn ce_closures_walk_block(
     while bi < cnt {
         let sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
         let sk: i64 = fc2_mod_stmt_kind(bm, sid);
+        let p0: i64 = fc2_mod_stmt_p0(bm, sid);
+        let p1: i64 = fc2_mod_stmt_p1(bm, sid);
+        let p2: i64 = fc2_mod_stmt_p2(bm, sid);
+        let a0: i64 = fc2_mod_stmt_a0(bm, sid);
+        let a1: i64 = fc2_mod_stmt_a1(bm, sid);
         if sk == FC2_STMT_LET {
-            let vpos: i64 = fc2_mod_stmt_p0(bm, sid);
-            let ttype: i64 = fc2_mod_stmt_p1(bm, sid);
+            let vpos: i64 = p0;
+            let ttype: i64 = p1;
             if ttype >= 0 && ce_is_fn_type_at(toks, src, ttype) {
                 fmx_ast_push(cl_vars, 1, vpos, 0, 0);
                 cv_n += 1;
             }
-        } else if sk == FC2_STMT_RETURN && fc2_mod_stmt_p2(bm, sid) == 0 {
-            let es: i64 = fc2_mod_stmt_p0(bm, sid);
-            let ee: i64 = fc2_mod_stmt_p1(bm, sid);
+        } else if sk == FC2_STMT_RETURN && p2 == 0 {
+            let es: i64 = p0;
+            let ee: i64 = p1;
             if ce_is_fn_type_at(toks, src, es) {
                 emit_diag(diag_out, src, toks, es, "E1004", fname, "non-escaping stack closure literal cannot escape function scope via `return`");
                 errs += 1;
-            } else if ee == es + 1 && tok_kind(toks, es) == TOK_IDENT {
-                var ci: i64 = 0;
-                while ci < cv_n {
-                    if tok_eq_tok(toks, src, fmx_ast_a(cl_vars, ci), es) {
-                        emit_diag(diag_out, src, toks, es, "E1004", fname, "non-escaping stack closure variable cannot escape function scope via `return`");
-                        errs += 1;
-                        break;
+            } else if ee == es + 1 {
+                var ret_root: i64 = -1;
+                let _rp: i64 = fc2_parse_expr_bin(inout bm, toks, src, es, ee, 0, inout ret_root, 0, 0);
+                if ret_root >= 0 && fc2_expr_op(bm, expr_id_new(ret_root)) == FC2_EXPR_IDENT {
+                    var ci: i64 = 0;
+                    while ci < cv_n {
+                        if tok_eq_tok(toks, src, fmx_ast_a(cl_vars, ci), es) {
+                            emit_diag(diag_out, src, toks, es, "E1004", fname, "non-escaping stack closure variable cannot escape function scope via `return`");
+                            errs += 1;
+                            break;
+                        }
+                        ci += 1;
                     }
-                    ci += 1;
                 }
             }
         } else if sk == FC2_STMT_IF {
             var cur_if: i64 = sid;
             while cur_if >= 0 {
-                ce_closures_walk_block(bm, fc2_mod_stmt_p2(bm, cur_if), toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+                let tblk: i64 = fc2_mod_stmt_p2(bm, cur_if);
                 let eblk: i64 = fc2_mod_stmt_a0(bm, cur_if);
+                let nxt_if: i64 = fc2_mod_stmt_a1(bm, cur_if);
+                ce_closures_walk_block(inout bm, tblk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
                 if eblk >= 0 {
-                    ce_closures_walk_block(bm, eblk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+                    ce_closures_walk_block(inout bm, eblk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
                 }
-                cur_if = fc2_mod_stmt_a1(bm, cur_if);
+                cur_if = nxt_if;
             }
         } else if sk == FC2_STMT_WHILE || sk == FC2_STMT_UNSAFE_SCOPED {
-            ce_closures_walk_block(bm, fc2_mod_stmt_p2(bm, sid), toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+            ce_closures_walk_block(inout bm, p2, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
         } else if sk == FC2_STMT_FOR_RANGE {
-            ce_closures_walk_block(bm, fc2_mod_stmt_a1(bm, sid), toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+            ce_closures_walk_block(inout bm, a1, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
         } else if sk == FC2_STMT_LOOP_LABELED {
-            ce_closures_walk_block(bm, fc2_mod_stmt_p0(bm, sid), toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+            ce_closures_walk_block(inout bm, p0, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
         } else if sk == FC2_STMT_MATCH_STMT {
-            let arm_s: i64 = fc2_mod_stmt_p2(bm, sid);
-            let arm_c: i64 = fc2_mod_stmt_a0(bm, sid);
+            let arm_s: i64 = p2;
+            let arm_c: i64 = a0;
             var ai: i64 = 0;
             while ai < arm_c {
-                ce_closures_walk_block(bm, fc2_match_arm_body(bm, arm_s + ai), toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+                let ablk: i64 = fc2_match_arm_body(bm, arm_s + ai);
+                ce_closures_walk_block(inout bm, ablk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
                 ai += 1;
             }
         }
@@ -285,7 +285,7 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                 }
                 var bm: FcoreV2Module = fc2_module_new();
                 let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, q + 1, brb - 1);
-                ce_closures_walk_block(bm, root_blk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
+                ce_closures_walk_block(inout bm, root_blk, toks, src, diag_out, fname, cl_vars, inout cv_n, inout errs);
                 fc2_module_free(bm);
                 fmx_ast_free(cl_vars);
             }
@@ -2149,7 +2149,7 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                 }
                 if qk == TOK_EQ {
                     let es: i64 = q + 1;
-                    let ee: i64 = ce_skip_to_semi(toks, es, 2147483647);
+                    let ee: i64 = fc2_scan_mod_semi(toks, es, 2147483647);
                     var ec: i64 = es;
                     var cval: i64 = 0;
                     let saved_fuel: i64 = fuel_used;
