@@ -156,7 +156,7 @@ fn is_non_call_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 
 fn parse_place_end(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
     var p: i64 = pos + 1;
-    while p < limit && tok_kind(toks, p) != TOK_EOF {
+    while p < limit {
         if tok_kind(toks, p) == TOK_DOT && p + 1 < limit && tok_kind(toks, p + 1) == TOK_IDENT {
             if p + 2 < limit && tok_kind(toks, p + 2) == TOK_LPAREN {
                 break;
@@ -798,7 +798,7 @@ fn check_slice_bulk_intrinsic(
     var a0_s: i64 = -1;
     var a0_e: i64 = -1;
     var q: i64 = lp + 1;
-    while q < lim && tok_kind(toks, q) != TOK_EOF {
+    while q < lim {
         let ae: i64 = find_arg_end(toks, q, lim);
         if ae > q {
             if acount == 0 {
@@ -807,10 +807,7 @@ fn check_slice_bulk_intrinsic(
             }
             acount += 1;
         }
-        q = ae;
-        if q < lim && tok_kind(toks, q) == TOK_COMMA {
-            q += 1;
-        }
+        q = ae + 1;
     }
     if acount != expected {
         emit_diag_ident(diag_out, src, toks, at_pos, "E1007", fn_pos, "argument count mismatch in call to `@", name_pos, "`");
@@ -970,7 +967,12 @@ fn check_mvs_mod_block(
             let has_init: bool = fc2_mod_stmt_a1(bm, sid) != 0;
             let is_mut: i64 = fc2_mod_stmt_a2(bm, sid);
             if has_init {
-                if is_mut == 1 && ttype >= 0 && is_slice_type(toks, src, ttype) && tok_kind(toks, es) == TOK_IDENT {
+                var sl_eid: i64 = -1;
+                if is_mut == 1 && ttype >= 0 && is_slice_type(toks, src, ttype) {
+                    let _sl_ep: i64 = fc2_parse_expr_primary(inout bm, toks, src, es, ee, -1, inout sl_eid, 0);
+                }
+                let sl_op: i64 = if sl_eid >= 0 { fc2_expr_op(bm, expr_id_new(sl_eid)) } else { -1 };
+                if sl_op == FC2_EXPR_IDENT || sl_op == FC2_EXPR_SLICE || sl_op == FC2_EXPR_INDEX || sl_op == FC2_EXPR_FIELD {
                     let base_mut: i64 = env_lookup(env, src, cur_head, fmx_ast_a(toks, es), fmx_ast_b(toks, es));
                     if base_mut == 0 {
                         emit_diag_ident_with_hint(
@@ -1469,7 +1471,7 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                 var mi: i64 = 0;
                 while mi < mc {
                     let mname: i64 = fc2_iface_method_name(v2, fm + mi);
-                    if mname >= 0 && tok_kind(toks, mname) == TOK_IDENT {
+                    if mname >= 0 {
                         let hi: i64 = fc2_find_fn_hdr(v2, mname);
                         let lparen_pos: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
                         let bp: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
@@ -1496,29 +1498,6 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
 }
 
 // Check 5 & 6 (`sink` move/Drop CFG dataflow & Typed HIR Send/Spawn) moved to `hir_cfg.fmx` (Issue #34 G6).
-fn find_stmt_end(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while p < limit {
-        let k: i64 = tok_kind(toks, p);
-        if k == TOK_SEMI || k == TOK_EOF {
-            break;
-        }
-        if k == TOK_LPAREN {
-            p = ct_group_end_paren(toks, p);
-        } else if k == TOK_LBRACKET {
-            p = ct_group_end_bracket(toks, p);
-        } else if k == TOK_LBRACE {
-            p = ct_group_end_brace(toks, p);
-        } else {
-            p += 1;
-        }
-    }
-    if p < limit && tok_kind(toks, p) == TOK_SEMI {
-        return p + 1;
-    }
-    return p;
-}
-
 fn is_sink_ignored_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return hir_is_sink_ignored_kw(toks, src, pos);
 }
@@ -1569,50 +1548,7 @@ fn int_lit_fits_nty(val: i64, nty: i64) -> bool {
 }
 
 fn find_struct_field_type_pos(ctx: i64, toks: i64, src: i64, struct_tp: i64, field_pos: i64) -> i64 using (FFI) {
-    if ctx < 0 || struct_tp < 0 || tok_kind(toks, struct_tp) != TOK_IDENT {
-        return -1;
-    }
-    let slb: i64 = ctx_find_struct_lbrace(ctx, toks, src, struct_tp);
-    if slb < 0 {
-        return -1;
-    }
-    var fp: i64 = slb + 1;
-    while true {
-        let fk0: i64 = tok_kind(toks, fp);
-        if fk0 == TOK_RBRACE || fk0 == TOK_EOF {
-            break;
-        }
-        if cty_is_kw(toks, src, fp, "pub") {
-            fp += 1;
-        }
-        let fname_pos: i64 = fp;
-        fp += 1;
-        if tok_kind(toks, fp) == TOK_COLON {
-            fp += 1;
-        }
-        let ftype_pos: i64 = fp;
-        if tok_eq_tok(toks, src, fname_pos, field_pos) {
-            return ftype_pos;
-        }
-        while true {
-            let fk: i64 = tok_kind(toks, fp);
-            if fk == TOK_COMMA || fk == TOK_SEMI {
-                fp += 1;
-                break;
-            }
-            if fk == TOK_RBRACE || fk == TOK_EOF {
-                break;
-            }
-            if fk == TOK_LBRACKET {
-                fp = ct_group_end_bracket(toks, fp);
-            } else if fk == TOK_LPAREN {
-                fp = ct_group_end_paren(toks, fp);
-            } else {
-                fp += 1;
-            }
-        }
-    }
-    return -1;
+    return ctx_find_struct_field_type_pos(ctx, toks, src, struct_tp, field_pos);
 }
 
 fn resolve_place_type_ir(
@@ -2190,7 +2126,7 @@ fn check_narrow_calls_in_range(
                 let rparen_end: i64 = ct_group_end_paren(toks, lparen);
                 var q: i64 = lparen + 1;
                 var arg_idx: i64 = 0;
-                while q < rparen_end - 1 && tok_kind(toks, q) != TOK_EOF {
+                while q < rparen_end - 1 {
                     let arg_start: i64 = q;
                     let arg_end: i64 = find_arg_end(toks, arg_start, rparen_end - 1);
                     if arg_end > arg_start {
@@ -2210,10 +2146,7 @@ fn check_narrow_calls_in_range(
                         }
                     }
                     arg_idx += 1;
-                    q = arg_end;
-                    if q < rparen_end - 1 && tok_kind(toks, q) == TOK_COMMA {
-                        q += 1;
-                    }
+                    q = arg_end + 1;
                 }
             }
         }
@@ -2226,7 +2159,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
     let rparen_end: i64 = ct_group_end_paren(toks, lparen_pos);
     var head: i64 = base_head;
     var p: i64 = lparen_pos + 1;
-    while p < rparen_end - 1 && tok_kind(toks, p) != TOK_EOF {
+    while p < rparen_end - 1 {
         p = skip_byref_param_attr(toks, src, p);
         if ct_is_param_mode_kw(toks, src, p) || ct_is_let_or_var(toks, src, p) {
             p += 1;
@@ -2239,10 +2172,7 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
         if tok_kind(toks, pname) == TOK_IDENT && ptype >= 0 {
             head = fmx_ast_push(tenv, ptype, fmx_ast_a(toks, pname), fmx_ast_b(toks, pname), head);
         }
-        p = ct_skip_to_comma_pb(toks, p, rparen_end - 1);
-        if p < rparen_end - 1 && tok_kind(toks, p) == TOK_COMMA {
-            p += 1;
-        }
+        p = ct_skip_to_comma_pb(toks, p, rparen_end - 1) + 1;
     }
     return head;
 }
@@ -3149,7 +3079,7 @@ fn check_match_struct_pat_let(
     var is_let_else: bool = false;
     if has_eq {
         var scan_p: i64 = srb + 1;
-        while scan_p < stmt_end && tok_kind(toks, scan_p) != TOK_EOF {
+        while scan_p < stmt_end {
             if cty_is_kw(toks, src, scan_p, "else") && tok_kind(toks, scan_p + 1) == TOK_LBRACE {
                 is_let_else = true;
                 break;
@@ -3208,7 +3138,7 @@ fn check_match_mod_stmt(
     }
     if sk == FC2_STMT_LET {
         if a1 == 0 && p1 < 0 && tok_kind(toks, p0 + 1) == TOK_DOT {
-            let s_end: i64 = find_stmt_end(toks, p0 - 1, 100000000);
+            let s_end: i64 = fc2_scan_mod_semi_ext(toks, src, p0 - 1, 100000000) + 1;
             return check_match_struct_pat_let(inout v2, toks, src, diag_out, ctx, p0 - 1, s_end, fn_pos, tenv, inout thead);
         }
         if a1 != 0 && a0 > p2 {
@@ -4610,7 +4540,7 @@ fn check_single_struct_lit(
     var has_update: bool = false;
     var bad_update_pos: bool = false;
     var fp: i64 = lb + 1;
-    while fp < rb - 1 && tok_kind(toks, fp) != TOK_EOF {
+    while fp < rb - 1 {
         let fe: i64 = ct_skip_to_comma_any(toks, fp, rb - 1);
         if fe > fp {
             if tok_kind(toks, fp) == TOK_DOT && fp + 1 < fe && tok_kind(toks, fp + 1) == TOK_DOT {
@@ -4631,10 +4561,7 @@ fn check_single_struct_lit(
                 n_items += 1;
             }
         }
-        fp = fe;
-        if fp < rb - 1 && tok_kind(toks, fp) == TOK_COMMA {
-            fp += 1;
-        }
+        fp = fe + 1;
     }
 
     if bad_update_pos {
@@ -4796,7 +4723,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
                     if slb >= 0 {
                         let rb: i64 = ct_group_end_brace(toks, lb);
                         let is_match_pat: bool = rb < brb - 1
-                            && ((tok_kind(toks, rb) == TOK_EQ && rb + 1 < brb - 1 && tok_kind(toks, rb + 1) == TOK_GT)
+                            && (is_expr_fn_arrow(toks, rb)
                                 || tok_kind(toks, rb) == TOK_PIPE
                                 || cty_is_kw(toks, src, rb, "if"));
                         if is_match_pat {
