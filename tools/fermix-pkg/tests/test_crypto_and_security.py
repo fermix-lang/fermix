@@ -1058,6 +1058,74 @@ class TestSecurityAllowCapsAndLockMetadata(unittest.TestCase):
                 manifest.generate_lockfile(manifest_path)
             self.assertEqual(ctx_path_component.exception.code, "SYMLINK_FORBIDDEN")
 
+    def test_symlinked_parent_directory_rejected_for_fmxlib_and_wheel(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            real_dir = root / "real_artifacts"
+            real_dir.mkdir()
+            artifact = real_dir / "libdemo.fmxlib"
+            artifact.write_bytes(
+                fmxlib.pack_fmxlib(
+                    name="demo",
+                    version="0.1.0",
+                    abi_version="1.0",
+                    public_header=b"void ok(void);\n",
+                    objects={"x86_64-unknown-linux-gnu": b"\x7fELFok"},
+                )
+            )
+            wheel_pkg = real_dir / "wheel_pkg"
+            wheel_pkg.mkdir()
+            (wheel_pkg / "fermix.toml").write_text(
+                '[package]\nname = "wheel_pkg"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+
+            link_dir = root / "linked_artifacts"
+            try:
+                link_dir.symlink_to(real_dir)
+            except OSError:
+                self.skipTest("OS does not permit creating symlinks in this environment")
+
+            manifest_path = root / "fermix.toml"
+            cases = (
+                (
+                    "fmxlib",
+                    'lib = { fmxlib = "linked_artifacts/libdemo.fmxlib", abi_version = "1.0" }\n',
+                ),
+                (
+                    "wheel_file",
+                    'w = { wheel = "demo", version = "0.1.0", path = "linked_artifacts/libdemo.fmxlib" }\n',
+                ),
+                (
+                    "wheel_dir",
+                    'w = { wheel = "wheel_pkg", version = "0.1.0", path = "linked_artifacts/wheel_pkg" }\n',
+                ),
+            )
+            for label, dep_line in cases:
+                with self.subTest(case=label):
+                    manifest_path.write_text(
+                        '[package]\nname = "app"\nversion = "0.1.0"\n'
+                        f"[dependencies]\n{dep_line}",
+                        encoding="utf-8",
+                    )
+                    parsed = manifest.load_manifest(manifest_path)
+
+                    # Validation path (_validate_dependency_tree)
+                    with self.assertRaises(manifest.ManifestError) as ctx_validate:
+                        manifest._validate_dependency_tree(
+                            parsed,
+                            root,
+                            effective_allow_caps=parsed.security.allow_caps,
+                            effective_allow_deprecated=parsed.security.allow_deprecated_legacy,
+                            stack=(root.resolve(),),
+                        )
+                    self.assertEqual(ctx_validate.exception.code, "SYMLINK_FORBIDDEN")
+
+                    # Lock resolution path (resolve_lock_entries)
+                    with self.assertRaises(manifest.ManifestError) as ctx_lock:
+                        manifest.resolve_lock_entries(parsed, root)
+                    self.assertEqual(ctx_lock.exception.code, "SYMLINK_FORBIDDEN")
+
 
     def test_manifest_rejects_excluded_and_unknown_sig_and_hash_algs(self) -> None:
         for bad_sec in (

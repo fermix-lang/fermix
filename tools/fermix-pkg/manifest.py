@@ -643,6 +643,35 @@ def _effective_dependency_alg_id(
     return None
 
 
+def _reject_symlink_components(
+    base_dir: Path,
+    raw_path: str,
+    *,
+    context: str,
+    label: str,
+) -> Path:
+    """Return ``base_dir / raw_path`` after rejecting symlinks at the target or any relative component."""
+    target = base_dir / raw_path
+    if target.is_symlink():
+        raise ManifestError(
+            f"{context}: fail-closed: symlink forbidden at {label} {target}",
+            code="SYMLINK_FORBIDDEN",
+        )
+    rel_path = Path(raw_path)
+    if not rel_path.is_absolute():
+        cur = base_dir
+        for part in rel_path.parts:
+            if part in ("", "."):
+                continue
+            cur = cur / part
+            if cur.is_symlink():
+                raise ManifestError(
+                    f"{context}: fail-closed: symlink forbidden at {label} component {cur}",
+                    code="SYMLINK_FORBIDDEN",
+                )
+    return target
+
+
 def _validate_dependency_tree(
     manifest: FermixManifest,
     base_dir: Path,
@@ -658,12 +687,12 @@ def _validate_dependency_tree(
         dep_dir: Path | None = None
 
         if dep.kind == "fmxlib":
-            artifact_path = base_dir / dep.source
-            if artifact_path.is_symlink():
-                raise ManifestError(
-                    f"{context}: fail-closed: symlink forbidden at .fmxlib path {artifact_path}",
-                    code="SYMLINK_FORBIDDEN",
-                )
+            artifact_path = _reject_symlink_components(
+                base_dir,
+                dep.source,
+                context=context,
+                label=".fmxlib path",
+            )
             if not artifact_path.is_file():
                 raise ManifestError(f"{context}: .fmxlib not found at {artifact_path}")
             try:
@@ -676,24 +705,12 @@ def _validate_dependency_tree(
                 raise ManifestError(f"{context}: invalid .fmxlib {dep.source!r}: {exc}") from exc
             dep_caps = tuple(pkg_manifest.get("capabilities", ()))
         elif dep.kind == "path":
-            raw_dep_dir = base_dir / dep.source
-            if raw_dep_dir.is_symlink():
-                raise ManifestError(
-                    f"{context}: fail-closed: symlink forbidden at path dependency {raw_dep_dir}",
-                    code="SYMLINK_FORBIDDEN",
-                )
-            source_path = Path(dep.source)
-            if not source_path.is_absolute():
-                cur = base_dir
-                for part in source_path.parts:
-                    if part in ("", "."):
-                        continue
-                    cur = cur / part
-                    if cur.is_symlink():
-                        raise ManifestError(
-                            f"{context}: fail-closed: symlink forbidden at path dependency component {cur}",
-                            code="SYMLINK_FORBIDDEN",
-                        )
+            raw_dep_dir = _reject_symlink_components(
+                base_dir,
+                dep.source,
+                context=context,
+                label="path dependency",
+            )
             dep_dir = raw_dep_dir.resolve()
             try:
                 dep_manifest_path = find_manifest_file(dep_dir)
@@ -704,12 +721,12 @@ def _validate_dependency_tree(
         elif dep.kind == "wheel":
             dep_caps = ()
             if dep.local_path is not None:
-                local = base_dir / dep.local_path
-                if local.is_symlink():
-                    raise ManifestError(
-                        f"{context}: fail-closed: symlink forbidden at wheel path {local}",
-                        code="SYMLINK_FORBIDDEN",
-                    )
+                local = _reject_symlink_components(
+                    base_dir,
+                    dep.local_path,
+                    context=context,
+                    label="wheel path",
+                )
                 if local.is_dir():
                     dep_dir = local.resolve()
                     try:
@@ -802,12 +819,12 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
     locked: list[LockedDependency] = []
     for dep in sorted(manifest.dependencies, key=lambda d: d.name):
         if dep.kind == "fmxlib":
-            artifact_path = base_dir / dep.source
-            if artifact_path.is_symlink():
-                raise ManifestError(
-                    f"dependency {dep.name!r}: fail-closed: symlink forbidden at .fmxlib path {artifact_path}",
-                    code="SYMLINK_FORBIDDEN",
-                )
+            artifact_path = _reject_symlink_components(
+                base_dir,
+                dep.source,
+                context=f"dependency {dep.name!r}",
+                label=".fmxlib path",
+            )
             if not artifact_path.is_file():
                 raise ManifestError(f"dependency {dep.name!r}: .fmxlib not found at {artifact_path}")
             data = artifact_path.read_bytes()
@@ -838,7 +855,12 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
                 )
             )
         elif dep.kind == "path":
-            dep_dir = base_dir / dep.source
+            dep_dir = _reject_symlink_components(
+                base_dir,
+                dep.source,
+                context=f"dependency {dep.name!r}",
+                label="path dependency",
+            )
             try:
                 dep_manifest_path = find_manifest_file(dep_dir)
             except ManifestError as exc:
@@ -865,12 +887,12 @@ def resolve_lock_entries(manifest: FermixManifest, base_dir: Path) -> tuple[Lock
             )
         elif dep.kind == "wheel":
             if dep.local_path is not None:
-                wheel_path = base_dir / dep.local_path
-                if wheel_path.is_symlink():
-                    raise ManifestError(
-                        f"dependency {dep.name!r}: fail-closed: symlink forbidden at wheel path {wheel_path}",
-                        code="SYMLINK_FORBIDDEN",
-                    )
+                wheel_path = _reject_symlink_components(
+                    base_dir,
+                    dep.local_path,
+                    context=f"dependency {dep.name!r}",
+                    label="wheel path",
+                )
                 if wheel_path.is_dir():
                     digest = _sha256_directory(wheel_path)
                 elif wheel_path.is_file():
