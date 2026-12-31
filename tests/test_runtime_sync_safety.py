@@ -66,7 +66,14 @@ class RuntimeSyncSliceSafetyTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.work_dir.cleanup()
 
-    def _compile_c_harness(self, name: str, source: str) -> Path:
+    def _compile_c_harness(
+        self,
+        name: str,
+        source: str,
+        *,
+        sanitizer: str = "address,undefined",
+        extra_flags: tuple[str, ...] = (),
+    ) -> Path:
         src_path = self.work / f"{name}.c"
         bin_path = self.work / name
         src_path.write_text(source, encoding="utf-8")
@@ -76,11 +83,12 @@ class RuntimeSyncSliceSafetyTests(unittest.TestCase):
                 self.c_std,
                 "-O1",
                 "-g",
-                "-fsanitize=address,undefined",
+                f"-fsanitize={sanitizer}",
                 "-fno-omit-frame-pointer",
                 "-Wall",
                 "-Wextra",
                 "-Werror",
+                *extra_flags,
                 str(src_path),
                 str(RUNTIME_C),
                 f"-I{RUNTIME_DIR}",
@@ -98,6 +106,45 @@ class RuntimeSyncSliceSafetyTests(unittest.TestCase):
             f"C compile failed for {name}:\n{res.stdout}\n{res.stderr}",
         )
         return bin_path
+
+    def _tsan_supported(self) -> bool:
+        if os.name == "nt":
+            return False
+        src_path = self.work / "tsan_probe.c"
+        bin_path = self.work / "tsan_probe"
+        src_path.write_text(
+            "#include <pthread.h>\n"
+            "static void *worker(void *arg) { return arg; }\n"
+            "int main(void) {\n"
+            "    pthread_t t;\n"
+            "    if (pthread_create(&t, NULL, worker, NULL) != 0) return 1;\n"
+            "    return pthread_join(t, NULL) == 0 ? 0 : 1;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        compile_res = subprocess.run(
+            [
+                self.cc,
+                self.c_std,
+                "-fsanitize=thread",
+                "-pthread",
+                str(src_path),
+                "-o",
+                str(bin_path),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if compile_res.returncode != 0:
+            return False
+        run_res = subprocess.run(
+            [str(bin_path)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return run_res.returncode == 0
 
     def _compile_run_fmx(self, name: str, source: str) -> subprocess.CompletedProcess[str]:
         assert self.fermix1 is not None
@@ -307,6 +354,35 @@ int main(int argc, char **argv) {
         fmx_chan_free(ch);
         return 0;
     }
+    if (strcmp(mode, "atomic_stale_reuse") == 0) {
+        int64_t old = fmx_atomic_new(1);
+        fmx_atomic_free(old);
+        int64_t fresh = fmx_atomic_new(2);
+        assert(fresh > 0 && fresh != old);
+        assert(fmx_atomic_load(fresh) == 2);
+        (void)fmx_atomic_load(old);
+        return 0;
+    }
+    if (strcmp(mode, "mutex_stale_reuse") == 0) {
+        int64_t old = fmx_mutex_new(1);
+        fmx_mutex_free(old);
+        int64_t fresh = fmx_mutex_new(2);
+        assert(fresh > 0 && fresh != old);
+        assert(fmx_mutex_lock_get(fresh) == 2);
+        fmx_mutex_set_unlock(fresh, 3);
+        (void)fmx_mutex_lock_get(old);
+        return 0;
+    }
+    if (strcmp(mode, "chan_stale_reuse") == 0) {
+        int64_t old = fmx_chan_new(1);
+        fmx_chan_free(old);
+        int64_t fresh = fmx_chan_new(2);
+        assert(fresh > 0 && fresh != old);
+        assert(fmx_chan_send(fresh, 7) == 1);
+        assert(fmx_chan_recv(fresh) == 7);
+        (void)fmx_chan_recv(old);
+        return 0;
+    }
     if (strcmp(mode, "arc_misaligned") == 0) {
         (void)fmx_arc_ref_add(3, 1);
         return 0;
@@ -333,6 +409,9 @@ int main(int argc, char **argv) {
             ("chan_opt_forged", "invalid or freed ChannelI64 handle"),
             ("mutex_double_free", "invalid or double-freed MutexI64 handle"),
             ("chan_double_free", "invalid or double-freed ChannelI64 handle"),
+            ("atomic_stale_reuse", "invalid or freed AtomicI64 handle"),
+            ("mutex_stale_reuse", "invalid or freed MutexI64 handle"),
+            ("chan_stale_reuse", "invalid or freed ChannelI64 handle"),
             ("arc_misaligned", "invalid Arc refcount address"),
         ]
         for mode, expected_msg in trap_cases:
@@ -345,6 +424,258 @@ int main(int argc, char **argv) {
             )
             self.assertNotEqual(res.returncode, 0, f"{mode} should trap")
             self.assertIn(expected_msg, res.stderr, f"{mode} missing trap msg: {res.stderr}")
+
+    def test_concurrency_handles_survive_concurrent_free(self) -> None:
+        harness = r"""
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <sched.h>
+#include <time.h>
+#endif
+#include "fermix_std.h"
+
+static _Atomic int g_hook_armed = 0;
+static _Atomic int g_hook_kind = 0;
+static _Atomic int g_hook_entered = 0;
+static _Atomic int g_hook_release = 0;
+
+static void test_yield(void) {
+#if defined(_WIN32)
+    Sleep(0);
+#else
+    sched_yield();
+#endif
+}
+
+static void test_sleep_ms(int ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+    (void)nanosleep(&ts, NULL);
+#endif
+}
+
+void fmx_conc_test_hook(int kind) {
+    if (!atomic_load_explicit(&g_hook_armed, memory_order_acquire)) {
+        return;
+    }
+    if (atomic_load_explicit(&g_hook_kind, memory_order_acquire) != kind) {
+        return;
+    }
+    atomic_store_explicit(&g_hook_entered, 1, memory_order_release);
+    while (!atomic_load_explicit(&g_hook_release, memory_order_acquire)) {
+        test_yield();
+    }
+}
+
+static void hook_arm(int kind) {
+    atomic_store_explicit(&g_hook_kind, kind, memory_order_relaxed);
+    atomic_store_explicit(&g_hook_entered, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_hook_release, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_hook_armed, 1, memory_order_release);
+}
+
+static void hook_release(void) {
+    atomic_store_explicit(&g_hook_armed, 0, memory_order_release);
+    atomic_store_explicit(&g_hook_release, 1, memory_order_release);
+}
+
+typedef struct AtomicJob {
+    int64_t handle;
+    int64_t previous;
+} AtomicJob;
+
+static void atomic_worker(int64_t arg) {
+    AtomicJob *job = (AtomicJob *)(intptr_t)arg;
+    job->previous = fmx_atomic_fetch_add(job->handle, 7);
+}
+
+static void test_atomic_free_while_borrowed(void) {
+    for (int i = 0; i < 64; ++i) {
+        int64_t handle = fmx_atomic_new(10);
+        AtomicJob job = { .handle = handle, .previous = -1 };
+        hook_arm(1);
+        int64_t tid = fmx_thread_spawn_i64(atomic_worker, (int64_t)(intptr_t)&job);
+        assert(tid > 0);
+        while (!atomic_load_explicit(&g_hook_entered, memory_order_acquire)) {
+            test_yield();
+        }
+        fmx_atomic_free(handle);
+        hook_release();
+        assert(fmx_thread_join(tid) == 0);
+        assert(job.previous == 10);
+    }
+}
+
+typedef struct AtomicStressJob {
+    int64_t handle;
+} AtomicStressJob;
+
+static void atomic_stress_worker(int64_t arg) {
+    AtomicStressJob *job = (AtomicStressJob *)(intptr_t)arg;
+    for (int i = 0; i < 2000; ++i) {
+        (void)fmx_atomic_fetch_add(job->handle, 1);
+    }
+}
+
+static void test_atomic_concurrent_operations(void) {
+    int64_t handle = fmx_atomic_new(0);
+    AtomicStressJob job = { .handle = handle };
+    int64_t tids[4];
+    for (int i = 0; i < 4; ++i) {
+        tids[i] = fmx_thread_spawn_i64(atomic_stress_worker, (int64_t)(intptr_t)&job);
+        assert(tids[i] > 0);
+    }
+    for (int i = 0; i < 4; ++i) {
+        assert(fmx_thread_join(tids[i]) == 0);
+    }
+    assert(fmx_atomic_load(handle) == 8000);
+    fmx_atomic_free(handle);
+}
+
+typedef struct MutexJob {
+    int64_t handle;
+    _Atomic int locked;
+    _Atomic int release;
+    _Atomic int unlocked;
+} MutexJob;
+
+static void mutex_worker(int64_t arg) {
+    MutexJob *job = (MutexJob *)(intptr_t)arg;
+    int64_t value = fmx_mutex_lock_get(job->handle);
+    atomic_store_explicit(&job->locked, 1, memory_order_release);
+    while (!atomic_load_explicit(&job->release, memory_order_acquire)) {
+        test_yield();
+    }
+    fmx_mutex_set_unlock(job->handle, value + 1);
+    atomic_store_explicit(&job->unlocked, 1, memory_order_release);
+}
+
+static void test_mutex_free_while_locked(void) {
+    for (int i = 0; i < 64; ++i) {
+        int64_t handle = fmx_mutex_new(5);
+        MutexJob job;
+        job.handle = handle;
+        atomic_init(&job.locked, 0);
+        atomic_init(&job.release, 0);
+        atomic_init(&job.unlocked, 0);
+        int64_t tid = fmx_thread_spawn_i64(mutex_worker, (int64_t)(intptr_t)&job);
+        assert(tid > 0);
+        while (!atomic_load_explicit(&job.locked, memory_order_acquire)) {
+            test_yield();
+        }
+        fmx_mutex_free(handle);
+        atomic_store_explicit(&job.release, 1, memory_order_release);
+        assert(fmx_thread_join(tid) == 0);
+        assert(atomic_load_explicit(&job.unlocked, memory_order_acquire) == 1);
+    }
+}
+
+typedef struct ChanJob {
+    int64_t handle;
+    int mode;
+    int64_t result;
+    int64_t value;
+} ChanJob;
+
+static void chan_worker(int64_t arg) {
+    ChanJob *job = (ChanJob *)(intptr_t)arg;
+    if (job->mode == 0) {
+        job->result = fmx_chan_recv_opt(job->handle, &job->value);
+    } else {
+        job->result = fmx_chan_send(job->handle, 99);
+    }
+}
+
+static void test_channel_free_while_blocked(void) {
+    for (int i = 0; i < 32; ++i) {
+        int64_t handle = fmx_chan_new(1);
+        ChanJob job = { .handle = handle, .mode = 0, .result = -1, .value = -1 };
+        hook_arm(3);
+        int64_t tid = fmx_thread_spawn_i64(chan_worker, (int64_t)(intptr_t)&job);
+        assert(tid > 0);
+        while (!atomic_load_explicit(&g_hook_entered, memory_order_acquire)) {
+            test_yield();
+        }
+        hook_release();
+        test_sleep_ms(1);
+        fmx_chan_free(handle);
+        assert(fmx_thread_join(tid) == 0);
+        assert(job.result == 0);
+        assert(job.value == 0);
+    }
+    for (int i = 0; i < 32; ++i) {
+        int64_t handle = fmx_chan_new(1);
+        assert(fmx_chan_send(handle, 1) == 1);
+        ChanJob job = { .handle = handle, .mode = 1, .result = -1, .value = 0 };
+        hook_arm(3);
+        int64_t tid = fmx_thread_spawn_i64(chan_worker, (int64_t)(intptr_t)&job);
+        assert(tid > 0);
+        while (!atomic_load_explicit(&g_hook_entered, memory_order_acquire)) {
+            test_yield();
+        }
+        hook_release();
+        test_sleep_ms(1);
+        fmx_chan_free(handle);
+        assert(fmx_thread_join(tid) == 0);
+        assert(job.result == 0);
+    }
+}
+
+int main(void) {
+    test_atomic_concurrent_operations();
+    test_atomic_free_while_borrowed();
+    test_mutex_free_while_locked();
+    test_channel_free_while_blocked();
+    printf("CONCURRENT_RUNTIME_OK\n");
+    return 0;
+}
+"""
+        asan_bin = self._compile_c_harness(
+            "runtime_concurrency_asan",
+            harness,
+            extra_flags=("-DFMX_CONC_TEST_HOOK",),
+        )
+        ok = subprocess.run(
+            [str(asan_bin)],
+            env=_asan_env(),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ok.returncode, 0, f"asan failed:\n{ok.stdout}\n{ok.stderr}")
+        self.assertIn("CONCURRENT_RUNTIME_OK", ok.stdout)
+
+        if self._tsan_supported():
+            tsan_bin = self._compile_c_harness(
+                "runtime_concurrency_tsan",
+                harness,
+                sanitizer="thread",
+                extra_flags=("-DFMX_CONC_TEST_HOOK",),
+            )
+            tsan_env = os.environ.copy()
+            tsan_env["TSAN_OPTIONS"] = "halt_on_error=1:second_deadlock_stack=1"
+            tsan = subprocess.run(
+                [str(tsan_bin)],
+                env=tsan_env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(tsan.returncode, 0, f"tsan failed:\n{tsan.stdout}\n{tsan.stderr}")
+            self.assertIn("CONCURRENT_RUNTIME_OK", tsan.stdout)
 
     def test_slice_overflow_runtime(self) -> None:
         if self.fermix1 is None:
