@@ -19,7 +19,9 @@
 | `*mut T` / `*const T` | `*var T` / `*T` | Legacy C/Rust pointer modifiers rejected (**`E1005`**) |
 | `[]T` / `[]mut T` / `[mut] T` | `[T]` or `Slice[T]` / `Slice[var T]` | Legacy slice syntax rejected (**`E1005`**) |
 | `where requires x > 0` | `where requires(x > 0)` | Canonical contracts use parens (`requires(...)`, `ensures(...)`, `invariant(...)`); `fermix-fmt` normalizes |
-| `fn f(let x: T)` | `fn f(x: T)` | Read-only borrow is default; omit `let` on params (keep `inout` / `sink`) |
+| `fn f(let x: T)` / `fn f(in x: T)` | `fn f(x: T)` | Read-only borrow is default; omit `let` / deprecated `in` on params and call sites `f(x)` (keep `inout` / `sink`) |
+| `opt ?? fallback` | `opt orelse fallback` | Single canonical Option fallback spelling (`??` is not used); `orelse` also accepts `{ ... }` |
+| `vvec[T]` / `vsetvl.[T](rem)` / `simd_chunks(...)` | Add `using(Simd)` (or `if @cpu_has(...)` guard) | Missing `Simd` capability triggers **`E2007`** (`Avx2` is an accepted alias for `Simd`) |
 | `using(FFI)` when body does no FFI | Remove unused capability | Strict unused-capability enforcement (**`E2008`**, always a compile-time error) |
 | `raw { ... }` | `raw(Mem) { ... }` + `using(Mem)` | Bare `raw` is **`E2006`**; missing matching `using(...)` is **`E2007`** |
 | `addr as *T` / `ptr as usize` | `@int_to_ptr.[*T](addr)` / `@ptr_to_int(ptr)` | Integer↔pointer `as` cast forbidden (**`E1006`**); use `raw(Mem)` intrinsics |
@@ -68,9 +70,12 @@ fn add(a: i64, b: i64) -> i64 => a + b;
 // Indexed slice loop (lowers to 0..xs.len, BCE-proven)
 for (i, v) in xs { ... }
 
-// Range membership & diverging orelse
+// Range membership, conditional/loop pattern matching, let-else & orelse
 if x in 0..=10 { ... }
-let val = maybe_opt orelse return err_code;   // also supports `break` / `continue`
+if let Option.Some(v) = maybe_opt { ... } else { ... }
+while let Option.Some(item) = next_item() { ... }
+let Option.Some(val) = maybe_opt else { return err_code; };  // `else` must diverge
+let fallback_val = maybe_opt orelse default_val;             // canonical (not `??`); also `orelse return err_code` / `{ ... }`
 
 // Struct destructuring with rename & `..` rest
 let Header.{ tag: t, .. } = h;
@@ -82,6 +87,14 @@ match ev {
     _ => 0,
 }
 if @matches(ev, Ev.Rect.{ w, h }) { ... }     // dotted `.{ ... }` under strict LL(2)
+```
+
+### VLA / SIMD (`using(Simd)` — `E2007` if missing)
+```fermix
+fn step_lanes(rem: usize) -> usize using (Simd) {
+    return vsetvl.[f32](rem);              // turbofish form (or `vsetvl(rem)`); `Avx2` is accepted alias for `Simd`
+}
+// `vvec[T]` and `for (vl, chunk) in simd_chunks(...)` also require `using(Simd)` or an `if @cpu_has(...)` guard (else `E2007`).
 ```
 
 ### Slices `[T]`, Parameter Modes & `.inout.` / `.sink.` Sugar

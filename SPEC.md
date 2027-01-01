@@ -599,7 +599,7 @@ Stmt           = LetStmt
                | ExprStmt
                | ";" ;
 
-LetStmt        = "let" Pattern [ ":" TypeExpr ] "=" Expr ";" ;
+LetStmt        = "let" Pattern [ ":" TypeExpr ] "=" Expr [ "else" Block ] ";" ; (* `else` block must diverge: `return`, `break`, `continue`, or `fail` *)
 VarStmt        = "var" Ident [ ":" TypeExpr ] "=" Expr ";" ;
 DeferStmt      = ( "defer" | "errdefer" ) ( Block | Expr ";" ) ;
 GhostStmt      = "ghost" ( LetStmt | Block | "assert" Expr ";" )
@@ -611,7 +611,7 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
    1. Control Flow:     return [Expr]  yield [inout] Expr  fail Expr  break [Expr]  (prefix, lowest)
    2. Assignment:       =  +=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=   (right-assoc)
    3. Range:            ..  ..=                                       (non-assoc)
-   4. Catch:            expr catch [ Ident "=>" ] Expr                (right-assoc)
+   4. Catch / Orelse:   expr catch [ Ident "=>" ] Expr | expr orelse ( Expr | Block )  (right-assoc)
    5. Logical OR:       ||                                            (left-assoc)
    6. Logical AND:      &&                                            (left-assoc)
    7. Equality/Rel:     ==  !=  <  <=  >  >=                          (left-assoc)
@@ -633,12 +633,21 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
    (no `allow_struct` parser state and no symbol-table feedback):
    `.` before `{` separates `Foo.{ a: 1 }` / `Foo.[T].{ a: 1 }` / `.{ a: 1 }` from block openers
    (`if x { ... }`), and `.` before `[` separates `fn.[T](x)` from indexing `arr[i]`. *)
+(* Normative single canonical spelling (pre-1.0, LL(2)):
+   each construct has one canonical spelling; alternate spellings are rejected by the frontend.
+   In particular: `orelse` (not `??`), `Point.{ ... }` (not `Point { ... }`),
+   plain `x: T` (not deprecated `in x: T` or `f(in x)`), `var x` (not `let mut x`),
+   and `Enum.Variant` (not `Enum::Variant`). *)
 Path           = Ident { "." Ident } ;
 TypeArgs       = "." "[" TypeArg { "," TypeArg } [ "," ] "]" ;
 StructLit      = [ Path [ TypeArgs ] ] "." "{" [ FieldInit { "," FieldInit } [ "," ] ] "}" ;
 FieldInit      = Ident [ ":" Expr ] ;
 BuiltinCall    = "@" Ident [ TypeArgs ] [ "(" [ CallArg { "," CallArg } [ "," ] ] ")" ] ;
 
+IfExpr           = "if" ( "let" Pattern "=" Expr | Expr ) Block
+                   [ "else" ( IfExpr | Block ) ] ;
+WhileExpr        = "while" ( "let" Pattern "=" Expr | Expr ) Block ;
+OrelseExpr       = Expr "orelse" ( Expr | Block ) ;
 RawExpr          = "raw" "(" Ident { "," Ident } [ "," ] ")" Block ;
 LoopExpr         = "loop" [ "(" "max" "=" Expr ")" ] Block ;
 ParallelExpr     = "parallel" Block ;
