@@ -2384,7 +2384,8 @@ fn emit_matches_struct_pat_ir(
     bind_out: i64,
     base_buf: i64,
     sub_start: i64,
-    count: i64
+    count: i64,
+    ctx: i64
 ) using (FFI) {
     var fi: i64 = 0;
     while fi < count {
@@ -2424,7 +2425,8 @@ fn emit_matches_struct_pat_ir(
             emit_tok_text(stream, src, sub_base, field_pos);
             emit_matches_struct_pat_ir(
                 stream, src, pm, cond_out, bind_out, sub_base,
-                fc2_pat_sub_start(pm, bp), fc2_pat_sub_count(pm, bp)
+                fc2_pat_sub_start(pm, bp), fc2_pat_sub_count(pm, bp),
+                ctx
             );
             fmx_str_free(sub_base);
         } else if flg == 13 {
@@ -2438,7 +2440,8 @@ fn emit_matches_struct_pat_ir(
             emit_tok_text(stream, src, cond_out, bp + 2);
             fmx_str_push_cstr(cond_out, ")");
         } else if flg == 1 {
-            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED auto ");
+            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED ");
+            emit_c_auto_kw(bind_out, ctx);
             emit_tok_text(stream, src, bind_out, bp);
             fmx_str_push_cstr(bind_out, " = ");
             fmx_str_push_handle(bind_out, base_buf);
@@ -2457,13 +2460,14 @@ fn emit_matches_struct_pat(
     bind_out: i64,
     base_buf: i64,
     lb_pos: i64,
-    rb_pos: i64
+    rb_pos: i64,
+    ctx: i64
 ) using (FFI) {
     var out_flags: i64 = 0;
     var out_count: i64 = 0;
     let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, stream, src, lb_pos, rb_pos, false, 0, inout out_flags, inout out_count);
     if sub_start >= 0 && out_count > 0 {
-        emit_matches_struct_pat_ir(stream, src, pm, cond_out, bind_out, base_buf, sub_start, out_count);
+        emit_matches_struct_pat_ir(stream, src, pm, cond_out, bind_out, base_buf, sub_start, out_count, ctx);
     }
 }
 
@@ -2563,7 +2567,7 @@ fn emit_at_matches_intrinsic(
             emit_tok_text(stream, src, cond_buf, p_sym);
         } else if pk_ir == FC2_PAT_STRUCT && p_vb == 2 {
             fmx_str_push_cstr(cond_buf, "(true");
-            emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, tmp_name, p_va, p_end);
+            emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, tmp_name, p_va, p_end, ctx);
             fmx_str_push_cstr(cond_buf, ")");
         } else if pk_ir == FC2_PAT_VARIANT || pk_ir == FC2_PAT_PAYLOAD || (pk_ir == FC2_PAT_STRUCT && p_vb == 1) {
             let enum_pos: i64 = p_sym;
@@ -2591,7 +2595,8 @@ fn emit_at_matches_intrinsic(
                     let bp: i64 = fc2_pat_field_sub_pat(pm, ps_sub + bi);
                     let bfl: i64 = fc2_pat_field_flags(pm, ps_sub + bi);
                     if bfl == 0 {
-                        fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED auto ");
+                        fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED ");
+                        emit_c_auto_kw(bind_buf, ctx);
                         emit_tok_text(stream, src, bind_buf, bp);
                         fmx_str_push_cstr(bind_buf, " = ");
                         fmx_str_push_handle(bind_buf, tmp_name);
@@ -2620,7 +2625,7 @@ fn emit_at_matches_intrinsic(
                 fmx_str_push_cstr(base_buf, ".payload.");
                 emit_tok_text(stream, src, base_buf, var_pos);
                 let lb_off: i64 = if (p_fl & 2) != 0 { var_pos + 2 } else { var_pos + 1 };
-                emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, base_buf, lb_off, p_end);
+                emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, base_buf, lb_off, p_end, ctx);
                 fmx_str_free(base_buf);
             }
         } else {
@@ -2640,7 +2645,8 @@ fn emit_at_matches_intrinsic(
         fmx_str_push_cstr(cond_buf, "false");
     }
 
-    fmx_str_push_cstr(out, "({ FMX_MAYBE_UNUSED auto ");
+    fmx_str_push_cstr(out, "({ FMX_MAYBE_UNUSED ");
+    emit_c_auto_kw(out, ctx);
     fmx_str_push_handle(out, tmp_name);
     fmx_str_push_cstr(out, " = (");
     fmx_str_push_handle(out, scrut_buf);

@@ -2251,7 +2251,8 @@ fn emit_rel_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
                 while ci < n_ops {
                     let r_is_complex_mid: bool = (ci + 1 < n_opnds - 1) && fmx_ast_tag(opnd_simple, ci + 1) == 0;
                     if r_is_complex_mid {
-                        fmx_str_push_cstr(wrapped, "({ typeof(");
+                        fmx_str_push_cstr(wrapped, "({ ");
+                        emit_c_typeof_open(wrapped, ctx);
                         fmx_str_push_handle(wrapped, fmx_ast_tag(opnd_bufs, ci + 1));
                         fmx_str_push_cstr(wrapped, ") __fmx_cc_");
                         fmx_str_push_i64(wrapped, ci + 1);
