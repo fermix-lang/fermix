@@ -497,12 +497,10 @@ def check_binary_size_budget_doc(root: Path = ROOT) -> list[str]:
     return errors
 
 
-# Legacy unquoted shell-interpolation sites pending Issue #353 remediation.
+# Legacy unquoted shell-interpolation sites (all Issue #353 sites remediated to
+# shell_push_quoted_handle / shell_push_quoted_cstr; ratcheted to 0).
 # Format: (relative_path, normalized_stripped_line) -> max allowed occurrences.
-LEGACY_SHELL_EXEC_ALLOWLIST: dict[tuple[str, str], int] = {
-    ("bootstrap/stage1/src/cache.fmx", 'fmx_str_push_cstr(cmd, "d=\'");'): 3,
-    ("bootstrap/stage1/src/cli.fmx", 'fmx_str_push_cstr(rm_cmd, "rm -f \'");'): 3,
-}
+LEGACY_SHELL_EXEC_ALLOWLIST: dict[tuple[str, str], int] = {}
 UNQUOTED_SHELL_EXEC_RE = re.compile(
     r'fmx_str_(?:push|from)_cstr\((?:[^",\n]+,\s*)?"'
     r"(?:d='|(?:rm\s+-[a-zA-Z]+\s+|test\s+-[a-zA-Z]+\s+|cp\s+|mv\s+"
