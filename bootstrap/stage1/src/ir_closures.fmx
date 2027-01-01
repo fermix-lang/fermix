@@ -34,7 +34,7 @@ pub struct IrParamEntryView {
 }
 
 pub fn ir_param_entry_view(arena: i64, count: i64, idx: i64) -> IrParamEntryView using (FFI) {
-    if arena < 0 || idx < 0 || idx >= count {
+    if arena <= 0 || idx < 0 || idx >= count {
         return IrParamEntryView.{
             valid: false,
             flags: 0,
@@ -60,7 +60,7 @@ pub struct IrLocalEntryView {
 }
 
 pub fn ir_local_entry_view(arena: i64, count: i64, idx: i64) -> IrLocalEntryView using (FFI) {
-    if arena < 0 || idx < 0 || idx >= count {
+    if arena <= 0 || idx < 0 || idx >= count {
         return IrLocalEntryView.{
             valid: false,
             flag: 0,
@@ -85,7 +85,7 @@ pub struct IrDeclView {
 }
 
 pub fn ir_decl_view(v2: FcoreV2Module, idx: i64) -> IrDeclView using (FFI) {
-    if v2.decls < 0 || idx < 0 || idx >= v2.n_decls {
+    if v2.decls <= 0 || idx < 0 || idx >= v2.n_decls {
         return IrDeclView.{
             valid: false,
             kind: -1,
@@ -111,7 +111,7 @@ pub struct IrConstEvalView {
 }
 
 pub fn ir_const_eval_view(arena: i64, idx: i64) -> IrConstEvalView using (FFI) {
-    if arena < 0 || idx < 0 {
+    if arena <= 0 || idx < 0 || idx >= fmx_ast_len(arena) {
         return IrConstEvalView.{
             valid: false,
             ok_flag: 0,
