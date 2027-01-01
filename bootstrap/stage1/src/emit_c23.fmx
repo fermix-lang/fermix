@@ -834,8 +834,8 @@ fn emit_checked_discriminant_helpers(v2: FcoreV2Module, stream: i64, src: i64, o
                 var edef_idx: i64 = -1;
                 var di: i64 = 0;
                 while di < v2.n_decls {
-                    if fmx_ast_tag(v2.decls, di) == FC2_DECL_ENUM {
-                        let ename_pos: i64 = fmx_ast_b(v2.decls, di);
+                    if fc2_decl_kind_at(v2, di) == FC2_DECL_ENUM {
+                        let ename_pos: i64 = fc2_decl_aux_pos(v2, di);
                         if ename_pos >= 0 && type_tok_eq(stream, src, ename_pos, tp) {
                             edef_idx = di;
                             break;
@@ -1125,10 +1125,10 @@ fn emit_single_fn_body(
 fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module, emit_os_args: bool, lib_mode: bool) using (FFI) {
     var di_d: i64 = 0;
     while di_d < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di_d);
-        let da: i64 = fmx_ast_a(v2.decls, di_d);
-        let db: i64 = fmx_ast_b(v2.decls, di_d);
-        let df: i64 = fmx_ast_c(v2.decls, di_d);
+        let dk: i64 = fc2_decl_kind_at(v2, di_d);
+        let da: i64 = fc2_decl_start_pos(v2, di_d);
+        let db: i64 = fc2_decl_aux_pos(v2, di_d);
+        let df: i64 = fc2_decl_flags(v2, di_d);
 
         if dk == FC2_DECL_RAW_ASM {
             if db != 0 {

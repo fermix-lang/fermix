@@ -1024,6 +1024,51 @@ fn fc2_global_type(m: FcoreV2Module, gid: GlobalId) -> TypeId using (FFI) {
     return type_id_new(fmx_ast_a(m.globals, gid.idx));
 }
 
+fn fc2_decl_kind_at(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.decls <= 0 || idx < 0 || idx >= m.n_decls { return -1; }
+    return fmx_ast_tag(m.decls, idx);
+}
+
+fn fc2_decl_start_pos(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.decls <= 0 || idx < 0 || idx >= m.n_decls { return -1; }
+    return fmx_ast_a(m.decls, idx);
+}
+
+fn fc2_decl_aux_pos(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.decls <= 0 || idx < 0 || idx >= m.n_decls { return -1; }
+    return fmx_ast_b(m.decls, idx);
+}
+
+fn fc2_decl_flags(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.decls <= 0 || idx < 0 || idx >= m.n_decls { return 0; }
+    return fmx_ast_c(m.decls, idx);
+}
+
+fn fc2_global_name_pos(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.globals <= 0 || idx < 0 || idx >= m.n_globals { return -1; }
+    return fmx_ast_tag(m.globals, idx);
+}
+
+fn fc2_global_type_idx(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.globals <= 0 || idx < 0 || idx >= m.n_globals { return -1; }
+    return fmx_ast_a(m.globals, idx);
+}
+
+fn fc2_global_init_kind(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.globals <= 0 || idx < 0 || idx >= m.n_globals { return -1; }
+    return fmx_ast_b(m.globals, idx);
+}
+
+fn fc2_global_flags(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.globals <= 0 || idx < 0 || idx >= m.n_globals { return 0; }
+    return fmx_ast_c(m.globals, idx);
+}
+
+fn fc2_global_init_val(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
+    if m.global_aux <= 0 || idx < 0 || idx >= m.n_globals { return 0; }
+    return fmx_ast_tag(m.global_aux, idx);
+}
+
 fn fc2_expr_type(m: FcoreV2Module, eid: ExprId) -> TypeId using (FFI) {
     if eid.idx < 0 || eid.idx >= m.n_exprs { return type_id_none(); }
     return type_id_new(fmx_ast_a(m.exprs, eid.idx));

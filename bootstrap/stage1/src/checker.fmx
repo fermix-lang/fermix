@@ -76,14 +76,14 @@ fn check_v2_decl_kind(v2: FcoreV2Module, di: i64) -> i64 using (FFI) {
     if di < 0 || di >= v2.n_decls {
         return -1;
     }
-    return fmx_ast_tag(v2.decls, di);
+    return fc2_decl_kind_at(v2, di);
 }
 
 fn check_v2_decl_pos(v2: FcoreV2Module, di: i64) -> i64 using (FFI) {
     if di < 0 || di >= v2.n_decls {
         return -1;
     }
-    return fmx_ast_a(v2.decls, di);
+    return fc2_decl_start_pos(v2, di);
 }
 
 fn check_v2_nominal_struct_call_args(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
@@ -625,9 +625,9 @@ fn check_ghost_purity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> 
     var n_eff: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
-            let df: i64 = fmx_ast_c(v2.decls, di);
-            let fn_name: i64 = fmx_ast_b(v2.decls, di) + 1;
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN {
+            let df: i64 = fc2_decl_flags(v2, di);
+            let fn_name: i64 = fc2_decl_aux_pos(v2, di) + 1;
             if (df & FC2_DFLAG_EXTERN) != 0 {
                 fmx_ast_push(eff_fns, 1, fn_name, 0, 0);
                 n_eff += 1;

@@ -213,8 +213,8 @@ fn flatten_collect_extern_fns(v2: FcoreV2Module, ext_arr: i64, egen_arr: i64, in
     var i: i64 = 0;
     while i < v2.n_decls {
         if fc2_decl_kind(v2, decl_id_new(i)) == FC2_DECL_FN {
-            let dflags: i64 = fmx_ast_c(v2.decls, i);
-            let fn_kw: i64 = fmx_ast_b(v2.decls, i);
+            let dflags: i64 = fc2_decl_flags(v2, i);
+            let fn_kw: i64 = fc2_decl_aux_pos(v2, i);
             if (dflags & FC2_DFLAG_SUBSCRIPT) == 0 {
                 if (dflags & FC2_DFLAG_EXTERN) != 0 {
                     fmx_ast_push(ext_arr, fn_kw + 1, 0, 0, 0);
@@ -2823,8 +2823,8 @@ fn flatten_next_fn_candidate(v2: FcoreV2Module, after_fn_kw: i64, inout out_decl
     while di < v2.n_decls {
         let dk: i64 = fc2_decl_kind(v2, decl_id_new(di));
         if dk == FC2_DECL_FN || dk == FC2_DECL_GHOST_FN {
-            let dflags: i64 = fmx_ast_c(v2.decls, di);
-            let fn_kw: i64 = fmx_ast_b(v2.decls, di);
+            let dflags: i64 = fc2_decl_flags(v2, di);
+            let fn_kw: i64 = fc2_decl_aux_pos(v2, di);
             if fn_kw > after_fn_kw
                 && (dflags & FC2_DFLAG_EXTERN) == 0
                 && (dflags & FC2_DFLAG_SUBSCRIPT) == 0

@@ -1482,10 +1482,10 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
 
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
-            let dflags: i64 = fmx_ast_c(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN {
+            let dflags: i64 = fc2_decl_flags(v2, di);
             if (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_EXTERN) == 0 {
-                let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+                let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
                 let q: i64 = tv_find_brace_skipping_groups(stream, src, name_pos + 1, -1, true);
                 if prescan_is_lbrace_tok(stream, q) {
                     let after_rb: i64 = prescan_skip_lbrace_tok(stream, q);
@@ -2549,11 +2549,11 @@ fn tv_emit_core_ir_v3_module(stream: i64, src: i64, source_path: str, out: i64) 
     // 1. Concrete (non-generic) functions from FcoreV2 declarations, plus impl methods
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let dflags: i64 = fmx_ast_c(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let dflags: i64 = fc2_decl_flags(v2, di);
         if dk == FC2_DECL_FN && (dflags & FC2_DFLAG_EXTERN) == 0 {
             if (dflags & FC2_DFLAG_GENERIC) == 0 {
-                let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+                let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
                 var cur: i64 = name_pos + 1;
                 if prescan_dot_enum_closure_rp_end(stream, cur) != cur {
                     cur = prescan_dot_enum_closure_rp_end(stream, cur);
@@ -3137,10 +3137,10 @@ fn tv_emit_c23_refinement_v3_module(
     var first_fn: bool = true;
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let dflags: i64 = fmx_ast_c(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let dflags: i64 = fc2_decl_flags(v2, di);
         if dk == FC2_DECL_FN && (dflags & FC2_DFLAG_EXTERN) == 0 {
-            let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
             var cur: i64 = name_pos + 1;
             if (dflags & FC2_DFLAG_GENERIC) != 0 {
                 cur = skip_slice_type(stream, src, cur);
@@ -3264,9 +3264,9 @@ fn tv_fc2_type_byte_size(v2: FcoreV2Module, tid: TypeId) -> i64 using (FFI) {
     if !layout_id_is_valid(lid) || lid.idx >= v2.n_layouts {
         return 8;
     }
-    let sz: i64 = fmx_ast_tag(v2.layouts, lid.idx);
-    if sz > 0 {
-        return sz;
+    let lv: Fc2LayoutView = fc2_layout_view(v2, lid);
+    if lv.valid && lv.size_b > 0 {
+        return lv.size_b;
     }
     return 8;
 }

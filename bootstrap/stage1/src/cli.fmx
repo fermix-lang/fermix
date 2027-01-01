@@ -1008,10 +1008,10 @@ fn fc2_emit_c_type(v2: FcoreV2Module, toks: i64, src: i64, tid: i64, out: i64, d
 fn fc2_emit_exported_statics(v2: FcoreV2Module, toks: i64, src: i64, out: i64) using (FFI) {
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        let gname: i64 = fmx_ast_tag(v2.globals, gi);
-        let tid: i64 = fmx_ast_a(v2.globals, gi);
-        let ik: i64 = fmx_ast_b(v2.globals, gi);
-        let gflags: i64 = fmx_ast_c(v2.globals, gi);
+        let gname: i64 = fc2_global_name_pos(v2, gi);
+        let tid: i64 = fc2_global_type_idx(v2, gi);
+        let ik: i64 = fc2_global_init_kind(v2, gi);
+        let gflags: i64 = fc2_global_flags(v2, gi);
         let is_exp: bool = (gflags & (FC2_GFLAG_PUB | FC2_GFLAG_EXPORT)) != 0;
         let is_static: bool = (gflags & FC2_GFLAG_CONST) == 0 && ik != FC2_GLOBAL_VWT && ik != FC2_GLOBAL_PWT;
         if is_exp && is_static && gname >= 0 {
@@ -1290,8 +1290,8 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
 fn fc2_emit_generic_decls(v2: FcoreV2Module, toks: i64, src: i64, out: i64, mode: i64) using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXPORT_GENERIC) != 0 {
-            let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN && (fc2_decl_flags(v2, di) & FC2_DFLAG_EXPORT_GENERIC) != 0 {
+            let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
             var tp1: i64 = -1;
             var tp2: i64 = -1;
             var gpi: i64 = 0;
@@ -3324,8 +3324,8 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
         while di < v2.n_decls {
             let dk: i64 = fc2_decl_kind(v2, decl_id_new(di));
             if dk == FC2_DECL_FN {
-                let dflags: i64 = fmx_ast_c(v2.decls, di);
-                let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+                let dflags: i64 = fc2_decl_flags(v2, di);
+                let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
                 if (dflags & FC2_DFLAG_MAIN) != 0 {
                     has_main = true;
                 } else if (dflags & FC2_DFLAG_GENERIC) == 0 && (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_EXTERN) == 0 && tok_starts_with_test_(toks, src, name_pos) {

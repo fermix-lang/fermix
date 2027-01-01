@@ -499,8 +499,8 @@ fn check_v2_collect_nominal_struct_mismatches(
     var cs_n: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let sname_pos: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_STRUCT {
+            let sname_pos: i64 = fc2_decl_aux_pos(v2, di);
             if sname_pos >= 0 {
                 if !check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
                     fmx_ast_push(concrete_structs, 1, sname_pos, 0, 0);
@@ -591,8 +591,8 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     }
     var di_td: i64 = 0;
     while di_td < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di_td) == FC2_DECL_ENUM {
-            let tname: i64 = fmx_ast_b(v2.decls, di_td);
+        if fc2_decl_kind_at(v2, di_td) == FC2_DECL_ENUM {
+            let tname: i64 = fc2_decl_aux_pos(v2, di_td);
             if tname >= 0 {
                 fmx_ast_push(type_defs, 2, tname, di_td, 0);
                 td_count += 1;
@@ -615,7 +615,7 @@ fn check_hir_cfg_from_v2(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
                     var owner_di: i64 = -1;
                     var di_sf: i64 = 0;
                     while di_sf < v2.n_decls {
-                        if fmx_ast_tag(v2.decls, di_sf) == FC2_DECL_STRUCT && fc2_decl_body_lbrace(v2, decl_id_new(di_sf)) == tlb {
+                        if fc2_decl_kind_at(v2, di_sf) == FC2_DECL_STRUCT && fc2_decl_body_lbrace(v2, decl_id_new(di_sf)) == tlb {
                             owner_di = di_sf;
                             break;
                         }
@@ -1799,10 +1799,10 @@ fn check_v2_inout_and_projection_safety(
     //    in `v2.decls` and inside `FC2_DECL_IMPL` bodies via `v2.fn_hdrs`.
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
         if dk == FC2_DECL_FN {
-            let decl_kw_pos: i64 = fmx_ast_b(v2.decls, di);
-            let dflags: i64 = fmx_ast_c(v2.decls, di);
+            let decl_kw_pos: i64 = fc2_decl_aux_pos(v2, di);
+            let dflags: i64 = fc2_decl_flags(v2, di);
             let fn_hi: i64 = fc2_find_fn_hdr(v2, decl_kw_pos + 1);
             let is_non_generic_fn: bool = (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_GENERIC) == 0;
             errs += check_v2_single_fn_or_sub_projection(v2, inout em, inout root_em, toks, src, diag_out, decl_kw_pos, fn_hi, mut_subs, ms_n, is_non_generic_fn);

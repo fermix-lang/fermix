@@ -289,9 +289,9 @@ fn async_add_field_if_new(stream: i64, src: i64, fields: i64, n_fields: i64, tag
 fn async_is_defined_async_fn(v2: FcoreV2Module, stream: i64, src: i64, ident_pos: i64) -> bool using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let db: i64 = fmx_ast_b(v2.decls, di);
-        let df: i64 = fmx_ast_c(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let db: i64 = fc2_decl_aux_pos(v2, di);
+        let df: i64 = fc2_decl_flags(v2, di);
         if dk == FC2_DECL_FN && (df & FC2_DFLAG_ASYNC) != 0 && (df & FC2_DFLAG_EXTERN) == 0 && tok_eq_tok(stream, src, db + 1, ident_pos) {
             return true;
         }
@@ -1156,7 +1156,8 @@ fn emit_async_future_c23(
     let n_params: i64 = fv.param_count;
     var pi: i64 = 0;
     while pi < n_params {
-        let pname: i64 = fmx_ast_b(v2.fn_params, pstart + pi);
+        let pv: Fc2FnParamView = fc2_fn_param_view(v2, pstart + pi);
+        let pname: i64 = pv.name_pos;
         fmx_ast_push(fields, 1, pname, pname + 2, 0);
         n_fields += 1;
         pi += 1;
