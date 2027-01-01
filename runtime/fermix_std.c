@@ -1687,6 +1687,17 @@ int64_t fmx_ast_push(int64_t arena_h, int64_t tag, int64_t a, int64_t b, int64_t
     return (int64_t)node_idx;
 }
 
+int64_t fmx_ast_len(int64_t arena_h) {
+    int locked = fmx_pool_lock();
+    const FmxAstArena *arena = fmx_ast_pool_get_locked(arena_h);
+    int64_t result = -1;
+    if (arena != FERMIX_NULLPTR && arena->len <= (size_t)INT64_MAX) {
+        result = (int64_t)arena->len;
+    }
+    fmx_pool_unlock(locked);
+    return result;
+}
+
 int64_t fmx_ast_tag(int64_t arena_h, int64_t node_id) {
     int locked = fmx_pool_lock();
     const FmxAstNode *node = fmx_ast_get_node_locked(arena_h, node_id);
