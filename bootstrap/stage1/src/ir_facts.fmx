@@ -19,16 +19,124 @@ import fcore_v2;
 //      `core_prove_bounds_assert`)
 // ============================================================================
 
+// ---- 2b. Bounds-Checked Fail-Closed Fact/Env/Window Views ----
+// OOB sentinels: valid=false, -1 for indices/positions/tags/kinds, 0 for flags/counts.
+
+pub struct FactEnvView {
+    pub valid: bool,
+    pub name_pos: i64,
+    pub val: i64,
+    pub kind: i64,
+    pub next: i64,
+}
+
+pub fn fact_env_view(env: i64, node_id: i64) -> FactEnvView using (FFI) {
+    if env < 0 || node_id < 0 {
+        return FactEnvView.{
+            valid: false,
+            name_pos: -1,
+            val: -1,
+            kind: -1,
+            next: -1,
+        };
+    }
+    return FactEnvView.{
+        valid: true,
+        name_pos: fmx_ast_tag(env, node_id),
+        val: fmx_ast_a(env, node_id),
+        kind: fmx_ast_b(env, node_id),
+        next: fmx_ast_c(env, node_id),
+    };
+}
+
+pub struct FactWindowView {
+    pub valid: bool,
+    pub pos_tok: i64,
+    pub target_tok: i64,
+    pub win_n: i64,
+    pub kind: i64,
+    pub next: i64,
+}
+
+pub fn fact_window_view(env: i64, node_id: i64) -> FactWindowView using (FFI) {
+    let ev: FactEnvView = fact_env_view(env, node_id);
+    if !ev.valid || (ev.kind != 12 && ev.kind != 16) || ev.val < 0 {
+        return FactWindowView.{
+            valid: false,
+            pos_tok: -1,
+            target_tok: -1,
+            win_n: 0,
+            kind: -1,
+            next: -1,
+        };
+    }
+    return FactWindowView.{
+        valid: true,
+        pos_tok: ev.name_pos,
+        target_tok: ev.val / 1024,
+        win_n: ev.val % 1024,
+        kind: ev.kind,
+        next: ev.next,
+    };
+}
+
+pub struct FactConjView {
+    pub valid: bool,
+    pub expr_id: i64,
+    pub next: i64,
+}
+
+pub fn fact_conj_view(conj: i64, node_id: i64) -> FactConjView using (FFI) {
+    if conj < 0 || node_id < 0 {
+        return FactConjView.{
+            valid: false,
+            expr_id: -1,
+            next: -1,
+        };
+    }
+    return FactConjView.{
+        valid: true,
+        expr_id: fmx_ast_tag(conj, node_id),
+        next: fmx_ast_c(conj, node_id),
+    };
+}
+
+pub struct FactConstEvalView {
+    pub valid: bool,
+    pub ok: i64,
+    pub val: i64,
+    pub end_pos: i64,
+}
+
+pub fn fact_const_eval_view(scratch: i64, node_id: i64) -> FactConstEvalView using (FFI) {
+    if scratch < 0 || node_id < 0 {
+        return FactConstEvalView.{
+            valid: false,
+            ok: 0,
+            val: 0,
+            end_pos: -1,
+        };
+    }
+    return FactConstEvalView.{
+        valid: true,
+        ok: fmx_ast_tag(scratch, node_id),
+        val: fmx_ast_a(scratch, node_id),
+        end_pos: fmx_ast_b(scratch, node_id),
+    };
+}
+
 // ---- 3. Bitmask Upper-Bound & `where requires` Slice-Length Propagation ----
 fn core_env_lookup_bitmask_max(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i64) -> i64 using (FFI) {
     var cur: i64 = env_head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
-        if kind == 2 && tok_eq_tok(toks, src, name_pos, ident_pos) {
-            return fmx_ast_a(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
         }
-        cur = fmx_ast_c(env, cur);
+        if ev.kind == 2 && tok_eq_tok(toks, src, ev.name_pos, ident_pos) {
+            return ev.val;
+        }
+        cur = ev.next;
     }
     return -1;
 }
@@ -208,7 +316,11 @@ fn core_collect_contract_slice_facts_ir(
     var cur: i64 = fc2_fact_collect_conjuncts(m, root_id, ok_sep, conj, -1);
     var head: i64 = env_head;
     while cur >= 0 {
-        let cid: i64 = fmx_ast_tag(conj, cur);
+        let cv: FactConjView = fact_conj_view(conj, cur);
+        if !cv.valid {
+            break;
+        }
+        let cid: i64 = cv.expr_id;
         if cid >= 0 && fc2_expr_op(m, expr_id_new(cid)) == FC2_EXPR_BINOP {
             let op: i64 = core_eff_cmp_op(fc2_expr_aux(m, expr_id_new(cid)), is_neg);
             let lid: ExprId = fc2_expr_lhs(m, expr_id_new(cid));
@@ -233,7 +345,7 @@ fn core_collect_contract_slice_facts_ir(
                 }
             }
         }
-        cur = fmx_ast_c(conj, cur);
+        cur = cv.next;
     }
     fmx_ast_free(conj);
     return head;
@@ -260,10 +372,14 @@ fn core_env_is_nonneg(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i
     var cur: i64 = env_head;
     var guard_cleared: bool = false;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if tok_eq_tok(toks, src, name_pos, ident_pos) {
-            let v: i64 = fmx_ast_a(env, cur);
+            let v: i64 = ev.val;
             if kind == 8 {
                 return v >= 0;
             }
@@ -287,7 +403,7 @@ fn core_env_is_nonneg(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i
                 return false;
             }
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return false;
 }
@@ -296,10 +412,14 @@ fn core_env_lookup_arr_bound(env: i64, env_head: i64, toks: i64, src: i64, ident
     var cur: i64 = env_head;
     var best: i64 = -1;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if (kind == 4 || kind == 3) && tok_eq_tok(toks, src, name_pos, ident_pos) {
-            let v: i64 = fmx_ast_a(env, cur);
+            let v: i64 = ev.val;
             if v < 0 {
                 break;
             }
@@ -310,7 +430,7 @@ fn core_env_lookup_arr_bound(env: i64, env_head: i64, toks: i64, src: i64, ident
                 break;
             }
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return best;
 }
@@ -318,16 +438,20 @@ fn core_env_lookup_arr_bound(env: i64, env_head: i64, toks: i64, src: i64, ident
 fn core_env_lookup_interval_lo(env: i64, env_head: i64, toks: i64, src: i64, ident_pos: i64) -> i64 using (FFI) {
     var cur: i64 = env_head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 9 && tok_eq_tok(toks, src, name_pos, ident_pos) {
-            let v: i64 = fmx_ast_a(env, cur);
+            let v: i64 = ev.val;
             if v < 0 {
                 return 0;
             }
             return v;
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return 0;
 }
@@ -335,10 +459,14 @@ fn core_env_lookup_interval_lo(env: i64, env_head: i64, toks: i64, src: i64, ide
 fn core_env_has_idx_lt_arr(env: i64, env_head: i64, toks: i64, src: i64, idx_pos: i64, arr_pos: i64) -> bool using (FFI) {
     var cur: i64 = env_head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 7 && tok_eq_tok(toks, src, name_pos, idx_pos) {
-            let target_arr: i64 = fmx_ast_a(env, cur);
+            let target_arr: i64 = ev.val;
             if target_arr < 0 {
                 return false;
             }
@@ -346,10 +474,10 @@ fn core_env_has_idx_lt_arr(env: i64, env_head: i64, toks: i64, src: i64, idx_pos
                 return true;
             }
         }
-        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, arr_pos) && fmx_ast_a(env, cur) < 0 {
+        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, arr_pos) && ev.val < 0 {
             return false;
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return false;
 }
@@ -375,10 +503,14 @@ fn core_env_is_var_le_slice(env: i64, env_head: i64, toks: i64, src: i64, var_po
     }
     var cur: i64 = env_head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 10 && tok_eq_tok(toks, src, name_pos, var_pos) {
-            let target_sl: i64 = fmx_ast_a(env, cur);
+            let target_sl: i64 = ev.val;
             if target_sl < 0 {
                 return false;
             }
@@ -386,10 +518,10 @@ fn core_env_is_var_le_slice(env: i64, env_head: i64, toks: i64, src: i64, var_po
                 return true;
             }
         }
-        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, sl_pos) && fmx_ast_a(env, cur) < 0 {
+        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, sl_pos) && ev.val < 0 {
             return false;
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return false;
 }
@@ -400,10 +532,14 @@ fn core_env_has_var_le_var(env: i64, env_head: i64, toks: i64, src: i64, lo_pos:
     }
     var cur: i64 = env_head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 11 && tok_eq_tok(toks, src, name_pos, lo_pos) {
-            let target_hi: i64 = fmx_ast_a(env, cur);
+            let target_hi: i64 = ev.val;
             if target_hi < 0 {
                 return false;
             }
@@ -411,10 +547,10 @@ fn core_env_has_var_le_var(env: i64, env_head: i64, toks: i64, src: i64, lo_pos:
                 return true;
             }
         }
-        if kind == 10 && tok_eq_tok(toks, src, name_pos, hi_pos) && fmx_ast_a(env, cur) < 0 {
+        if kind == 10 && tok_eq_tok(toks, src, name_pos, hi_pos) && ev.val < 0 {
             return false;
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return false;
 }
@@ -423,23 +559,25 @@ fn core_env_lookup_window(env: i64, env_head: i64, toks: i64, src: i64, pos_tok:
     var cur: i64 = env_head;
     var best: i64 = 0;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 12 && tok_eq_tok(toks, src, name_pos, pos_tok) {
-            let enc: i64 = fmx_ast_a(env, cur);
-            if enc < 0 {
+            let wv: FactWindowView = fact_window_view(env, cur);
+            if !wv.valid {
                 return best;
             }
-            let bound_sl: i64 = enc / 1024;
-            let win_n: i64 = enc % 1024;
-            if tok_eq_tok(toks, src, bound_sl, arr_pos) && win_n > best {
-                best = win_n;
+            if tok_eq_tok(toks, src, wv.target_tok, arr_pos) && wv.win_n > best {
+                best = wv.win_n;
             }
         }
-        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, arr_pos) && fmx_ast_a(env, cur) < 0 {
+        if (kind == 3 || kind == 4) && tok_eq_tok(toks, src, name_pos, arr_pos) && ev.val < 0 {
             return best;
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return best;
 }
@@ -448,16 +586,20 @@ fn core_propagate_var_le_slice(env: i64, head: i64, toks: i64, src: i64, lo_tok:
     var new_head: i64 = head;
     var cur: i64 = head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 10 && tok_eq_tok(toks, src, name_pos, hi_tok) {
-            let sl_tok: i64 = fmx_ast_a(env, cur);
+            let sl_tok: i64 = ev.val;
             if sl_tok < 0 {
                 break;
             }
             new_head = fmx_ast_push(env, lo_tok, sl_tok, 10, new_head);
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return new_head;
 }
@@ -466,16 +608,20 @@ fn core_push_idx_lt_for_var(env: i64, head: i64, toks: i64, src: i64, idx_tok: i
     var new_head: i64 = head;
     var cur: i64 = head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 10 && tok_eq_tok(toks, src, name_pos, n_tok) {
-            let sl_tok: i64 = fmx_ast_a(env, cur);
+            let sl_tok: i64 = ev.val;
             if sl_tok < 0 {
                 break;
             }
             new_head = fmx_ast_push(env, idx_tok, sl_tok, 7, new_head);
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     return new_head;
 }
@@ -517,16 +663,20 @@ fn core_push_window_for_limit_ir(
     var new_head: i64 = head;
     var cur: i64 = head;
     while cur >= 0 {
-        let name_pos: i64 = fmx_ast_tag(env, cur);
-        let kind: i64 = fmx_ast_b(env, cur);
+        let ev: FactEnvView = fact_env_view(env, cur);
+        if !ev.valid {
+            break;
+        }
+        let name_pos: i64 = ev.name_pos;
+        let kind: i64 = ev.kind;
         if kind == 10 && tok_eq_tok(toks, src, name_pos, n_tok) {
-            let bound_sl: i64 = fmx_ast_a(env, cur);
+            let bound_sl: i64 = ev.val;
             if bound_sl < 0 {
                 break;
             }
             new_head = fmx_ast_push(env, pos_tok, bound_sl * 1024 + win_n, 12, new_head);
         }
-        cur = fmx_ast_c(env, cur);
+        cur = ev.next;
     }
     new_head = fmx_ast_push(env, pos_tok, n_tok * 1024 + win_n, 16, new_head);
     return new_head;
@@ -598,8 +748,12 @@ fn core_collect_guard_facts_ir(
     while pass < 2 {
         var cur: i64 = conj_head;
         while cur >= 0 {
-            let cid: i64 = fmx_ast_tag(conj, cur);
-            cur = fmx_ast_c(conj, cur);
+            let cv: FactConjView = fact_conj_view(conj, cur);
+            if !cv.valid {
+                break;
+            }
+            let cid: i64 = cv.expr_id;
+            cur = cv.next;
             if cid < 0 || fc2_expr_op(m, expr_id_new(cid)) != FC2_EXPR_BINOP {
                 continue;
             }
@@ -899,8 +1053,9 @@ fn core_eval_index_interval_ir(
         let id_pos: i64 = fc2_expr_aux(m, expr_id_new(eid));
         if env >= 0 && cur_env >= 0 {
             let entry: i64 = core_env_lookup(env, cur_env, toks, src, id_pos);
-            if entry >= 0 && fmx_ast_b(env, entry) == 0 {
-                let cval: i64 = fmx_ast_a(env, entry);
+            let ev: FactEnvView = fact_env_view(env, entry);
+            if ev.valid && ev.kind == 0 {
+                let cval: i64 = ev.val;
                 out_lo = cval;
                 out_hi = cval;
                 return true;
@@ -1003,11 +1158,12 @@ fn core_eval_index_interval(
     // 1. Exact constant integer expression `[c, c]`
     let scratch: i64 = fmx_ast_new();
     let ev: i64 = core_eval_const_int(toks, src, raw_s, raw_e, env, cur_env, scratch);
+    let cv: FactConstEvalView = fact_const_eval_view(scratch, ev);
     var is_const: bool = false;
     var cval: i64 = 0;
-    if fmx_ast_tag(scratch, ev) != 0 && fmx_ast_b(scratch, ev) == raw_e {
+    if cv.valid && cv.ok != 0 && cv.end_pos == raw_e {
         is_const = true;
-        cval = fmx_ast_a(scratch, ev);
+        cval = cv.val;
     }
     fmx_ast_free(scratch);
     if is_const {
