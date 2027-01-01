@@ -2012,3 +2012,70 @@ def verify_unused_capability_strict_policy(
             raise RuntimeError(f"`fermix {' '.join(cmd_args)}` missing unknown-option error:\n{rej_out}")
 
     print("[PASS] strict-always unused-capability E2008 + --relaxed rejection (check/emit/build/run/test, positive+negative+alias)")
+
+
+def verify_where_requires_and_angle_generics_diag(
+    stage1: Path,
+    root: Path,
+    work: Path,
+    env: dict[str, str],
+) -> None:
+    """Verify malformed `where` clauses fail closed with E1006 and `<...>` generics emit E1005 (not E3001)."""
+    d = work / "where_and_angle_diag"
+    d.mkdir(parents=True, exist_ok=True)
+
+    # 1. Malformed `where` clauses must fail closed with E1006 + actionable hint.
+    malformed_cases = (
+        ("where_bare_no_ret.fmx", "fn foo(buf: [u8]) where buf.len <= 10 { }\n"),
+        ("where_bare_ret_after.fmx", "fn foo(buf: [u8]) where buf.len <= 10 -> i64 { return buf.len; }\n"),
+        ("where_bare_ret_before.fmx", "fn foo(buf: [u8]) -> i64 where buf.len <= 10 { return buf.len; }\n"),
+        ("where_trailing_bad.fmx", "fn foo(buf: [u8]) -> i64 where requires(buf.len >= 1), buf.len <= 10 { return buf.len; }\n"),
+    )
+    for fname, src in malformed_cases:
+        p = d / fname
+        p.write_text(src, encoding="utf-8")
+        res = run_cmd([str(stage1), "check", str(p)], cwd=root, env=env, expect_success=False)
+        out = res.stdout + res.stderr
+        if res.returncode == 0 or "E1006" not in out or "where requires(...)" not in out:
+            raise RuntimeError(f"Expected E1006 + hint for {fname}, got rc={res.returncode}:\n{out}")
+
+    # 2. Valid `where` forms must continue to pass.
+    valid_cases = (
+        ("valid_where_req.fmx", "fn foo(buf: [u8]) -> i64 where requires(buf.len >= 1) { return buf.len; }\n"),
+        ("valid_where_ens.fmx", "fn foo(x: i64) -> i64 where ensures(result >= 0) { return x; }\n"),
+        ("valid_where_unparen.fmx", "fn foo(buf: [u8]) -> i64 where requires buf.len >= 1 { return buf.len; }\n"),
+        ("valid_where_static.fmx", "fn foo(x: i64) -> i64 where static requires(x >= 0) { return x; }\n"),
+        (
+            "valid_where_generic.fmx",
+            "trait Hash { fn h(self) -> i64; }\n"
+            "trait Eq { fn e(self, other: Self) -> bool; }\n"
+            "fn foo[T](x: T) -> i64 where T: Hash + Eq { return 0; }\n",
+        ),
+        ("valid_generic_fn.fmx", "fn id[T](x: T) -> T { return x; }\n"),
+    )
+    for fname, src in valid_cases:
+        p = d / fname
+        p.write_text(src, encoding="utf-8")
+        run_cmd([str(stage1), "check", str(p)], cwd=root, env=env)
+
+    # 3. Angle-bracket generic declarations must emit E1005 with square-bracket hint and NOT E3001.
+    angle_cases = (
+        ("angle_fn.fmx", "\nfn id<T>(x: T) -> T { return x; }\n", "fn id[T](...)"),
+        ("angle_struct.fmx", "struct Box<T> { x: T }\n", "struct Name[T]"),
+        ("angle_enum.fmx", "enum Opt<T> { Some(T), None }\n", "enum Name[T]"),
+        ("angle_impl.fmx", "struct Box[T] { x: T }\nimpl Box<T> { fn get(self) -> T { return self.x; } }\n", "impl Name[T]"),
+    )
+    for fname, src, expected_hint in angle_cases:
+        p = d / fname
+        p.write_text(src, encoding="utf-8")
+        res = run_cmd([str(stage1), "check", str(p)], cwd=root, env=env, expect_success=False)
+        out = res.stdout + res.stderr
+        if res.returncode == 0 or "E1005" not in out or expected_hint not in out:
+            raise RuntimeError(f"Expected E1005 + `{expected_hint}` for {fname}, got rc={res.returncode}:\n{out}")
+        if "E3001" in out:
+            raise RuntimeError(f"Spurious E3001 emitted for angle-bracket generic {fname}:\n{out}")
+        if "in ``" in out:
+            raise RuntimeError(f"Empty function name `in `` ` emitted for {fname}:\n{out}")
+
+    print("[PASS] malformed `where` E1006 + angle-bracket generics E1005 (no spurious E3001)")
+

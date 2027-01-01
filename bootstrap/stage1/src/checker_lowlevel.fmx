@@ -2050,6 +2050,16 @@ fn check_chained_cmp_syntax(toks: i64, src: i64, diag_out: i64) -> i64 using (FF
                     p += 1;
                     continue;
                 }
+                if fc2_is_lt_at(toks, p) && p >= 2 {
+                    let prev_decl: i64 = p - 2;
+                    if fc2_tok_eq_cstr(toks, src, prev_decl, "fn")
+                        || fc2_tok_eq_cstr(toks, src, prev_decl, "struct")
+                        || fc2_tok_eq_cstr(toks, src, prev_decl, "enum")
+                        || fc2_tok_eq_cstr(toks, src, prev_decl, "impl") {
+                        p = next_pos + 1;
+                        continue;
+                    }
+                }
                 var cur_op: i64 = p;
                 var mixed: bool = false;
                 var needs_hoist: bool = false;
@@ -2289,6 +2299,98 @@ fn check_syntax_ergonomics(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64
                         "move `using(...)` before `where`, e.g. `fn f(...) -> Ret using(...) where requires(...)`"
                     );
                     errs += 1;
+                }
+                var wcur: i64 = cur;
+                while wcur < cur_bp && fc2_tok_eq_cstr(toks, src, wcur, "where") {
+                    var wp: i64 = wcur + 1;
+                    var w_bad: bool = false;
+                    if wp >= cur_bp || fc2_is_eof_at(toks, wp) {
+                        w_bad = true;
+                    }
+                    while !w_bad && wp < cur_bp && !fc2_is_eof_at(toks, wp) {
+                        if fc2_tok_eq_cstr(toks, src, wp, "where") {
+                            break;
+                        }
+                        if fc2_tok_eq_cstr(toks, src, wp, "using") {
+                            break;
+                        }
+                        if fc2_tok_eq_cstr(toks, src, wp, "static") {
+                            wp += 1;
+                            if wp < cur_bp && (fc2_tok_eq_cstr(toks, src, wp, "requires") || fc2_tok_eq_cstr(toks, src, wp, "ensures")) {
+                                wp += 1;
+                                if wp < cur_bp && fc2_is_lparen_at(toks, wp) {
+                                    wp = fc2_skip_lparen_group(toks, wp);
+                                } else {
+                                    while wp < cur_bp && !fc2_is_eof_at(toks, wp) {
+                                        if fc2_is_comma_at(toks, wp) || fc2_tok_eq_cstr(toks, src, wp, "where")
+                                            || fc2_tok_eq_cstr(toks, src, wp, "requires") || fc2_tok_eq_cstr(toks, src, wp, "ensures")
+                                            || fc2_tok_eq_cstr(toks, src, wp, "static") {
+                                            break;
+                                        }
+                                        if fc2_is_lparen_at(toks, wp) { wp = fc2_skip_lparen_group(toks, wp); }
+                                        else if fc2_is_lbracket_at(toks, wp) { wp = fc2_skip_lbracket_group(toks, wp); }
+                                        else { wp += 1; }
+                                    }
+                                }
+                            } else {
+                                w_bad = true;
+                                break;
+                            }
+                        } else if fc2_tok_eq_cstr(toks, src, wp, "requires") || fc2_tok_eq_cstr(toks, src, wp, "ensures") {
+                            wp += 1;
+                            if wp < cur_bp && fc2_is_lparen_at(toks, wp) {
+                                wp = fc2_skip_lparen_group(toks, wp);
+                            } else {
+                                while wp < cur_bp && !fc2_is_eof_at(toks, wp) {
+                                    if fc2_is_comma_at(toks, wp) || fc2_tok_eq_cstr(toks, src, wp, "where")
+                                        || fc2_tok_eq_cstr(toks, src, wp, "requires") || fc2_tok_eq_cstr(toks, src, wp, "ensures")
+                                        || fc2_tok_eq_cstr(toks, src, wp, "static") {
+                                        break;
+                                    }
+                                    if fc2_is_lparen_at(toks, wp) { wp = fc2_skip_lparen_group(toks, wp); }
+                                    else if fc2_is_lbracket_at(toks, wp) { wp = fc2_skip_lbracket_group(toks, wp); }
+                                    else { wp += 1; }
+                                }
+                            }
+                        } else if fc2_is_ident_at(toks, wp) && wp + 1 < cur_bp && fc2_is_colon_at(toks, wp + 1) {
+                            wp += 2;
+                            while wp < cur_bp && !fc2_is_eof_at(toks, wp) {
+                                if fc2_is_comma_at(toks, wp) || fc2_tok_eq_cstr(toks, src, wp, "where") {
+                                    break;
+                                }
+                                if fc2_is_lparen_at(toks, wp) { wp = fc2_skip_lparen_group(toks, wp); }
+                                else if fc2_is_lbracket_at(toks, wp) { wp = fc2_skip_lbracket_group(toks, wp); }
+                                else { wp += 1; }
+                            }
+                        } else {
+                            w_bad = true;
+                            break;
+                        }
+                        if wp < cur_bp && fc2_is_comma_at(toks, wp) {
+                            wp += 1;
+                            if wp >= cur_bp || fc2_tok_eq_cstr(toks, src, wp, "where") {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    if w_bad {
+                        let diag_tok: i64 = if wp < cur_bp && !fc2_is_eof_at(toks, wp) { wp } else { wcur };
+                        emit_diag_with_hint(
+                            diag_out,
+                            src,
+                            toks,
+                            diag_tok,
+                            "E1006",
+                            name_pos,
+                            "malformed `where` clause: expected `requires(...)`, `ensures(...)`, or a generic bound `T: Trait`",
+                            "write `where requires(...)` / `where ensures(...)` for contracts, or `where T: Trait` for generic bounds"
+                        );
+                        errs += 1;
+                        break;
+                    }
+                    wcur = wp;
                 }
                 if fc2_fn_hdr_has_block_body(v2, hi) {
                     let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);

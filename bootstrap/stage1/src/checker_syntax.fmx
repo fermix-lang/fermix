@@ -697,6 +697,27 @@ fn check_non_ffi_void_type(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI
     return errs;
 }
 
+fn syn_find_matching_angle_gt(toks: i64, lt_pos: i64) -> i64 using (FFI) {
+    if !fc2_is_lt_at(toks, lt_pos) { return -1; }
+    var depth: i64 = 1;
+    var q: i64 = lt_pos + 1;
+    while !fc2_is_eof_at(toks, q) {
+        if fc2_is_semi_at(toks, q) || fc2_is_lbrace_at(toks, q) || fc2_is_rbrace_at(toks, q) {
+            return -1;
+        }
+        if fc2_is_lt_at(toks, q) {
+            depth += 1;
+        } else if fc2_is_gt_at(toks, q) {
+            depth -= 1;
+            if depth == 0 {
+                return q;
+            }
+        }
+        q += 1;
+    }
+    return -1;
+}
+
 fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
     var p: i64 = 0;
@@ -704,6 +725,34 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
         if fc2_is_eof_at(toks, p) { break; }
         let prev_is_ident: bool = p > 0 && fc2_is_ident_at(toks, p - 1);
         let prev_is_lparen_or_comma: bool = p > 0 && (fc2_is_lparen_at(toks, p - 1) || fc2_is_comma_at(toks, p - 1));
+        if fc2_is_ident_at(toks, p + 1) && fc2_is_lt_at(toks, p + 2) {
+            let is_fn_g: bool = fc2_tok_eq_cstr(toks, src, p, "fn");
+            let is_struct_g: bool = fc2_tok_eq_cstr(toks, src, p, "struct");
+            let is_enum_g: bool = fc2_tok_eq_cstr(toks, src, p, "enum");
+            let is_impl_g: bool = fc2_tok_eq_cstr(toks, src, p, "impl");
+            if is_fn_g || is_struct_g || is_enum_g || is_impl_g {
+                let gt_pos: i64 = syn_find_matching_angle_gt(toks, p + 2);
+                if gt_pos > p + 3 {
+                    let hint: str = if is_fn_g {
+                        "use square brackets for generics: `fn id[T](...)`"
+                    } else if is_struct_g {
+                        "use square brackets for generics: `struct Name[T] { ... }`"
+                    } else if is_enum_g {
+                        "use square brackets for generics: `enum Name[T] { ... }`"
+                    } else {
+                        "use square brackets for generics: `impl Name[T] { ... }`"
+                    };
+                    emit_diag_with_hint(
+                        diag_out, src, toks, p + 2, "E1005", p + 1,
+                        "angle-bracket generic parameters `<...>` are not valid in Fermix; use square brackets `[...]`",
+                        hint
+                    );
+                    errs += 1;
+                    p = gt_pos + 1;
+                    continue;
+                }
+            }
+        }
         if fc2_is_bad_lit_at(toks, p) {
             let ba: i64 = fmx_ast_a(toks, p);
             let bb: i64 = fmx_ast_b(toks, p);
