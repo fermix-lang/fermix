@@ -1,0 +1,48 @@
+module test_slice_array_literal;
+
+// Regression test: slice bindings (`let`/`var s: [T] = [...]`) initialized
+// from array literals must lower to safe scope-local backing arrays instead of
+// emitting broken `[` / `[_len` C tokens.
+
+fn sum_u8(s: [u8]) -> i32 {
+    var total: i32 = 0;
+    var i: usize = 0;
+    while i < s.len {
+        total = total + (s[i] as i32);
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    let s: [u8] = [1, 2, 3];
+    if sum_u8(s) != 6 {
+        return 1;
+    }
+
+    var m: [u8] = [4, 5, 6];
+    m[1] = 42;
+    if sum_u8(m) != 52 {
+        return 2;
+    }
+
+    let z: [u8] = [7; 4];
+    if sum_u8(z) != 28 {
+        return 3;
+    }
+
+    let e: [u8] = [];
+    if e.len != 0 || sum_u8(e) != 0 {
+        return 4;
+    }
+
+    let x: i32 = 10;
+    let y: i32 = 32;
+    let r: [i32] = [x, y];
+    if r[0] + r[1] != 42 {
+        return 5;
+    }
+
+    let _: [u8] = [9, 10];
+    return 0;
+}

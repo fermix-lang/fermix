@@ -1,0 +1,89 @@
+module test_impl_result_typedef;
+
+// Regression test: `impl` methods returning `T ! E` must have their
+// `typedef struct __fmx_res_T_E` collected and emitted by prescan/emit_c23_types
+// identically to top-level functions (covering `self`, `inout self`, trait impl,
+// and generic `impl[T]` with concrete `T ! E` return).
+
+enum ParseErr {
+    Bad,
+    Empty,
+}
+
+trait Reader {
+    fn read_val(self) -> i32 ! ParseErr;
+}
+
+struct Boxed {
+    pos: i32,
+}
+
+impl Boxed {
+    fn get_pos(self) -> i32 ! ParseErr {
+        if self.pos < 0 {
+            fail ParseErr.Bad;
+        }
+        return self.pos;
+    }
+
+    fn inc_pos(inout self) -> i32 ! ParseErr {
+        self.pos = self.pos + 10;
+        return self.pos;
+    }
+}
+
+impl Reader for Boxed {
+    fn read_val(self) -> i32 ! ParseErr {
+        if self.pos == 0 {
+            fail ParseErr.Empty;
+        }
+        return self.pos * 2;
+    }
+}
+
+struct Holder[T] {
+    val: T,
+    tag: i32,
+}
+
+impl[T] Holder[T] {
+    fn checked_tag(self) -> i32 ! ParseErr {
+        if self.tag < 0 {
+            fail ParseErr.Bad;
+        }
+        return self.tag;
+    }
+}
+
+fn main() -> i32 {
+    var b = Boxed.{ pos: 7 };
+    let p = b.get_pos() catch {
+        return 1;
+    };
+    if p != 7 {
+        return 2;
+    }
+    let q = b.inout.inc_pos() catch {
+        return 3;
+    };
+    if q != 17 {
+        return 4;
+    }
+    let r = b.read_val() catch {
+        return 5;
+    };
+    if r != 34 {
+        return 6;
+    }
+    let neg = Boxed.{ pos: -1 };
+    let err_val = neg.get_pos() catch e => {
+        return match e {
+            ParseErr.Bad => 0,
+            ParseErr.Empty => 7,
+        };
+    };
+    if err_val == 0 {
+        return 8;
+    }
+    return 9;
+}
