@@ -1,0 +1,1746 @@
+{
+  "schema_version": 1,
+  "description": "Declarative Single-Source-of-Truth for Fermix Stage-1 IR tag constants (FC2_*, ABI_*, CORE_*).",
+  "source_files": [
+    "bootstrap/stage1/src/fcore_v2.fmx",
+    "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+    "bootstrap/stage1/src/ir_defs.fmx",
+    "bootstrap/stage1/src/abi_ir.fmx"
+  ],
+  "abi_type_kind_enum": [
+    {
+      "name": "Prim",
+      "id": 0
+    },
+    {
+      "name": "FixedArray",
+      "id": 1
+    },
+    {
+      "name": "Slice",
+      "id": 2
+    },
+    {
+      "name": "Inout",
+      "id": 3
+    },
+    {
+      "name": "Enum",
+      "id": 4
+    },
+    {
+      "name": "Struct",
+      "id": 5
+    },
+    {
+      "name": "Ptr",
+      "id": 6
+    },
+    {
+      "name": "Vector",
+      "id": 7
+    },
+    {
+      "name": "BitSet",
+      "id": 8
+    }
+  ],
+  "tables": [
+    {
+      "name": "fc2_type_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_TY_PRIM",
+          "value": 0
+        },
+        {
+          "name": "FC2_TY_ARRAY",
+          "value": 1
+        },
+        {
+          "name": "FC2_TY_SLICE",
+          "value": 2
+        },
+        {
+          "name": "FC2_TY_PTR",
+          "value": 3
+        },
+        {
+          "name": "FC2_TY_ENUM",
+          "value": 4
+        },
+        {
+          "name": "FC2_TY_STRUCT",
+          "value": 5
+        },
+        {
+          "name": "FC2_TY_VECTOR",
+          "value": 6
+        },
+        {
+          "name": "FC2_TY_VLA",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "name": "fc2_type_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_TY_FLAG_FROZEN",
+          "value": 1
+        },
+        {
+          "name": "FC2_TY_FLAG_RESILIENT",
+          "value": 2
+        },
+        {
+          "name": "FC2_TY_FLAG_PACKED",
+          "value": 4
+        },
+        {
+          "name": "FC2_TY_FLAG_FALLIBLE_ERR",
+          "value": 8
+        },
+        {
+          "name": "FC2_TY_FLAG_SIZELESS",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "fc2_prim",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_PRIM_VOID",
+          "value": 0
+        },
+        {
+          "name": "FC2_PRIM_BOOL",
+          "value": 1
+        },
+        {
+          "name": "FC2_PRIM_I8",
+          "value": 2
+        },
+        {
+          "name": "FC2_PRIM_I16",
+          "value": 3
+        },
+        {
+          "name": "FC2_PRIM_I32",
+          "value": 4
+        },
+        {
+          "name": "FC2_PRIM_I64",
+          "value": 5
+        },
+        {
+          "name": "FC2_PRIM_U8",
+          "value": 6
+        },
+        {
+          "name": "FC2_PRIM_U16",
+          "value": 7
+        },
+        {
+          "name": "FC2_PRIM_U32",
+          "value": 8
+        },
+        {
+          "name": "FC2_PRIM_U64",
+          "value": 9
+        },
+        {
+          "name": "FC2_PRIM_ISIZE",
+          "value": 10
+        },
+        {
+          "name": "FC2_PRIM_USIZE",
+          "value": 11
+        },
+        {
+          "name": "FC2_PRIM_F32",
+          "value": 12
+        },
+        {
+          "name": "FC2_PRIM_F64",
+          "value": 13
+        },
+        {
+          "name": "FC2_PRIM_STR",
+          "value": 14
+        },
+        {
+          "name": "FC2_PRIM_CLOSURE",
+          "value": 15
+        },
+        {
+          "name": "FC2_PRIM_CSTR",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "fc2_fn_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_FN_FLAG_EXPORT_C",
+          "value": 1
+        },
+        {
+          "name": "FC2_FN_FLAG_PUB",
+          "value": 2
+        },
+        {
+          "name": "FC2_FN_FLAG_EXTERN_C",
+          "value": 4
+        },
+        {
+          "name": "FC2_FN_FLAG_RESILIENT_VWT",
+          "value": 8
+        },
+        {
+          "name": "FC2_FN_FLAG_VARIADIC",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "fc2_param_mode",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_PM_LET",
+          "value": 0
+        },
+        {
+          "name": "FC2_PM_INOUT",
+          "value": 1
+        },
+        {
+          "name": "FC2_PM_IN",
+          "value": 2
+        },
+        {
+          "name": "FC2_PM_SINK",
+          "value": 3
+        },
+        {
+          "name": "FC2_PM_COMPTIME",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "fc2_global_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_GLOBAL_ZERO",
+          "value": 0
+        },
+        {
+          "name": "FC2_GLOBAL_CONST_INT",
+          "value": 1
+        },
+        {
+          "name": "FC2_GLOBAL_BYTES",
+          "value": 2
+        },
+        {
+          "name": "FC2_GLOBAL_VWT",
+          "value": 3
+        },
+        {
+          "name": "FC2_GLOBAL_PWT",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "fc2_global_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_GFLAG_PUB",
+          "value": 1
+        },
+        {
+          "name": "FC2_GFLAG_CONST",
+          "value": 2
+        },
+        {
+          "name": "FC2_GFLAG_EXPORT",
+          "value": 4
+        },
+        {
+          "name": "FC2_GFLAG_TLS_FORBIDDEN",
+          "value": 8
+        }
+      ]
+    },
+    {
+      "name": "fc2_expr",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_EXPR_CONST_INT",
+          "value": 1
+        },
+        {
+          "name": "FC2_EXPR_CONST_BOOL",
+          "value": 2
+        },
+        {
+          "name": "FC2_EXPR_IDENT",
+          "value": 3
+        },
+        {
+          "name": "FC2_EXPR_UNOP",
+          "value": 4
+        },
+        {
+          "name": "FC2_EXPR_BINOP",
+          "value": 5
+        },
+        {
+          "name": "FC2_EXPR_CALL",
+          "value": 6
+        },
+        {
+          "name": "FC2_EXPR_LOAD_REF",
+          "value": 7
+        },
+        {
+          "name": "FC2_EXPR_CPU_HAS",
+          "value": 8
+        },
+        {
+          "name": "FC2_EXPR_SIMD_CTOR",
+          "value": 9
+        },
+        {
+          "name": "FC2_EXPR_CONST_STR",
+          "value": 10
+        },
+        {
+          "name": "FC2_EXPR_CONST_FLOAT",
+          "value": 11
+        },
+        {
+          "name": "FC2_EXPR_CONST_CHAR",
+          "value": 12
+        },
+        {
+          "name": "FC2_EXPR_FIELD",
+          "value": 13
+        },
+        {
+          "name": "FC2_EXPR_INDEX",
+          "value": 14
+        },
+        {
+          "name": "FC2_EXPR_SLICE",
+          "value": 15
+        },
+        {
+          "name": "FC2_EXPR_CAST",
+          "value": 16
+        },
+        {
+          "name": "FC2_EXPR_STRUCT_LIT",
+          "value": 17
+        },
+        {
+          "name": "FC2_EXPR_ARRAY_LIT",
+          "value": 18
+        },
+        {
+          "name": "FC2_EXPR_IF_EXPR",
+          "value": 19
+        },
+        {
+          "name": "FC2_EXPR_MATCH_EXPR",
+          "value": 20
+        },
+        {
+          "name": "FC2_EXPR_TRY",
+          "value": 21
+        },
+        {
+          "name": "FC2_EXPR_CATCH",
+          "value": 22
+        },
+        {
+          "name": "FC2_EXPR_METHOD_CALL",
+          "value": 23
+        },
+        {
+          "name": "FC2_EXPR_CLOSURE",
+          "value": 24
+        },
+        {
+          "name": "FC2_EXPR_AWAIT",
+          "value": 25
+        },
+        {
+          "name": "FC2_EXPR_VSETVL",
+          "value": 26
+        },
+        {
+          "name": "FC2_EXPR_STRUCT_UPDATE",
+          "value": 27
+        },
+        {
+          "name": "FC2_EXPR_AT_INTRINSIC",
+          "value": 28
+        },
+        {
+          "name": "FC2_EXPR_ORELSE",
+          "value": 29
+        },
+        {
+          "name": "FC2_EXPR_RANGE",
+          "value": 30
+        },
+        {
+          "name": "FC2_EXPR_TUPLE",
+          "value": 31
+        }
+      ]
+    },
+    {
+      "name": "fc2_pat",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_PAT_WILD",
+          "value": 1
+        },
+        {
+          "name": "FC2_PAT_BIND",
+          "value": 2
+        },
+        {
+          "name": "FC2_PAT_LIT",
+          "value": 3
+        },
+        {
+          "name": "FC2_PAT_VARIANT",
+          "value": 4
+        },
+        {
+          "name": "FC2_PAT_STRUCT",
+          "value": 5
+        },
+        {
+          "name": "FC2_PAT_OR",
+          "value": 6
+        },
+        {
+          "name": "FC2_PAT_RANGE",
+          "value": 7
+        },
+        {
+          "name": "FC2_PAT_PAYLOAD",
+          "value": 8
+        }
+      ]
+    },
+    {
+      "name": "fc2_pat_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_PAT_FLAG_AT_MATCHES",
+          "value": 1
+        },
+        {
+          "name": "FC2_PAT_FLAG_RANGE_INCLUSIVE",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "fc2_expr_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_EXPR_FLAG_AT_MATCHES",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "fc2_type_expr",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_TYEXPR_NAME",
+          "value": 1
+        },
+        {
+          "name": "FC2_TYEXPR_PTR",
+          "value": 2
+        },
+        {
+          "name": "FC2_TYEXPR_SLICE",
+          "value": 3
+        },
+        {
+          "name": "FC2_TYEXPR_ARRAY",
+          "value": 4
+        },
+        {
+          "name": "FC2_TYEXPR_FN",
+          "value": 5
+        },
+        {
+          "name": "FC2_TYEXPR_TUPLE",
+          "value": 6
+        },
+        {
+          "name": "FC2_TYEXPR_RESULT",
+          "value": 7
+        },
+        {
+          "name": "FC2_TYEXPR_GENERIC",
+          "value": 8
+        }
+      ]
+    },
+    {
+      "name": "fc2_iface_mflag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_IFACE_MFLAG_HAS_DEFAULT",
+          "value": 1
+        },
+        {
+          "name": "FC2_IFACE_MFLAG_SUBSCRIPT",
+          "value": 2
+        },
+        {
+          "name": "FC2_IFACE_MFLAG_DROP",
+          "value": 4
+        },
+        {
+          "name": "FC2_IFACE_MFLAG_INOUT_RET",
+          "value": 8
+        },
+        {
+          "name": "FC2_IFACE_MFLAG_MUST_USE",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "fc2_impl_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_IMPL_FLAG_GENERIC",
+          "value": 1
+        },
+        {
+          "name": "FC2_IMPL_FLAG_DROP",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "fc2_fnhdr_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_FNHDR_HAS_RET",
+          "value": 1
+        },
+        {
+          "name": "FC2_FNHDR_UNIT_RET",
+          "value": 2
+        },
+        {
+          "name": "FC2_FNHDR_EXPR_SHIFT",
+          "value": 2
+        },
+        {
+          "name": "FC2_FNHDR_HAS_USING",
+          "value": 16
+        },
+        {
+          "name": "FC2_FNHDR_INOUT_RET",
+          "value": 32
+        },
+        {
+          "name": "FC2_FNHDR_UNNAMED_SUB",
+          "value": 64
+        },
+        {
+          "name": "FC2_FNHDR_SUBSCRIPT",
+          "value": 128
+        }
+      ]
+    },
+    {
+      "name": "fc2_attr",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_ATTR_MUST_USE",
+          "value": 1
+        },
+        {
+          "name": "FC2_ATTR_ALIGN",
+          "value": 2
+        },
+        {
+          "name": "FC2_ATTR_PACKED",
+          "value": 3
+        },
+        {
+          "name": "FC2_ATTR_REPR",
+          "value": 4
+        },
+        {
+          "name": "FC2_ATTR_INLINE",
+          "value": 5
+        },
+        {
+          "name": "FC2_ATTR_EXPORT",
+          "value": 6
+        },
+        {
+          "name": "FC2_ATTR_EXTERN",
+          "value": 7
+        },
+        {
+          "name": "FC2_ATTR_RESILIENT",
+          "value": 8
+        },
+        {
+          "name": "FC2_ATTR_C_PRELUDE",
+          "value": 9
+        },
+        {
+          "name": "FC2_ATTR_MAX_FUTURE_BYTES",
+          "value": 10
+        },
+        {
+          "name": "FC2_ATTR_BITFIELD",
+          "value": 11
+        },
+        {
+          "name": "FC2_ATTR_ALIGNED",
+          "value": 12
+        },
+        {
+          "name": "FC2_ATTR_SECTION",
+          "value": 13
+        },
+        {
+          "name": "FC2_ATTR_NAKED",
+          "value": 14
+        },
+        {
+          "name": "FC2_ATTR_FLATTEN",
+          "value": 15
+        },
+        {
+          "name": "FC2_ATTR_USED",
+          "value": 16
+        },
+        {
+          "name": "FC2_ATTR_WEAK",
+          "value": 17
+        },
+        {
+          "name": "FC2_ATTR_LINK_NAME",
+          "value": 18
+        },
+        {
+          "name": "FC2_ATTR_CALLING_CONV",
+          "value": 19
+        },
+        {
+          "name": "FC2_ATTR_MMIO",
+          "value": 20
+        },
+        {
+          "name": "FC2_ATTR_CUSTOM",
+          "value": 99
+        }
+      ]
+    },
+    {
+      "name": "fc2_intrin",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_INTRIN_UNKNOWN",
+          "value": 0
+        },
+        {
+          "name": "FC2_INTRIN_WRAP_ADD",
+          "value": 1
+        },
+        {
+          "name": "FC2_INTRIN_WRAP_SUB",
+          "value": 2
+        },
+        {
+          "name": "FC2_INTRIN_WRAP_MUL",
+          "value": 3
+        },
+        {
+          "name": "FC2_INTRIN_SAT_ADD",
+          "value": 4
+        },
+        {
+          "name": "FC2_INTRIN_SAT_SUB",
+          "value": 5
+        },
+        {
+          "name": "FC2_INTRIN_CLAMP",
+          "value": 6
+        },
+        {
+          "name": "FC2_INTRIN_BF_GET",
+          "value": 7
+        },
+        {
+          "name": "FC2_INTRIN_BF_SET",
+          "value": 8
+        },
+        {
+          "name": "FC2_INTRIN_ASM",
+          "value": 9
+        },
+        {
+          "name": "FC2_INTRIN_GLOBAL_ASM",
+          "value": 10
+        },
+        {
+          "name": "FC2_INTRIN_SIZE_OF",
+          "value": 11
+        },
+        {
+          "name": "FC2_INTRIN_ALIGN_OF",
+          "value": 12
+        }
+      ]
+    },
+    {
+      "name": "fc2_cap_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_CAP_NAMED",
+          "value": 1
+        },
+        {
+          "name": "FC2_CAP_REQUIRED",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "fc2_cap_mode",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_CAP_MODE_READ",
+          "value": 0
+        },
+        {
+          "name": "FC2_CAP_MODE_INOUT",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "fc2_closure_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_CL_OWNED",
+          "value": 1
+        },
+        {
+          "name": "FC2_CL_BLOCK_BODY",
+          "value": 2
+        },
+        {
+          "name": "FC2_CL_FALLIBLE",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "fc2_fallible_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_FALLIBLE_TRY",
+          "value": 1
+        },
+        {
+          "name": "FC2_FALLIBLE_FAIL",
+          "value": 2
+        },
+        {
+          "name": "FC2_FALLIBLE_CATCH",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "name": "fc2_mem_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_MEM_CHECKED",
+          "value": 1
+        },
+        {
+          "name": "FC2_MEM_ELIDED_EXACT",
+          "value": 2
+        },
+        {
+          "name": "FC2_MEM_VOLATILE",
+          "value": 4
+        },
+        {
+          "name": "FC2_MEM_UNALIGNED_OK",
+          "value": 8
+        },
+        {
+          "name": "FC2_MEM_OVERLAP_SAFE",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "fc2_scan_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_SCAN_ARITH",
+          "value": 1
+        },
+        {
+          "name": "FC2_SCAN_BITFIELD",
+          "value": 2
+        },
+        {
+          "name": "FC2_SCAN_BYTES",
+          "value": 4
+        },
+        {
+          "name": "FC2_SCAN_SLICE_BULK",
+          "value": 8
+        },
+        {
+          "name": "FC2_SCAN_PRINT",
+          "value": 16
+        },
+        {
+          "name": "FC2_SCAN_CPU_HAS",
+          "value": 32
+        },
+        {
+          "name": "FC2_SCAN_OS_ARGS",
+          "value": 64
+        },
+        {
+          "name": "FC2_SCAN_VOLATILE",
+          "value": 128
+        },
+        {
+          "name": "FC2_SCAN_IDX_CHECK",
+          "value": 256
+        },
+        {
+          "name": "FC2_SCAN_CLOSURE",
+          "value": 512
+        },
+        {
+          "name": "FC2_SCAN_VLA",
+          "value": 1024
+        }
+      ]
+    },
+    {
+      "name": "fc2_decl",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_DECL_STRUCT",
+          "value": 1
+        },
+        {
+          "name": "FC2_DECL_ENUM",
+          "value": 2
+        },
+        {
+          "name": "FC2_DECL_IFACE",
+          "value": 3
+        },
+        {
+          "name": "FC2_DECL_TYPE",
+          "value": 4
+        },
+        {
+          "name": "FC2_DECL_GLOBAL",
+          "value": 5
+        },
+        {
+          "name": "FC2_DECL_FN",
+          "value": 6
+        },
+        {
+          "name": "FC2_DECL_IMPL",
+          "value": 7
+        },
+        {
+          "name": "FC2_DECL_RAW_ASM",
+          "value": 8
+        },
+        {
+          "name": "FC2_DECL_GHOST_FN",
+          "value": 9
+        }
+      ]
+    },
+    {
+      "name": "fc2_decl_flag",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_DFLAG_PUB",
+          "value": 1
+        },
+        {
+          "name": "FC2_DFLAG_EXPORT",
+          "value": 2
+        },
+        {
+          "name": "FC2_DFLAG_EXTERN",
+          "value": 4
+        },
+        {
+          "name": "FC2_DFLAG_CONST",
+          "value": 8
+        },
+        {
+          "name": "FC2_DFLAG_GENERIC",
+          "value": 16
+        },
+        {
+          "name": "FC2_DFLAG_MAIN",
+          "value": 32
+        },
+        {
+          "name": "FC2_DFLAG_EXPORT_GENERIC",
+          "value": 64
+        },
+        {
+          "name": "FC2_DFLAG_SUBSCRIPT",
+          "value": 128
+        },
+        {
+          "name": "FC2_DFLAG_ASYNC",
+          "value": 256
+        }
+      ]
+    },
+    {
+      "name": "fc2_bce_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_BCE_MIN_LEN",
+          "value": 1
+        },
+        {
+          "name": "FC2_BCE_BITMASK",
+          "value": 4
+        },
+        {
+          "name": "FC2_BCE_WINDOW",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "name": "fc2_contract_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_CONTRACT_OBSERVE",
+          "value": 4
+        },
+        {
+          "name": "FC2_CONTRACT_GHOST_ASSERT",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "name": "fc2_ghost_kind",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_GHOST_BLOCK",
+          "value": 1
+        },
+        {
+          "name": "FC2_GHOST_ASSERT",
+          "value": 2
+        },
+        {
+          "name": "FC2_GHOST_LET",
+          "value": 3
+        },
+        {
+          "name": "FC2_GHOST_STMT",
+          "value": 4
+        },
+        {
+          "name": "FC2_GHOST_OBSERVE",
+          "value": 5
+        },
+        {
+          "name": "FC2_GHOST_FN_INOUT",
+          "value": 6
+        },
+        {
+          "name": "FC2_GHOST_FN_USING",
+          "value": 7
+        },
+        {
+          "name": "FC2_GHOST_FN_BODY",
+          "value": 8
+        }
+      ]
+    },
+    {
+      "name": "fc2_anf_op",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_ANF_OP_STORE",
+          "value": 100
+        }
+      ]
+    },
+    {
+      "name": "fc2_val_synth",
+      "source": "bootstrap/stage1/src/fcore_v2.fmx",
+      "tags": [
+        {
+          "name": "FC2_VAL_SYNTH_GUARD",
+          "value": 100
+        },
+        {
+          "name": "FC2_VAL_SYNTH_INC",
+          "value": 102
+        },
+        {
+          "name": "FC2_VAL_SYNTH_MATCH_CMP",
+          "value": 103
+        },
+        {
+          "name": "FC2_VAL_SYNTH_PAYLOAD_BIND",
+          "value": 104
+        }
+      ]
+    },
+    {
+      "name": "fc2_stmt",
+      "source": "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+      "tags": [
+        {
+          "name": "FC2_STMT_NONE",
+          "value": 0
+        },
+        {
+          "name": "FC2_STMT_LET",
+          "value": 1
+        },
+        {
+          "name": "FC2_STMT_ASSIGN",
+          "value": 2
+        },
+        {
+          "name": "FC2_STMT_IF",
+          "value": 3
+        },
+        {
+          "name": "FC2_STMT_WHILE",
+          "value": 4
+        },
+        {
+          "name": "FC2_STMT_RETURN",
+          "value": 5
+        },
+        {
+          "name": "FC2_STMT_BREAK",
+          "value": 6
+        },
+        {
+          "name": "FC2_STMT_CONTINUE",
+          "value": 7
+        },
+        {
+          "name": "FC2_STMT_DEFER",
+          "value": 8
+        },
+        {
+          "name": "FC2_STMT_EXPR",
+          "value": 9
+        },
+        {
+          "name": "FC2_STMT_BLOCK",
+          "value": 10
+        },
+        {
+          "name": "FC2_STMT_FOR_RANGE",
+          "value": 11
+        },
+        {
+          "name": "FC2_STMT_MATCH_STMT",
+          "value": 12
+        },
+        {
+          "name": "FC2_STMT_LOOP_LABELED",
+          "value": 13
+        },
+        {
+          "name": "FC2_STMT_ASSIGN_OP",
+          "value": 14
+        },
+        {
+          "name": "FC2_STMT_ASSERT",
+          "value": 15
+        },
+        {
+          "name": "FC2_STMT_UNSAFE_SCOPED",
+          "value": 16
+        },
+        {
+          "name": "FC2_STMT_COMPTIME_BLOCK",
+          "value": 17
+        },
+        {
+          "name": "FC2_STMT_LET_TUPLE",
+          "value": 18
+        },
+        {
+          "name": "FC2_STMT_ERASED",
+          "value": 19
+        },
+        {
+          "name": "FC2_STMT_INOUT_BIND",
+          "value": 20
+        },
+        {
+          "name": "FC2_STMT_LET_STRUCT",
+          "value": 21
+        },
+        {
+          "name": "FC2_STMT_COMPTIME_IF",
+          "value": 22
+        },
+        {
+          "name": "FC2_STMT_COMPTIME_FOR",
+          "value": 23
+        },
+        {
+          "name": "FC2_STMT_ASM",
+          "value": 24
+        },
+        {
+          "name": "FC2_STMT_CONST_LOCAL",
+          "value": 25
+        },
+        {
+          "name": "FC2_STMT_RAW_BLOCK",
+          "value": 26
+        },
+        {
+          "name": "FC2_STMT_KIND_MIN",
+          "value": 1
+        },
+        {
+          "name": "FC2_STMT_KIND_MAX",
+          "value": 26
+        },
+        {
+          "name": "FC2_STMT_MAX_EMIT_DEPTH",
+          "value": 64
+        }
+      ]
+    },
+    {
+      "name": "fc2_stmt_let_flag",
+      "source": "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+      "tags": [
+        {
+          "name": "FC2_LET_IMMUT",
+          "value": 0
+        },
+        {
+          "name": "FC2_LET_MUT",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "core_node",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_LET",
+          "value": 1
+        },
+        {
+          "name": "CORE_BRANCH",
+          "value": 2
+        },
+        {
+          "name": "CORE_BOUNDED_LOOP",
+          "value": 3
+        },
+        {
+          "name": "CORE_VALUE",
+          "value": 4
+        },
+        {
+          "name": "CORE_INOUT",
+          "value": 5
+        },
+        {
+          "name": "CORE_DROP",
+          "value": 6
+        },
+        {
+          "name": "CORE_ASSERT",
+          "value": 7
+        },
+        {
+          "name": "CORE_TAGGED_RET",
+          "value": 8
+        },
+        {
+          "name": "CORE_EFFECT_CALL",
+          "value": 9
+        },
+        {
+          "name": "CORE_BIND",
+          "value": 10
+        },
+        {
+          "name": "CORE_LOOP",
+          "value": 11
+        },
+        {
+          "name": "CORE_BREAK",
+          "value": 12
+        },
+        {
+          "name": "CORE_CONTINUE",
+          "value": 13
+        },
+        {
+          "name": "CORE_PRINT",
+          "value": 14
+        }
+      ]
+    },
+    {
+      "name": "core_let_flag",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_LET_IMMUT",
+          "value": 0
+        },
+        {
+          "name": "CORE_LET_MUT",
+          "value": 1
+        },
+        {
+          "name": "CORE_LET_SINK",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_bind_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_BIND_PAYLOAD",
+          "value": 1
+        },
+        {
+          "name": "CORE_BIND_ERR",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_val_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_VAL_EXPR",
+          "value": 0
+        },
+        {
+          "name": "CORE_VAL_CONST_INT",
+          "value": 1
+        },
+        {
+          "name": "CORE_VAL_CONST_BOOL",
+          "value": 2
+        },
+        {
+          "name": "CORE_VAL_IDENT",
+          "value": 3
+        },
+        {
+          "name": "CORE_VAL_IS_ERR",
+          "value": 4
+        },
+        {
+          "name": "CORE_VAL_TAG_EQ",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "name": "core_inout_mode",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_INOUT_BORROW",
+          "value": 0
+        },
+        {
+          "name": "CORE_INOUT_ASSIGN",
+          "value": 1
+        },
+        {
+          "name": "CORE_INOUT_COMPOUND",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_drop_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_DROP_AUTO",
+          "value": 1
+        },
+        {
+          "name": "CORE_DROP_DEFER",
+          "value": 2
+        },
+        {
+          "name": "CORE_DROP_ERRDEFER",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "name": "fc2_expr_int_flag",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "FC2_EXPR_INT_FLAG_HAS_SUFFIX",
+          "value": 1
+        },
+        {
+          "name": "FC2_EXPR_INT_FLAG_NEG_OVERFLOW",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_trap_code",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_TRAP_CONTRACT",
+          "value": 1
+        },
+        {
+          "name": "CORE_TRAP_BOUNDS",
+          "value": 2
+        },
+        {
+          "name": "CORE_TRAP_OVERFLOW",
+          "value": 3
+        },
+        {
+          "name": "CORE_TRAP_AUDIT",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "core_proof_status",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_PROOF_UNKNOWN",
+          "value": 0
+        },
+        {
+          "name": "CORE_PROOF_PROVEN",
+          "value": 1
+        },
+        {
+          "name": "CORE_PROOF_VIOLATED",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_ret_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_RET_PLAIN",
+          "value": 0
+        },
+        {
+          "name": "CORE_RET_OK",
+          "value": 1
+        },
+        {
+          "name": "CORE_RET_ERR",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_effect_mask",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_EFF_NONE",
+          "value": 0
+        },
+        {
+          "name": "CORE_EFF_MEM",
+          "value": 1
+        },
+        {
+          "name": "CORE_EFF_ASM",
+          "value": 2
+        },
+        {
+          "name": "CORE_EFF_FFI",
+          "value": 4
+        },
+        {
+          "name": "CORE_EFF_IO",
+          "value": 8
+        },
+        {
+          "name": "CORE_EFF_ALLOC",
+          "value": 16
+        },
+        {
+          "name": "CORE_EFF_SPAWN",
+          "value": 32
+        },
+        {
+          "name": "CORE_EFF_SIMD",
+          "value": 64
+        },
+        {
+          "name": "CORE_EFF_AVX2",
+          "value": 64
+        }
+      ]
+    },
+    {
+      "name": "core_abi_mode",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_ABI_STATIC",
+          "value": 0
+        },
+        {
+          "name": "CORE_ABI_RESILIENT",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "core_bce_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_BCE_MIN_LEN",
+          "value": 1
+        },
+        {
+          "name": "CORE_BCE_IDX_LT",
+          "value": 2
+        },
+        {
+          "name": "CORE_BCE_INTERVAL_SUM",
+          "value": 3
+        },
+        {
+          "name": "CORE_BCE_BITMASK",
+          "value": 4
+        },
+        {
+          "name": "CORE_BCE_SLICE_LE",
+          "value": 5
+        },
+        {
+          "name": "CORE_BCE_NONNEG",
+          "value": 6
+        },
+        {
+          "name": "CORE_BCE_WINDOW",
+          "value": 7
+        },
+        {
+          "name": "CORE_BCE_VAR_LE_SLICE",
+          "value": 8
+        }
+      ]
+    },
+    {
+      "name": "core_match_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_MATCH_PLAIN",
+          "value": 0
+        },
+        {
+          "name": "CORE_MATCH_PAYLOAD",
+          "value": 1
+        },
+        {
+          "name": "CORE_MATCH_BOOL",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "core_contract_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_CONTRACT_REQUIRES",
+          "value": 1
+        },
+        {
+          "name": "CORE_CONTRACT_STATIC_REQUIRES",
+          "value": 2
+        },
+        {
+          "name": "CORE_CONTRACT_ENSURES",
+          "value": 3
+        },
+        {
+          "name": "CORE_CONTRACT_OBSERVE",
+          "value": 4
+        },
+        {
+          "name": "CORE_CONTRACT_GHOST_ASSERT",
+          "value": 5
+        },
+        {
+          "name": "CORE_CONTRACT_BOUNDS",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "name": "core_ghost_kind",
+      "source": "bootstrap/stage1/src/ir_defs.fmx",
+      "tags": [
+        {
+          "name": "CORE_GHOST_FN",
+          "value": 1
+        },
+        {
+          "name": "CORE_GHOST_LET",
+          "value": 2
+        },
+        {
+          "name": "CORE_GHOST_OBSERVE",
+          "value": 3
+        },
+        {
+          "name": "CORE_GHOST_ASSERT",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "abi_prim",
+      "source": "bootstrap/stage1/src/abi_ir.fmx",
+      "tags": [
+        {
+          "name": "ABI_PRIM_VOID",
+          "value": 0
+        },
+        {
+          "name": "ABI_PRIM_BOOL",
+          "value": 1
+        },
+        {
+          "name": "ABI_PRIM_I8",
+          "value": 2
+        },
+        {
+          "name": "ABI_PRIM_I16",
+          "value": 3
+        },
+        {
+          "name": "ABI_PRIM_I32",
+          "value": 4
+        },
+        {
+          "name": "ABI_PRIM_I64",
+          "value": 5
+        },
+        {
+          "name": "ABI_PRIM_U8",
+          "value": 6
+        },
+        {
+          "name": "ABI_PRIM_U16",
+          "value": 7
+        },
+        {
+          "name": "ABI_PRIM_U32",
+          "value": 8
+        },
+        {
+          "name": "ABI_PRIM_U64",
+          "value": 9
+        },
+        {
+          "name": "ABI_PRIM_ISIZE",
+          "value": 10
+        },
+        {
+          "name": "ABI_PRIM_USIZE",
+          "value": 11
+        },
+        {
+          "name": "ABI_PRIM_F32",
+          "value": 12
+        },
+        {
+          "name": "ABI_PRIM_F64",
+          "value": 13
+        },
+        {
+          "name": "ABI_PRIM_STR",
+          "value": 14
+        },
+        {
+          "name": "ABI_PRIM_CLOSURE",
+          "value": 15
+        },
+        {
+          "name": "ABI_PRIM_CSTR",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "abi_flag",
+      "source": "bootstrap/stage1/src/abi_ir.fmx",
+      "tags": [
+        {
+          "name": "ABI_FLAG_PUB",
+          "value": 1
+        },
+        {
+          "name": "ABI_FLAG_RESILIENT",
+          "value": 2
+        },
+        {
+          "name": "ABI_FLAG_FROZEN",
+          "value": 4
+        },
+        {
+          "name": "ABI_FLAG_PAYLOAD_ENUM",
+          "value": 8
+        },
+        {
+          "name": "ABI_FLAG_PACKED",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "name": "abi_fn_flag",
+      "source": "bootstrap/stage1/src/abi_ir.fmx",
+      "tags": [
+        {
+          "name": "ABI_FN_EXPORT_C",
+          "value": 1
+        },
+        {
+          "name": "ABI_FN_PUB",
+          "value": 2
+        },
+        {
+          "name": "ABI_FN_EXTERN_C",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "abi_closure_flag",
+      "source": "bootstrap/stage1/src/abi_ir.fmx",
+      "tags": [
+        {
+          "name": "ABI_CL_STR",
+          "value": 1
+        },
+        {
+          "name": "ABI_CL_CLOSURE",
+          "value": 2
+        },
+        {
+          "name": "ABI_CL_ATOMICS",
+          "value": 4
+        },
+        {
+          "name": "ABI_CL_RESILIENT",
+          "value": 8
+        },
+        {
+          "name": "ABI_CL_PACKED",
+          "value": 16
+        }
+      ]
+    }
+  ]
+}
