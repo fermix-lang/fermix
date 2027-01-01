@@ -57,17 +57,19 @@ fn check_v2_fn_param_mode(v2: FcoreV2Module, fi: i64, pi: i64) -> i64 using (FFI
 }
 
 fn check_v2_fn_eff_mask(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
+    let hv: Fc2FnHeaderView = fc2_fn_header_view(v2, fn_id_new(fi));
+    if !hv.valid {
         return 0;
     }
-    return fmx_ast_a(v2.fn_sig_aux, fi);
+    return hv.eff_mask;
 }
 
 fn check_v2_fn_abi_flags(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
+    let hv: Fc2FnHeaderView = fc2_fn_header_view(v2, fn_id_new(fi));
+    if !hv.valid {
         return 0;
     }
-    return fmx_ast_b(v2.fn_sig_aux, fi);
+    return hv.abi_flags;
 }
 
 fn check_v2_decl_kind(v2: FcoreV2Module, di: i64) -> i64 using (FFI) {

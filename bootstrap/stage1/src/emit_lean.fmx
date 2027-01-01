@@ -2932,7 +2932,11 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
             }
 
             var lean_fsi: i64 = 0;
-            while lean_fsi < v2mod.n_fn_sigs && fmx_ast_tag(v2mod.fn_spans, lean_fsi) != lparen {
+            while lean_fsi < v2mod.n_fn_sigs {
+                let lean_hv: Fc2FnHeaderView = fc2_fn_header_view(v2mod, fn_id_new(lean_fsi));
+                if lean_hv.valid && lean_hv.lparen_pos == lparen {
+                    break;
+                }
                 lean_fsi += 1;
             }
             let lean_fid: FnId = fn_id_new(lean_fsi);

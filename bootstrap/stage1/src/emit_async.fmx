@@ -1138,8 +1138,12 @@ fn emit_async_future_c23(
     if fid < 0 {
         return;
     }
-    let lb: i64 = fmx_ast_a(v2.fn_spans, fid);
-    let rb: i64 = fmx_ast_b(v2.fn_spans, fid);
+    let hv: Fc2FnHeaderView = fc2_fn_header_view(v2, fn_id_new(fid));
+    if !hv.valid {
+        return;
+    }
+    let lb: i64 = hv.body_lb;
+    let rb: i64 = hv.body_end;
     if lb < 0 || rb <= lb + 1 {
         return;
     }

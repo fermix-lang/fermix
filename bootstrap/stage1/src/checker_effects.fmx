@@ -2058,7 +2058,11 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
             let lb: i64 = fc2_fn_hdr_body_pos(cf_v2, chi);
             if lp >= 0 && rp >= 0 && fc2_fn_hdr_has_block_body(cf_v2, chi) {
                 var si: i64 = 0;
-                while si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, si) != lp {
+                while si < cf_v2.n_fn_sigs {
+                    let si_hv: Fc2FnHeaderView = fc2_fn_header_view(cf_v2, fn_id_new(si));
+                    if si_hv.valid && si_hv.lparen_pos == lp {
+                        break;
+                    }
                     si += 1;
                 }
                 if si < cf_v2.n_fn_sigs {
@@ -2100,7 +2104,11 @@ fn check_comptime_fuel(cf_v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64,
                     let cf_lp: i64 = fc2_fn_hdr_lparen(cf_v2, cf_hi);
                     if cf_lp >= 0 && fc2_fn_hdr_has_block_body(cf_v2, cf_hi) {
                         var cf_si: i64 = 0;
-                        while cf_si < cf_v2.n_fn_sigs && fmx_ast_tag(cf_v2.fn_spans, cf_si) != cf_lp {
+                        while cf_si < cf_v2.n_fn_sigs {
+                            let cf_hv: Fc2FnHeaderView = fc2_fn_header_view(cf_v2, fn_id_new(cf_si));
+                            if cf_hv.valid && cf_hv.lparen_pos == cf_lp {
+                                break;
+                            }
                             cf_si += 1;
                         }
                         if cf_si < cf_v2.n_fn_sigs {
