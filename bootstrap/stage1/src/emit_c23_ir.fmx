@@ -143,17 +143,11 @@ fn c23_ir_push_width_expr(out: i64, ty: i64) using (FFI) {
 }
 
 fn c23_ir_is_untyped_int_lit(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs {
-        return false;
-    }
-    return fmx_ast_tag(m.exprs, eid) == FC2_EXPR_CONST_INT;
+    return fc2_expr_op_by_id(m, expr_id_new(eid)) == FC2_EXPR_CONST_INT;
 }
 
 fn c23_ir_is_untyped_float_lit(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs {
-        return false;
-    }
-    return fmx_ast_tag(m.exprs, eid) == FC2_EXPR_CONST_FLOAT;
+    return fc2_expr_op_by_id(m, expr_id_new(eid)) == FC2_EXPR_CONST_FLOAT;
 }
 
 fn c23_ir_resolve_bin_ty(lty: i64, l_ilit: bool, l_flit: bool, rty: i64, r_ilit: bool, r_flit: bool) -> i64 {
@@ -187,11 +181,15 @@ fn c23_ir_infer_expr_type(
     locals_head: i64,
     depth: i64
 ) -> i64 using (FFI) {
-    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+    if depth > 24 {
         return C23_TY_UNKNOWN;
     }
-    let op: i64 = fmx_ast_tag(m.exprs, eid);
-    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    let ev: Fc2ExprView = fc2_expr_view(m, expr_id_new(eid));
+    if !ev.valid {
+        return C23_TY_UNKNOWN;
+    }
+    let op: i64 = ev.op;
+    let aux: i64 = ev.aux;
     if op == FC2_EXPR_CONST_BOOL {
         return C23_TY_BOOL;
     }
@@ -212,7 +210,7 @@ fn c23_ir_infer_expr_type(
         return c23_ir_type_from_infer(stream, src, local_tag_type(ltag));
     }
     if op == FC2_EXPR_CAST {
-        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let lhs: i64 = ev.lhs.idx;
         let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
         let tty: i64 = c23_ir_type_from_tok(stream, src, aux);
         if lty == C23_TY_UNKNOWN || tty == C23_TY_UNKNOWN {
@@ -221,7 +219,7 @@ fn c23_ir_infer_expr_type(
         return tty;
     }
     if op == FC2_EXPR_UNOP {
-        let lhs: i64 = fmx_ast_b(m.exprs, eid);
+        let lhs: i64 = ev.lhs.idx;
         let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
         if lty == C23_TY_UNKNOWN {
             return C23_TY_UNKNOWN;
@@ -241,8 +239,8 @@ fn c23_ir_infer_expr_type(
         return C23_TY_UNKNOWN;
     }
     if op == FC2_EXPR_BINOP {
-        let lhs: i64 = fmx_ast_b(m.exprs, eid);
-        let rhs: i64 = fmx_ast_c(m.exprs, eid);
+        let lhs: i64 = ev.lhs.idx;
+        let rhs: i64 = ev.rhs.idx;
         let lty: i64 = c23_ir_infer_expr_type(m, stream, src, lhs, fc, locals_head, depth + 1);
         let rty: i64 = c23_ir_infer_expr_type(m, stream, src, rhs, fc, locals_head, depth + 1);
         if lty == C23_TY_UNKNOWN || rty == C23_TY_UNKNOWN {
@@ -457,10 +455,7 @@ fn c23_ir_emit_shift(
 }
 
 fn c23_ir_is_atomic_node(m: FcoreV2Module, eid: i64) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs {
-        return false;
-    }
-    let op: i64 = fmx_ast_tag(m.exprs, eid);
+    let op: i64 = fc2_expr_op_by_id(m, expr_id_new(eid));
     return op == FC2_EXPR_CONST_INT || op == FC2_EXPR_CONST_BOOL || op == FC2_EXPR_IDENT;
 }
 
@@ -475,13 +470,17 @@ fn c23_ir_emit_expr_node(
     out: i64,
     depth: i64
 ) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+    if depth > 24 {
         return false;
     }
-    let op: i64 = fmx_ast_tag(m.exprs, eid);
-    let lhs: i64 = fmx_ast_b(m.exprs, eid);
-    let rhs: i64 = fmx_ast_c(m.exprs, eid);
-    let aux: i64 = fmx_ast_tag(m.expr_aux, eid);
+    let ev: Fc2ExprView = fc2_expr_view(m, expr_id_new(eid));
+    if !ev.valid {
+        return false;
+    }
+    let op: i64 = ev.op;
+    let lhs: i64 = ev.lhs.idx;
+    let rhs: i64 = ev.rhs.idx;
+    let aux: i64 = ev.aux;
 
     if op == FC2_EXPR_CONST_INT {
         var ty: i64 = expected_ty;
@@ -566,7 +565,7 @@ fn c23_ir_emit_expr_node(
             }
             if c23_ir_is_signed_int(ty) {
                 if c23_ir_is_untyped_int_lit(m, lhs) {
-                    let lv: i64 = fmx_ast_tag(m.expr_aux, lhs);
+                    let lv: i64 = fc2_expr_view(m, expr_id_new(lhs)).aux;
                     if lv >= 0 && lv < 9223372036854775807 {
                         if depth > 0 { fmx_str_push_cstr(out, "("); }
                         fmx_str_push_cstr(out, "-");
@@ -761,11 +760,15 @@ fn c23_ir_validate_tree(
     inout has_icf: bool,
     depth: i64
 ) -> bool using (FFI) {
-    if eid < 0 || eid >= m.n_exprs || depth > 24 {
+    if depth > 24 {
         return false;
     }
-    let op: i64 = fmx_ast_tag(m.exprs, eid);
-    let fl: i64 = fc2_expr_flags(m, expr_id_new(eid));
+    let ev: Fc2ExprView = fc2_expr_view(m, expr_id_new(eid));
+    if !ev.valid {
+        return false;
+    }
+    let op: i64 = ev.op;
+    let fl: i64 = ev.flags;
     if op == FC2_EXPR_CONST_INT {
         return (fl & (FC2_EXPR_INT_FLAG_HAS_SUFFIX | FC2_EXPR_INT_FLAG_NEG_OVERFLOW)) == 0;
     }
@@ -785,17 +788,17 @@ fn c23_ir_validate_tree(
     }
     if op == FC2_EXPR_UNOP {
         has_op_or_cast = true;
-        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+        return c23_ir_validate_tree(m, ev.lhs.idx, inout has_op_or_cast, inout has_icf, depth + 1);
     }
     if op == FC2_EXPR_BINOP {
         has_op_or_cast = true;
-        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1)
-            && c23_ir_validate_tree(m, fmx_ast_c(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+        return c23_ir_validate_tree(m, ev.lhs.idx, inout has_op_or_cast, inout has_icf, depth + 1)
+            && c23_ir_validate_tree(m, ev.rhs.idx, inout has_op_or_cast, inout has_icf, depth + 1);
     }
     if op == FC2_EXPR_CAST {
         has_op_or_cast = true;
         has_icf = true;
-        return c23_ir_validate_tree(m, fmx_ast_b(m.exprs, eid), inout has_op_or_cast, inout has_icf, depth + 1);
+        return c23_ir_validate_tree(m, ev.lhs.idx, inout has_op_or_cast, inout has_icf, depth + 1);
     }
     return false;
 }
