@@ -3596,7 +3596,7 @@ fn fc2_collect_struct_fields(inout m: FcoreV2Module, toks: i64, src: i64, owner_
             p = skip_decorator(toks, p);
             continue;
         }
-        while p < lim && (fc2_tok_eq_cstr(toks, src, p, "pub") || fc2_tok_eq_cstr(toks, src, p, "var") || fc2_tok_eq_cstr(toks, src, p, "mut") || fc2_tok_eq_cstr(toks, src, p, "let")) {
+        while p < lim && (fc2_tok_eq_cstr(toks, src, p, "pub") || fc2_tok_eq_cstr(toks, src, p, "var") || fc2_tok_eq_cstr(toks, src, p, "let")) {
             p += 1;
         }
         if p + 2 < lim && fmx_ast_tag(toks, p) == TOK_IDENT && fmx_ast_tag(toks, p + 1) == TOK_COLON {
@@ -3731,7 +3731,7 @@ fn fc2_expr_at_intrinsic_kind(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId
     if fc2_tok_eq_cstr(toks, src, iname, "wrap_mul") { return FC2_INTRIN_WRAP_MUL; }
     if fc2_tok_eq_cstr(toks, src, iname, "sat_add") { return FC2_INTRIN_SAT_ADD; }
     if fc2_tok_eq_cstr(toks, src, iname, "sat_sub") { return FC2_INTRIN_SAT_SUB; }
-    if fc2_tok_eq_cstr(toks, src, iname, "clamp") { return FC2_INTRIN_CLAMP; }
+    if fc2_tok_eq_cstr(toks, src, iname, "sat_clamp") { return FC2_INTRIN_CLAMP; }
     if fc2_tok_eq_cstr(toks, src, iname, "bf_get") { return FC2_INTRIN_BF_GET; }
     if fc2_tok_eq_cstr(toks, src, iname, "bf_set") { return FC2_INTRIN_BF_SET; }
     if fc2_tok_eq_cstr(toks, src, iname, "asm") { return FC2_INTRIN_ASM; }

@@ -809,6 +809,44 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
                 continue;
             }
         }
+        if fc2_is_ident_at(toks, p) && prev_is_lparen_or_comma
+            && fc2_tok_eq_cstr(toks, src, p, "let")
+            && fc2_is_ident_at(toks, p + 1) && fc2_is_colon_at(toks, p + 2) {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "parameter modifier `let` is not canonical; use plain `x: T`", "help: remove `let`; write `x: T` for read-only parameters, or `inout x: T` / `sink x: T`");
+            errs += 1;
+            p += 1;
+            continue;
+        }
+        if fc2_is_ident_at(toks, p) && fc2_tok_eq_cstr(toks, src, p, "catch")
+            && fc2_is_pipe_at(toks, p + 1) && fc2_is_ident_at(toks, p + 2) && fc2_is_pipe_at(toks, p + 3) {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "legacy `catch |e|` syntax is forbidden; use `catch e =>` (ADR-11)", "help: replace `catch |e| ...` with `catch e => ...`");
+            errs += 1;
+            p += 4;
+            continue;
+        }
+        if fc2_is_question_at(toks, p) && fc2_is_question_at(toks, p + 1)
+            && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1) {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "null-coalescing operator `??` is not supported in Fermix; use `orelse`", "help: replace `a ?? b` with `a orelse b`");
+            errs += 1;
+            p += 2;
+            continue;
+        }
+        if fc2_is_pipe_at(toks, p) && fc2_is_gt_at(toks, p + 1)
+            && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1) {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "pipe operator `|>` is not supported in Fermix; use direct or method calls", "help: replace `x |> f` with `f(x)` or `x.f()`");
+            errs += 1;
+            p += 2;
+            continue;
+        }
+        if fc2_is_question_at(toks, p) && fc2_is_dot_at(toks, p + 1)
+            && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1)
+            && fc2_is_ident_at(toks, p + 2)
+            && !(p > 0 && (fc2_is_rparen_at(toks, p - 1) || fc2_is_rbracket_at(toks, p - 1))) {
+            emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "optional-chaining operator `?.` is not supported in Fermix", "help: use `orelse` or `if let` / `let ... else` (for error propagation on a call or index, `foo()?.bar` and `arr[i]?.bar` are supported)");
+            errs += 1;
+            p += 2;
+            continue;
+        }
         if fc2_is_ident_at(toks, p) && fc2_is_lbrace_at(toks, p + 1) && core_is_bare_struct_lit_brace(toks, src, p + 1, -1) {
             var prev_is_decl_kw: bool = false;
             if prev_is_ident {
