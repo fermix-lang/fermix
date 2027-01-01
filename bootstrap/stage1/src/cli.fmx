@@ -642,10 +642,9 @@ fn fc2_emit_static_budget_metadata(m: FcoreV2Module, toks: i64, src: i64, h_out:
     var emitted_hdr: bool = false;
     var di: i64 = 0;
     while di < m.n_decls {
-        let dk: i64 = fmx_ast_tag(m.decls, di);
-        let df: i64 = fmx_ast_c(m.decls, di);
-        if dk == FC2_DECL_FN && (df & FC2_DFLAG_EXPORT) != 0 && (df & FC2_DFLAG_EXTERN) == 0 {
-            let name_pos: i64 = fmx_ast_b(m.decls, di) + 1;
+        let dv: AbiDeclView = abi_decl_view(m, di);
+        if dv.valid && dv.kind == FC2_DECL_FN && (dv.c & FC2_DFLAG_EXPORT) != 0 && (dv.c & FC2_DFLAG_EXTERN) == 0 {
+            let name_pos: i64 = dv.b + 1;
             let hi: i64 = fc2_find_fn_hdr(m, name_pos);
             if hi >= 0 && fc2_fn_hdr_has_block_body(m, hi) {
                 let no_rec: bool = fc2_decl_has_attr(m, toks, src, di, "no_recursion");
@@ -660,13 +659,15 @@ fn fc2_emit_static_budget_metadata(m: FcoreV2Module, toks: i64, src: i64, h_out:
                     let pcount: i64 = fv.param_count;
                     var pi: i64 = 0;
                     while pi < pcount {
-                        let ptid: i64 = fmx_ast_tag(m.fn_params, pstart + pi);
+                        let pv: Fc2FnParamView = fc2_fn_param_view(m, pstart + pi);
                         var sz: i64 = 8;
-                        let ptv: Fc2TypeView = fc2_type_view(m, type_id_new(ptid));
-                        if ptv.valid {
-                            let plid: i64 = ptv.layout.idx;
-                            if plid >= 0 && plid < m.n_layouts {
-                                sz = fmx_ast_tag(m.layouts, plid);
+                        if pv.valid {
+                            let ptv: Fc2TypeView = fc2_type_view(m, pv.ty);
+                            if ptv.valid {
+                                let lv: Fc2LayoutView = fc2_layout_view(m, ptv.layout);
+                                if lv.valid {
+                                    sz = lv.size_b;
+                                }
                             }
                         }
                         if sz < 8 { sz = 8; }
