@@ -57,7 +57,7 @@ int main(void) {
     assert(fmx_str_copy_cstr(s, trunc_buf, sizeof(trunc_buf)) == 6);
     assert(strcmp(trunc_buf, "fer") == 0);
 
-    char one_buf[1] = "x";
+    char one_buf[1] = {'x'};
     assert(fmx_str_copy_cstr(s, one_buf, sizeof(one_buf)) == 6);
     assert(one_buf[0] == '\0');
 
