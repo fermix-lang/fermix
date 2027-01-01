@@ -33,10 +33,6 @@ fn ec_is_dot_lbrack(stream: i64, p: i64) -> bool using (FFI) {
     return fc2_is_dot_at(stream, p) && fc2_is_lbracket_at(stream, p + 1);
 }
 
-fn ec_is_dot_lbrace(stream: i64, p: i64) -> bool using (FFI) {
-    return fc2_is_dot_at(stream, p) && fc2_is_lbrace_at(stream, p + 1);
-}
-
 fn ec_is_dot_ident(stream: i64, p: i64) -> bool using (FFI) {
     return fc2_is_dot_field_at(stream, p);
 }

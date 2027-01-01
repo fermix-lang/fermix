@@ -2105,16 +2105,6 @@ fn anf_arg_is_literal_ir(inout em: FcoreV2Module, stream: i64, src: i64, s: i64,
     return false;
 }
 
-fn anf_arg_is_literal(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
-    if s >= e {
-        return false;
-    }
-    var em: FcoreV2Module = fc2_module_new();
-    let res: bool = anf_arg_is_literal_ir(inout em, stream, src, s, e);
-    fc2_module_free(em);
-    return res;
-}
-
 fn anf_call_is_direct_multi_arg_seq(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool using (FFI) {
     var em: FcoreV2Module = fc2_module_new();
     var call_eid: i64 = -1;
