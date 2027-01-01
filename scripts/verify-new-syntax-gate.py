@@ -18,7 +18,7 @@ Anti-laundering enforcement (fail-closed):
   direct single-call alias of a gated helper).
 
 Frontend/IR builders and entrypoints (`fcore_v2.fmx`, `hir_cfg.fmx`,
-`prescan*.fmx`, `lexer.fmx`, `cli.fmx`) are intentionally excluded.
+`lexer.fmx`, `cli.fmx`) are intentionally excluded.
 
 New language features and analysis checks must consume structured Core IR
 (`FcoreV2 -> HirCfg` / `FcoreV2Module`) rather than adding new ad-hoc
@@ -49,6 +49,7 @@ GATED_GLOB_PATTERNS: tuple[str, ...] = (
     "ir_facts.fmx",
     "ir_intervals.fmx",
     "lowering.fmx",
+    "prescan*.fmx",
 )
 
 # Exact post-refactor high-water marks (future PRs may only decrease, never increase).
@@ -222,6 +223,30 @@ HIGH_WATER_MARKS: dict[str, dict[str, int]] = {
         "tok_kind": 0,
         "desugar_passes": 0,
     },
+    "bootstrap/stage1/src/prescan.fmx": {
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 0,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/prescan_bounds.fmx": {
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 0,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/prescan_generics.fmx": {
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 0,
+        "desugar_passes": 0,
+    },
+    "bootstrap/stage1/src/prescan_types.fmx": {
+        "tok_is_kw": 0,
+        "skip_balanced": 0,
+        "tok_kind": 0,
+        "desugar_passes": 0,
+    },
 }
 
 # Frozen anti-laundering limits for raw token-stream `fmx_ast_tag(...)` bypasses.
@@ -230,6 +255,10 @@ RAW_TOK_TAG_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/checker_syntax.fmx": 1,
     "bootstrap/stage1/src/emit_c23_bounds.fmx": 9,
     "bootstrap/stage1/src/ir_const.fmx": 1,
+    "bootstrap/stage1/src/prescan.fmx": 0,
+    "bootstrap/stage1/src/prescan_bounds.fmx": 0,
+    "bootstrap/stage1/src/prescan_generics.fmx": 0,
+    "bootstrap/stage1/src/prescan_types.fmx": 0,
 }
 
 # Frozen per-file `fmx_str_slice_eq_cstr(...)` call baselines on gated files.

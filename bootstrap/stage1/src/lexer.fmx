@@ -1097,6 +1097,34 @@ fn tok_eq_tok(toks: i64, src: i64, pos_a: i64, pos_b: i64) -> bool using (FFI) {
     return str_eq_range(src, fmx_ast_a(toks, pos_a), fmx_ast_b(toks, pos_a), fmx_ast_a(toks, pos_b), fmx_ast_b(toks, pos_b));
 }
 
+fn tok_same_kind_and_text(toks: i64, src: i64, pos_a: i64, pos_b: i64) -> bool using (FFI) {
+    if tok_kind(toks, pos_a) != tok_kind(toks, pos_b) {
+        return false;
+    }
+    return tok_eq_tok(toks, src, pos_a, pos_b);
+}
+
+fn skip_balanced(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64 using (FFI) {
+    var p: i64 = pos;
+    if tok_kind(toks, p) != open_tok {
+        return p;
+    }
+    var depth: i64 = 0;
+    while tok_kind(toks, p) != TOK_EOF {
+        let k: i64 = tok_kind(toks, p);
+        if k == open_tok {
+            depth += 1;
+        } else if k == close_tok {
+            depth -= 1;
+            if depth == 0 {
+                return p + 1;
+            }
+        }
+        p += 1;
+    }
+    return p;
+}
+
 fn emit_tok_text(toks: i64, src: i64, out: i64, pos: i64) using (FFI) {
     let s: i64 = fmx_str_slice(src, fmx_ast_a(toks, pos), fmx_ast_b(toks, pos));
     fmx_str_push_handle(out, s);
