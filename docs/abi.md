@@ -369,8 +369,124 @@ Fermix ABI 1.0.0 consolidates the shipped Stage-1 lowering contracts for `#98` (
   - `async fn` lowers to a module-internal, zero-hidden-alloc `enum`-tagged state machine struct (`FmxFuture_<fn>`) plus a `poll` function (`fmx_future_<fn>_poll`) and deterministic LIFO `errdefer`/`defer` cancellation unwind (`fmx_future_<fn>_cancel`).
   - Enforces three static safety invariants: **No-Self-Referential Future Rule (`E5003`)** (trivially relocatable by value, eliminating `Pin`), static frame ceiling **`@max_future_bytes(N)` (`E5004`)** (mirrored by C23 `_Static_assert`), and **`NoAwait` guard (`E5005`)** (forbidding `.await` while holding spinlocks or in-flight DMA handles).
   - **ABI Non-Binding Contract**: Synthesized `async fn` state machine layouts (`FmxFuture_<fn>`) are intentionally **NOT** bound to the `export "C"` stable ABI. Cross-boundary async APIs MUST expose explicit synchronous or opaque-handle / callback-driven `export "C"` shims so internal state-machine evolution never breaks binary compatibility.
-- **`Simd[T, N]` Cross-Boundary Prohibition (`E6002`)**:
-  - Portable `Simd[T, N]` vector types are **prohibited by value** across `export "C"` function signatures and inside `resilient struct` definitions (`E6002`), avoiding target-dependent vector register ABI divergence (SSE/AVX/NEON/RVV). Callers pass aligned scalar slices/buffers (`[T]` / `const T *`) across the ABI boundary.
+- **SIMD 1.0 Boundary — `vvec[T]` / `Simd[T, N]` By-Value Prohibition (`E6002`) & `fmx_v128_t` Profile**:
+  - Both variable-length/scalable vector types (`vvec[T]`) and portable fixed-lane `Simd[T, N]` vector types are **prohibited by value** across `export "C"` function signatures and inside `resilient struct` definitions (`E6002`), avoiding target-dependent vector register ABI divergence (SSE/AVX/NEON/RVV).
+  - Register-passed `v128` vector values are **rejected** in the default ABI v1.0 profile.
+  - Default scalar/buffer interop passes aligned scalar slices/buffers (`[T]` / `const T *`). Fixed 128-bit SIMD interop requires passing a **16-byte aligned `fmx_v128_t` strictly by pointer** (`const fmx_v128_t *` / `fmx_v128_t *`) under the explicit opt-in `FMX_ABI_INCOMPAT_VEC128` profile flag (see below).
+
+## FMX1 Pre-Freeze Extensibility Normative Contract (Normative)
+
+The following five contracts lock the pre-freeze additive extensibility, strict-provenance extension chaining, capability gating, trap-code partitioning, and post-1.0 extension ID namespace for Fermix ABI `1.0` (`"FMX1"`):
+
+### 1. Symmetric Zero-Tail Extensibility (`fmx_abi_copy_struct`)
+
+For future minor-version trailing fields appended to ABI structs (`v1.x -> v1.(x+1)`) whose semantic default is all-bits-zero, consumers MUST copy producer structs into consumer-owned memory using a **single-pass snapshot copy** (`fmx_abi_copy_struct`) rather than reading fields piecemeal across a shared-memory or cross-DLL boundary (preventing TOCTOU reads):
+
+```c
+#ifndef FERMIX_ABI_COPY_STRUCT_DEFINED
+#define FERMIX_ABI_COPY_STRUCT_DEFINED
+static FMX_INLINE int fmx_abi_copy_struct(
+    void *dst, size_t caller_buf_bytes,
+    const void *src, size_t src_bytes)
+{
+    if (dst == NULL || src == NULL) return 0;
+    if (src_bytes < FERMIX_ABI_HEADER_BYTES || src_bytes > caller_buf_bytes) return 0;
+    if (caller_buf_bytes > src_bytes) {
+        memset((uint8_t *)dst + src_bytes, 0, caller_buf_bytes - src_bytes);
+    }
+    memcpy(dst, src, src_bytes);
+    return 1;
+}
+#endif
+```
+
+- **Bounds Invariant**: Consumers MUST enforce `16 <= src_bytes <= caller_buf_bytes` (rejecting truncated headers smaller than `FERMIX_ABI_HEADER_BYTES = 16` or buffers exceeding caller capacity).
+- **Mandatory Zero-Init**: Producers MUST `memset` / zero-initialize all struct padding and reserved bytes before publishing across FFI boundaries.
+- **Scope**: Zero-tail extensibility applies **only** to additive minor-version fields whose absent/default meaning is all-bits-zero. Non-zero defaults or breaking semantics require a high-16 `INCOMPAT` flag or a new major ABI version.
+
+### 2. Provenance-Safe Sparse Extension Chain (`FmxExtHeader`)
+
+When an ABI table or header carries rare post-1.0 metadata without bloating the hot path, it uses a singly linked, provenance-safe sparse extension chain rooted in `.rodata` / `.data.rel.ro`. Baseline `FmxClosureVTable_<sig>` remains **unchanged** on the hot path (`32 B` LP64 / `24 B` ILP32).
+
+```c
+#ifndef FERMIX_EXT_HEADER_DEFINED
+#define FERMIX_EXT_HEADER_DEFINED
+#define FERMIX_EXT_MAGIC         UINT32_C(0x45584D46) /* "FMXE" little-endian */
+#define FERMIX_EXT_ID_CRITICAL   UINT32_C(0x80000000) /* bit 31: unknown MUST fail closed */
+#define FERMIX_EXT_MAX_NODES     16U
+#define FERMIX_EXT_MAX_TOTAL_BYTES UINT32_C(4096)
+
+typedef struct FmxExtHeader {
+    uint32_t magic;                  /* offset  0..4  (4 B): 0x45584D46 ("FMXE") */
+    uint32_t ext_id;                 /* offset  4..8  (4 B): extension ID; bit 31 = critical */
+    uint32_t payload_bytes;          /* offset  8..12 (4 B): byte size of trailing payload */
+    uint32_t ext_flags;              /* offset 12..16 (4 B): extension-specific flags (0 in v1.0) */
+    const struct FmxExtHeader *next; /* offset 16..24 (LP64) / 16..20 (ILP32): native pointer (strict provenance & CHERI safe) */
+#if defined(UINTPTR_MAX) && UINTPTR_MAX == UINT32_MAX
+    uint32_t _pad;                   /* offset 20..24 (ILP32 only): explicit pad, MUST be 0U */
+#endif
+} FmxExtHeader;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(FmxExtHeader) == 24, "FmxExtHeader must be 24 bytes (LP64 & padded ILP32)");
+_Static_assert(offsetof(FmxExtHeader, magic) == 0, "FmxExtHeader magic offset");
+_Static_assert(offsetof(FmxExtHeader, ext_id) == 4, "FmxExtHeader ext_id offset");
+_Static_assert(offsetof(FmxExtHeader, payload_bytes) == 8, "FmxExtHeader payload_bytes offset");
+_Static_assert(offsetof(FmxExtHeader, ext_flags) == 12, "FmxExtHeader ext_flags offset");
+_Static_assert(offsetof(FmxExtHeader, next) == 16, "FmxExtHeader next offset");
+#endif
+#endif
+```
+
+- **Strict Provenance & CHERI Guarantee**: `next` MUST be typed as native `const struct FmxExtHeader *` (never `uint64_t` integer-cast), preserving C23 strict pointer provenance and CHERI capability tags.
+- **Size Layout**: `24 B` on LP64/LLP64 (`next` at offset `16..24`), and `24 B` on ILP32/wasm32 with explicit zero-initialized `uint32_t _pad` at offset `20..24` (raw unpadded ILP32 payload header is `20 B`).
+- **Chain Traversal Hardening (Cold Path)**: Validators walking an `FmxExtHeader` chain MUST enforce:
+  1. `node->magic == FERMIX_EXT_MAGIC` (`0x45584D46`, `"FMXE"`).
+  2. Maximum chain length `<= 16` nodes (`FERMIX_EXT_MAX_NODES`).
+  3. Cumulative `payload_bytes <= 4096U` (`FERMIX_EXT_MAX_TOTAL_BYTES`) with explicit `uint32_t` overflow checking (`node->payload_bytes > FERMIX_EXT_MAX_TOTAL_BYTES - total_bytes`).
+  4. Stack-allocated visited-pointer cycle detection (`visited[16]`) and duplicate-`ext_id` rejection (`seen_ids[16]`).
+  5. Critical bit (`ext_id & FERMIX_EXT_ID_CRITICAL`, bit 31): unknown critical extensions MUST fail closed; unknown non-critical extensions (`bit31 == 0`) are safely skipped.
+- **Attestation Requirement in `.fmxlib`**: In packaged `.fmxlib` artifacts, any extension node with `bit31 == 1` (`FERMIX_EXT_ID_CRITICAL`) residing in `.rodata` / `.data.rel.ro` MUST be covered by the package's `FMXSIG1\0` signed transcript (see [docs/package-security-spec.md](package-security-spec.md)).
+
+### 3. `FmxAbiHeader.flags` High-16 `INCOMPAT` Bit Allocations
+
+Bits `16..31` (`FERMIX_ABI_FLAG_INCOMPAT_MASK = 0xFFFF0000`) are mandatory fail-closed feature bits. Any consumer that does not recognize or support a set bit MUST reject load/bind:
+
+| Bit / Constant | Value | Polarity & Semantics |
+| --- | --- | --- |
+| `FMX_ABI_INCOMPAT_REQUIRES_SIMD` | `UINT32_C(1) << 16` | **Requires SIMD instructions.** Corrected polarity (NOT `NO_FLOAT_SIMD`): `--profile=kernel` (`-mno-sse -mno-avx`) fails closed on modules setting this bit, while normal hosts accept scalar/kernel modules with this bit clear. |
+| `FMX_ABI_INCOMPAT_VEC128` | `UINT32_C(1) << 17` | Opt-in profile permitting 16-byte aligned `fmx_v128_t` passed by pointer across the ABI boundary. |
+| `FMX_ABI_INCOMPAT_TABLE64` | `UINT32_C(1) << 18` | Module requires 64-bit table/memory addressing (e.g., Wasm `memory64` / `table64`). |
+| `FMX_ABI_INCOMPAT_HAS_EXT_CHAIN` | `UINT32_C(1) << 19` | Enclosing table/header carries a trailing `const FmxExtHeader *` sparse extension chain root. |
+| `FMX_ABI_INCOMPAT_REQ_EXT_CHAIN` | `UINT32_C(1) << 20` | Consumer MUST validate and process critical (`bit31 = 1`) nodes in the attached `FmxExtHeader` chain; fails closed if the consumer lacks extension-chain support. |
+
+Bits `21..31` remain reserved (`0` MBZ) and MUST fail closed if set by an unrecognized future producer.
+
+### 4. `fermix_trap_code` Numeric Partition
+
+The unified `FMX_NORETURN void fermix_trap_code(uint32_t code);` trap-code space is partitioned into disjoint 32-bit ranges:
+
+| Range | Domain | Assigned / Notes |
+| --- | --- | --- |
+| `0x0000..0x00FF` | **Core** | Existing canonical codes: `FMX_TRAP_OOB = 1`, `FMX_TRAP_CONTRACT = 2`, `FMX_TRAP_UNREACHABLE = 3`, `FMX_TRAP_AUDIT = 4`, `FMX_TRAP_ARITH = 5`. |
+| `0x0100..0x01FF` | **ABI / Wasm** | ABI header/extension validation failures, indirect-call/CFI traps, Wasm boundary traps. |
+| `0x0200..0x02FF` | **Kernel / Cap** | Capability attenuation violations, Ring 0 / Bridge policy traps, isolation faults. |
+| `0x0300..0x03FF` | **FPGA / DMA** | DMA descriptor bounds/alignment traps, MMIO access violations, HLS contract traps. |
+| `0x8000..0xFFFF` | **Experimental** | Vendor/prototype trap codes; MUST NOT be relied upon for stable 1.x cross-module recovery. |
+
+### 5. Reserved Post-1.0 `ext_id` Registry (IDs Only; Struct Bodies Deferred to 1.1+)
+
+These identifiers are permanently reserved for `FmxExtHeader.ext_id` (low 31 bits; bit 31 = critical flag applied per-node). Their payload struct definitions are intentionally **deferred to ABI 1.1+**:
+
+| Reserved Name | Base ID (31-bit) | Intended Post-1.0 Role |
+| --- | --- | --- |
+| `SIMD_DISPATCH` | `0x00000001` | Runtime CPU feature dispatch table for multi-ISA SIMD kernels |
+| `ASSOC_VWT` | `0x00000002` | Associated-type Value Witness Table sidecar links |
+| `ENUM_LAYOUT` | `0x00000003` | Resilient tagged-enum layout/discriminant metadata |
+| `CAP_WITNESS` | `0x00000004` | Cryptographic capability witness attachment |
+| `ALLOC_VTABLE` | `0x00000005` | Explicit opt-in allocator vtable extension |
+| `ASYNC_SHIM` | `0x00000006` | Cross-boundary opaque async executor shim descriptor |
+| `DMA_DESC` | `0x00000007` | Hardware DMA descriptor alignment & burst metadata |
+| `TRAP_EX` | `0x00000008` | Extended trap diagnostic metadata (non-unwinding) |
 
 ## Library Profile & Zero-`stdio` Freestanding Trap Contract (`#200`, `#208`, `#199`)
 

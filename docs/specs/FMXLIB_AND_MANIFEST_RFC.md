@@ -18,7 +18,7 @@
 1. **全局严格 `using(...)` 能力契约（无 `--relaxed`）**：Fermix 在所有编译与打包模式下统一执行严格的 `using(...)` 能力契约，不存在任何全局 `--relaxed` 降级开关。
 2. **`FMXPKG1` 二进制容器格式**：小端序（Little-Endian）、固定 40 字节文件头（魔数 `FMXPKG1\0` + IEEE CRC-32 校验）、预排序固定步长（40 字节）TOC 目录表（支持 `O(log N)` 二分查找）、NUL 结尾字符串表，以及严格 **8 字节对齐**、零填充的载荷区。相同输入打包结果逐字节确定（Bit-for-bit Deterministic），不包含时间戳、UID/GID 或文件权限等非确定性元数据。
 3. **密码敏捷内联哈希与签名信封注册表（`#209`）**：
-   - 固定 16 字节（8 字节对齐）内联签名信封头（`alg_id: u16`、`sig_len: u16`、`hash_id: u8`、`flags: u8`、`reserved: u16`、`key_id: [u8; 8]`，紧接 `sig_bytes`），签名摘要覆盖包载荷、`FMX1` ABI 哈希、`has_untrusted_asm` 与 `declared_caps`。
+   - 固定 24 字节（8 字节对齐）内联签名信封头（`alg_id: u16`、`hash_id: u8`、`flags: u8`、`sig_len: u32`、`key_id: [u8; 16]`，紧接 `sig_bytes`），签名摘要覆盖包载荷、`FMX1` ABI 哈希、`has_untrusted_asm` 与 `declared_caps`。
    - 内联哈希注册表（`hash_id: u8`：`0x01` `SHA-256` 默认、`0x02` `SM3`）与签名算法注册表（`alg_id: u16`）的**唯一真源**为 §3.2–§3.6：核心强制区间 `0x0001–0x00FF`（已分配 `0x0002–0x0009`，仅纯后量子或 AND 混合，具备 Ring 0 与 Bridge 背书资格）、传统经典低权限互通区间 `0x0100–0x01FF`（已分配 `0x0101` `ecdsa-p256-raw`、`0x0102` `rsa-pss-3072`、`0x0103` `sm2-sm3-raw`，封顶至 Ring 3 用户态，严禁背书 `RING0_EXEC` 或 `BRIDGE_CTL`）。
    - 核心排除 / 禁用算法（独立经典 Ed25519、非确定性 ECDSA / ASN.1 DER、有状态 LMS/XMSS、FN-DSA/Falcon）、扩展区间（`0x0200–0x7FFF` 未来标准、`0x8000–0xFFFF` 组织/私有插件）以及 Fail-Closed 策略（任何未知或策略禁止的 `alg_id` / `hash_id` 必须拒绝且禁止静默降级）均以 §3.5–§3.6 为准。
 4. **标准 `.fmxlib` 目录布局**：
@@ -37,7 +37,7 @@ This RFC defines the **`.fmxlib` (`FMXPKG1`)** multi-target binary package conta
 1. **Universal Strict `using(...)` Contracts (No `--relaxed`)**: Strict `using(...)` capability contracts apply universally across all compilation and packaging modes. There is **no** global `--relaxed` flag or bypass mode.
 2. **`FMXPKG1` Binary Container**: Little-endian, 40-byte fixed header (`FMXPKG1\0` magic + IEEE CRC-32), fixed-stride (40-byte) pre-sorted TOC for true **`O(log N)` binary search**, NUL-terminated string table, and strictly **8-byte aligned**, zero-padded entry payloads. Output is bit-for-bit deterministic with no timestamps, ownership, or mode metadata.
 3. **Crypto-Agile Inline Hash & Signing Envelope Registry (`#209`)**:
-   - Fixed 16-byte (8-byte aligned) inline header (`alg_id: u16`, `sig_len: u16`, `hash_id: u8`, `flags: u8`, `reserved: u16`, `key_id: [u8; 8]`, followed by `sig_bytes`) signing the package payload, `FMX1` ABI hash, `has_untrusted_asm`, and `declared_caps`.
+   - Fixed 24-byte (8-byte aligned) inline header (`alg_id: u16`, `hash_id: u8`, `flags: u8`, `sig_len: u32`, `key_id: [u8; 16]`, followed by `sig_bytes`) signing the package payload, `FMX1` ABI hash, `has_untrusted_asm`, and `declared_caps`.
    - The **single source of truth** for the inline hash registry (`hash_id: u8`: `0x01` `SHA-256` default, `0x02` `SM3`) and signing algorithm registry (`alg_id: u16`) is §3.2–§3.6: the Core Mandatory range `0x0001–0x00FF` (assigned `0x0002–0x0009`, PQ or Hybrid AND only, eligible for Ring 0 and Bridge endorsement) and the Legacy Classical Low-Privilege Interop band `0x0100–0x01FF` (assigned `0x0101` `ecdsa-p256-raw`, `0x0102` `rsa-pss-3072`, `0x0103` `sm2-sm3-raw`; capped at Ring 3 user-space and **NEVER eligible for `RING0_EXEC` or `BRIDGE_CTL`**).
    - Excluded/banned algorithms (standalone classical Ed25519, non-deterministic ECDSA / ASN.1 DER, stateful LMS/XMSS, FN-DSA/Falcon), extension ranges (`0x0200–0x7FFF` future standards, `0x8000–0xFFFF` org/private plugins), and the Fail-Closed rule (unknown or policy-disallowed `alg_id` / `hash_id` MUST be rejected with no silent downgrade) are normatively defined in §3.5–§3.6.
 4. **Standard `.fmxlib` Layout**:
@@ -72,7 +72,7 @@ All multi-byte integers are **little-endian unsigned integers**. All alignment p
 
 ### 1.2 Header (40 bytes, struct `<8sIIIIQII`)
 
-Matching the 40-byte header convention of `"FMX1"` `FmxPwtHeader`:
+Note: `FMXPKG1` uses a 40-byte fixed header (distinct from the canonical 64-byte `"FMX1"` `FmxPwtHeader` in `docs/abi.md`):
 
 | Offset | Size | Type | Field | Value / Constraint |
 | --- | --- | --- | --- | --- |
@@ -175,19 +175,18 @@ Before linking a `.fmxlib` for target `T` and compiler ABI version `A`, the cons
 
 To guarantee long-term post-quantum resilience across `.fmxlib` packages and `fermix-os` boot/kernel artifacts without ASN.1 parsers, dynamic heap allocation, or FPU state, Fermix defines a fixed-header **inline signing envelope**, an **inline hash registry (`hash_id: u8`)**, and a strict privilege-tiered **`alg_id: u16`** registry.
 
-### 3.1 Inline Signing Envelope Header Format (16 bytes, struct `<HHBBH8s`)
+### 3.1 Inline Signing Envelope Header Format (24 bytes, struct `<HBBI16s`)
 
 All integer fields are **little-endian unsigned integers**. There is no ASN.1 / DER wrapping.
 
 | Offset | Size | Type | Field | Value / Constraint |
 | --- | --- | --- | --- | --- |
 | `0` | `2` | `u16` | `alg_id` | Signing algorithm identifier from Section 3.3–3.6 (MUST NOT be `0x0000`). |
-| `2` | `2` | `u16` | `sig_len` | Exact byte length of `sig_bytes` (MUST be `> 0`). |
-| `4` | `1` | `u8` | `hash_id` | Inline transcript hash identifier from Section 3.2 (`0x01` SHA-256 default, `0x02` SM3). |
-| `5` | `1` | `u8` | `flags` | `0` (reserved; MUST be `0` in v1). |
-| `6` | `2` | `u16` | `reserved` | `0` (reserved; MUST be `0` in v1). |
-| `8` | `8` | `[u8; 8]` | `key_id` | Truncated 8-byte key identifier (`16` lowercase hex chars in text/lockfiles). |
-| `16` | `sig_len` | `u8[sig_len]` | `sig_bytes` | Raw algorithm-specific signature bytes. |
+| `2` | `1` | `u8` | `hash_id` | Inline transcript hash identifier from Section 3.2 (`0x01` SHA-256 default, `0x02` SM3). |
+| `3` | `1` | `u8` | `flags` | `0` (reserved; MUST be `0` in v1). |
+| `4` | `4` | `u32` | `sig_len` | Exact byte length of `sig_bytes` (MUST be `> 0`; supports PQ signatures > 64 KiB). |
+| `8` | `16` | `[u8; 16]` | `key_id` | 128-bit key identifier (`32` lowercase hex chars in text/lockfiles). |
+| `24` | `sig_len` | `u8[sig_len]` | `sig_bytes` | Raw algorithm-specific signature bytes. |
 
 **Signed Payload Coverage:** The cryptographic signature in `sig_bytes` **MUST** cover a canonical domain-separated transcript binding all four of the following inputs:
 1. **Package payload**: digest of the canonical `.fmxlib` payload (or kernel image payload).
@@ -300,7 +299,7 @@ Validation rules:
   - `sig_alg`: optional canonical signature algorithm name (core `0x0002`–`0x0009` or legacy Ring 3 interop `"rsa-pss-3072"` / `"sm2-sm3-raw"`, plus deprecated `"ecdsa-p256-raw"` only when `allow_deprecated_legacy = true`), validated against Section 3 (fail closed on unknown/excluded/deprecated algorithms and `RING0_EXEC`/`BRIDGE_CTL` violations).
   - `allow_deprecated_legacy`: optional boolean (default `false`); MUST be `true` to opt in to deprecated Ring 3 legacy algorithms such as `0x0101` (`ecdsa-p256-raw`).
   - `alg_id`: optional unsigned 16-bit integer algorithm ID; if both `sig_alg` and `alg_id` are specified, they MUST resolve to the same algorithm.
-  - `key_id`: optional 16 lowercase hex characters representing the 8-byte `key_id: [u8; 8]`.
+  - `key_id`: optional 32 lowercase hex characters representing the 16-byte `key_id: [u8; 16]` (legacy `fermix.toml`/`fermix.lock` examples above show historical 16-hex snippets).
 - Each `[dependencies.<name>]` entry MUST be a table specifying **exactly one** source kind:
   - `path`: relative POSIX path to a local Fermix package directory (sibling relative paths like `../local_util` are valid in manifests when resolved against the project directory, while `.fmxlib` *internal* entry paths strictly forbid `..`).
   - `fmxlib`: path to a local `.fmxlib` archive file.

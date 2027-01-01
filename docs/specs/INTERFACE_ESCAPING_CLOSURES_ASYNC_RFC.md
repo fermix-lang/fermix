@@ -6,7 +6,7 @@
 > **Status: Shipped in Stage-1 (`#197`, `#203`, `#206`) & Consolidated into `docs/abi.md` (Fermix ABI 1.0.0) (`Refs: #98`, Milestone `#98b`, 2026-12-17).**
 >
 > **Shipped Ground Truth:**
-> - **Wave 1 (`#98a`, `#138`, `#171`–`#173`, `#185`):** F-Core v2 four-table schema, portable `Simd[T, N]` (`E6002`), pure math operator overloading, `interface`/`impl` with 40-byte `"FMX1"` `FmxPwtHeader` monotonic-prefix witness tables, non-escaping stack closures (`FmxClosure`, `E1004`), `errdefer`, `using(Spawn)` (`E5002`), and auto-`Send` (`E5001`).
+> - **Wave 1 (`#98a`, `#138`, `#171`–`#173`, `#185`):** F-Core v2 four-table schema, portable `Simd[T, N]` (`E6002`), pure math operator overloading, `interface`/`impl` with 64-byte `"FMX1"` `FmxPwtHeader` monotonic-prefix witness tables, non-escaping stack closures (`FmxClosure`, `E1004`), `errdefer`, `using(Spawn)` (`E5002`), and auto-`Send` (`E5001`).
 > - **Wave 2 (`#98b`, shipped in `#197`, `#203`, `#206` & consolidated into `docs/abi.md`):** Explicit `dyn Interface` 2-word fat pointers (`E1011`) & contravariant capability subtyping (`#197`), `sink fn` escaping owned closures (`E1002`/`E5001`) with deterministic LIFO `drop` vtables (`#203`), and module-internal zero-hidden-alloc `async fn`/`.await` state machines with No-Self-Referential (`E5003`), `@max_future_bytes(N)` (`E5004`), and `NoAwait` (`E5005`) safety gates (`#206`, intentionally non-binding to `export "C"`). Mechanically verified by Stage-1 tests and `tests/test_abi_v2_c23_lowering_contracts.py`.
 
 ---
@@ -15,7 +15,7 @@
 
 本 RFC 为 Fermix 议题 `fermix-lang/fermix#98`（Milestone `#98b`）定义三项高表达力核心特性的形式化语法、静态安全规则与 C23 / F-Core v2 降级蓝图，旨在直接解锁 `fermix-os` 异步驱动/内核现代化重构（`fermix-os#51`）与 L1 兼容闭环（`fermix-os#23`），同时严格守住 Fermix 的 **LL(2) 语法纪律**、**零 `'a` 生命周期标注（MVS）**、**零隐式堆分配** 以及 **显式 `using(...)` 能力传播**：
 
-1. **`interface` 多态（静态单态化 + 显式 `dyn Interface` 2-word 胖指针）**：保留零开销静态单态化，并以显式 `dyn Interface` 类型提供 `{ void *data; const VTable *vtable; }` 双字胖指针动态分发；虚表头部复用已落地的 40 字节 `"FMX1"` `FmxPwtHeader` 单调前缀协议见证表，支持调用端零运行时回退与 `using(...)` 能力逆变检查。
+1. **`interface` 多态（静态单态化 + 显式 `dyn Interface` 2-word 胖指针）**：保留零开销静态单态化，并以显式 `dyn Interface` 类型提供 `{ void *data; const VTable *vtable; }` 双字胖指针动态分发；虚表头部复用已落地的 64 字节 `"FMX1"` `FmxPwtHeader` 单调前缀协议见证表，支持调用端零运行时回退与 `using(...)` 能力逆变检查。
 2. **`sink` 捕获逃逸闭包（Owned Escaping Closures）**：在保留现有零开销栈闭包（`FmxClosure`、`E1004`）的基础上，引入显式 `sink fn(...)` 逃逸闭包；所有捕获变量按 `sink` 值所有权语义移入闭包环境（禁止捕获 `inout` 借用与非逃逸切片，彻底消除 `'a`），静态推导 `Send` 能力，并在闭包虚表中挂载确定性 LIFO `drop` 清理钩子。
 3. **结构化 `async`/`await` 零隐藏堆分配状态机**：`async fn` 降级为显式 `enum` 状态结构体 + `poll` 函数，支持取消时按状态位图触发 `errdefer`/`defer` 确定性 LIFO 清理，并强制三条面向内核与高并发场景的硬安全不变量：
    - **禁止自引用 Future（No-Self-Referential Rule）**：禁止跨 `.await` 持有 `inout` 借用或视图，Future 天然按值可移动，彻底消除 Rust `Pin`。
@@ -30,7 +30,7 @@
 
 This RFC specifies the formal surface grammar, static safety rules, F-Core v2 IR extensions, and C23 lowering ABI for `fermix-lang/fermix#98` (Milestone `#98b`), unblocking `fermix-os` async driver modernization (`fermix-os#51`) and L1 compatibility (`fermix-os#23`) without compromising Fermix's **LL(2) parser discipline**, **`'a`-free Mutable Value Semantics (MVS)**, **zero hidden heap allocation**, or **explicit `using(...)` capability propagation**:
 
-1. **Interface Polymorphism (`interface` + static monomorphization + explicit `dyn Interface`)**: Static monomorphization remains the zero-cost default; dynamic dispatch uses an explicit 2-word fat pointer `{ void *data; const VTable *vtable; }` anchored directly to the shipped 40-byte `"FMX1"` `FmxPwtHeader` monotonic-prefix witness table with caller-side fallback thunks and contravariant `using(...)` capability checks.
+1. **Interface Polymorphism (`interface` + static monomorphization + explicit `dyn Interface`)**: Static monomorphization remains the zero-cost default; dynamic dispatch uses an explicit 2-word fat pointer `{ void *data; const VTable *vtable; }` anchored directly to the shipped 64-byte `"FMX1"` `FmxPwtHeader` monotonic-prefix witness table with caller-side fallback thunks and contravariant `using(...)` capability checks.
 2. **Escaping / Owned Closures (`sink fn(...)`)**: Coexists with shipped zero-overhead stack closures (`FmxClosure`, `E1004`). Captured bindings move into the closure environment via explicit `sink` ownership transfer (forbidding `inout` / `[T]` capture — zero `'a` annotations), inherit auto-`Send` from their captured fields (`E5001`), and carry a deterministic LIFO `drop` hook in a 2-word fat-pointer ABI.
 3. **Structured `async`/`await` Zero-Hidden-Alloc State Machines**: Lowers `async fn` to an explicit `enum`-tagged state struct plus a `poll` function with deterministic `errdefer`/`defer` LIFO cleanup on error or mid-flight cancellation, guarded by three hard safety invariants: **No-Self-Referential Future Rule** (eliminating `Pin`), **`@max_future_bytes(N)`** (protecting 8 KiB kernel stacks), and **`NoAwait`** (forbidding `.await` while holding spinlocks or in-flight DMA handles).
 
@@ -45,7 +45,7 @@ This blueprint builds directly on the pure-Fermix Stage-1 compiler architecture 
 | Existing Stage-1 Anchor | Shipped Behavior Reused by `#98b` |
 | --- | --- |
 | `bootstrap/stage1/src/core_ir.fmx` | F-Core v2 four-table flat integer arenas (`types`/`layouts`, `fn_sigs`/`params`, `exprs`/`loads`/`stores`, `globals`/`data_blob`), dense 0-based `i64` handles, `O(1)` lookup. |
-| `bootstrap/stage1/src/abi_ir.fmx` | 40-byte `"FMX1"` `FmxPwtHeader` (`magic = 0x464D5831`, `abi_major = 1`, `table_bytes`, `slot_count`, `interface_hash`, `reserved[2]`) and monotonic-prefix witness table emission. |
+| `bootstrap/stage1/src/abi_ir.fmx` | 64-byte `"FMX1"` `FmxPwtHeader` (`FmxAbiHeader` prefix at offset `0`, `slot_count`, `_pad = 0`, `interface_hash[4]`, `reserved = 0` MBZ) and monotonic-prefix witness table emission (`drop_fn` @ offset `64`). |
 | `bootstrap/stage1/src/lower_core.fmx` | LIFO `Drop`/`defer`/`errdefer` lowering, non-escaping `closure_env` lowering, and `using(...)` capability propagation. |
 | `bootstrap/stage1/src/emit_tv.fmx` | Deterministic `fmx-tv-v3` witnesses (`cfg`, `core-ir`, `c23-refinement`, `flatten-audit`). |
 
@@ -98,18 +98,16 @@ Every `dyn Interface` value lowers to an exact **2-word fat pointer** (`16` byte
 
 ```c
 typedef struct FmxPwtHeader {
-    uint32_t abi_magic;      /* 0x464D5831U ("FMX1") */
-    uint16_t abi_major;      /* 1U */
-    uint16_t abi_minor;      /* monotonic minor revision */
-    uint32_t table_bytes;    /* 40 + (1 + slot_count) * sizeof(void (*)(void)) (including fixed drop_fn slot) */
-    uint32_t slot_count;     /* number of method witness slots */
-    uint64_t interface_hash; /* first 64 bits of SHA-256(module::Interface) */
-    uint64_t reserved[2];    /* MUST be 0 */
-} FmxPwtHeader;              /* _Static_assert(sizeof(FmxPwtHeader) == 40) */
+    FmxAbiHeader header;        /* offset  0..16 (16 B): shared "FMX1" prefix (struct_bytes >= 64 + (1 + slot_count) * sizeof(void (*)(void))) */
+    uint32_t slot_count;        /* offset 16..20 ( 4 B): number of method witness slots */
+    uint32_t _pad;              /* offset 20..24 ( 4 B): MUST be 0U */
+    uint64_t interface_hash[4]; /* offset 24..56 (32 B): full 256-bit SHA-256(<module>::<Interface> + required non-default slot signatures) */
+    uint64_t reserved;          /* offset 56..64 ( 8 B): MUST be 0 (MBZ on write) */
+} FmxPwtHeader;                 /* _Static_assert(sizeof(FmxPwtHeader) == 64) */
 
 typedef struct FmxReaderVTable {
     FmxPwtHeader header;
-    void (*drop_fn)(void *self);              /* NULL for non-owning views or trivial types */
+    void (*drop_fn)(void *self);              /* offset 64; NULL for non-owning views or trivial types */
     int64_t (*read_byte)(void *self);         /* slot 0 */
     int64_t (*peek_byte)(const void *self);   /* slot 1 (added in abi_minor = 1) */
 } FmxReaderVTable;
@@ -121,12 +119,11 @@ typedef struct FmxDynReader {
 ```
 
 **Monotonic-Prefix Caller Dispatch:**
-Before calling slot `i` (`0`-based), the generated `static inline` dispatcher verifies:
-1. `vtable->header.abi_magic == 0x464D5831U`, `abi_major == 1U`, `interface_hash == EXPECTED_HASH`.
-2. `i < vtable->header.slot_count` and `40 + (1 + i + 1) * sizeof(void (*)(void)) <= vtable->header.table_bytes` (slot `i` offset is `40 + (1 + i) * sizeof(void (*)(void))` after the fixed `drop_fn` slot at offset `40`).
-3. The slot function pointer is non-`NULL`.
+At load/bind time (cold path), the generated validator verifies:
+1. `vtable->header.header.abi_magic == 0x464D5831U`, `abi_major == 1U`, all four limbs of `interface_hash[4] == EXPECTED_HASH[0..3]`, `vtable->header._pad == 0U`, and `(vtable->header.header.flags & FERMIX_ABI_FLAG_INCOMPAT_MASK) == 0U`.
+2. `64 + (1 + vtable->header.slot_count) * sizeof(void (*)(void)) <= vtable->header.header.struct_bytes` (`drop_fn` fixed at offset `64`, slot `i` at offset `64 + (1 + i) * sizeof(void (*)(void))`).
 
-If the check succeeds, the provider's slot is invoked directly; otherwise, the caller's statically linked default-implementation fallback thunk runs — with zero heap allocation and zero runtime metadata table.
+On the hot call path for slot `i` (`0`-based), the generated `static inline` dispatcher checks `i < vtable->header.slot_count` and that the slot function pointer is non-`NULL`. If so, the provider's slot is invoked directly; otherwise, the caller's statically linked default-implementation fallback thunk runs — with zero heap allocation and zero runtime metadata table.
 
 **F-Core v2 Lowering:**
 - `types`: `TY_DYN_FAT_PTR(iface_id, flags)` with fixed 2-word layout `(2 * ptr_size, ptr_align, 2 * ptr_size)`.
@@ -165,11 +162,11 @@ CaptureList      = "[" Ident { "," Ident } [ "," ] "]" ;
 An escaping closure lowers to a concrete environment struct `FmxEnv_<id>` (holding all `sink`-moved captures by value) plus a 2-word fat pointer matching the `dyn Interface` discipline:
 
 ```c
+/* Canonical Option (b) minimal 2-slot FmxClosureVTable_<sig> (32 B LP64 / 24 B ILP32) */
 typedef struct FmxClosureVTable_i64_to_i64 {
-    int64_t (*call)(void *env, int64_t arg0);
-    void (*drop)(void *env);        /* deterministic LIFO field drops + env dealloc/release */
-    size_t env_size;
-    size_t env_align;
+    FmxAbiHeader header;                  /* offset  0..16 (16 B): shared "FMX1" prefix */
+    void (*drop)(void *env);              /* offset 16..24 (LP64) / 16..20 (ILP32): deterministic LIFO field drops + env release */
+    int64_t (*call)(void *env, int64_t arg0); /* offset 24..32 (LP64) / 20..24 (ILP32) */
 } FmxClosureVTable_i64_to_i64;
 
 typedef struct FmxOwnedClosure_i64_to_i64 {
@@ -299,6 +296,6 @@ Dedicated F-Core v2 opcode/type emission for these constructs remains reserved f
 ### 5.4 Mechanical C23 ABI Conformance Verification
 
 `tests/test_abi_v2_c23_lowering_contracts.py` compiles and executes reference C23 lowerings of all three pillars under **GCC 15 `-std=c23 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`**, validating:
-1. 40-byte `"FMX1"` `FmxPwtHeader` field offsets, 2-word `dyn Interface` fat pointer, monotonic-prefix caller fallback dispatch, and `sink dyn` drop hook.
+1. 64-byte `"FMX1"` `FmxPwtHeader` field offsets (`interface_hash[4]`, `reserved = 0` MBZ), 2-word `dyn Interface` fat pointer, monotonic-prefix caller fallback dispatch, and `sink dyn` drop hook.
 2. 2-word `sink`-captured escaping closure outliving its factory frame, strict LIFO drop of owned captures, idempotent double-drop protection, and freestanding arena-backed zero-`malloc` mode.
 3. Multi-`.await` zero-hidden-alloc `async` state machine with normal `Ready` (`errdefer` skipped), error `fail` (`errdefer` + `defer` LIFO), mid-flight cancellation unwind, idempotent double-cancel, `@max_future_bytes` `_Static_assert`, and mid-flight `memcpy` relocation proving the No-Self-Referential Future Rule without `Pin`.
