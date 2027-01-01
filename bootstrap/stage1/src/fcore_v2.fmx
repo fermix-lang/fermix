@@ -10432,10 +10432,6 @@ fn fc2_is_member_base_at(toks: i64, pos: i64) -> bool using (FFI) {
 // Closing-Delimiter, Punctuation, Operator, and Backward-Cursor Primitives
 // ============================================================================
 
-fn fc2_is_arrow_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_ARROW;
-}
-
 fn fc2_is_fat_arrow_at(toks: i64, pos: i64) -> bool using (FFI) {
     return fc2_is_eq_at(toks, pos) && fc2_is_gt_at(toks, pos + 1);
 }
