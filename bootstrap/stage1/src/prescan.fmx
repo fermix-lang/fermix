@@ -1356,10 +1356,6 @@ fn prescan_enum_has_variant(ctx: i64, toks: i64, src: i64, enum_pos: i64, var_po
     return false;
 }
 
-fn prescan_is_kw_str(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
-    return tok_is_kw(toks, src, pos, kw);
-}
-
 fn prescan_is_lbrace_tok(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_LBRACE;
 }

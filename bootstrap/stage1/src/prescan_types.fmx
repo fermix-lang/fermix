@@ -101,6 +101,141 @@ fn skip_balanced(toks: i64, pos: i64, open_tok: i64, close_tok: i64) -> i64 usin
     return p;
 }
 
+fn prescan_is_kw_str(toks: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
+    return tok_is_kw(toks, src, pos, kw);
+}
+
+// ============================================================================
+// High-Frequency Token-Predicate and Balanced-Group Cursor Primitives
+// (Moved from fcore_v2.fmx so prescan_* modules can reuse them acyclically.)
+// ============================================================================
+
+fn fc2_is_ident_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_IDENT;
+}
+
+fn fc2_is_eof_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_EOF;
+}
+
+fn fc2_is_colon_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_COLON;
+}
+
+fn fc2_is_comma_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_COMMA;
+}
+
+fn fc2_is_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_EQ;
+}
+
+fn fc2_is_dot_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_DOT;
+}
+
+fn fc2_is_lparen_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_LPAREN;
+}
+
+fn fc2_is_lbrace_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_LBRACE;
+}
+
+fn fc2_is_lbracket_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_LBRACKET;
+}
+
+fn fc2_is_int_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_INT;
+}
+
+fn fc2_is_str_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_STR;
+}
+
+fn fc2_is_at_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_AT;
+}
+
+fn fc2_is_star_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_STAR;
+}
+
+fn fc2_skip_opt_colon(toks: i64, pos: i64) -> i64 using (FFI) {
+    if fc2_is_colon_at(toks, pos) {
+        return pos + 1;
+    }
+    return pos;
+}
+
+fn fc2_skip_opt_comma(toks: i64, pos: i64) -> i64 using (FFI) {
+    if fc2_is_comma_at(toks, pos) {
+        return pos + 1;
+    }
+    return pos;
+}
+
+fn fc2_is_ellipsis_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_dot_at(toks, pos) && fc2_is_dot_at(toks, pos + 1) && fc2_is_dot_at(toks, pos + 2);
+}
+
+fn fc2_is_generic_app_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_ident_at(toks, pos) && fc2_is_lbracket_at(toks, pos + 1);
+}
+
+fn fc2_skip_lparen_group(toks: i64, pos: i64) -> i64 using (FFI) {
+    if fc2_is_lparen_at(toks, pos) {
+        return skip_balanced(toks, pos, TOK_LPAREN, TOK_RPAREN);
+    }
+    return pos;
+}
+
+fn fc2_skip_lbrace_group(toks: i64, pos: i64) -> i64 using (FFI) {
+    if fc2_is_lbrace_at(toks, pos) {
+        return skip_balanced(toks, pos, TOK_LBRACE, TOK_RBRACE);
+    }
+    return pos;
+}
+
+fn fc2_skip_lbracket_group(toks: i64, pos: i64) -> i64 using (FFI) {
+    if fc2_is_lbracket_at(toks, pos) {
+        return skip_balanced(toks, pos, TOK_LBRACKET, TOK_RBRACKET);
+    }
+    return pos;
+}
+
+fn fc2_scan_balanced_until(toks: i64, start_p: i64, end_p: i64, stop_k: i64) -> i64 using (FFI) {
+    var p: i64 = start_p;
+    while p < end_p && !fc2_is_eof_at(toks, p) {
+        if tok_kind(toks, p) == stop_k {
+            return p;
+        }
+        if fc2_is_lparen_at(toks, p) {
+            p = fc2_skip_lparen_group(toks, p);
+        } else if fc2_is_lbrace_at(toks, p) {
+            p = fc2_skip_lbrace_group(toks, p);
+        } else if fc2_is_lbracket_at(toks, p) {
+            p = fc2_skip_lbracket_group(toks, p);
+        } else {
+            p += 1;
+        }
+    }
+    return p;
+}
+
+fn fc2_is_rparen_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_RPAREN;
+}
+
+fn fc2_is_rbrace_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_RBRACE;
+}
+
+fn fc2_is_rbracket_at(toks: i64, pos: i64) -> bool using (FFI) {
+    return tok_kind(toks, pos) == TOK_RBRACKET;
+}
+
 fn is_expr_fn_arrow(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_EQ && tok_kind(toks, pos + 1) == TOK_GT;
 }
