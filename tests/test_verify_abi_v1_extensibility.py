@@ -50,6 +50,14 @@ class VerifyFmx1IncompatFlagsTests(unittest.TestCase):
         self.assertIn("NO_FLOAT_SIMD", errors[0])
         self.assertIn("REQUIRES_SIMD = 1 << 16", errors[0])
 
+    def test_allows_negated_prose_mention_of_no_float_simd(self) -> None:
+        doc = (
+            "| `FMX_ABI_INCOMPAT_REQUIRES_SIMD` | `UINT32_C(1) << 16` | "
+            "**Requires SIMD instructions.** Corrected polarity (NOT `NO_FLOAT_SIMD`). |\n"
+            "Rejected old name: `NO_FLOAT_SIMD`.\n"
+        )
+        self.assertEqual(abi_gate.verify_incompat_flag_assignments(doc, "docs/abi.md"), [])
+
     def test_rejects_wrong_bit_position(self) -> None:
         header = "#define FERMIX_ABI_FLAG_VEC128 (1u << 18)\n"
         errors = abi_gate.verify_incompat_flag_assignments(header, "test.h")
@@ -83,6 +91,16 @@ typedef struct FmxExtHeader {
 } FmxExtHeader;
 """
         self.assertEqual(abi_gate.verify_fmx_ext_header_contract(header, "ext.h"), [])
+
+    def test_valid_little_endian_fmxe_magic_passes(self) -> None:
+        header = """
+#define FERMIX_EXT_MAGIC UINT32_C(0x45584D46) /* "FMXE" little-endian */
+typedef struct FmxExtHeader {
+    uint32_t magic;
+    const struct FmxExtHeader *next;
+} FmxExtHeader;
+"""
+        self.assertEqual(abi_gate.verify_fmx_ext_header_contract(header, "docs/abi.md"), [])
 
     def test_skips_when_ext_header_absent(self) -> None:
         self.assertEqual(abi_gate.verify_fmx_ext_header_contract("int x = 0;\n", "empty.h"), [])

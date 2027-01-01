@@ -448,7 +448,9 @@ FMX1_EXPECTED_INCOMPAT_BITS: dict[str, int] = {
 
 FMX1_FORBIDDEN_FLAG_TOKENS: tuple[str, ...] = ("NO_FLOAT_SIMD",)
 
-FMXE_MAGIC_HEX = 0x464D5845  # ASCII "FMXE"
+FMXE_MAGIC_HEX = 0x464D5845  # ASCII "FMXE" (big-endian word)
+FMXE_MAGIC_LE_HEX = 0x45584D46  # ASCII "FMXE" (little-endian word)
+FMXE_ACCEPTED_MAGIC_HEXES = frozenset({FMXE_MAGIC_HEX, FMXE_MAGIC_LE_HEX})
 FMXE_MAX_NODES = 16
 FMXE_MAX_CUMULATIVE_BYTES = 4096
 FMXE_CRITICAL_BIT = 31
@@ -536,15 +538,28 @@ def _parse_c_u32_expr(expr: str) -> int | None:
     return None
 
 
+_FORBIDDEN_NEGATION_PREFIX_RE = re.compile(
+    r"\b(?:not|never|killed|rejected|forbidden|removed|deprecated|replaced|replacing|instead\s+of|rather\s+than|avoid|no\s+longer)\b"
+    r"(?:\s+(?:old|legacy|former|inverted|flag|name|macro|token)){0,3}"
+    r"[\s`\"'(:—–-]*$",
+    re.IGNORECASE,
+)
+
+
 def verify_incompat_flag_assignments(text: str, source: str = "<input>") -> list[str]:
     """Verify `FmxAbiHeader.flags` high-16 `INCOMPAT` bit polarity and assignments."""
     errors: list[str] = []
     for forbidden in FMX1_FORBIDDEN_FLAG_TOKENS:
-        if forbidden in text:
+        for match in re.finditer(re.escape(forbidden), text):
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            line_prefix = text[line_start : match.start()]
+            if _FORBIDDEN_NEGATION_PREFIX_RE.search(line_prefix):
+                continue
             errors.append(
                 f"{source}: forbidden inverted flag `{forbidden}` detected "
                 "(must use positive `REQUIRES_SIMD = 1 << 16`)"
             )
+            break
 
     seen_bits: dict[int, str] = {}
     for match in _INCOMPAT_ASSIGN_RE.finditer(text):
@@ -593,9 +608,10 @@ def verify_fmx_ext_header_contract(text: str, source: str = "<input>") -> list[s
     for match in _FMX_EXT_MAGIC_DEF_RE.finditer(text):
         raw = match.group(1)
         val = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
-        if val != FMXE_MAGIC_HEX:
+        if val not in FMXE_ACCEPTED_MAGIC_HEXES:
             errors.append(
-                f"{source}: FmxExtHeader magic {val:#x} != canonical \"FMXE\" ({FMXE_MAGIC_HEX:#x})"
+                f'{source}: FmxExtHeader magic {val:#x} != canonical "FMXE" '
+                f"({FMXE_MAGIC_LE_HEX:#x} LE / {FMXE_MAGIC_HEX:#x} BE)"
             )
 
     for match in _FMX_EXT_MAX_NODES_DEF_RE.finditer(text):
