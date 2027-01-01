@@ -2438,7 +2438,7 @@ fn emit_matches_struct_pat_ir(
             emit_tok_text(stream, src, cond_out, bp + 2);
             fmx_str_push_cstr(cond_out, ")");
         } else if flg == 1 {
-            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED auto ");
+            fmx_str_push_cstr(bind_out, "FMX_MAYBE_UNUSED FMX_AUTO ");
             emit_tok_text(stream, src, bind_out, bp);
             fmx_str_push_cstr(bind_out, " = ");
             fmx_str_push_handle(bind_out, base_buf);
@@ -2591,7 +2591,7 @@ fn emit_at_matches_intrinsic(
                     let bp: i64 = fc2_pat_field_sub_pat(pm, ps_sub + bi);
                     let bfl: i64 = fc2_pat_field_flags(pm, ps_sub + bi);
                     if bfl == 0 {
-                        fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED auto ");
+                        fmx_str_push_cstr(bind_buf, "FMX_MAYBE_UNUSED FMX_AUTO ");
                         emit_tok_text(stream, src, bind_buf, bp);
                         fmx_str_push_cstr(bind_buf, " = ");
                         fmx_str_push_handle(bind_buf, tmp_name);
@@ -2640,7 +2640,7 @@ fn emit_at_matches_intrinsic(
         fmx_str_push_cstr(cond_buf, "false");
     }
 
-    fmx_str_push_cstr(out, "({ FMX_MAYBE_UNUSED auto ");
+    fmx_str_push_cstr(out, "({ FMX_MAYBE_UNUSED FMX_AUTO ");
     fmx_str_push_handle(out, tmp_name);
     fmx_str_push_cstr(out, " = (");
     fmx_str_push_handle(out, scrut_buf);

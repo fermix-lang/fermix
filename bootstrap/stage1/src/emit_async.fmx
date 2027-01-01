@@ -567,13 +567,9 @@ fn async_emit_try_assign(
     fields: i64,
     n_fields: i64
 ) using (FFI) {
-    fmx_str_push_cstr(out, "        {\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L\n            auto _try = (");
+    fmx_str_push_cstr(out, "        {\n            FMX_AUTO _try = (");
     emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
-    fmx_str_push_cstr(out, ");\n#else\n            __typeof__(");
-    emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
-    fmx_str_push_cstr(out, ") _try = (");
-    emit_async_expr_range(stream, src, out, ctx, es, q_pos, fields, n_fields);
-    fmx_str_push_cstr(out, ");\n#endif\n            if (!_try.is_ok) {\n                fmx_future_");
+    fmx_str_push_cstr(out, ");\n            if (!_try.is_ok) {\n                fmx_future_");
     emit_tok_text(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "_unwind(self, true);\n                self->state = 0xFFFFFFFEU;\n                return (FmxPollI64){ .tag = FMX_POLL_READY_ERR, .value = 0, .err = (int32_t)_try.u.err };\n            }\n");
     if target_ident >= 0 {
