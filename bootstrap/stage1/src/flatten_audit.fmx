@@ -250,7 +250,8 @@ fn flatten_find_sym(g: HirCfg, tok_pos: i64) -> i64 using (FFI) {
     }
     var i: i64 = 0;
     while i < g.n_syms {
-        if tok_eq_tok(g.toks, g.src, fmx_ast_tag(g.syms, i), tok_pos) {
+        let sv: HirSymView = hir_sym_view(g, i);
+        if sv.valid && tok_eq_tok(g.toks, g.src, sv.name_tok, tok_pos) {
             return i;
         }
         i += 1;
@@ -743,7 +744,7 @@ fn flatten_cursor_is_nonneg(
     let toks: i64 = g.toks;
     let src: i64 = g.src;
     let sym: i64 = flatten_find_sym(g, var_tok);
-    if sym >= 0 && flatten_is_unsigned_type_tok(toks, src, fmx_ast_b(g.syms, sym)) {
+    if sym >= 0 && flatten_is_unsigned_type_tok(toks, src, hir_sym_view(g, sym).ty_tok) {
         return true;
     }
     if flatten_cond_has_nonneg(toks, src, cond_s, cond_e, var_tok) {
@@ -1460,7 +1461,7 @@ fn flatten_subslice_is_nonneg(g: HirCfg, body_lb: i64, q: i64, var_tok: i64, gua
     let toks: i64 = g.toks;
     let src: i64 = g.src;
     let sym: i64 = flatten_find_sym(g, var_tok);
-    if sym >= 0 && flatten_is_unsigned_type_tok(toks, src, fmx_ast_b(g.syms, sym)) {
+    if sym >= 0 && flatten_is_unsigned_type_tok(toks, src, hir_sym_view(g, sym).ty_tok) {
         return true;
     }
     if flatten_guards_prove_var_ge_int(toks, src, q, var_tok, 0, guards, n_guards) {
@@ -2055,10 +2056,11 @@ fn flatten_analyze_at_intrinsic(
 }
 
 fn flatten_sym_is_raw_ptr(g: HirCfg, sym_id: i64) -> bool using (FFI) {
-    if sym_id < 0 {
+    let sv: HirSymView = hir_sym_view(g, sym_id);
+    if !sv.valid {
         return false;
     }
-    let tk: i64 = fmx_ast_a(g.syms, sym_id);
+    let tk: i64 = sv.ty_kind;
     return tk == HIR_TY_RAW_PTR || tk == HIR_TY_VOID_PTR;
 }
 
@@ -2107,7 +2109,7 @@ fn flatten_analyze_call_site(
     } else if is_method && q >= body_lb + 2 && fc2_is_ident_at(toks, q - 2) {
         let recv_sym: i64 = flatten_find_sym(g, q - 2);
         if recv_sym >= 0 {
-            let rtt: i64 = fmx_ast_b(g.syms, recv_sym);
+            let rtt: i64 = hir_sym_view(g, recv_sym).ty_tok;
             if rtt >= 0 && (prescan_is_kw_str(toks, src, rtt, "dyn")
                 || (rtt > 0 && prescan_is_kw_str(toks, src, rtt - 1, "dyn"))) {
                 flatten_record_indirect(inout fa, q);
@@ -2569,7 +2571,7 @@ fn flatten_analyze_index_access(
     if q > body_lb + 2 && has_dot && fc2_is_ident_at(toks, q - 2) {
         let bsym: i64 = flatten_find_sym(g, q - 2);
         if bsym >= 0 {
-            let bty_tok: i64 = fmx_ast_b(g.syms, bsym);
+            let bty_tok: i64 = hir_sym_view(g, bsym).ty_tok;
             let fty_tok: i64 = ctx_find_struct_field_type_pos(g.ctx, toks, src, bty_tok, q);
             if fty_tok >= 0 {
                 let fti: HirTypeInfo = hir_classify_type_pos(toks, src, g.ctx, -1, 0, fty_tok);
@@ -2580,8 +2582,9 @@ fn flatten_analyze_index_access(
     } else if !has_dot {
         let asym: i64 = flatten_find_sym(g, q);
         if asym >= 0 {
-            atk = fmx_ast_a(g.syms, asym);
-            arr_ty_tok = fmx_ast_b(g.syms, asym);
+            let asv: HirSymView = hir_sym_view(g, asym);
+            atk = asv.ty_kind;
+            arr_ty_tok = asv.ty_tok;
         }
     }
     if atk < 0 {
@@ -3134,7 +3137,7 @@ fn emit_flatten_audit_tv_v3_module(toks: i64, src: i64, ctx: i64, source_path: s
                         fmx_str_push_byte(out, 44);
                     }
                     fmx_str_push_cstr(out, "{\"name\":\"");
-                    emit_tok_text(toks, src, out, fmx_ast_tag(g.syms, si));
+                    emit_tok_text(toks, src, out, hir_sym_view(g, si).name_tok);
                     fmx_str_push_cstr(out, "\",\"escape\":");
                     var slvl: i64 = FLATTEN_ESC_NO;
                     if si < 256 {

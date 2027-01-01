@@ -285,6 +285,45 @@ pub fn hir_edge_view(g: HirCfg, idx: i64) -> HirEdgeView using (FFI) {
     };
 }
 
+pub struct HirSymView {
+    pub valid: bool,
+    pub name_tok: i64,
+    pub ty_kind: i64,
+    pub ty_tok: i64,
+    pub flags: i64,
+    pub scope_depth: i64,
+    pub buf_len: i64,
+    pub buf_slot: i64,
+    pub decl_tok: i64,
+}
+
+pub fn hir_sym_view(g: HirCfg, idx: i64) -> HirSymView using (FFI) {
+    if idx < 0 || idx >= g.n_syms {
+        return HirSymView.{
+            valid: false,
+            name_tok: -1,
+            ty_kind: -1,
+            ty_tok: -1,
+            flags: 0,
+            scope_depth: -1,
+            buf_len: -1,
+            buf_slot: -1,
+            decl_tok: -1,
+        };
+    }
+    return HirSymView.{
+        valid: true,
+        name_tok: fmx_ast_tag(g.syms, idx),
+        ty_kind: fmx_ast_a(g.syms, idx),
+        ty_tok: fmx_ast_b(g.syms, idx),
+        flags: fmx_ast_c(g.syms, idx),
+        scope_depth: fmx_ast_tag(g.sym_meta, idx),
+        buf_len: fmx_ast_a(g.sym_meta, idx),
+        buf_slot: fmx_ast_b(g.sym_meta, idx),
+        decl_tok: fmx_ast_c(g.sym_meta, idx),
+    };
+}
+
 // ============================================================================
 // Basic Helpers: Bit Masks, MoveState & BufState Operations
 // ============================================================================

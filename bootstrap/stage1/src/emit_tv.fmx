@@ -2771,7 +2771,8 @@ fn tv_c23_is_type_bracket_ident(stream: i64, src: i64, p: i64) -> bool using (FF
 fn tv_c23_sym_exists(stream: i64, g: HirCfg, tok_pos: i64) -> bool using (FFI) {
     var si: i64 = 0;
     while si < g.n_syms {
-        if tok_eq_tok(stream, g.src, fmx_ast_tag(g.syms, si), tok_pos) {
+        let sv: HirSymView = hir_sym_view(g, si);
+        if sv.valid && tok_eq_tok(stream, g.src, sv.name_tok, tok_pos) {
             return true;
         }
         si += 1;
@@ -2780,10 +2781,15 @@ fn tv_c23_sym_exists(stream: i64, g: HirCfg, tok_pos: i64) -> bool using (FFI) {
 }
 
 fn tv_c23_is_dup_sym(stream: i64, g: HirCfg, sym_i: i64) -> bool using (FFI) {
-    let cur_tok: i64 = fmx_ast_tag(g.syms, sym_i);
+    let csv: HirSymView = hir_sym_view(g, sym_i);
+    if !csv.valid {
+        return false;
+    }
+    let cur_tok: i64 = csv.name_tok;
     var prev: i64 = 0;
     while prev < sym_i {
-        if tok_eq_tok(stream, g.src, fmx_ast_tag(g.syms, prev), cur_tok) {
+        let psv: HirSymView = hir_sym_view(g, prev);
+        if psv.valid && tok_eq_tok(stream, g.src, psv.name_tok, cur_tok) {
             return true;
         }
         prev += 1;
@@ -3067,10 +3073,11 @@ fn tv_emit_c23_refinement_concrete_fn(
     var si: i64 = 0;
     while si < g.n_syms {
         if !tv_c23_is_dup_sym(stream, g, si) {
-            let sname_tok: i64 = fmx_ast_tag(g.syms, si);
-            let sty_kind: i64 = fmx_ast_a(g.syms, si);
-            let sty_tok: i64 = fmx_ast_b(g.syms, si);
-            let sbuf_len: i64 = fmx_ast_a(g.sym_meta, si);
+            let sv: HirSymView = hir_sym_view(g, si);
+            let sname_tok: i64 = sv.name_tok;
+            let sty_kind: i64 = sv.ty_kind;
+            let sty_tok: i64 = sv.ty_tok;
+            let sbuf_len: i64 = sv.buf_len;
             var sz: i64 = 8;
             var al: i64 = 8;
             tv_c23_sym_layout(stream, src, sty_kind, sty_tok, sbuf_len, inout sz, inout al);
