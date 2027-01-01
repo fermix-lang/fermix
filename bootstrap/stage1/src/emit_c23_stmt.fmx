@@ -2016,7 +2016,9 @@ fn emit_for_stmt_ir(inout bm: FcoreV2Module, fsid: i64,
             return pos + 1;
         }
         let fmode: i64 = fc2_mod_stmt_a2(bm, fsid);
-        let is_indexed_iter: bool = fmode == 1;
+        let is_simd_chunks_iter: bool = fmode == 4 || fmode == 5;
+        let is_simd_chunks_mut: bool = fmode == 5;
+        let is_indexed_iter: bool = fmode == 1 || is_simd_chunks_iter;
         let is_range_loop: bool = fmode == 2 || fmode == 3;
         let pre_is_incl: bool = fmode == 3;
         let idx_var_pos: i64 = fc2_mod_stmt_p0(bm, fsid);
@@ -2036,6 +2038,137 @@ fn emit_for_stmt_ir(inout bm: FcoreV2Module, fsid: i64,
             }
         }
         var p: i64 = iter_pos;
+
+        if is_simd_chunks_iter {
+            // `for (vl, chunk) in simd_chunks(slice)` (fmode == 4)
+            // `for (vl, inout chunk) in simd_chunks(inout slice)` (fmode == 5)
+            // Lowers to a portable, bounded, auto-vectorizable C23 loop advancing by __fmx_vsetvl_u(rem).
+            let sc_lb: i64 = fc2_mod_stmt_a1(bm, fsid);
+            var slice_tok: i64 = iter_pos + 2;
+            if slice_tok < sc_lb && fc2_tok_eq_cstr(stream, src, slice_tok, "inout") {
+                slice_tok += 1;
+            }
+            var sc_is_slice: bool = false;
+            var sc_arr_len: i64 = -1;
+            var sc_elem_tp: i64 = -1;
+            if fc >= 0 && slice_tok < sc_lb {
+                let stag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, slice_tok), fmx_ast_b(stream, slice_tok));
+                if local_tag_kind(stag) == PARAM_SLICE {
+                    sc_is_slice = true;
+                    sc_elem_tp = local_tag_type(stag);
+                } else if stag <= -10 && stag > BOUND_MIN_LEN_BASE {
+                    sc_arr_len = -10 - stag;
+                    sc_elem_tp = bounds_lookup_arr_elem(fc_locals(fc), src, locals_head, fmx_ast_a(stream, slice_tok), fmx_ast_b(stream, slice_tok));
+                }
+            }
+            let sc_id: i64 = iter_pos;
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "{\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "const size_t __fmx_sc_len_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " = ");
+            if sc_is_slice {
+                fmx_str_push_cstr(out, "(size_t)(");
+                emit_tok_text(stream, src, out, slice_tok);
+                fmx_str_push_cstr(out, "_len)");
+            } else if sc_arr_len >= 0 {
+                fmx_str_push_cstr(out, "(size_t)(");
+                fmx_str_push_i64(out, sc_arr_len);
+                fmx_str_push_cstr(out, ")");
+            } else {
+                fmx_str_push_cstr(out, "(size_t)(sizeof(");
+                emit_tok_text(stream, src, out, slice_tok);
+                fmx_str_push_cstr(out, ") / sizeof((");
+                emit_tok_text(stream, src, out, slice_tok);
+                fmx_str_push_cstr(out, ")[0]))");
+            }
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "size_t __fmx_sc_off_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " = 0u;\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "size_t __fmx_sc_vl_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " = 0u;\n");
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "for (__fmx_sc_off_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " = 0u; __fmx_sc_off_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " < __fmx_sc_len_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, "; __fmx_sc_off_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " += __fmx_sc_vl_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, ") {\n");
+
+            emit_indent(out, depth + 2);
+            fmx_str_push_cstr(out, "__fmx_sc_vl_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " = __fmx_vsetvl_u((uint64_t)(__fmx_sc_len_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, " - __fmx_sc_off_");
+            fmx_str_push_i64(out, sc_id);
+            fmx_str_push_cstr(out, "));\n");
+
+            if idx_var_pos >= 0 && !fc2_tok_eq_cstr(stream, src, idx_var_pos, "_") {
+                emit_indent(out, depth + 2);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+                emit_tok_text(stream, src, out, idx_var_pos);
+                fmx_str_push_cstr(out, " = __fmx_sc_vl_");
+                fmx_str_push_i64(out, sc_id);
+                fmx_str_push_cstr(out, ";\n");
+            }
+            if item_var_pos >= 0 && !fc2_tok_eq_cstr(stream, src, item_var_pos, "_") {
+                emit_indent(out, depth + 2);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+                emit_tok_text(stream, src, out, item_var_pos);
+                fmx_str_push_cstr(out, "_len = __fmx_sc_vl_");
+                fmx_str_push_i64(out, sc_id);
+                fmx_str_push_cstr(out, ";\n");
+
+                emit_indent(out, depth + 2);
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+                if !is_simd_chunks_mut {
+                    fmx_str_push_cstr(out, "const ");
+                }
+                if sc_elem_tp >= 0 {
+                    let _cet: i64 = emit_c_type_subst(stream, src, out, sc_elem_tp, fc);
+                    fmx_str_push_cstr(out, " *FMX_RESTRICT ");
+                } else {
+                    emit_c_auto_kw(out, ctx);
+                }
+                emit_tok_text(stream, src, out, item_var_pos);
+                fmx_str_push_cstr(out, " = ");
+                emit_tok_text(stream, src, out, slice_tok);
+                fmx_str_push_cstr(out, " + __fmx_sc_off_");
+                fmx_str_push_i64(out, sc_id);
+                fmx_str_push_cstr(out, ";\n");
+            }
+
+            var sc_locals: i64 = locals_head;
+            if fc >= 0 {
+                if idx_var_pos >= 0 && !fc2_tok_eq_cstr(stream, src, idx_var_pos, "_") {
+                    sc_locals = fmx_ast_push(fc_locals(fc), encode_local_tag(INFER_TY_USIZE, PARAM_VAL), fmx_ast_a(stream, idx_var_pos), fmx_ast_b(stream, idx_var_pos), sc_locals);
+                }
+                if item_var_pos >= 0 && !fc2_tok_eq_cstr(stream, src, item_var_pos, "_") {
+                    sc_locals = fmx_ast_push(fc_locals(fc), encode_local_tag(sc_elem_tp, PARAM_SLICE), fmx_ast_a(stream, item_var_pos), fmx_ast_b(stream, item_var_pos), sc_locals);
+                }
+            }
+            var sc_loop_top: i64 = cur_top;
+            if fc >= 0 {
+                sc_loop_top = cleanup_push_loop_mark(fc_cleanups(fc), cur_top, scope_depth + 1);
+            }
+            p = emit_block_body_tv(stream, src, out, sc_lb, ctx, fc, sc_locals, sc_loop_top, scope_depth + 1, depth + 2);
+            emit_indent(out, depth + 1);
+            fmx_str_push_cstr(out, "}\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "}\n");
+            return p;
+        }
 
         if !is_range_loop {
             // Slice or fixed-array iteration: `for item in coll` or `for (i, item) in coll`

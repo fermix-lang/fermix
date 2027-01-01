@@ -367,6 +367,10 @@ fn emit_c_type_subst(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 
     if fc2_is_generic_app_at(stream, pos) && et_tok_slice_eq(stream, src, pos, "Simd") {
         return emit_c_simd_type(stream, src, out, pos);
     }
+    if fc2_is_generic_app_at(stream, pos) && (et_tok_slice_eq(stream, src, pos, "vvec") || et_tok_slice_eq(stream, src, pos, "Vla")) {
+        let _vla_et: i64 = emit_c_type_subst(stream, src, out, pos + 2, fc);
+        return fc2_skip_lbracket_group(stream, pos + 1);
+    }
     if is_bitset_type_tok(stream, src, pos) {
         return emit_c_bitset_type(stream, src, out, pos);
     }
