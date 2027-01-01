@@ -337,8 +337,8 @@ fn lean_emit_ident(stream: i64, src: i64, out: i64, pos: i64) using (FFI) {
 fn lean_is_unit_enum(amod: AbiModule, stream: i64, src: i64, ename_pos: i64) -> bool using (FFI) {
     var ei: i64 = 0;
     while ei < amod.n_enums {
-        let eflags: i64 = fmx_ast_tag(amod.enums, ei);
-        if (eflags & ABI_FLAG_PAYLOAD_ENUM) == 0 && tok_eq_tok(stream, src, fmx_ast_a(amod.enums, ei), ename_pos) {
+        let ev: AbiEnumView = abi_enum_view(amod, ei);
+        if ev.valid && (ev.flags & ABI_FLAG_PAYLOAD_ENUM) == 0 && tok_eq_tok(stream, src, ev.name_pos, ename_pos) {
             return true;
         }
         ei += 1;
@@ -369,21 +369,21 @@ fn lean_lookup_emitted_fn(efns: i64, n_efns: i64, stream: i64, src: i64, name_po
 }
 
 fn lean_abi_type_supported(amod: AbiModule, stream: i64, src: i64, tid: i64, es: i64, n_es: i64) -> bool using (FFI) {
-    let kind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, tid));
+    let kind: AbiTypeKind = abi_type_kind(amod, tid);
     var ok: bool = false;
     match kind {
         AbiTypeKind.Prim => {
-            let pcode: i64 = fmx_ast_a(amod.types, tid);
+            let pcode: i64 = abi_type_a(amod, tid);
             if pcode >= ABI_PRIM_BOOL && pcode <= ABI_PRIM_USIZE {
                 ok = true;
             }
         }
         AbiTypeKind.Enum => {
-            let ename_pos: i64 = fmx_ast_a(amod.types, tid);
+            let ename_pos: i64 = abi_type_a(amod, tid);
             ok = lean_is_unit_enum(amod, stream, src, ename_pos);
         }
         AbiTypeKind.Struct => {
-            let sname_pos: i64 = fmx_ast_a(amod.types, tid);
+            let sname_pos: i64 = abi_type_a(amod, tid);
             ok = lean_is_emitted_struct(es, n_es, stream, src, sname_pos);
         }
         AbiTypeKind.FixedArray => { ok = false; }
@@ -397,10 +397,10 @@ fn lean_abi_type_supported(amod: AbiModule, stream: i64, src: i64, tid: i64, es:
 }
 
 fn lean_emit_abi_field_type(amod: AbiModule, stream: i64, src: i64, out: i64, tid: i64) using (FFI) {
-    let kind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, tid));
+    let kind: AbiTypeKind = abi_type_kind(amod, tid);
     match kind {
         AbiTypeKind.Prim => {
-            let pcode: i64 = fmx_ast_a(amod.types, tid);
+            let pcode: i64 = abi_type_a(amod, tid);
             if pcode == ABI_PRIM_BOOL {
                 fmx_str_push_cstr(out, "Bool");
             } else {
@@ -408,10 +408,10 @@ fn lean_emit_abi_field_type(amod: AbiModule, stream: i64, src: i64, out: i64, ti
             }
         }
         AbiTypeKind.Enum => {
-            emit_tok_text(stream, src, out, fmx_ast_a(amod.types, tid));
+            emit_tok_text(stream, src, out, abi_type_a(amod, tid));
         }
         AbiTypeKind.Struct => {
-            emit_tok_text(stream, src, out, fmx_ast_a(amod.types, tid));
+            emit_tok_text(stream, src, out, abi_type_a(amod, tid));
         }
         AbiTypeKind.FixedArray => { fmx_str_push_cstr(out, "Int"); }
         AbiTypeKind.Slice => { fmx_str_push_cstr(out, "Int"); }
@@ -2101,17 +2101,18 @@ fn lean_emit_struct_field_bounds(
     }
     var si: i64 = 0;
     while si < amod.n_structs {
-        if tok_eq_tok(stream, src, fmx_ast_a(amod.structs, si), sname_pos) {
-            let first_f: i64 = fmx_ast_b(amod.structs, si);
-            let fcount: i64 = fmx_ast_c(amod.structs, si);
+        let sv: AbiStructView = abi_struct_view(amod, si);
+        if sv.valid && tok_eq_tok(stream, src, sv.name_pos, sname_pos) {
+            let first_f: i64 = sv.first_field;
+            let fcount: i64 = sv.field_count;
             var fi: i64 = 0;
             while fi < fcount {
-                let fname_pos: i64 = fmx_ast_a(amod.fields, first_f + fi);
-                let ftid: i64 = fmx_ast_b(amod.fields, first_f + fi);
-                let fkind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, ftid));
+                let fname_pos: i64 = abi_field_name_pos(amod, first_f + fi);
+                let ftid: i64 = abi_field_type_id(amod, first_f + fi);
+                let fkind: AbiTypeKind = abi_type_kind(amod, ftid);
                 match fkind {
                     AbiTypeKind.Prim => {
-                        let ic: i64 = lean_abi_prim_to_icode(fmx_ast_a(amod.types, ftid));
+                        let ic: i64 = lean_abi_prim_to_icode(abi_type_a(amod, ftid));
                         if ic > 0 {
                             fmx_str_push_cstr(out, "    (_h_");
                             fmx_str_push_handle(out, hyp_prefix);
@@ -2145,7 +2146,7 @@ fn lean_emit_struct_field_bounds(
                         fmx_str_push_handle(sub_hyp, hyp_prefix);
                         fmx_str_push_cstr(sub_hyp, "_");
                         lean_emit_ident(stream, src, sub_hyp, fname_pos);
-                        lean_emit_struct_field_bounds(amod, stream, src, out, fmx_ast_a(amod.types, ftid), sub_expr, sub_hyp, depth + 1);
+                        lean_emit_struct_field_bounds(amod, stream, src, out, abi_type_a(amod, ftid), sub_expr, sub_hyp, depth + 1);
                         fmx_str_free(sub_expr);
                         fmx_str_free(sub_hyp);
                     }
@@ -2843,11 +2844,11 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
     // 1. Emit unit enums from `AbiModule`.
     var ei: i64 = 0;
     while ei < amod.n_enums {
-        let eflags: i64 = fmx_ast_tag(amod.enums, ei);
-        if (eflags & ABI_FLAG_PAYLOAD_ENUM) == 0 {
-            let ename_pos: i64 = fmx_ast_a(amod.enums, ei);
-            let first_v: i64 = fmx_ast_b(amod.enums, ei);
-            let vcount: i64 = fmx_ast_c(amod.enums, ei);
+        let ev: AbiEnumView = abi_enum_view(amod, ei);
+        if ev.valid && (ev.flags & ABI_FLAG_PAYLOAD_ENUM) == 0 {
+            let ename_pos: i64 = ev.name_pos;
+            let first_v: i64 = ev.first_variant;
+            let vcount: i64 = ev.variant_count;
             if vcount > 0 {
                 fmx_str_push_cstr(body_out, "inductive ");
                 emit_tok_text(stream, src, body_out, ename_pos);
@@ -2855,7 +2856,7 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 var vi: i64 = 0;
                 while vi < vcount {
                     fmx_str_push_cstr(body_out, "  | ");
-                    emit_tok_text(stream, src, body_out, fmx_ast_a(amod.variants, first_v + vi));
+                    emit_tok_text(stream, src, body_out, abi_variant_name_pos(amod, first_v + vi));
                     fmx_str_push_cstr(body_out, "\n");
                     vi += 1;
                 }
@@ -2870,36 +2871,39 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
     var n_es: i64 = 0;
     var si: i64 = 0;
     while si < amod.n_structs {
-        let sname_pos: i64 = fmx_ast_a(amod.structs, si);
-        let first_f: i64 = fmx_ast_b(amod.structs, si);
-        let fcount: i64 = fmx_ast_c(amod.structs, si);
-        var all_ok: bool = fcount > 0;
-        var fi: i64 = 0;
-        while fi < fcount && all_ok {
-            let ftid: i64 = fmx_ast_b(amod.fields, first_f + fi);
-            if !lean_abi_type_supported(amod, stream, src, ftid, emitted_structs, n_es) {
-                all_ok = false;
-            }
-            fi += 1;
-        }
-        if all_ok {
-            fmx_str_push_cstr(body_out, "structure ");
-            emit_tok_text(stream, src, body_out, sname_pos);
-            fmx_str_push_cstr(body_out, " where\n");
-            fi = 0;
-            while fi < fcount {
-                let fname_pos: i64 = fmx_ast_a(amod.fields, first_f + fi);
-                let ftid: i64 = fmx_ast_b(amod.fields, first_f + fi);
-                fmx_str_push_cstr(body_out, "  ");
-                lean_emit_ident(stream, src, body_out, fname_pos);
-                fmx_str_push_cstr(body_out, " : ");
-                lean_emit_abi_field_type(amod, stream, src, body_out, ftid);
-                fmx_str_push_cstr(body_out, "\n");
+        let sv: AbiStructView = abi_struct_view(amod, si);
+        if sv.valid {
+            let sname_pos: i64 = sv.name_pos;
+            let first_f: i64 = sv.first_field;
+            let fcount: i64 = sv.field_count;
+            var all_ok: bool = fcount > 0;
+            var fi: i64 = 0;
+            while fi < fcount && all_ok {
+                let ftid: i64 = abi_field_type_id(amod, first_f + fi);
+                if !lean_abi_type_supported(amod, stream, src, ftid, emitted_structs, n_es) {
+                    all_ok = false;
+                }
                 fi += 1;
             }
-            fmx_str_push_cstr(body_out, "  deriving DecidableEq, Repr, Inhabited\n\n");
-            fmx_ast_push(emitted_structs, 1, sname_pos, first_f, fcount);
-            n_es += 1;
+            if all_ok {
+                fmx_str_push_cstr(body_out, "structure ");
+                emit_tok_text(stream, src, body_out, sname_pos);
+                fmx_str_push_cstr(body_out, " where\n");
+                fi = 0;
+                while fi < fcount {
+                    let fname_pos: i64 = abi_field_name_pos(amod, first_f + fi);
+                    let ftid: i64 = abi_field_type_id(amod, first_f + fi);
+                    fmx_str_push_cstr(body_out, "  ");
+                    lean_emit_ident(stream, src, body_out, fname_pos);
+                    fmx_str_push_cstr(body_out, " : ");
+                    lean_emit_abi_field_type(amod, stream, src, body_out, ftid);
+                    fmx_str_push_cstr(body_out, "\n");
+                    fi += 1;
+                }
+                fmx_str_push_cstr(body_out, "  deriving DecidableEq, Repr, Inhabited\n\n");
+                fmx_ast_push(emitted_structs, 1, sname_pos, first_f, fcount);
+                n_es += 1;
+            }
         }
         si += 1;
     }

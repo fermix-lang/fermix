@@ -464,8 +464,9 @@ fn core_find_enum_variant_count(toks: i64, src: i64, name_pos: i64) -> i64 using
     var found_lb: i64 = -1;
     var ei: i64 = 0;
     while ei < amod.n_enums {
-        let ename_pos: i64 = fmx_ast_a(amod.enums, ei);
-        if tok_eq_tok(toks, src, ename_pos, name_pos) {
+        let ev: AbiEnumView = abi_enum_view(amod, ei);
+        let ename_pos: i64 = ev.name_pos;
+        if ev.valid && tok_eq_tok(toks, src, ename_pos, name_pos) {
             found_lb = fc2_find_enum_brace(toks, ename_pos);
             break;
         }
