@@ -330,6 +330,7 @@ int64_t fmx_file_write(const char *path, int64_t str_h);
 
 int64_t fmx_ast_new(void);
 int64_t fmx_ast_push(int64_t arena_h, int64_t tag, int64_t a, int64_t b, int64_t c);
+int64_t fmx_ast_len(int64_t arena_h);
 int64_t fmx_ast_tag(int64_t arena_h, int64_t node_id);
 int64_t fmx_ast_a(int64_t arena_h, int64_t node_id);
 int64_t fmx_ast_b(int64_t arena_h, int64_t node_id);

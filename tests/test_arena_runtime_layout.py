@@ -234,11 +234,38 @@ static void test_ast_get(void) {
     assert(!fmx_ast_get(arena, n0, &tag, &a, &b, &c));
 }
 
+static void test_ast_len(void) {
+    /* Invalid handles fail closed to -1 */
+    assert(fmx_ast_len(0) == -1);
+    assert(fmx_ast_len(-1) == -1);
+    assert(fmx_ast_len(999999) == -1);
+
+    /* Empty arena returns 0 */
+    int64_t arena = fmx_ast_new();
+    assert(arena > 0);
+    assert(fmx_ast_len(arena) == 0);
+
+    /* Pushing N nodes returns N */
+    const int64_t N = 5;
+    for (int64_t i = 0; i < N; ++i) {
+        int64_t nid = fmx_ast_push(arena, i + 1, i, i * 2, i * 3);
+        assert(nid == i);
+        assert(fmx_ast_len(arena) == i + 1);
+    }
+    assert(fmx_ast_len(arena) == N);
+    assert(fmx_ast_len(arena + 99) == -1);
+
+    /* Freed arena fails closed to -1 */
+    fmx_ast_free(arena);
+    assert(fmx_ast_len(arena) == -1);
+}
+
 int main(void) {
     test_arena_basics_and_aba();
     test_arena_gen_wraparound();
     test_arena_compact_sorted_remaps();
     test_ast_get();
+    test_ast_len();
     printf("OK\n");
     return 0;
 }
