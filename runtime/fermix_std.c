@@ -300,7 +300,7 @@ FermixStr fermix_str_new(void) {
 }
 
 static void fermix_str_reserve(FermixStr *s, size_t additional) {
-    if (additional > SIZE_MAX - s->len - 1) {
+    if (s->len >= SIZE_MAX || additional > SIZE_MAX - s->len - 1) {
         fermix_trap("FermixStr length overflow");
     }
     size_t needed = s->len + additional + 1;
@@ -604,14 +604,23 @@ static void fermix_hashmap_i64_rehash(FermixHashMapI64 *m, size_t new_cap) {
     m->tombstones = 0;
 }
 
+static bool fermix_hashmap_should_grow(size_t len, size_t tombstones, size_t cap) {
+    if (cap == 0 || len > SIZE_MAX - tombstones) {
+        return true;
+    }
+    size_t used = len + tombstones;
+    size_t threshold = (cap / 10) * 7 + ((cap % 10) * 7 + 9) / 10;
+    return used >= threshold - 1;
+}
+
 bool fermix_hashmap_i64_insert(FermixHashMapI64 *m, int64_t key, int64_t value) {
     if (m == FERMIX_NULLPTR) {
         fermix_trap("null FermixHashMapI64 pointer");
     }
     if (m->cap == 0) {
         fermix_hashmap_i64_rehash(m, 16);
-    } else if ((m->len + m->tombstones + 1) * 10 >= m->cap * 7) {
-        size_t next_cap = (m->len * 2 >= m->cap)
+    } else if (fermix_hashmap_should_grow(m->len, m->tombstones, m->cap)) {
+        size_t next_cap = (m->len >= m->cap / 2 + (m->cap & 1))
             ? fermix_checked_mul(m->cap, 2, "FermixHashMapI64 growth overflow")
             : m->cap;
         fermix_hashmap_i64_rehash(m, next_cap);
