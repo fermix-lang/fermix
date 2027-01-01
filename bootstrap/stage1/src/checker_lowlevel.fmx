@@ -1837,7 +1837,7 @@ fn check_extern_variadic_calls(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
         if (aflags & FC2_FN_FLAG_EXTERN_C) != 0 && (aflags & FC2_FN_FLAG_VARIADIC) != 0 {
             let fixed_n: i64 = fc2_fn_param_count(v2, fid);
             if fixed_n > 0 {
-                let name_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+                let name_pos: i64 = fc2_fn_view(v2, fid).name_sym.idx;
                 fmx_ast_push(var_fns, 1, name_pos, fixed_n, 0);
                 vf_count += 1;
             }
@@ -2540,7 +2540,8 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                     let pname_sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
                     let is_byref: bool = pname_sym.idx >= 2 && is_byref_param_attr(toks, src, pname_sym.idx - 2);
                     let is_indirect: bool = pmode == FC2_PM_IN || pmode == FC2_PM_INOUT || is_byref;
-                    if !is_indirect && fc2_type_is_valid(v2, ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_VECTOR {
+                    let ptv: Fc2TypeView = fc2_type_view(v2, ptid);
+                    if !is_indirect && ptv.valid && ptv.kind == FC2_TY_VECTOR {
                         emit_diag_ident_with_hint(
                             diag_out, src, toks, pname_sym.idx, "E6002", fn_pos,
                             "cannot pass `Simd[T, N]` by value across C ABI boundary in `", fn_pos, "` (avoids `-Wpsabi` and preserves FMX1 C89 header hygiene)",
@@ -2551,7 +2552,8 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                     pi += 1;
                 }
                 let rtid: TypeId = fc2_fn_ret_type(v2, fid);
-                if fc2_type_is_valid(v2, rtid) && fmx_ast_tag(v2.types, rtid.idx) == FC2_TY_VECTOR {
+                let rtv: Fc2TypeView = fc2_type_view(v2, rtid);
+                if rtv.valid && rtv.kind == FC2_TY_VECTOR {
                     emit_diag_ident_with_hint(
                         diag_out, src, toks, fn_pos, "E6002", fn_pos,
                         "cannot return `Simd[T, N]` by value across C ABI boundary in `", fn_pos, "` (avoids `-Wpsabi` and preserves FMX1 C89 header hygiene)",
@@ -2560,7 +2562,8 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
                     errs += 1;
                 }
                 let etid: TypeId = fc2_fn_err_type(v2, fid);
-                if fc2_type_is_valid(v2, etid) && fmx_ast_tag(v2.types, etid.idx) == FC2_TY_VECTOR {
+                let etv: Fc2TypeView = fc2_type_view(v2, etid);
+                if etv.valid && etv.kind == FC2_TY_VECTOR {
                     emit_diag_ident_with_hint(
                         diag_out, src, toks, fn_pos, "E6002", fn_pos,
                         "cannot return `Simd[T, N]` error payload by value across C ABI boundary in `", fn_pos, "`",
