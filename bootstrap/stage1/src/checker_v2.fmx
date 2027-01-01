@@ -792,17 +792,27 @@ fn check_v2_hir_cfg_inout_sink_escape(
 
     var se_i: i64 = 0;
     while se_i < g.n_seals {
-        let stmt_s: i64 = fmx_ast_a(g.bb_seals, se_i);
-        let stmt_e: i64 = fmx_ast_b(g.bb_seals, se_i);
-        let term_k: i64 = fmx_ast_c(g.bb_seals, se_i);
+        let sev: HirBbSealView = hir_bb_seal_view(g, se_i);
+        if !sev.valid {
+            se_i += 1;
+            continue;
+        }
+        let stmt_s: i64 = sev.a;
+        let stmt_e: i64 = sev.b;
+        let term_k: i64 = sev.c;
 
         var st_i: i64 = stmt_s;
         while st_i < stmt_e && st_i < g.n_stmts {
-            let sk: i64 = fmx_ast_tag(g.stmts, st_i);
-            let sa: i64 = fmx_ast_a(g.stmts, st_i);
-            let sb: i64 = fmx_ast_b(g.stmts, st_i);
-            let sc: i64 = fmx_ast_c(g.stmts, st_i);
-            let e0: i64 = fmx_ast_tag(g.stmt_extra, st_i);
+            let stv: HirStmtView = hir_stmt_view(g, st_i);
+            if !stv.valid {
+                st_i += 1;
+                continue;
+            }
+            let sk: i64 = stv.kind;
+            let sa: i64 = stv.a;
+            let sb: i64 = stv.b;
+            let sc: i64 = stv.c;
+            let e0: i64 = stv.extra;
 
             var scan_s: i64 = -1;
             var scan_e: i64 = -1;
