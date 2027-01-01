@@ -149,7 +149,7 @@ class FlattenRouteATests(unittest.TestCase):
             "@flatten fn read_at(b: BigBuf, idx: usize) -> i64 {\n"
             "    return (b.data[idx & 127] as i64) + b.tag;\n"
             "}\n"
-            "@flatten fn read_let(let b: BigBuf, idx: usize) -> i64 {\n"
+            "@flatten fn read_let(b: BigBuf, idx: usize) -> i64 {\n"
             "    return read_at(b, idx);\n"
             "}\n"
             "fn main() -> i32 {\n"
