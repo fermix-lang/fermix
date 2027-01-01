@@ -46,7 +46,7 @@ pub struct AbiModule {
     pub n_params: i64,
 }
 
-// ---- Primitive type codes ----
+// ---- Primitive type codes (synced 1:1 with fcore_v2.FC2_PRIM_* SSOT; C23 static const requires literals and fcore_v2 imports abi_ir) ----
 const ABI_PRIM_VOID: i64 = 0;
 const ABI_PRIM_BOOL: i64 = 1;
 const ABI_PRIM_I8: i64 = 2;
@@ -793,23 +793,23 @@ fn abi_extract_fn_sig(
 // ============================================================================
 
 fn abi_emit_c_prim(out: i64, prim: i64) using (FFI) {
-    if prim == ABI_PRIM_VOID { fmx_str_push_cstr(out, "void"); return; }
-    if prim == ABI_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
-    if prim == ABI_PRIM_I8 { fmx_str_push_cstr(out, "int8_t"); return; }
-    if prim == ABI_PRIM_I16 { fmx_str_push_cstr(out, "int16_t"); return; }
-    if prim == ABI_PRIM_I32 { fmx_str_push_cstr(out, "int32_t"); return; }
-    if prim == ABI_PRIM_I64 { fmx_str_push_cstr(out, "int64_t"); return; }
-    if prim == ABI_PRIM_U8 { fmx_str_push_cstr(out, "uint8_t"); return; }
-    if prim == ABI_PRIM_U16 { fmx_str_push_cstr(out, "uint16_t"); return; }
-    if prim == ABI_PRIM_U32 { fmx_str_push_cstr(out, "uint32_t"); return; }
-    if prim == ABI_PRIM_U64 { fmx_str_push_cstr(out, "uint64_t"); return; }
-    if prim == ABI_PRIM_ISIZE { fmx_str_push_cstr(out, "ptrdiff_t"); return; }
-    if prim == ABI_PRIM_USIZE { fmx_str_push_cstr(out, "size_t"); return; }
-    if prim == ABI_PRIM_F32 { fmx_str_push_cstr(out, "float"); return; }
-    if prim == ABI_PRIM_F64 { fmx_str_push_cstr(out, "double"); return; }
-    if prim == ABI_PRIM_STR { fmx_str_push_cstr(out, "fmx_str_t"); return; }
-    if prim == ABI_PRIM_CSTR { fmx_str_push_cstr(out, "const char *"); return; }
-    if prim == ABI_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
+    if prim == FC2_PRIM_VOID { fmx_str_push_cstr(out, "void"); return; }
+    if prim == FC2_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
+    if prim == FC2_PRIM_I8 { fmx_str_push_cstr(out, "int8_t"); return; }
+    if prim == FC2_PRIM_I16 { fmx_str_push_cstr(out, "int16_t"); return; }
+    if prim == FC2_PRIM_I32 { fmx_str_push_cstr(out, "int32_t"); return; }
+    if prim == FC2_PRIM_I64 { fmx_str_push_cstr(out, "int64_t"); return; }
+    if prim == FC2_PRIM_U8 { fmx_str_push_cstr(out, "uint8_t"); return; }
+    if prim == FC2_PRIM_U16 { fmx_str_push_cstr(out, "uint16_t"); return; }
+    if prim == FC2_PRIM_U32 { fmx_str_push_cstr(out, "uint32_t"); return; }
+    if prim == FC2_PRIM_U64 { fmx_str_push_cstr(out, "uint64_t"); return; }
+    if prim == FC2_PRIM_ISIZE { fmx_str_push_cstr(out, "ptrdiff_t"); return; }
+    if prim == FC2_PRIM_USIZE { fmx_str_push_cstr(out, "size_t"); return; }
+    if prim == FC2_PRIM_F32 { fmx_str_push_cstr(out, "float"); return; }
+    if prim == FC2_PRIM_F64 { fmx_str_push_cstr(out, "double"); return; }
+    if prim == FC2_PRIM_STR { fmx_str_push_cstr(out, "fmx_str_t"); return; }
+    if prim == FC2_PRIM_CSTR { fmx_str_push_cstr(out, "const char *"); return; }
+    if prim == FC2_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
     fmx_str_push_cstr(out, "int64_t");
 }
 
@@ -1776,11 +1776,11 @@ fn abi_cl_walk_tid(inout amod: AbiModule, toks: i64, src: i64, inout cl: AbiHead
     let b: i64 = fmx_ast_b(amod.types, tid);
     match kind {
         AbiTypeKind.Prim => {
-            if a == ABI_PRIM_STR || a == ABI_PRIM_CSTR {
+            if a == FC2_PRIM_STR || a == FC2_PRIM_CSTR {
                 cl.flags = cl.flags | ABI_CL_STR | ABI_CL_ATOMICS;
-            } else if a == ABI_PRIM_CLOSURE {
+            } else if a == FC2_PRIM_CLOSURE {
                 cl.flags = cl.flags | ABI_CL_CLOSURE | ABI_CL_ATOMICS;
-            } else if a == ABI_PRIM_USIZE || a == ABI_PRIM_ISIZE {
+            } else if a == FC2_PRIM_USIZE || a == FC2_PRIM_ISIZE {
                 cl.flags = cl.flags | ABI_CL_ATOMICS;
             }
         }
@@ -2566,7 +2566,7 @@ fn abi_type_stack_size(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
         return abi_type_stack_size(toks, src, bp);
     }
     let prim: i64 = abi_classify_prim(toks, src, pos);
-    if prim >= 0 && prim != ABI_PRIM_VOID && prim != ABI_PRIM_CLOSURE {
+    if fc2_prim_is_valid(prim) && prim != FC2_PRIM_VOID && prim != FC2_PRIM_CLOSURE {
         return fc2_prim_size(prim);
     }
     if fc2_is_lbracket_at(toks, pos) {
@@ -2591,7 +2591,7 @@ fn abi_type_stack_size(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 // ============================================================================
 
 fn abi_emit_rust_prim(out: i64, prim: i64, is_pointee: bool) using (FFI) {
-    if prim == ABI_PRIM_VOID {
+    if prim == FC2_PRIM_VOID {
         if is_pointee {
             fmx_str_push_cstr(out, "c_void");
         } else {
@@ -2599,22 +2599,22 @@ fn abi_emit_rust_prim(out: i64, prim: i64, is_pointee: bool) using (FFI) {
         }
         return;
     }
-    if prim == ABI_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
-    if prim == ABI_PRIM_I8 { fmx_str_push_cstr(out, "i8"); return; }
-    if prim == ABI_PRIM_I16 { fmx_str_push_cstr(out, "i16"); return; }
-    if prim == ABI_PRIM_I32 { fmx_str_push_cstr(out, "i32"); return; }
-    if prim == ABI_PRIM_I64 { fmx_str_push_cstr(out, "i64"); return; }
-    if prim == ABI_PRIM_U8 { fmx_str_push_cstr(out, "u8"); return; }
-    if prim == ABI_PRIM_U16 { fmx_str_push_cstr(out, "u16"); return; }
-    if prim == ABI_PRIM_U32 { fmx_str_push_cstr(out, "u32"); return; }
-    if prim == ABI_PRIM_U64 { fmx_str_push_cstr(out, "u64"); return; }
-    if prim == ABI_PRIM_ISIZE { fmx_str_push_cstr(out, "isize"); return; }
-    if prim == ABI_PRIM_USIZE { fmx_str_push_cstr(out, "usize"); return; }
-    if prim == ABI_PRIM_F32 { fmx_str_push_cstr(out, "f32"); return; }
-    if prim == ABI_PRIM_F64 { fmx_str_push_cstr(out, "f64"); return; }
-    if prim == ABI_PRIM_STR { fmx_str_push_cstr(out, "fmx_str_t"); return; }
-    if prim == ABI_PRIM_CSTR { fmx_str_push_cstr(out, "*const c_char"); return; }
-    if prim == ABI_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
+    if prim == FC2_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
+    if prim == FC2_PRIM_I8 { fmx_str_push_cstr(out, "i8"); return; }
+    if prim == FC2_PRIM_I16 { fmx_str_push_cstr(out, "i16"); return; }
+    if prim == FC2_PRIM_I32 { fmx_str_push_cstr(out, "i32"); return; }
+    if prim == FC2_PRIM_I64 { fmx_str_push_cstr(out, "i64"); return; }
+    if prim == FC2_PRIM_U8 { fmx_str_push_cstr(out, "u8"); return; }
+    if prim == FC2_PRIM_U16 { fmx_str_push_cstr(out, "u16"); return; }
+    if prim == FC2_PRIM_U32 { fmx_str_push_cstr(out, "u32"); return; }
+    if prim == FC2_PRIM_U64 { fmx_str_push_cstr(out, "u64"); return; }
+    if prim == FC2_PRIM_ISIZE { fmx_str_push_cstr(out, "isize"); return; }
+    if prim == FC2_PRIM_USIZE { fmx_str_push_cstr(out, "usize"); return; }
+    if prim == FC2_PRIM_F32 { fmx_str_push_cstr(out, "f32"); return; }
+    if prim == FC2_PRIM_F64 { fmx_str_push_cstr(out, "f64"); return; }
+    if prim == FC2_PRIM_STR { fmx_str_push_cstr(out, "fmx_str_t"); return; }
+    if prim == FC2_PRIM_CSTR { fmx_str_push_cstr(out, "*const c_char"); return; }
+    if prim == FC2_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
     fmx_str_push_cstr(out, "i64");
 }
 
@@ -2700,7 +2700,7 @@ fn abi_type_has_float(amod: AbiModule, tid: i64) -> bool using (FFI) {
     var res: bool = false;
     match kind {
         AbiTypeKind.Prim => {
-            if a == ABI_PRIM_F32 || a == ABI_PRIM_F64 {
+            if fc2_prim_is_float(a) {
                 res = true;
             }
         }
@@ -2924,7 +2924,7 @@ fn abi_rust_type_has_raw_ptr(amod: AbiModule, tid: i64) -> bool using (FFI) {
     var res: bool = false;
     match kind {
         AbiTypeKind.Prim => {
-            if a == ABI_PRIM_STR || a == ABI_PRIM_CSTR || a == ABI_PRIM_CLOSURE {
+            if a == FC2_PRIM_STR || a == FC2_PRIM_CSTR || a == FC2_PRIM_CLOSURE {
                 res = true;
             }
         }
@@ -3357,23 +3357,23 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
 // ============================================================================
 
 fn abi_emit_fmxi_prim(out: i64, prim: i64) using (FFI) {
-    if prim == ABI_PRIM_VOID { fmx_str_push_cstr(out, "void"); return; }
-    if prim == ABI_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
-    if prim == ABI_PRIM_I8 { fmx_str_push_cstr(out, "i8"); return; }
-    if prim == ABI_PRIM_I16 { fmx_str_push_cstr(out, "i16"); return; }
-    if prim == ABI_PRIM_I32 { fmx_str_push_cstr(out, "i32"); return; }
-    if prim == ABI_PRIM_I64 { fmx_str_push_cstr(out, "i64"); return; }
-    if prim == ABI_PRIM_U8 { fmx_str_push_cstr(out, "u8"); return; }
-    if prim == ABI_PRIM_U16 { fmx_str_push_cstr(out, "u16"); return; }
-    if prim == ABI_PRIM_U32 { fmx_str_push_cstr(out, "u32"); return; }
-    if prim == ABI_PRIM_U64 { fmx_str_push_cstr(out, "u64"); return; }
-    if prim == ABI_PRIM_ISIZE { fmx_str_push_cstr(out, "isize"); return; }
-    if prim == ABI_PRIM_USIZE { fmx_str_push_cstr(out, "usize"); return; }
-    if prim == ABI_PRIM_F32 { fmx_str_push_cstr(out, "f32"); return; }
-    if prim == ABI_PRIM_F64 { fmx_str_push_cstr(out, "f64"); return; }
-    if prim == ABI_PRIM_STR { fmx_str_push_cstr(out, "str"); return; }
-    if prim == ABI_PRIM_CSTR { fmx_str_push_cstr(out, "CStr"); return; }
-    if prim == ABI_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
+    if prim == FC2_PRIM_VOID { fmx_str_push_cstr(out, "void"); return; }
+    if prim == FC2_PRIM_BOOL { fmx_str_push_cstr(out, "bool"); return; }
+    if prim == FC2_PRIM_I8 { fmx_str_push_cstr(out, "i8"); return; }
+    if prim == FC2_PRIM_I16 { fmx_str_push_cstr(out, "i16"); return; }
+    if prim == FC2_PRIM_I32 { fmx_str_push_cstr(out, "i32"); return; }
+    if prim == FC2_PRIM_I64 { fmx_str_push_cstr(out, "i64"); return; }
+    if prim == FC2_PRIM_U8 { fmx_str_push_cstr(out, "u8"); return; }
+    if prim == FC2_PRIM_U16 { fmx_str_push_cstr(out, "u16"); return; }
+    if prim == FC2_PRIM_U32 { fmx_str_push_cstr(out, "u32"); return; }
+    if prim == FC2_PRIM_U64 { fmx_str_push_cstr(out, "u64"); return; }
+    if prim == FC2_PRIM_ISIZE { fmx_str_push_cstr(out, "isize"); return; }
+    if prim == FC2_PRIM_USIZE { fmx_str_push_cstr(out, "usize"); return; }
+    if prim == FC2_PRIM_F32 { fmx_str_push_cstr(out, "f32"); return; }
+    if prim == FC2_PRIM_F64 { fmx_str_push_cstr(out, "f64"); return; }
+    if prim == FC2_PRIM_STR { fmx_str_push_cstr(out, "str"); return; }
+    if prim == FC2_PRIM_CSTR { fmx_str_push_cstr(out, "CStr"); return; }
+    if prim == FC2_PRIM_CLOSURE { fmx_str_push_cstr(out, "FmxClosure"); return; }
     fmx_str_push_cstr(out, "i64");
 }
 
