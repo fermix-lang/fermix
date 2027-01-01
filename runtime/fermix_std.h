@@ -11,6 +11,7 @@ typedef unsigned char fmx_bool;
 #endif
 #include <stddef.h>
 #include <stdint.h>
+#include "fermix_abi.h"
 
 #if (defined(FMX_FREESTANDING) && FMX_FREESTANDING) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
 #define FMX_STD_IS_FREESTANDING 1
