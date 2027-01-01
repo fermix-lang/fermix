@@ -430,6 +430,280 @@ def verify_vwt_fmx1_signature(root: Path) -> list[str]:
     return errors
 
 
+# ---------------------------------------------------------------------------
+# "FMX1" Pre-Freeze Extensibility Gate (PR 3, Refs: #864)
+#
+# All checks validate invariants whenever the corresponding symbols/sections
+# appear, so the gate passes cleanly on current main AND automatically
+# tightens as PR 1 (docs/abi.md) and PR 2 (runtime/ headers) land.
+# ---------------------------------------------------------------------------
+
+FMX1_EXPECTED_INCOMPAT_BITS: dict[str, int] = {
+    "REQUIRES_SIMD": 16,
+    "VEC128": 17,
+    "TABLE64": 18,
+    "HAS_EXT_CHAIN": 19,
+    "REQ_EXT_CHAIN": 20,
+}
+
+FMX1_FORBIDDEN_FLAG_TOKENS: tuple[str, ...] = ("NO_FLOAT_SIMD",)
+
+FMXE_MAGIC_HEX = 0x464D5845  # ASCII "FMXE"
+FMXE_MAX_NODES = 16
+FMXE_MAX_CUMULATIVE_BYTES = 4096
+FMXE_CRITICAL_BIT = 31
+FMXE_CRITICAL_MASK = 1 << FMXE_CRITICAL_BIT
+
+TRAP_CODE_CORE_MIN = 0x0000
+TRAP_CODE_CORE_MAX = 0x00FF
+TRAP_CODE_MAX_VALUE = 0xFFFF
+CANONICAL_CORE_TRAP_CODES: dict[str, int] = {
+    "FMX_TRAP_OOB": 1,
+    "FMX_TRAP_CONTRACT": 2,
+    "FMX_TRAP_UNREACHABLE": 3,
+    "FMX_TRAP_AUDIT": 4,
+    "FMX_TRAP_ARITH": 5,
+}
+_TRAP_NON_CODE_SUFFIXES = frozenset(
+    {"DECLARED", "MSG", "CORE_MIN", "CORE_MAX", "EXT_MIN", "EXT_MAX", "VENDOR_MIN", "VENDOR_MAX"}
+)
+
+_C_INT_LITERAL_RE = re.compile(
+    r"^\(?\s*(?:UINT32_C\s*\(\s*)?(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?\s*\)?$"
+)
+_C_SHIFT_EXPR_RE = re.compile(
+    r"^\(?\s*(?:UINT32_C\s*\(\s*)?1[uUlL]*\s*\)?\s*<<\s*(\d+)[uUlL]*\s*\)?$"
+)
+_INCOMPAT_ASSIGN_RE = re.compile(
+    r"\b(?:FERMIX_ABI_FLAG_|FMX_ABI_FLAG_|FERMIX_VWT_FLAG_)?("
+    + "|".join(re.escape(k) for k in FMX1_EXPECTED_INCOMPAT_BITS)
+    + r")\b\s*(?:=|\s+)\s*"
+    r"(\(\s*(?:UINT32_C\s*\(\s*)?1[uUlL]*\s*\)?\s*<<\s*\d+[uUlL]*\s*\)"
+    r"|(?:UINT32_C\s*\(\s*)?1[uUlL]*\s*\)?\s*<<\s*\d+[uUlL]*"
+    r"|(?:UINT32_C\s*\(\s*)?0[xX][0-9A-Fa-f]+[uUlL]*\s*\)?)",
+)
+_FMX_EXT_STRUCT_RE = re.compile(
+    r"struct\s+FmxExtHeader\s*\{([^}]*)\}",
+    re.DOTALL,
+)
+_FMX_EXT_NEXT_UINT64_RE = re.compile(r"\buint64_t\s+next\s*;")
+_FMX_EXT_NEXT_PTR_RE = re.compile(
+    r"\b(?:const\s+)?(?:struct\s+)?FmxExtHeader\s*\*\s*(?:const\s+)?next\s*;"
+)
+_FMX_EXT_MAGIC_DEF_RE = re.compile(
+    r"#define\s+(?:FERMIX_EXT_MAGIC|FMX_EXT_MAGIC|FMXE_MAGIC)\s+"
+    r"(?:UINT32_C\s*\(\s*)?(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?"
+)
+_FMX_EXT_MAX_NODES_DEF_RE = re.compile(
+    r"#define\s+(?:FERMIX_EXT_MAX_NODES|FMX_EXT_MAX_NODES|FMXE_MAX_NODES)\s+"
+    r"(?:UINT32_C\s*\(\s*)?(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?"
+)
+_FMX_EXT_MAX_BYTES_DEF_RE = re.compile(
+    r"#define\s+(?:FERMIX_EXT_MAX_BYTES|FMX_EXT_MAX_BYTES|FMXE_MAX_BYTES"
+    r"|FERMIX_EXT_MAX_TOTAL_BYTES|FMX_EXT_MAX_TOTAL_BYTES)\s+"
+    r"(?:UINT32_C\s*\(\s*)?(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?"
+)
+_FMX_EXT_CRITICAL_BIT_DEF_RE = re.compile(
+    r"#define\s+(?:FERMIX_EXT_CRITICAL_BIT|FMX_EXT_CRITICAL_BIT|FMXE_CRITICAL_BIT"
+    r"|FMX_EXT_TAG_CRITICAL_BIT)\s+"
+    r"(?:UINT32_C\s*\(\s*)?(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?"
+)
+_FMX_EXT_CRITICAL_MASK_DEF_RE = re.compile(
+    r"#define\s+(?:FERMIX_EXT_CRITICAL_MASK|FMX_EXT_CRITICAL_MASK|FMXE_CRITICAL_MASK"
+    r"|FMX_EXT_TAG_CRITICAL_MASK)\s+"
+    r"(\(\s*(?:UINT32_C\s*\(\s*)?1[uUlL]*\s*\)?\s*<<\s*\d+[uUlL]*\s*\)"
+    r"|(?:UINT32_C\s*\(\s*)?1[uUlL]*\s*\)?\s*<<\s*\d+[uUlL]*"
+    r"|(?:UINT32_C\s*\(\s*)?0[xX][0-9A-Fa-f]+[uUlL]*\s*\)?)"
+)
+_TRAP_DEFINE_RE = re.compile(
+    r"^\s*#\s*define\s+(FMX_TRAP_([A-Z0-9_]+))\s+"
+    r"(\(?\s*(?:UINT32_C\s*\(\s*)?-?(?:0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)?)\s*(?:/\*.*?\*/|//.*)?$",
+    re.MULTILINE,
+)
+
+
+def _parse_c_u32_expr(expr: str) -> int | None:
+    """Parse a simple C integer or `1 << N` expression."""
+    cleaned = expr.strip()
+    m_shift = _C_SHIFT_EXPR_RE.match(cleaned)
+    if m_shift:
+        shift = int(m_shift.group(1))
+        return 1 << shift
+    m_lit = _C_INT_LITERAL_RE.match(cleaned)
+    if m_lit:
+        raw = m_lit.group(1)
+        return int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+    return None
+
+
+def verify_incompat_flag_assignments(text: str, source: str = "<input>") -> list[str]:
+    """Verify `FmxAbiHeader.flags` high-16 `INCOMPAT` bit polarity and assignments."""
+    errors: list[str] = []
+    for forbidden in FMX1_FORBIDDEN_FLAG_TOKENS:
+        if forbidden in text:
+            errors.append(
+                f"{source}: forbidden inverted flag `{forbidden}` detected "
+                "(must use positive `REQUIRES_SIMD = 1 << 16`)"
+            )
+
+    seen_bits: dict[int, str] = {}
+    for match in _INCOMPAT_ASSIGN_RE.finditer(text):
+        name, raw_expr = match.group(1), match.group(2)
+        value = _parse_c_u32_expr(raw_expr)
+        if value is None:
+            continue
+        expected_bit = FMX1_EXPECTED_INCOMPAT_BITS[name]
+        expected_val = 1 << expected_bit
+        if value != expected_val:
+            errors.append(
+                f"{source}: INCOMPAT flag `{name}` assigned `{raw_expr}` ({value:#x}); "
+                f"expected `1 << {expected_bit}` ({expected_val:#x})"
+            )
+            continue
+        if value < (1 << 16) or value > 0xFFFFFFFF:
+            errors.append(
+                f"{source}: INCOMPAT flag `{name}` value {value:#x} falls outside high-16 mask 0xFFFF0000"
+            )
+        prev = seen_bits.get(value)
+        if prev is not None and prev != name:
+            errors.append(
+                f"{source}: INCOMPAT flag collision on {value:#x} between `{prev}` and `{name}`"
+            )
+        seen_bits[value] = name
+    return errors
+
+
+def verify_fmx_ext_header_contract(text: str, source: str = "<input>") -> list[str]:
+    """Verify `FmxExtHeader` contract when present (`FMXE` magic, pointer `next`, caps, bit31)."""
+    if "FmxExtHeader" not in text and "FMXE" not in text:
+        return []
+
+    errors: list[str] = []
+    for match in _FMX_EXT_STRUCT_RE.finditer(text):
+        body = match.group(1)
+        if _FMX_EXT_NEXT_UINT64_RE.search(body):
+            errors.append(
+                f"{source}: FmxExtHeader uses `uint64_t next`; must use native pointer `const struct FmxExtHeader *next`"
+            )
+        elif not _FMX_EXT_NEXT_PTR_RE.search(body):
+            errors.append(
+                f"{source}: FmxExtHeader missing native pointer `next` field (`const struct FmxExtHeader *next;`)"
+            )
+
+    for match in _FMX_EXT_MAGIC_DEF_RE.finditer(text):
+        raw = match.group(1)
+        val = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+        if val != FMXE_MAGIC_HEX:
+            errors.append(
+                f"{source}: FmxExtHeader magic {val:#x} != canonical \"FMXE\" ({FMXE_MAGIC_HEX:#x})"
+            )
+
+    for match in _FMX_EXT_MAX_NODES_DEF_RE.finditer(text):
+        raw = match.group(1)
+        val = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+        if val <= 0 or val > FMXE_MAX_NODES:
+            errors.append(
+                f"{source}: FmxExtHeader max nodes {val} violates 1..{FMXE_MAX_NODES} bound"
+            )
+
+    for match in _FMX_EXT_MAX_BYTES_DEF_RE.finditer(text):
+        raw = match.group(1)
+        val = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+        if val <= 0 or val > FMXE_MAX_CUMULATIVE_BYTES:
+            errors.append(
+                f"{source}: FmxExtHeader cumulative cap {val} B violates 1..{FMXE_MAX_CUMULATIVE_BYTES} B bound"
+            )
+
+    for match in _FMX_EXT_CRITICAL_BIT_DEF_RE.finditer(text):
+        raw = match.group(1)
+        val = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+        if val != FMXE_CRITICAL_BIT:
+            errors.append(
+                f"{source}: FmxExtHeader critical bit {val} != canonical bit {FMXE_CRITICAL_BIT}"
+            )
+
+    for match in _FMX_EXT_CRITICAL_MASK_DEF_RE.finditer(text):
+        val = _parse_c_u32_expr(match.group(1))
+        if val is not None and val != FMXE_CRITICAL_MASK:
+            errors.append(
+                f"{source}: FmxExtHeader critical mask {val:#x} != canonical {FMXE_CRITICAL_MASK:#x} (1u << {FMXE_CRITICAL_BIT})"
+            )
+
+    return errors
+
+
+def verify_trap_code_partitions(text: str, source: str = "<input>") -> list[str]:
+    """Verify `fermix_trap_code` partition hygiene (Core 0x0000..0x00FF, no collisions)."""
+    errors: list[str] = []
+    seen_values: dict[int, str] = {}
+    for match in _TRAP_DEFINE_RE.finditer(text):
+        macro, suffix, raw_expr = match.group(1), match.group(2), match.group(3)
+        if suffix in _TRAP_NON_CODE_SUFFIXES:
+            continue
+        cleaned = raw_expr.strip().strip("()")
+        if cleaned.startswith("-"):
+            errors.append(f"{source}: trap code `{macro}` must be non-negative (got `{raw_expr.strip()}`)")
+            continue
+        val = _parse_c_u32_expr(raw_expr)
+        if val is None:
+            continue
+        if val > TRAP_CODE_MAX_VALUE:
+            errors.append(
+                f"{source}: trap code `{macro}` = {val:#x} exceeds registered 16-bit partition range (0x0000..0xFFFF)"
+            )
+            continue
+        if macro in CANONICAL_CORE_TRAP_CODES:
+            expected = CANONICAL_CORE_TRAP_CODES[macro]
+            if val != expected:
+                errors.append(
+                    f"{source}: canonical Core trap code `{macro}` = {val} != expected {expected}"
+                )
+        elif not suffix.startswith(("EXT_", "VENDOR_", "APP_")) and not (
+            TRAP_CODE_CORE_MIN <= val <= TRAP_CODE_CORE_MAX
+        ):
+            errors.append(
+                f"{source}: unregistered Core trap code `{macro}` = {val:#x} outside Core range 0x0000..0x00FF"
+            )
+        prev = seen_values.get(val)
+        if prev is not None and prev != macro:
+            errors.append(
+                f"{source}: trap code collision on {val:#x} between `{prev}` and `{macro}`"
+            )
+        seen_values[val] = macro
+    return errors
+
+
+def verify_fmx1_docs_drift(root: Path) -> list[str]:
+    """Verify SPEC.md / docs/abi.md / FMXLIB_AND_MANIFEST_RFC.md for FMX1 extensibility drift."""
+    errors: list[str] = []
+    for rel in ("SPEC.md", "docs/abi.md", "docs/specs/FMXLIB_AND_MANIFEST_RFC.md"):
+        doc_path = root / rel
+        if not doc_path.is_file():
+            continue
+        text = doc_path.read_text(encoding="utf-8")
+        errors.extend(verify_incompat_flag_assignments(text, rel))
+        errors.extend(verify_fmx_ext_header_contract(text, rel))
+        if rel in ("SPEC.md", "docs/abi.md"):
+            errors.extend(verify_trap_code_partitions(text, rel))
+        if rel == "docs/specs/FMXLIB_AND_MANIFEST_RFC.md" and "FMXPKG1" not in text:
+            errors.append(f"{rel}: missing canonical `FMXPKG1` container contract marker")
+    return errors
+
+
+def verify_fmx1_extensibility(root: Path) -> list[str]:
+    """Run all FMX1 Pre-Freeze Extensibility checks across docs and runtime headers."""
+    errors = verify_fmx1_docs_drift(root)
+    runtime_dir = root / "runtime"
+    if runtime_dir.is_dir():
+        for path in sorted(runtime_dir.glob("*.h")):
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8")
+            errors.extend(verify_incompat_flag_assignments(text, rel))
+            errors.extend(verify_fmx_ext_header_contract(text, rel))
+            errors.extend(verify_trap_code_partitions(text, rel))
+    return errors
+
+
 _FROZEN_STRUCT_RE = re.compile(r"^typedef\s+struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", re.MULTILINE)
 _RESILIENT_STRUCT_RE = re.compile(r"^typedef\s+struct\s+([A-Za-z_][A-Za-z0-9_]*)\s+\1\s*;", re.MULTILINE)
 
@@ -873,6 +1147,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         errors = verify_vwt_fmx1_signature(ROOT)
+        errors.extend(verify_fmx1_extensibility(ROOT))
         errors.extend(diff_snapshots(generated, golden_dir))
         probe_errors, ilp32_status = verify_c_header_static_asserts(gen_dir, work_dir, cc)
         errors.extend(probe_errors)
