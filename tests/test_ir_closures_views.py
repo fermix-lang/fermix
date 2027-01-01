@@ -166,6 +166,18 @@ class TestIrClosuresViewsRuntime(Stage1TestCase):
         local_fn = _extract_c_block(
             emitted_c, "static FMX_INLINE IrLocalEntryView ir_local_entry_view("
         )
+        decl_kind_fn = _extract_c_block(
+            emitted_c, "static FMX_INLINE int64_t fc2_decl_kind_at("
+        )
+        decl_start_fn = _extract_c_block(
+            emitted_c, "static FMX_INLINE int64_t fc2_decl_start_pos("
+        )
+        decl_aux_fn = _extract_c_block(
+            emitted_c, "static FMX_INLINE int64_t fc2_decl_aux_pos("
+        )
+        decl_flags_fn = _extract_c_block(
+            emitted_c, "static FMX_INLINE int64_t fc2_decl_flags("
+        )
         decl_fn = _extract_c_block(
             emitted_c, "static FMX_INLINE IrDeclView ir_decl_view("
         )
@@ -233,6 +245,14 @@ typedef struct {{
 FMX_MAYBE_UNUSED {param_fn}
 
 FMX_MAYBE_UNUSED {local_fn}
+
+FMX_MAYBE_UNUSED {decl_kind_fn}
+
+FMX_MAYBE_UNUSED {decl_start_fn}
+
+FMX_MAYBE_UNUSED {decl_aux_fn}
+
+FMX_MAYBE_UNUSED {decl_flags_fn}
 
 FMX_MAYBE_UNUSED {decl_fn}
 
