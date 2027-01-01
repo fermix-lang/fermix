@@ -22,7 +22,7 @@ fermix emit --lib --profile=freestanding examples/fpga_dsp_axis.fmx build/fpga_d
 Key guarantees for freestanding firmware:
 
 - **Zero stdlib & zero heap**: `--profile=freestanding` emits self-contained C99/C23 with no `malloc`, no `libc` runtime dependency, and deterministic stack frames (`@no_recursion`).
-- **Bit-exact `@packed` and `@align(N)` layouts**: `@packed` emits `FMX_PACKED` (`__attribute__((packed))`) for DMA descriptors and AXI-Stream frames, while `@align(N)` aligns buffers to cache-line or DMA burst boundaries (for example `@align(64)`).
+- **Bit-exact `@packed` and `@align(N)` layouts**: `@packed` emits paired `FMX_PACKED_BEGIN` / `FMX_PACKED_END` (`#pragma pack(push, 1)` / `#pragma pack(pop)` under `_MSC_VER`, and `__attribute__((packed))` on GCC/Clang) for DMA descriptors and AXI-Stream frames, while `@align(N)` aligns buffers to cache-line or DMA burst boundaries (for example `@align(64)`).
 - **Typed MMIO & bitfields**: Hardware control/status registers use `@mmio(addr, RO|WO|RW)`, `@mmio_read`, and `@mmio_write` inside `raw(Mem)` blocks within functions explicitly marked `using (Mem)`. Bitfields (`@bitfield(u32)` with `@bits(offset, width)`, `@bf_get`, `@bf_set`) replace error-prone manual shift/mask macros.
 - **Saturating control math**: `@sat_add`, `@sat_sub`, `@sat_mul`, and `@sat_clamp` clamp fixed-width integers deterministically instead of wrapping or invoking signed-overflow UB.
 
