@@ -664,6 +664,24 @@ pub struct Fc2FnHeaderView {
     pub hdr_has_block_body: bool,
 }
 
+pub struct Fc2FnParamView {
+    pub valid: bool,
+    pub idx: i64,
+    pub ty: TypeId,
+    pub mode: i64,
+    pub name_pos: i64,
+    pub flags: i64,
+}
+
+pub struct Fc2LayoutView {
+    pub valid: bool,
+    pub id: LayoutId,
+    pub size_b: i64,
+    pub align_b: i64,
+    pub stride_b: i64,
+    pub op: i64,
+}
+
 // ---- Typed Table Accessors (prevent cross-category handle confusion) ----
 fn fc2_type_is_valid(m: FcoreV2Module, tid: TypeId) -> bool {
     return tid.idx >= 0 && tid.idx < m.n_types;
@@ -894,6 +912,48 @@ fn fc2_expr_view(m: FcoreV2Module, eid: ExprId) -> Fc2ExprView using (FFI) {
         aux: fmx_ast_tag(m.expr_aux, eid.idx),
         flags: fmx_ast_a(m.expr_aux, eid.idx),
         fn_idx: fmx_ast_b(m.expr_aux, eid.idx),
+    };
+}
+
+fn fc2_fn_param_view(m: FcoreV2Module, idx: i64) -> Fc2FnParamView using (FFI) {
+    if idx < 0 || idx >= m.n_fn_params {
+        return Fc2FnParamView.{
+            valid: false,
+            idx: -1,
+            ty: type_id_none(),
+            mode: -1,
+            name_pos: -1,
+            flags: 0,
+        };
+    }
+    return Fc2FnParamView.{
+        valid: true,
+        idx: idx,
+        ty: type_id_new(fmx_ast_tag(m.fn_params, idx)),
+        mode: fmx_ast_a(m.fn_params, idx),
+        name_pos: fmx_ast_b(m.fn_params, idx),
+        flags: fmx_ast_c(m.fn_params, idx),
+    };
+}
+
+fn fc2_layout_view(m: FcoreV2Module, lid: LayoutId) -> Fc2LayoutView using (FFI) {
+    if lid.idx < 0 || lid.idx >= m.n_layouts {
+        return Fc2LayoutView.{
+            valid: false,
+            id: layout_id_none(),
+            size_b: -1,
+            align_b: -1,
+            stride_b: -1,
+            op: -1,
+        };
+    }
+    return Fc2LayoutView.{
+        valid: true,
+        id: lid,
+        size_b: fmx_ast_tag(m.layouts, lid.idx),
+        align_b: fmx_ast_a(m.layouts, lid.idx),
+        stride_b: fmx_ast_b(m.layouts, lid.idx),
+        op: fmx_ast_c(m.layouts, lid.idx),
     };
 }
 

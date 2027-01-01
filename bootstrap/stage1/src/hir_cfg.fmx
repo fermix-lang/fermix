@@ -200,6 +200,130 @@ pub struct HirCfg {
     pub errs: i64,
 }
 
+// ---- Read-Only, Bounds-Checked, Fail-Closed HIR/CFG Views ----
+pub struct HirStmtView {
+    pub valid: bool,
+    pub kind: i64,
+    pub a: i64,
+    pub b: i64,
+    pub c: i64,
+    pub extra: i64,
+}
+
+pub struct HirBbSealView {
+    pub valid: bool,
+    pub tag: i64,
+    pub a: i64,
+    pub b: i64,
+    pub c: i64,
+}
+
+pub struct HirEdgeView {
+    pub valid: bool,
+    pub tag: i64,
+    pub a: i64,
+    pub b: i64,
+    pub c: i64,
+}
+
+pub fn hir_stmt_view(g: HirCfg, idx: i64) -> HirStmtView using (FFI) {
+    if idx < 0 || idx >= g.n_stmts {
+        return HirStmtView.{
+            valid: false,
+            kind: -1,
+            a: -1,
+            b: -1,
+            c: -1,
+            extra: -1,
+        };
+    }
+    return HirStmtView.{
+        valid: true,
+        kind: fmx_ast_tag(g.stmts, idx),
+        a: fmx_ast_a(g.stmts, idx),
+        b: fmx_ast_b(g.stmts, idx),
+        c: fmx_ast_c(g.stmts, idx),
+        extra: fmx_ast_tag(g.stmt_extra, idx),
+    };
+}
+
+pub fn hir_bb_seal_view(g: HirCfg, idx: i64) -> HirBbSealView using (FFI) {
+    if idx < 0 || idx >= g.n_seals {
+        return HirBbSealView.{
+            valid: false,
+            tag: -1,
+            a: -1,
+            b: -1,
+            c: -1,
+        };
+    }
+    return HirBbSealView.{
+        valid: true,
+        tag: fmx_ast_tag(g.bb_seals, idx),
+        a: fmx_ast_a(g.bb_seals, idx),
+        b: fmx_ast_b(g.bb_seals, idx),
+        c: fmx_ast_c(g.bb_seals, idx),
+    };
+}
+
+pub fn hir_edge_view(g: HirCfg, idx: i64) -> HirEdgeView using (FFI) {
+    if idx < 0 || idx >= g.n_edges {
+        return HirEdgeView.{
+            valid: false,
+            tag: -1,
+            a: -1,
+            b: -1,
+            c: 0,
+        };
+    }
+    return HirEdgeView.{
+        valid: true,
+        tag: fmx_ast_tag(g.edges, idx),
+        a: fmx_ast_a(g.edges, idx),
+        b: fmx_ast_b(g.edges, idx),
+        c: fmx_ast_c(g.edges, idx),
+    };
+}
+
+pub struct HirSymView {
+    pub valid: bool,
+    pub name_tok: i64,
+    pub ty_kind: i64,
+    pub ty_tok: i64,
+    pub flags: i64,
+    pub scope_depth: i64,
+    pub buf_len: i64,
+    pub buf_slot: i64,
+    pub decl_tok: i64,
+}
+
+pub fn hir_sym_view(g: HirCfg, idx: i64) -> HirSymView using (FFI) {
+    if idx < 0 || idx >= g.n_syms {
+        return HirSymView.{
+            valid: false,
+            name_tok: -1,
+            ty_kind: -1,
+            ty_tok: -1,
+            flags: 0,
+            scope_depth: -1,
+            buf_len: -1,
+            buf_slot: -1,
+            decl_tok: -1,
+        };
+    }
+    return HirSymView.{
+        valid: true,
+        name_tok: fmx_ast_tag(g.syms, idx),
+        ty_kind: fmx_ast_a(g.syms, idx),
+        ty_tok: fmx_ast_b(g.syms, idx),
+        flags: fmx_ast_c(g.syms, idx),
+        scope_depth: fmx_ast_tag(g.sym_meta, idx),
+        buf_len: fmx_ast_a(g.sym_meta, idx),
+        buf_slot: fmx_ast_b(g.sym_meta, idx),
+        decl_tok: fmx_ast_c(g.sym_meta, idx),
+    };
+}
+
 // ============================================================================
 // Basic Helpers: Bit Masks, MoveState & BufState Operations
 // ============================================================================
@@ -2842,38 +2966,33 @@ pub fn hir_cfg_err_count(g: HirCfg) -> i64 {
 }
 
 pub fn hir_cfg_stmt_kind(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
-    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
-        return -1;
-    }
-    return fmx_ast_tag(g.stmts, stmt_idx);
+    let v: HirStmtView = hir_stmt_view(g, stmt_idx);
+    if !v.valid { return -1; }
+    return v.kind;
 }
 
 pub fn hir_cfg_stmt_a(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
-    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
-        return -1;
-    }
-    return fmx_ast_a(g.stmts, stmt_idx);
+    let v: HirStmtView = hir_stmt_view(g, stmt_idx);
+    if !v.valid { return -1; }
+    return v.a;
 }
 
 pub fn hir_cfg_stmt_b(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
-    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
-        return -1;
-    }
-    return fmx_ast_b(g.stmts, stmt_idx);
+    let v: HirStmtView = hir_stmt_view(g, stmt_idx);
+    if !v.valid { return -1; }
+    return v.b;
 }
 
 pub fn hir_cfg_stmt_c(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
-    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
-        return -1;
-    }
-    return fmx_ast_c(g.stmts, stmt_idx);
+    let v: HirStmtView = hir_stmt_view(g, stmt_idx);
+    if !v.valid { return -1; }
+    return v.c;
 }
 
 pub fn hir_cfg_stmt_extra0(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
-    if stmt_idx < 0 || stmt_idx >= g.n_stmts {
-        return -1;
-    }
-    return fmx_ast_tag(g.stmt_extra, stmt_idx);
+    let v: HirStmtView = hir_stmt_view(g, stmt_idx);
+    if !v.valid { return -1; }
+    return v.extra;
 }
 
 pub fn hir_cfg_stmt_extra1(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
@@ -2884,52 +3003,45 @@ pub fn hir_cfg_stmt_extra1(g: HirCfg, stmt_idx: i64) -> i64 using (FFI) {
 }
 
 pub fn hir_cfg_seal_bb(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
-    if seal_idx < 0 || seal_idx >= g.n_seals {
-        return -1;
-    }
-    return fmx_ast_tag(g.bb_seals, seal_idx);
+    let v: HirBbSealView = hir_bb_seal_view(g, seal_idx);
+    if !v.valid { return -1; }
+    return v.tag;
 }
 
 pub fn hir_cfg_seal_stmt_start(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
-    if seal_idx < 0 || seal_idx >= g.n_seals {
-        return -1;
-    }
-    return fmx_ast_a(g.bb_seals, seal_idx);
+    let v: HirBbSealView = hir_bb_seal_view(g, seal_idx);
+    if !v.valid { return -1; }
+    return v.a;
 }
 
 pub fn hir_cfg_seal_stmt_end(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
-    if seal_idx < 0 || seal_idx >= g.n_seals {
-        return -1;
-    }
-    return fmx_ast_b(g.bb_seals, seal_idx);
+    let v: HirBbSealView = hir_bb_seal_view(g, seal_idx);
+    if !v.valid { return -1; }
+    return v.b;
 }
 
 pub fn hir_cfg_seal_term_kind(g: HirCfg, seal_idx: i64) -> i64 using (FFI) {
-    if seal_idx < 0 || seal_idx >= g.n_seals {
-        return -1;
-    }
-    return fmx_ast_c(g.bb_seals, seal_idx);
+    let v: HirBbSealView = hir_bb_seal_view(g, seal_idx);
+    if !v.valid { return -1; }
+    return v.c;
 }
 
 pub fn hir_cfg_edge_kind(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
-    if edge_idx < 0 || edge_idx >= g.n_edges {
-        return -1;
-    }
-    return fmx_ast_tag(g.edges, edge_idx);
+    let v: HirEdgeView = hir_edge_view(g, edge_idx);
+    if !v.valid { return -1; }
+    return v.tag;
 }
 
 pub fn hir_cfg_edge_from(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
-    if edge_idx < 0 || edge_idx >= g.n_edges {
-        return -1;
-    }
-    return fmx_ast_a(g.edges, edge_idx);
+    let v: HirEdgeView = hir_edge_view(g, edge_idx);
+    if !v.valid { return -1; }
+    return v.a;
 }
 
 pub fn hir_cfg_edge_to(g: HirCfg, edge_idx: i64) -> i64 using (FFI) {
-    if edge_idx < 0 || edge_idx >= g.n_edges {
-        return -1;
-    }
-    return fmx_ast_b(g.edges, edge_idx);
+    let v: HirEdgeView = hir_edge_view(g, edge_idx);
+    if !v.valid { return -1; }
+    return v.b;
 }
 
 pub fn hir_cfg_sym_name_tok(g: HirCfg, sym_id: i64) -> i64 using (FFI) {
@@ -2959,8 +3071,9 @@ pub fn hir_cfg_block_term_kind(g: HirCfg, bb_id: i64) -> i64 using (FFI) {
     }
     var i: i64 = 0;
     while i < g.n_seals {
-        if fmx_ast_tag(g.bb_seals, i) == bb_id {
-            return fmx_ast_c(g.bb_seals, i);
+        let sv: HirBbSealView = hir_bb_seal_view(g, i);
+        if sv.valid && sv.tag == bb_id {
+            return sv.c;
         }
         i += 1;
     }
@@ -2973,9 +3086,10 @@ pub fn hir_cfg_block_stmt_count(g: HirCfg, bb_id: i64) -> i64 using (FFI) {
     }
     var i: i64 = 0;
     while i < g.n_seals {
-        if fmx_ast_tag(g.bb_seals, i) == bb_id {
-            let st: i64 = fmx_ast_a(g.bb_seals, i);
-            let en: i64 = fmx_ast_b(g.bb_seals, i);
+        let sv: HirBbSealView = hir_bb_seal_view(g, i);
+        if sv.valid && sv.tag == bb_id {
+            let st: i64 = sv.a;
+            let en: i64 = sv.b;
             if en > st {
                 return en - st;
             }
@@ -2989,17 +3103,20 @@ pub fn hir_cfg_block_stmt_count(g: HirCfg, bb_id: i64) -> i64 using (FFI) {
 pub fn hir_cfg_fn_has_loop(g: HirCfg) -> bool using (FFI) {
     var ei: i64 = 0;
     while ei < g.n_edges {
-        let ek: i64 = fmx_ast_tag(g.edges, ei);
-        if ek == CFG_EDGE_BACK || ek == CFG_EDGE_CONTINUE || ek == CFG_EDGE_BREAK {
+        let ev: HirEdgeView = hir_edge_view(g, ei);
+        if ev.valid && (ev.tag == CFG_EDGE_BACK || ev.tag == CFG_EDGE_CONTINUE || ev.tag == CFG_EDGE_BREAK) {
             return true;
         }
         ei += 1;
     }
     var si: i64 = 0;
     while si < g.n_seals {
-        let tk: i64 = fc2_stmt_from_cfg_term(fmx_ast_c(g.bb_seals, si));
-        if tk == FC2_STMT_CONTINUE || tk == FC2_STMT_BREAK {
-            return true;
+        let sv: HirBbSealView = hir_bb_seal_view(g, si);
+        if sv.valid {
+            let tk: i64 = fc2_stmt_from_cfg_term(sv.c);
+            if tk == FC2_STMT_CONTINUE || tk == FC2_STMT_BREAK {
+                return true;
+            }
         }
         si += 1;
     }
@@ -3009,14 +3126,16 @@ pub fn hir_cfg_fn_has_loop(g: HirCfg) -> bool using (FFI) {
 pub fn hir_cfg_fn_has_return(g: HirCfg) -> bool using (FFI) {
     var i: i64 = 0;
     while i < g.n_stmts {
-        if fc2_stmt_from_hir_kind(fmx_ast_tag(g.stmts, i)) == FC2_STMT_RETURN {
+        let stv: HirStmtView = hir_stmt_view(g, i);
+        if stv.valid && fc2_stmt_from_hir_kind(stv.kind) == FC2_STMT_RETURN {
             return true;
         }
         i += 1;
     }
     var si: i64 = 0;
     while si < g.n_seals {
-        if fc2_stmt_from_cfg_term(fmx_ast_c(g.bb_seals, si)) == FC2_STMT_RETURN {
+        let sv: HirBbSealView = hir_bb_seal_view(g, si);
+        if sv.valid && fc2_stmt_from_cfg_term(sv.c) == FC2_STMT_RETURN {
             return true;
         }
         si += 1;
@@ -3030,9 +3149,10 @@ pub fn hir_cfg_fn_mutates_sym(g: HirCfg, sym_id: i64) -> bool using (FFI) {
     }
     var i: i64 = 0;
     while i < g.n_stmts {
-        let sk: i64 = fmx_ast_tag(g.stmts, i);
-        if (sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL || sk == HIR_STMT_BUF_WRITE)
-            && fmx_ast_a(g.stmts, i) == sym_id
+        let stv: HirStmtView = hir_stmt_view(g, i);
+        if stv.valid
+            && (stv.kind == HIR_STMT_ASSIGN || stv.kind == HIR_STMT_BUF_FILL || stv.kind == HIR_STMT_BUF_WRITE)
+            && stv.a == sym_id
         {
             return true;
         }
@@ -3047,9 +3167,9 @@ pub fn hir_cfg_fn_mutates_sym_name(g: HirCfg, name_tok: i64) -> bool using (FFI)
     }
     var i: i64 = 0;
     while i < g.n_stmts {
-        let sk: i64 = fmx_ast_tag(g.stmts, i);
-        if sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL || sk == HIR_STMT_BUF_WRITE {
-            let sid: i64 = fmx_ast_a(g.stmts, i);
+        let stv: HirStmtView = hir_stmt_view(g, i);
+        if stv.valid && (stv.kind == HIR_STMT_ASSIGN || stv.kind == HIR_STMT_BUF_FILL || stv.kind == HIR_STMT_BUF_WRITE) {
+            let sid: i64 = stv.a;
             if sid >= 0 && sid < g.n_syms {
                 let sname: i64 = fmx_ast_tag(g.syms, sid);
                 if sname >= 0 && tok_eq_tok(g.toks, g.src, sname, name_tok) {
@@ -3109,18 +3229,23 @@ pub fn hir_cfg_fn_calls_sym(g: HirCfg, name_tok: i64) -> bool using (FFI) {
     }
     var si: i64 = 0;
     while si < g.n_stmts {
-        let sk: i64 = fmx_ast_tag(g.stmts, si);
+        let stv: HirStmtView = hir_stmt_view(g, si);
+        if !stv.valid {
+            si += 1;
+            continue;
+        }
+        let sk: i64 = stv.kind;
         var es: i64 = -1;
         var ee: i64 = -1;
         if sk == HIR_STMT_EXPR || sk == HIR_STMT_RETURN || sk == HIR_STMT_COND {
-            es = fmx_ast_a(g.stmts, si);
-            ee = fmx_ast_b(g.stmts, si);
+            es = stv.a;
+            ee = stv.b;
         } else if sk == HIR_STMT_DECL || sk == HIR_STMT_ASSIGN || sk == HIR_STMT_BUF_FILL {
-            es = fmx_ast_b(g.stmts, si);
-            ee = fmx_ast_c(g.stmts, si);
+            es = stv.b;
+            ee = stv.c;
         } else if sk == HIR_STMT_BUF_WRITE {
-            es = fmx_ast_c(g.stmts, si);
-            ee = fmx_ast_tag(g.stmt_extra, si);
+            es = stv.c;
+            ee = stv.extra;
         }
         if es >= 0 && ee > es && fc2_expr_span_calls_fn(g.toks, g.src, es, ee, name_tok) {
             return true;
