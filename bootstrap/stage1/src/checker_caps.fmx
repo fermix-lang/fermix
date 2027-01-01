@@ -56,6 +56,7 @@ fn cap_is_simd_ident_slice(src: i64, s: i64, n: i64) -> bool using (FFI) {
     return cap_slice_eq(src, s, n, "Simd")
         || cap_slice_eq(src, s, n, "Avx2")
         || cap_slice_eq(src, s, n, "Vla")
+        || cap_slice_eq(src, s, n, "vvec")
         || cap_slice_eq(src, s, n, "vsetvl");
 }
 
@@ -1146,8 +1147,12 @@ fn check_cap_body_range(
                     errs += 1;
                 }
             }
-            if is_direct_call && cap_slice_eq(src, qa, qb - qa, "vsetvl") && !has_flag_simd(flags) {
+            if (is_direct_call || is_generic_call) && cap_slice_eq(src, qa, qb - qa, "vsetvl") && !has_flag_simd(flags) {
                 emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+                errs += 1;
+            }
+            if is_direct_call && cap_slice_eq(src, qa, qb - qa, "simd_chunks") && !has_flag_simd(flags) {
+                emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `simd_chunks` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
                 errs += 1;
             }
             var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
@@ -1426,7 +1431,7 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         } else {
             var sig_q: i64 = name_pos + 1;
             while sig_q < using_pos {
-                if cap_tok_eq(toks, src, sig_q, "Simd") || cap_tok_eq(toks, src, sig_q, "Vla") {
+                if cap_tok_eq(toks, src, sig_q, "Simd") || cap_tok_eq(toks, src, sig_q, "Vla") || cap_tok_eq(toks, src, sig_q, "vvec") {
                     df = df | 16;
                 }
                 sig_q += 1;
@@ -1479,6 +1484,9 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                 let is_direct_call: bool = q1_is_lparen;
                 let is_generic_call: bool = is_turbofish_call_at(toks, q);
                 if (is_direct_call || is_generic_call) && (q == 0 || !prev_is_at) {
+                    if is_direct_call && cap_slice_eq(src, qa, qn, "simd_chunks") {
+                        df = df | 16;
+                    }
                     let cidx: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
                     if cidx > 0 {
                         let cfi: i64 = cidx - 1;
