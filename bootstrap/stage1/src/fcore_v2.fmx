@@ -3042,12 +3042,18 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
     var is_indexed: bool = false;
     var idx_tok: i64 = -1;
     var item_tok: i64 = -1;
+    var item_inout: bool = false;
     if p < limit && fc2_is_lparen_at(toks, p) {
         is_indexed = true;
         let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         idx_tok = p + 1;
         if p + 3 < rp && tok_kind(toks, p + 2) == TOK_COMMA {
-            item_tok = p + 3;
+            if tok_is_kw(toks, src, p + 3, "inout") && p + 4 < rp {
+                item_inout = true;
+                item_tok = p + 4;
+            } else {
+                item_tok = p + 3;
+            }
         }
         p = rp;
     } else {
@@ -3078,7 +3084,13 @@ fn fc2_lower_mod_for(inout m: FcoreV2Module, toks: i64, src: i64, for_pos: i64, 
     let body_blk: i64 = fc2_lower_mod_block(inout m, toks, src, lb + 1, rb - 1);
     next_p = rb;
     if is_indexed {
-        return fc2_push_mod_stmt_end(inout m, FC2_STMT_FOR_RANGE, idx_tok, item_tok, body_blk, iter_pos, lb, 1, rb);
+        var fmode: i64 = 1;
+        if tok_is_kw(toks, src, iter_pos, "simd_chunks") && iter_pos + 1 < lb && fc2_is_lparen_at(toks, iter_pos + 1) {
+            let srp: i64 = skip_balanced(toks, iter_pos + 1, TOK_LPAREN, TOK_RPAREN);
+            let slice_inout: bool = iter_pos + 2 < srp && tok_is_kw(toks, src, iter_pos + 2, "inout");
+            fmode = if item_inout || slice_inout { 5 } else { 4 };
+        }
+        return fc2_push_mod_stmt_end(inout m, FC2_STMT_FOR_RANGE, idx_tok, item_tok, body_blk, iter_pos, lb, fmode, rb);
     }
     if dd_pos >= 0 {
         var hi_pos: i64 = dd_pos + 2;
@@ -4808,7 +4820,14 @@ fn fc2_scan_tokens(inout m: FcoreV2Module, inout amod: AbiModule, toks: i64, src
                 m.scan_flags = m.scan_flags | FC2_SCAN_CLOSURE;
             } else if tok_is_kw(toks, src, p, "vsetvl") && fc2_is_lparen_at(toks, p + 1) {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
-            } else if tok_is_kw(toks, src, p, "Vla") && tok_kind(toks, p + 1) == TOK_LBRACKET {
+            } else if tok_is_kw(toks, src, p, "vsetvl") && tok_kind(toks, p + 1) == TOK_DOT && tok_kind(toks, p + 2) == TOK_LBRACKET {
+                let vrb: i64 = skip_balanced(toks, p + 2, TOK_LBRACKET, TOK_RBRACKET);
+                if fc2_is_lparen_at(toks, vrb) {
+                    m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
+                }
+            } else if tok_is_kw(toks, src, p, "simd_chunks") && fc2_is_lparen_at(toks, p + 1) {
+                m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
+            } else if (tok_is_kw(toks, src, p, "Vla") || tok_is_kw(toks, src, p, "vvec")) && tok_kind(toks, p + 1) == TOK_LBRACKET {
                 m.scan_flags = m.scan_flags | FC2_SCAN_VLA;
                 if tok_kind(toks, p + 2) == TOK_IDENT && fc2_is_rbracket_at(toks, p + 3) {
                     let _vlatid: TypeId = fc2_lower_vla_type(inout m, toks, src, p + 2);

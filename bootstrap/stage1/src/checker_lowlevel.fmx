@@ -2589,7 +2589,7 @@ fn check_simd_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
 fn vla_span_contains_type(toks: i64, src: i64, s: i64, e: i64) -> i64 using (FFI) {
     var q: i64 = s;
     while q < e && !fc2_is_eof_at(toks, q) {
-        if cl_is_type_app(toks, src, q, "Vla") {
+        if cl_is_type_app(toks, src, q, "Vla") || cl_is_type_app(toks, src, q, "vvec") {
             return q;
         }
         q += 1;
@@ -2759,7 +2759,7 @@ fn check_vla_surface_and_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
     // Pass 1: Validate every `Vla[T]` occurrence (scalar numeric element, no fixed lane count).
     var p: i64 = 0;
     while !fc2_is_eof_at(toks, p) {
-        if cl_is_type_app(toks, src, p, "Vla") {
+        if cl_is_type_app(toks, src, p, "Vla") || cl_is_type_app(toks, src, p, "vvec") {
             let rb: i64 = fc2_skip_lbracket_group(toks, p + 1);
             let elem_pos: i64 = p + 2;
             if !simd_is_valid_elem_type(toks, src, elem_pos) {
