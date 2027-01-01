@@ -79,14 +79,27 @@ static void test_constants_and_layout(void) {
     assert(offsetof(FmxExtHeader, next) == 16U);
 }
 
+static void init_header(unsigned char *buf, uint32_t magic, uint32_t struct_bytes) {
+    FmxAbiHeader hdr;
+    hdr.abi_magic = magic;
+    hdr.abi_major = (uint16_t)FERMIX_ABI_MAJOR;
+    hdr.abi_minor = (uint16_t)0U;
+    hdr.struct_bytes = struct_bytes;
+    hdr.flags = (uint32_t)0U;
+    memcpy(buf, &hdr, sizeof(hdr));
+}
+
 static void test_copy_struct(void) {
     unsigned char src[32];
     unsigned char dst[64];
+    unsigned char overlap[40];
+    unsigned char expected[32];
     size_t i;
 
     for (i = 0U; i < sizeof(src); ++i) {
         src[i] = (unsigned char)(i + 1U);
     }
+    init_header(src, FERMIX_ABI_MAGIC, (uint32_t)16U);
     memset(dst, 0xAA, sizeof(dst));
 
     /* NULL checks */
@@ -99,7 +112,16 @@ static void test_copy_struct(void) {
     assert(fmx_abi_copy_struct(dst, 16U, src, 17U) == FMX_ABI_ERR_SIZE);
     assert(fmx_abi_copy_struct(dst, 0U, src, 0U) == FMX_ABI_ERR_SIZE);
 
+    /* Bad magic and invalid struct_bytes checks */
+    init_header(src, (uint32_t)0xDEADBEEFu, (uint32_t)16U);
+    assert(fmx_abi_copy_struct(dst, 16U, src, 16U) == FMX_ABI_ERR_MAGIC);
+    init_header(src, FERMIX_ABI_MAGIC, (uint32_t)15U);
+    assert(fmx_abi_copy_struct(dst, 16U, src, 16U) == FMX_ABI_ERR_SIZE);
+    init_header(src, FERMIX_ABI_MAGIC, (uint32_t)33U);
+    assert(fmx_abi_copy_struct(dst, sizeof(dst), src, sizeof(src)) == FMX_ABI_ERR_SIZE);
+
     /* Exact 16-byte copy */
+    init_header(src, FERMIX_ABI_MAGIC, (uint32_t)16U);
     memset(dst, 0xAA, sizeof(dst));
     assert(fmx_abi_copy_struct(dst, 16U, src, 16U) == FMX_ABI_OK);
     for (i = 0U; i < 16U; ++i) {
@@ -108,6 +130,7 @@ static void test_copy_struct(void) {
     assert(dst[16] == (unsigned char)0xAAU);
 
     /* Widening copy zero-fills [src_bytes, dst_bytes) */
+    init_header(src, FERMIX_ABI_MAGIC, (uint32_t)sizeof(src));
     memset(dst, 0xAA, sizeof(dst));
     assert(fmx_abi_copy_struct(dst, sizeof(dst), src, sizeof(src)) == FMX_ABI_OK);
     for (i = 0U; i < sizeof(src); ++i) {
@@ -116,6 +139,15 @@ static void test_copy_struct(void) {
     for (i = sizeof(src); i < sizeof(dst); ++i) {
         assert(dst[i] == (unsigned char)0U);
     }
+
+    /* Overlapping forward shift copy (dst = src + 4) */
+    for (i = 0U; i < sizeof(overlap); ++i) {
+        overlap[i] = (unsigned char)(i + 1U);
+    }
+    init_header(overlap, FERMIX_ABI_MAGIC, (uint32_t)24U);
+    memcpy(expected, overlap, 24U);
+    assert(fmx_abi_copy_struct(overlap + 4U, 24U, overlap, 24U) == FMX_ABI_OK);
+    assert(memcmp(overlap + 4U, expected, 24U) == 0);
 }
 
 static void test_ext_chain_valid_and_invalid(void) {
@@ -221,6 +253,14 @@ static void test_ext_chain_valid_and_invalid(void) {
         );
     }
     assert(fmx_abi_validate_ext_chain(&chain17[0], 0u) == FMX_ABI_ERR_TOO_MANY_NODES);
+
+    /* Misaligned pointer fails closed with FMX_ABI_ERR_ALIGN */
+    {
+        unsigned char raw_node[sizeof(FmxExtHeader) + 8U];
+        const FmxExtHeader *misaligned = (const FmxExtHeader *)(raw_node + 1U);
+        memset(raw_node, 0, sizeof(raw_node));
+        assert(fmx_abi_validate_ext_chain(misaligned, 0u) == FMX_ABI_ERR_ALIGN);
+    }
 }
 
 int main(void) {
