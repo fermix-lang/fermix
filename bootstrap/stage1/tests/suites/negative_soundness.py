@@ -118,6 +118,38 @@ NEGATIVE_CASES: tuple[tuple[str, str, str], ...] = (
         "}\n"
         "fn main() -> i32 { return 0; }\n",
     ),
+    (
+        "simd_chunks_generic_no_cap",
+        "E2007",
+        "module ns_simd_chunks_generic;\n"
+        "fn bad(s: Slice[f32]) -> i64 {\n"
+        "    return simd_chunks.[f32](s, 4);\n"
+        "}\n"
+        "fn main() -> i32 { return 0; }\n",
+    ),
+    (
+        "extern_c_capturing_closure_via_local",
+        "E1006",
+        "module ns_extern_c_cap_local;\n"
+        "fn main() -> i32 {\n"
+        "    let k: i32 = 42;\n"
+        "    let c = fn(x: i32) -> i32 => x + k;\n"
+        '    let p: extern "C" fn(i32) -> i32 = c;\n'
+        "    return 0;\n"
+        "}\n",
+    ),
+    (
+        "extern_c_capturing_closure_via_local_copy",
+        "E1006",
+        "module ns_extern_c_cap_local_copy;\n"
+        "fn main() -> i32 {\n"
+        "    let k: i32 = 42;\n"
+        "    let c = fn(x: i32) -> i32 => x + k;\n"
+        "    let c2 = c;\n"
+        '    let p: extern "C" fn(i32) -> i32 = c2;\n'
+        "    return 0;\n"
+        "}\n",
+    ),
 )
 
 POSITIVE_CASE = (
@@ -132,6 +164,26 @@ POSITIVE_CASE = (
     "    return out;\n"
     "}\n"
     "fn main() -> i32 { return 0; }\n",
+)
+
+EXTRA_POSITIVE_CASES: tuple[tuple[str, str], ...] = (
+    (
+        "simd_chunks_generic_with_cap",
+        "module ns_simd_chunks_generic_pos;\n"
+        "fn ok(s: Slice[f32]) -> i64 using (Simd) {\n"
+        "    return simd_chunks.[f32](s, 4);\n"
+        "}\n"
+        "fn main() -> i32 { return 0; }\n",
+    ),
+    (
+        "extern_c_noncapturing_closure_via_local",
+        "module ns_extern_c_noncap_local;\n"
+        "fn main() -> i32 {\n"
+        "    let c = fn(x: i32) -> i32 => x + 1;\n"
+        '    let p: extern "C" fn(i32) -> i32 = c;\n'
+        "    return 0;\n"
+        "}\n",
+    ),
 )
 
 
@@ -201,7 +253,24 @@ def verify_negative_soundness_suite(
             f"{pos_proc.stdout}\n{pos_proc.stderr}"
         )
 
+    for extra_name, extra_source in EXTRA_POSITIVE_CASES:
+        extra_path = d / f"{extra_name}.fmx"
+        extra_path.write_text(extra_source, encoding="utf-8")
+        extra_proc = subprocess.run(
+            [str(stage1), "check", str(extra_path)],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if extra_proc.returncode != 0:
+            raise RuntimeError(
+                f"[{extra_name}] positive soundness case must pass check:\n"
+                f"{extra_proc.stdout}\n{extra_proc.stderr}"
+            )
+
     print(
         f"[PASS] Negative Soundness Suite ({len(NEGATIVE_CASES)} negative cases x check/emit/build "
-        f"+ 1 positive raw(Mem) case verified)"
+        f"+ {1 + len(EXTRA_POSITIVE_CASES)} positive cases verified)"
     )
