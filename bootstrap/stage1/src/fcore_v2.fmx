@@ -10432,52 +10432,8 @@ fn fc2_is_member_base_at(toks: i64, pos: i64) -> bool using (FFI) {
 // Closing-Delimiter, Punctuation, Operator, and Backward-Cursor Primitives
 // ============================================================================
 
-fn fc2_is_semi_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_SEMI;
-}
-
-fn fc2_is_amp_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_AMP;
-}
-
-fn fc2_is_bang_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_BANG;
-}
-
 fn fc2_is_arrow_at(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_ARROW;
-}
-
-fn fc2_is_pipe_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_PIPE;
-}
-
-fn fc2_is_gt_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_GT;
-}
-
-fn fc2_is_lt_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_LT;
-}
-
-fn fc2_is_plus_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_PLUS;
-}
-
-fn fc2_is_minus_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_MINUS;
-}
-
-fn fc2_is_tilde_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_TILDE;
-}
-
-fn fc2_is_question_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_QUESTION;
-}
-
-fn fc2_is_float_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_FLOAT;
 }
 
 fn fc2_is_fat_arrow_at(toks: i64, pos: i64) -> bool using (FFI) {
@@ -10486,13 +10442,6 @@ fn fc2_is_fat_arrow_at(toks: i64, pos: i64) -> bool using (FFI) {
 
 fn fc2_is_unit_type_at(toks: i64, pos: i64) -> bool using (FFI) {
     return fc2_is_lparen_at(toks, pos) && fc2_is_rparen_at(toks, pos + 1);
-}
-
-fn fc2_is_unary_prefix_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return fc2_is_minus_at(toks, pos)
-        || fc2_is_plus_at(toks, pos)
-        || fc2_is_tilde_at(toks, pos)
-        || fc2_is_bang_at(toks, pos);
 }
 
 fn fc2_is_bool_binop_at(toks: i64, pos: i64) -> bool using (FFI) {
@@ -10523,22 +10472,6 @@ fn fc2_skip_rparen_group_back(toks: i64, rpos: i64, min_pos: i64) -> i64 using (
 // Remaining Operator, Compound-Assignment, Literal, and Semantic Primitives
 // ============================================================================
 
-fn fc2_is_eqeq_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_EQEQ;
-}
-
-fn fc2_is_ne_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_NE;
-}
-
-fn fc2_is_le_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_LE;
-}
-
-fn fc2_is_ge_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_GE;
-}
-
 fn fc2_is_andand_at(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_ANDAND;
 }
@@ -10547,24 +10480,12 @@ fn fc2_is_oror_at(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_OROR;
 }
 
-fn fc2_is_slash_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_SLASH;
-}
-
-fn fc2_is_percent_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_PERCENT;
-}
-
 fn fc2_is_shl_at(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_SHL;
 }
 
 fn fc2_is_shr_at(toks: i64, pos: i64) -> bool using (FFI) {
     return tok_kind(toks, pos) == TOK_SHR;
-}
-
-fn fc2_is_caret_at(toks: i64, pos: i64) -> bool using (FFI) {
-    return tok_kind(toks, pos) == TOK_CARET;
 }
 
 fn fc2_is_plus_eq_at(toks: i64, pos: i64) -> bool using (FFI) {
