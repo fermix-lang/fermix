@@ -629,6 +629,41 @@ pub struct Fc2ExprView {
     pub fn_idx: i64,
 }
 
+// Canonical unified view over FcoreV2Module's 6 parallel function-header tables:
+//   (1) fn_sigs + fn_sig_aux, (2) fn_params slice, (3) fn_spans,
+//   (4) fn_hdr_a/fn_hdr_b/fn_hdr_c (matched by name_pos),
+//   (5) fn_where_spans + fn_body_expr_kind, (6) fn_body_blks (matched by name_pos).
+pub struct Fc2FnHeaderView {
+    pub valid: bool,
+    pub fn_id: FnId,
+    pub name_pos: i64,
+    pub ret_type: TypeId,
+    pub param_start: i64,
+    pub param_count: i64,
+    pub err_type: TypeId,
+    pub eff_mask: i64,
+    pub abi_flags: i64,
+    pub lparen_pos: i64,
+    pub body_lb: i64,
+    pub body_end: i64,
+    pub span_flags: i64,
+    pub where_start: i64,
+    pub where_end: i64,
+    pub where_first: i64,
+    pub where_count: i64,
+    pub expr_body_kind: i64,
+    pub body_blk: i64,
+    pub hdr_id: i64,
+    pub hdr_after_params: i64,
+    pub hdr_flags: i64,
+    pub hdr_res_ok: i64,
+    pub hdr_res_err: i64,
+    pub hdr_ret_tuple_pos: i64,
+    pub hdr_body_pos: i64,
+    pub hdr_body_end: i64,
+    pub hdr_has_block_body: bool,
+}
+
 // ---- Typed Table Accessors (prevent cross-category handle confusion) ----
 fn fc2_type_is_valid(m: FcoreV2Module, tid: TypeId) -> bool {
     return tid.idx >= 0 && tid.idx < m.n_types;
@@ -696,6 +731,132 @@ fn fc2_fn_view(m: FcoreV2Module, fid: FnId) -> Fc2FnView using (FFI) {
         err_type: type_id_new(fmx_ast_tag(m.fn_sig_aux, fid.idx)),
         eff_mask: fmx_ast_a(m.fn_sig_aux, fid.idx),
         abi_flags: fmx_ast_b(m.fn_sig_aux, fid.idx),
+    };
+}
+
+// Mirrors ParallelFnTables.isAligned (fermix-formal CfgDataflow.lean):
+// verifies all parallel function-header arena handles are initialized and every
+// function entry 0..m.n_fn_sigs has valid fn_params and fn_where_spans slice bounds.
+// Note: fmx_ast_* exposes no arena-length query, so lockstep pushes maintain
+// len(fn_sig_aux), len(fn_spans), len(fn_where_spans), len(fn_body_expr_kind) == m.n_fn_sigs;
+// fn_hdr_a/b/c and fn_body_blks are indexed independently via m.n_fn_hdrs / m.n_fn_body_blks.
+fn fc2_fn_tables_aligned(m: FcoreV2Module) -> bool using (FFI) {
+    if m.n_fn_sigs < 0 || m.n_fn_params < 0 || m.n_fn_hdrs < 0 || m.n_fn_body_blks < 0 || m.n_where_clauses < 0 {
+        return false;
+    }
+    if m.fn_sigs < 0 || m.fn_sig_aux < 0 || m.fn_params < 0 || m.fn_spans < 0 {
+        return false;
+    }
+    if m.fn_where_spans < 0 || m.fn_body_expr_kind < 0 || m.fn_body_blks < 0 {
+        return false;
+    }
+    if m.fn_hdr_a < 0 || m.fn_hdr_b < 0 || m.fn_hdr_c < 0 {
+        return false;
+    }
+    var i: i64 = 0;
+    while i < m.n_fn_sigs {
+        let pstart: i64 = fmx_ast_b(m.fn_sigs, i);
+        let pcount: i64 = fmx_ast_c(m.fn_sigs, i);
+        if pcount < 0 || pstart < 0 || pstart + pcount > m.n_fn_params {
+            return false;
+        }
+        let wfirst: i64 = fmx_ast_b(m.fn_where_spans, i);
+        let wcount: i64 = fmx_ast_c(m.fn_where_spans, i);
+        if wcount < 0 {
+            return false;
+        }
+        if wcount > 0 && (wfirst < 0 || wfirst + wcount > m.n_where_clauses) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+// Fail-closed atomic view combining all 6 parallel function-header tables.
+fn fc2_fn_header_view(m: FcoreV2Module, id: FnId) -> Fc2FnHeaderView using (FFI) {
+    if id.idx < 0 || id.idx >= m.n_fn_sigs || !fc2_fn_tables_aligned(m) {
+        return Fc2FnHeaderView.{
+            valid: false,
+            fn_id: fn_id_none(),
+            name_pos: -1,
+            ret_type: type_id_none(),
+            param_start: -1,
+            param_count: -1,
+            err_type: type_id_none(),
+            eff_mask: -1,
+            abi_flags: -1,
+            lparen_pos: -1,
+            body_lb: -1,
+            body_end: -1,
+            span_flags: -1,
+            where_start: -1,
+            where_end: -1,
+            where_first: -1,
+            where_count: -1,
+            expr_body_kind: -1,
+            body_blk: -1,
+            hdr_id: -1,
+            hdr_after_params: -1,
+            hdr_flags: -1,
+            hdr_res_ok: -1,
+            hdr_res_err: -1,
+            hdr_ret_tuple_pos: -1,
+            hdr_body_pos: -1,
+            hdr_body_end: -1,
+            hdr_has_block_body: false,
+        };
+    }
+    let idx: i64 = id.idx;
+    let name_pos: i64 = fmx_ast_tag(m.fn_sigs, idx);
+    let hi: i64 = fc2_find_fn_hdr(m, name_pos);
+    var hdr_after_params: i64 = -1;
+    var hdr_flags: i64 = -1;
+    var hdr_res_ok: i64 = -1;
+    var hdr_res_err: i64 = -1;
+    var hdr_ret_tuple_pos: i64 = -1;
+    var hdr_body_pos: i64 = -1;
+    var hdr_body_end: i64 = -1;
+    var hdr_has_block_body: bool = false;
+    if hi >= 0 && hi < m.n_fn_hdrs {
+        hdr_after_params = fmx_ast_b(m.fn_hdr_a, hi);
+        hdr_flags = fmx_ast_c(m.fn_hdr_a, hi);
+        hdr_res_ok = fmx_ast_tag(m.fn_hdr_b, hi);
+        hdr_res_err = fmx_ast_a(m.fn_hdr_b, hi);
+        hdr_ret_tuple_pos = fmx_ast_b(m.fn_hdr_b, hi);
+        hdr_body_pos = fmx_ast_c(m.fn_hdr_b, hi);
+        hdr_body_end = fmx_ast_tag(m.fn_hdr_c, hi);
+        hdr_has_block_body = fmx_ast_a(m.fn_hdr_c, hi) != 0;
+    }
+    return Fc2FnHeaderView.{
+        valid: true,
+        fn_id: id,
+        name_pos: name_pos,
+        ret_type: type_id_new(fmx_ast_a(m.fn_sigs, idx)),
+        param_start: fmx_ast_b(m.fn_sigs, idx),
+        param_count: fmx_ast_c(m.fn_sigs, idx),
+        err_type: type_id_new(fmx_ast_tag(m.fn_sig_aux, idx)),
+        eff_mask: fmx_ast_a(m.fn_sig_aux, idx),
+        abi_flags: fmx_ast_b(m.fn_sig_aux, idx),
+        lparen_pos: fmx_ast_tag(m.fn_spans, idx),
+        body_lb: fmx_ast_a(m.fn_spans, idx),
+        body_end: fmx_ast_b(m.fn_spans, idx),
+        span_flags: fmx_ast_c(m.fn_spans, idx),
+        where_start: fmx_ast_tag(m.fn_where_spans, idx),
+        where_end: fmx_ast_a(m.fn_where_spans, idx),
+        where_first: fmx_ast_b(m.fn_where_spans, idx),
+        where_count: fmx_ast_c(m.fn_where_spans, idx),
+        expr_body_kind: fmx_ast_tag(m.fn_body_expr_kind, idx),
+        body_blk: fc2_find_fn_body_blk(m, name_pos),
+        hdr_id: hi,
+        hdr_after_params: hdr_after_params,
+        hdr_flags: hdr_flags,
+        hdr_res_ok: hdr_res_ok,
+        hdr_res_err: hdr_res_err,
+        hdr_ret_tuple_pos: hdr_ret_tuple_pos,
+        hdr_body_pos: hdr_body_pos,
+        hdr_body_end: hdr_body_end,
+        hdr_has_block_body: hdr_has_block_body,
     };
 }
 
