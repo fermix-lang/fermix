@@ -30,7 +30,7 @@ class TestNewSyntaxGate(unittest.TestCase):
     def test_repo_passes_exact_high_water_marks(self) -> None:
         errors, measured = gate.check_new_syntax_gate(ROOT)
         self.assertEqual(errors, [])
-        self.assertEqual(len(gate.HIGH_WATER_MARKS), 28)
+        self.assertEqual(len(gate.HIGH_WATER_MARKS), 32)
         for rel_path, limits in gate.HIGH_WATER_MARKS.items():
             self.assertIn(rel_path, measured)
             for helper, limit in limits.items():
@@ -103,6 +103,10 @@ class TestNewSyntaxGate(unittest.TestCase):
             "bootstrap/stage1/src/ir_facts.fmx",
             "bootstrap/stage1/src/ir_intervals.fmx",
             "bootstrap/stage1/src/lowering.fmx",
+            "bootstrap/stage1/src/prescan.fmx",
+            "bootstrap/stage1/src/prescan_bounds.fmx",
+            "bootstrap/stage1/src/prescan_generics.fmx",
+            "bootstrap/stage1/src/prescan_types.fmx",
         )
         for rel_path in locked_downstream:
             self.assertIn(rel_path, gate.HIGH_WATER_MARKS)
@@ -111,10 +115,6 @@ class TestNewSyntaxGate(unittest.TestCase):
         excluded_frontend = (
             "bootstrap/stage1/src/fcore_v2.fmx",
             "bootstrap/stage1/src/hir_cfg.fmx",
-            "bootstrap/stage1/src/prescan.fmx",
-            "bootstrap/stage1/src/prescan_bounds.fmx",
-            "bootstrap/stage1/src/prescan_generics.fmx",
-            "bootstrap/stage1/src/prescan_types.fmx",
             "bootstrap/stage1/src/lexer.fmx",
             "bootstrap/stage1/src/cli.fmx",
         )
