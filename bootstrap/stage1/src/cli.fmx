@@ -654,15 +654,17 @@ fn fc2_emit_static_budget_metadata(m: FcoreV2Module, toks: i64, src: i64, h_out:
                 var max_iters: i64 = 0;
                 var est_bytes: i64 = 32;
                 let fid: FnId = fc2_find_fn_sig_id(m, toks, src, sym_id_new(name_pos));
-                if fc2_fn_is_valid(m, fid) {
-                    let pstart: i64 = fmx_ast_b(m.fn_sigs, fid.idx);
-                    let pcount: i64 = fmx_ast_c(m.fn_sigs, fid.idx);
+                let fv: Fc2FnView = fc2_fn_view(m, fid);
+                if fv.valid {
+                    let pstart: i64 = fv.param_start;
+                    let pcount: i64 = fv.param_count;
                     var pi: i64 = 0;
                     while pi < pcount {
                         let ptid: i64 = fmx_ast_tag(m.fn_params, pstart + pi);
                         var sz: i64 = 8;
-                        if ptid >= 0 && ptid < m.n_types {
-                            let plid: i64 = fmx_ast_c(m.types, ptid);
+                        let ptv: Fc2TypeView = fc2_type_view(m, type_id_new(ptid));
+                        if ptv.valid {
+                            let plid: i64 = ptv.layout.idx;
                             if plid >= 0 && plid < m.n_layouts {
                                 sz = fmx_ast_tag(m.layouts, plid);
                             }
@@ -971,13 +973,14 @@ fn fc2_emit_pwt_fmxi(v2: FcoreV2Module, toks: i64, src: i64, ctx: i64, out: i64)
 }
 
 fn fc2_emit_c_type(v2: FcoreV2Module, toks: i64, src: i64, tid: i64, out: i64, depth: i64) using (FFI) {
-    if tid < 0 || tid >= v2.n_types || depth > 16 {
+    let tv: Fc2TypeView = fc2_type_view(v2, type_id_new(tid));
+    if !tv.valid || depth > 16 {
         fmx_str_push_cstr(out, "void");
         return;
     }
-    let tk: i64 = fmx_ast_tag(v2.types, tid);
-    let ta: i64 = fmx_ast_a(v2.types, tid);
-    let tb: i64 = fmx_ast_b(v2.types, tid);
+    let tk: i64 = tv.kind;
+    let ta: i64 = tv.elem.idx;
+    let tb: i64 = tv.count_or_lanes;
     if tk == FC2_TY_PRIM {
         abi_emit_c_prim(out, ta);
         return;
@@ -1011,11 +1014,12 @@ fn fc2_emit_exported_statics(v2: FcoreV2Module, toks: i64, src: i64, out: i64) u
         let is_exp: bool = (gflags & (FC2_GFLAG_PUB | FC2_GFLAG_EXPORT)) != 0;
         let is_static: bool = (gflags & FC2_GFLAG_CONST) == 0 && ik != FC2_GLOBAL_VWT && ik != FC2_GLOBAL_PWT;
         if is_exp && is_static && gname >= 0 {
-            if tid >= 0 && tid < v2.n_types {
-                let tk: i64 = fmx_ast_tag(v2.types, tid);
+            let tv: Fc2TypeView = fc2_type_view(v2, type_id_new(tid));
+            if tv.valid {
+                let tk: i64 = tv.kind;
                 if tk == FC2_TY_ARRAY {
-                    let elem_tid: i64 = fmx_ast_a(v2.types, tid);
-                    let arr_len: i64 = fmx_ast_b(v2.types, tid);
+                    let elem_tid: i64 = tv.elem.idx;
+                    let arr_len: i64 = tv.count_or_lanes;
                     fmx_str_push_cstr(out, "extern ");
                     fc2_emit_c_type(v2, toks, src, elem_tid, out, 0);
                     fmx_str_push_cstr(out, " ");
@@ -1023,7 +1027,7 @@ fn fc2_emit_exported_statics(v2: FcoreV2Module, toks: i64, src: i64, out: i64) u
                     fmx_str_push_cstr(out, "[");
                     fmx_str_push_i64(out, arr_len);
                     fmx_str_push_cstr(out, "];\n");
-                } else if tk == FC2_TY_PRIM && fmx_ast_a(v2.types, tid) == ABI_PRIM_STR {
+                } else if tk == FC2_TY_PRIM && tv.elem.idx == ABI_PRIM_STR {
                     fmx_str_push_cstr(out, "extern const char * ");
                     emit_tok_text(toks, src, out, gname);
                     fmx_str_push_cstr(out, ";\n");
@@ -1044,7 +1048,7 @@ fn fc2_emit_explain_using_clause(v2: FcoreV2Module, toks: i64, src: i64, fname_p
     var fn_idx: i64 = -1;
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
-        if fmx_ast_tag(v2.fn_sigs, fi) == fname_pos {
+        if sym_id_idx(fc2_fn_view(v2, fn_id_new(fi)).name_sym) == fname_pos {
             fn_idx = fi;
             break;
         }

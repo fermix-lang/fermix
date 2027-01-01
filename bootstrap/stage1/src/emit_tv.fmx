@@ -1982,7 +1982,7 @@ fn tv_emit_cursor_bce_witness(stream: i64, src: i64, target_name: i64, target_lb
 fn tv_fc2_find_fn_idx(v2: FcoreV2Module, stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
-        let f_name_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        let f_name_pos: i64 = sym_id_idx(fc2_fn_view(v2, fn_id_new(fi)).name_sym);
         if f_name_pos == name_pos || tok_eq_tok(stream, src, f_name_pos, name_pos) {
             return fi;
         }
@@ -3241,10 +3241,11 @@ fn tv_vsetvl_u64(bits: i64, max_vl: i64) -> i64 {
 }
 
 fn tv_fc2_type_is_agg(v2: FcoreV2Module, tid: TypeId) -> bool using (FFI) {
-    if !fc2_type_is_valid(v2, tid) {
+    let tv: Fc2TypeView = fc2_type_view(v2, tid);
+    if !tv.valid {
         return false;
     }
-    let tk: i64 = fmx_ast_tag(v2.types, tid.idx);
+    let tk: i64 = tv.kind;
     return tk == FC2_TY_STRUCT || tk == FC2_TY_ENUM || tk == FC2_TY_ARRAY || tk == FC2_TY_SLICE || tk == FC2_TY_VECTOR;
 }
 
@@ -3264,28 +3265,30 @@ fn tv_fc2_type_byte_size(v2: FcoreV2Module, tid: TypeId) -> i64 using (FFI) {
 }
 
 fn tv_fc2_type_is_unsigned(v2: FcoreV2Module, tid: TypeId) -> bool using (FFI) {
-    if !fc2_type_is_valid(v2, tid) {
+    let tv: Fc2TypeView = fc2_type_view(v2, tid);
+    if !tv.valid {
         return false;
     }
-    if fmx_ast_tag(v2.types, tid.idx) != FC2_TY_PRIM {
+    if tv.kind != FC2_TY_PRIM {
         return false;
     }
-    let prim: i64 = fmx_ast_a(v2.types, tid.idx);
+    let prim: i64 = tv.elem.idx;
     return prim == ABI_PRIM_U8 || prim == ABI_PRIM_U16 || prim == ABI_PRIM_U32 || prim == ABI_PRIM_U64 || prim == ABI_PRIM_USIZE;
 }
 
 fn tv_fc2_err_type_id(v2: FcoreV2Module, stream: i64, src: i64, err_tid: TypeId) -> i64 using (FFI) {
-    if !fc2_type_is_valid(v2, err_tid) {
+    let tv: Fc2TypeView = fc2_type_view(v2, err_tid);
+    if !tv.valid {
         return -1;
     }
-    let tk: i64 = fmx_ast_tag(v2.types, err_tid.idx);
+    let tk: i64 = tv.kind;
     if tk == FC2_TY_ENUM || tk == FC2_TY_STRUCT {
-        let name_pos: i64 = fmx_ast_a(v2.types, err_tid.idx);
+        let name_pos: i64 = tv.elem.idx;
         if name_pos >= 0 {
             return tv_ident_id(stream, src, name_pos);
         }
     }
-    let prim: i64 = fmx_ast_a(v2.types, err_tid.idx);
+    let prim: i64 = tv.elem.idx;
     if prim >= 0 {
         return 1000000 + prim + 1;
     }
@@ -3298,7 +3301,7 @@ fn tv_fc2_find_callee_idx(v2: FcoreV2Module, stream: i64, src: i64, name_tok: i6
     }
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
-        let fn_tok: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        let fn_tok: i64 = sym_id_idx(fc2_fn_view(v2, fn_id_new(fi)).name_sym);
         if fn_tok >= 0 && tok_eq_tok(stream, src, fn_tok, name_tok) {
             return fi;
         }
@@ -3400,8 +3403,9 @@ fn tv_emit_native_ret_slot_v3_module(stream: i64, src: i64, source_path: str, ou
             var n_calls: i64 = 0;
             var ei: i64 = 0;
             while ei < v2.n_exprs {
-                if fmx_ast_b(v2.expr_aux, ei) == fi && fmx_ast_tag(v2.exprs, ei) == FC2_EXPR_CALL {
-                    let c_tok: i64 = fmx_ast_tag(v2.expr_aux, ei);
+                let ev: Fc2ExprView = fc2_expr_view(v2, expr_id_new(ei));
+                if ev.fn_idx == fi && ev.op == FC2_EXPR_CALL {
+                    let c_tok: i64 = ev.aux;
                     let cfi: i64 = tv_fc2_find_callee_idx(v2, stream, src, c_tok);
                     if cfi >= 0 {
                         fmx_ast_push(calls, cfi, 0, 0, 0);
@@ -3655,17 +3659,19 @@ fn tv_emit_subk_bce_v3_module(stream: i64, src: i64, source_path: str, out: i64)
     var first_vc: bool = true;
     var ei: i64 = 0;
     while ei < v2.n_exprs {
-        if fmx_ast_tag(v2.exprs, ei) == FC2_EXPR_VSETVL {
-            let fn_idx: i64 = fc2_expr_fn_idx(v2, expr_id_new(ei));
-            let rem_id: i64 = fc2_expr_lhs(v2, expr_id_new(ei)).idx;
+        let ev: Fc2ExprView = fc2_expr_view(v2, expr_id_new(ei));
+        if ev.op == FC2_EXPR_VSETVL {
+            let fn_idx: i64 = ev.fn_idx;
+            let rem_id: i64 = ev.lhs.idx;
             var raw_bits: i64 = 0;
             var has_const: bool = false;
             var is_unsigned: bool = false;
-            if rem_id >= 0 && rem_id < v2.n_exprs {
-                let rtid: TypeId = fc2_expr_tid(v2, expr_id_new(rem_id));
+            let rev: Fc2ExprView = fc2_expr_view(v2, expr_id_new(rem_id));
+            if rev.valid {
+                let rtid: TypeId = rev.ty;
                 is_unsigned = tv_fc2_type_is_unsigned(v2, rtid);
-                if fmx_ast_tag(v2.exprs, rem_id) == FC2_EXPR_CONST_INT {
-                    raw_bits = fc2_expr_aux(v2, expr_id_new(rem_id));
+                if rev.op == FC2_EXPR_CONST_INT {
+                    raw_bits = rev.aux;
                     has_const = true;
                 }
             }
