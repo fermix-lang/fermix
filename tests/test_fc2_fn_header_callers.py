@@ -71,25 +71,32 @@ class TestFc2FnHeaderCallers(unittest.TestCase):
             + ", ".join(violations),
         )
 
-    def test_migrated_callers_use_fc2_fn_header_view(self) -> None:
-        for filename in MIGRATED_CALLERS:
+    def test_migrated_callers_use_o1_fn_subviews(self) -> None:
+        expected_calls = {
+            "checker.fmx": "fc2_fn_sig_aux_view(",
+            "checker_effects.fmx": "fc2_fn_span_view(",
+            "emit_async.fmx": "fc2_fn_span_view(",
+            "emit_lean.fmx": "fc2_fn_span_view(",
+        }
+        for filename, expected_call in expected_calls.items():
             code = _strip_comments((SRC_DIR / filename).read_text(encoding="utf-8"))
             self.assertIn(
-                "fc2_fn_header_view(",
+                expected_call,
                 code,
-                f"{filename} must use fc2_fn_header_view(",
+                f"{filename} must use {expected_call}",
             )
+            self.assertNotIn("fc2_fn_header_view(", code)
 
     def test_checker_wrappers_preserve_fail_closed_zero_default(self) -> None:
         checker_text = (SRC_DIR / "checker.fmx").read_text(encoding="utf-8")
         for fn_name, field in (
-            ("check_v2_fn_eff_mask", "hv.eff_mask"),
-            ("check_v2_fn_abi_flags", "hv.abi_flags"),
+            ("check_v2_fn_eff_mask", "sv.eff_mask"),
+            ("check_v2_fn_abi_flags", "sv.abi_flags"),
         ):
             body = _extract_fn_body(checker_text, fn_name)
             self.assertTrue(body, f"Missing {fn_name} in checker.fmx")
-            self.assertIn("fc2_fn_header_view(v2, fn_id_new(fi))", body)
-            self.assertIn("if !hv.valid", body)
+            self.assertIn("fc2_fn_sig_aux_view(v2, fn_id_new(fi))", body)
+            self.assertIn("if !sv.valid", body)
             self.assertIn("return 0;", body)
             self.assertIn(f"return {field};", body)
 
