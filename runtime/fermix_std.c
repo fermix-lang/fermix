@@ -1688,9 +1688,6 @@ int64_t fmx_ast_push(int64_t arena_h, int64_t tag, int64_t a, int64_t b, int64_t
 }
 
 int64_t fmx_ast_len(int64_t arena_h) {
-    if (arena_h <= 0) {
-        return -1;
-    }
     int locked = fmx_pool_lock();
     const FmxAstArena *arena = fmx_ast_pool_get_locked(arena_h);
     int64_t result = -1;
