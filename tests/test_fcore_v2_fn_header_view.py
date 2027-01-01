@@ -1,4 +1,4 @@
-"""Contract tests for Fc2FnHeaderView collapsing FcoreV2Module's 6 parallel fn-header tables."""
+"""Contract tests for O(1) sealed fn-table sub-views and sidecars replacing Fc2FnHeaderView."""
 
 import re
 import unittest
@@ -13,6 +13,15 @@ def _extract_struct_body(text: str, name: str) -> str:
     if not match:
         raise AssertionError(f"struct {name} not found in {FC2_PATH}")
     return match.group(1)
+
+
+def _extract_struct_fields(body: str) -> list[str]:
+    fields: list[str] = []
+    for line in body.splitlines():
+        clean = line.split("//", 1)[0].strip()
+        if clean.startswith("pub "):
+            fields.append(clean.rstrip(","))
+    return fields
 
 
 def _extract_fn_body(text: str, name: str) -> str:
@@ -36,85 +45,86 @@ class TestFcoreV2FnHeaderView(unittest.TestCase):
     def setUp(self) -> None:
         self.text = FC2_PATH.read_text(encoding="utf-8")
 
-    def test_fn_header_view_struct_fields(self) -> None:
-        body = _extract_struct_body(self.text, "Fc2FnHeaderView")
-        required_fields = (
-            "valid: bool",
-            "fn_id: FnId",
-            "name_pos: i64",
-            "ret_type: TypeId",
-            "param_start: i64",
-            "param_count: i64",
-            "err_type: TypeId",
-            "eff_mask: i64",
-            "abi_flags: i64",
-            "lparen_pos: i64",
-            "body_lb: i64",
-            "body_end: i64",
-            "span_flags: i64",
-            "where_start: i64",
-            "where_end: i64",
-            "where_first: i64",
-            "where_count: i64",
-            "expr_body_kind: i64",
-            "body_blk: i64",
-            "hdr_id: i64",
-            "hdr_after_params: i64",
-            "hdr_flags: i64",
-            "hdr_res_ok: i64",
-            "hdr_res_err: i64",
-            "hdr_ret_tuple_pos: i64",
-            "hdr_body_pos: i64",
-            "hdr_body_end: i64",
-            "hdr_has_block_body: bool",
+    def test_fat_fn_header_view_removed(self) -> None:
+        self.assertNotIn("struct Fc2FnHeaderView", self.text)
+        self.assertNotIn("fn fc2_fn_header_view(", self.text)
+
+    def test_tiny_subview_structs_at_most_four_fields(self) -> None:
+        span_fields = _extract_struct_fields(_extract_struct_body(self.text, "Fc2FnSpanView"))
+        self.assertLessEqual(len(span_fields), 4)
+        self.assertEqual(
+            span_fields,
+            ["pub valid: bool", "pub lparen_pos: i64", "pub body_lb: i64", "pub body_end: i64"],
         )
-        for field in required_fields:
-            self.assertIn(field, body, f"Missing field '{field}' in Fc2FnHeaderView")
+        aux_fields = _extract_struct_fields(_extract_struct_body(self.text, "Fc2FnSigAuxView"))
+        self.assertLessEqual(len(aux_fields), 4)
+        self.assertEqual(
+            aux_fields,
+            ["pub valid: bool", "pub err_type: TypeId", "pub eff_mask: i64", "pub abi_flags: i64"],
+        )
 
-    def test_alignment_predicate_checks_all_parallel_tables(self) -> None:
+    def test_module_has_sealed_flag_and_dense_sidecars(self) -> None:
+        mod_body = _extract_struct_body(self.text, "FcoreV2Module")
+        self.assertIn("pub fn_to_hdr: i64", mod_body)
+        self.assertIn("pub fn_to_body_blk: i64", mod_body)
+        self.assertIn("pub fn_tables_sealed: bool", mod_body)
+
+        new_body = _extract_fn_body(self.text, "fc2_module_new")
+        self.assertIn("fn_to_hdr: fmx_ast_new()", new_body)
+        self.assertIn("fn_to_body_blk: fmx_ast_new()", new_body)
+        self.assertIn("fn_tables_sealed: false", new_body)
+
+        free_body = _extract_fn_body(self.text, "fc2_module_free")
+        self.assertIn("fmx_ast_free(m.fn_to_hdr)", free_body)
+        self.assertIn("fmx_ast_free(m.fn_to_body_blk)", free_body)
+
+        build_body = _extract_fn_body(self.text, "fcore_v2_build")
+        self.assertIn("fmx_ast_push(m.fn_to_hdr,", build_body)
+        self.assertIn("fmx_ast_push(m.fn_to_body_blk,", build_body)
+        self.assertIn("m.fn_tables_sealed = fc2_fn_tables_aligned(m);", build_body)
+
+    def test_alignment_predicate_rejects_zero_handles_and_overflow(self) -> None:
         body = _extract_fn_body(self.text, "fc2_fn_tables_aligned")
-        for token in (
-            "m.n_fn_sigs",
-            "m.n_fn_params",
-            "m.n_fn_hdrs",
-            "m.n_fn_body_blks",
-            "m.n_where_clauses",
-            "m.fn_sigs",
-            "m.fn_sig_aux",
-            "m.fn_params",
-            "m.fn_spans",
-            "m.fn_where_spans",
-            "m.fn_body_expr_kind",
-            "m.fn_hdr_a",
-            "m.fn_hdr_b",
-            "m.fn_hdr_c",
-            "m.fn_body_blks",
+        for handle in (
+            "m.fn_sigs <= 0",
+            "m.fn_sig_aux <= 0",
+            "m.fn_params <= 0",
+            "m.fn_spans <= 0",
+            "m.fn_where_spans <= 0",
+            "m.fn_body_expr_kind <= 0",
+            "m.fn_body_blks <= 0",
+            "m.fn_hdr_a <= 0",
+            "m.fn_hdr_b <= 0",
+            "m.fn_hdr_c <= 0",
+            "m.fn_to_hdr <= 0",
+            "m.fn_to_body_blk <= 0",
         ):
-            self.assertIn(token, body, f"fc2_fn_tables_aligned missing check for {token}")
+            self.assertIn(handle, body, f"Missing <= 0 handle check: {handle}")
+        self.assertNotIn("pstart + pcount", body)
+        self.assertNotIn("wfirst + wcount", body)
+        self.assertIn("pstart > m.n_fn_params || pcount > m.n_fn_params - pstart", body)
+        self.assertIn("wfirst > m.n_where_clauses || wcount > m.n_where_clauses - wfirst", body)
 
-    def test_fn_header_view_fails_closed_and_covers_all_arrays(self) -> None:
-        body = _extract_fn_body(self.text, "fc2_fn_header_view")
-        # Fail-closed guard: bounds check + alignment check + invalid sentinel return.
-        self.assertIn("id.idx < 0 || id.idx >= m.n_fn_sigs", body)
-        self.assertIn("!fc2_fn_tables_aligned(m)", body)
-        self.assertIn("valid: false", body)
-        self.assertIn("fn_id: fn_id_none()", body)
-        self.assertIn("name_pos: -1", body)
-        self.assertIn("valid: true", body)
-        # Reads all 6 parallel function-header array groups.
-        for arr in (
-            "m.fn_sigs",
-            "m.fn_sig_aux",
-            "m.fn_spans",
-            "m.fn_where_spans",
-            "m.fn_body_expr_kind",
-            "m.fn_hdr_a",
-            "m.fn_hdr_b",
-            "m.fn_hdr_c",
-            "fc2_find_fn_hdr",
-            "fc2_find_fn_body_blk",
-        ):
-            self.assertIn(arr, body, f"fc2_fn_header_view missing read from {arr}")
+    def test_o1_subviews_and_sidecar_getters_check_sealed_not_loop(self) -> None:
+        span_body = _extract_fn_body(self.text, "fc2_fn_span_view")
+        self.assertIn("!m.fn_tables_sealed || id.idx < 0 || id.idx >= m.n_fn_sigs", span_body)
+        self.assertNotIn("fc2_fn_tables_aligned", span_body)
+        self.assertIn("lparen_pos: -1", span_body)
+        self.assertIn("body_lb: -1", span_body)
+        self.assertIn("body_end: -1", span_body)
+
+        aux_body = _extract_fn_body(self.text, "fc2_fn_sig_aux_view")
+        self.assertIn("!m.fn_tables_sealed || id.idx < 0 || id.idx >= m.n_fn_sigs", aux_body)
+        self.assertNotIn("fc2_fn_tables_aligned", aux_body)
+        self.assertIn("eff_mask: 0", aux_body)
+        self.assertIn("abi_flags: 0", aux_body)
+        self.assertIn("err_type: type_id_none()", aux_body)
+
+        for getter, arena in (("fc2_fn_to_hdr", "m.fn_to_hdr"), ("fc2_fn_to_body_blk", "m.fn_to_body_blk")):
+            gbody = _extract_fn_body(self.text, getter)
+            self.assertIn("!m.fn_tables_sealed || id.idx < 0 || id.idx >= m.n_fn_sigs", gbody)
+            self.assertIn("return -1;", gbody)
+            self.assertIn(arena, gbody)
 
 
 if __name__ == "__main__":
