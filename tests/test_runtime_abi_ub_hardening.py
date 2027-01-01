@@ -3,15 +3,35 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = ROOT / "runtime"
-SCRATCH_DIR = Path("/tmp/wt_abi")
-GCC16 = Path.home() / "tools" / "gcc16" / "bin" / "gcc"
-GXX16 = Path.home() / "tools" / "gcc16" / "bin" / "g++"
+SCRATCH_DIR = Path(tempfile.gettempdir()) / "fermix_test_runtime_abi_ub"
+
+
+def _resolve_tool(env_var: str, local_rel: Path, fallbacks: tuple[str, ...]) -> Path:
+    if os.environ.get(env_var):
+        found = shutil.which(os.environ[env_var])
+        if found:
+            return Path(found)
+        return Path(os.environ[env_var])
+    local = Path.home() / local_rel
+    if local.exists():
+        return local
+    for name in fallbacks:
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return local
+
+
+GCC16 = _resolve_tool("CC", Path("tools/gcc16/bin/gcc"), ("gcc", "cc", "clang"))
+GXX16 = _resolve_tool("CXX", Path("tools/gcc16/bin/g++"), ("g++", "c++", "clang++"))
 
 HARNESS_SRC = r"""
 #include "fermix_abi.h"
