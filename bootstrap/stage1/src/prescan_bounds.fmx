@@ -681,21 +681,20 @@ fn is_removed_arith_alias(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn is_fixed_arith_int_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if unsigned_fixed_bits_at(toks, src, pos) > 0 {
+        return true;
+    }
     return tok_is_kw(toks, src, pos, "i8")
         || tok_is_kw(toks, src, pos, "i16")
         || tok_is_kw(toks, src, pos, "i32")
-        || tok_is_kw(toks, src, pos, "i64")
-        || tok_is_kw(toks, src, pos, "u8")
-        || tok_is_kw(toks, src, pos, "u16")
-        || tok_is_kw(toks, src, pos, "u32")
-        || tok_is_kw(toks, src, pos, "u64");
+        || tok_is_kw(toks, src, pos, "i64");
 }
 
 fn unsigned_fixed_bits_at(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if tok_is_kw(toks, src, pos, "u8") { return 8; }
-    if tok_is_kw(toks, src, pos, "u16") { return 16; }
-    if tok_is_kw(toks, src, pos, "u32") { return 32; }
-    if tok_is_kw(toks, src, pos, "u64") { return 64; }
+    let bits: i64 = bitset_backing_bits(toks, src, pos);
+    if bits > 0 {
+        return bits;
+    }
     return 0;
 }
 
