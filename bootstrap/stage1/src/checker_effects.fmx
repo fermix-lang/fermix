@@ -868,6 +868,133 @@ fn cap_enclosing_fn_using_pos(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i6
     return best_using;
 }
 
+fn cfn_is_capturing_closure_pos(cl_out: i64, cl_meta: i64, cl_n: i64, pos: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < cl_n {
+        if fmx_ast_tag(cl_out, i) == pos {
+            let meta_idx: i64 = fmx_ast_c(cl_out, i);
+            return fmx_ast_c(cl_meta, meta_idx) > 0;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn cfn_check_fn_body_range(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    start: i64,
+    end: i64,
+    cl_out: i64,
+    cl_meta: i64,
+    cl_n: i64,
+    cap_env: i64,
+    inout cap_head: i64,
+    cfn_env: i64,
+    inout cfn_head: i64,
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = start;
+    while p < end {
+        if fc2_is_lbrace_at(toks, p) {
+            let rb: i64 = fc2_skip_lbrace_group(toks, p);
+            let saved_cap: i64 = cap_head;
+            let saved_cfn: i64 = cfn_head;
+            if rb > p + 1 && rb <= end {
+                errs += cfn_check_fn_body_range(toks, src, diag_out, p + 1, rb - 1, cl_out, cl_meta, cl_n, cap_env, inout cap_head, cfn_env, inout cfn_head);
+            }
+            cap_head = saved_cap;
+            cfn_head = saved_cfn;
+            if rb > p {
+                p = rb;
+            } else {
+                p += 1;
+            }
+            continue;
+        }
+        if ce_is_let_or_var(toks, src, p) && p + 2 < end && fc2_is_ident_at(toks, p + 1) {
+            let name_pos: i64 = p + 1;
+            let na: i64 = fmx_ast_a(toks, name_pos);
+            let nb: i64 = fmx_ast_b(toks, name_pos);
+            var is_cfn_type: bool = false;
+            var eq_pos: i64 = -1;
+            if fc2_is_colon_at(toks, name_pos + 1) {
+                is_cfn_type = is_extern_c_fn_ptr_type(toks, src, name_pos + 2);
+            }
+            var s: i64 = name_pos + 1;
+            while s < end {
+                if fc2_is_semi_at(toks, s) || fc2_is_lbrace_at(toks, s) || fc2_is_rbrace_at(toks, s) {
+                    break;
+                }
+                if fc2_is_eq_at(toks, s) {
+                    eq_pos = s;
+                    break;
+                }
+                s += 1;
+            }
+            if is_cfn_type {
+                cfn_head = fmx_ast_push(cfn_env, 1, na, nb, cfn_head);
+            }
+            if eq_pos >= 0 && eq_pos + 1 < end {
+                let rhs_pos: i64 = eq_pos + 1;
+                if cfn_is_capturing_closure_pos(cl_out, cl_meta, cl_n, rhs_pos) {
+                    cap_head = fmx_ast_push(cap_env, 1, na, nb, cap_head);
+                } else if fc2_is_ident_at(toks, rhs_pos) && (rhs_pos + 1 >= end || fc2_is_semi_at(toks, rhs_pos + 1)) {
+                    let ra: i64 = fmx_ast_a(toks, rhs_pos);
+                    let rb_tok: i64 = fmx_ast_b(toks, rhs_pos);
+                    if env_lookup(cap_env, src, cap_head, ra, rb_tok) == 1 {
+                        if is_cfn_type {
+                            emit_diag_with_hint(diag_out, src, toks, rhs_pos, "E1006", -1, "capturing closure cannot coerce to stateless `extern \"C\" fn(...)` pointer", "remove captured variables or use `fn(...)` / `sink fn(...)` instead");
+                            errs += 1;
+                        }
+                        cap_head = fmx_ast_push(cap_env, 1, na, nb, cap_head);
+                    } else {
+                        cap_head = fmx_ast_push(cap_env, 0, na, nb, cap_head);
+                    }
+                } else {
+                    cap_head = fmx_ast_push(cap_env, 0, na, nb, cap_head);
+                }
+                p = eq_pos + 1;
+                continue;
+            }
+            p = name_pos + 1;
+            continue;
+        }
+        if fc2_is_ident_at(toks, p) && p + 2 < end && fc2_is_eq_at(toks, p + 1) && (p == start || (!ce_is_let_or_var(toks, src, p - 1) && !fc2_is_dot_at(toks, p - 1))) {
+            let la: i64 = fmx_ast_a(toks, p);
+            let lb_tok: i64 = fmx_ast_b(toks, p);
+            let rhs_pos: i64 = p + 2;
+            let lhs_is_cfn: bool = env_lookup(cfn_env, src, cfn_head, la, lb_tok) == 1;
+            if cfn_is_capturing_closure_pos(cl_out, cl_meta, cl_n, rhs_pos) {
+                if lhs_is_cfn {
+                    emit_diag_with_hint(diag_out, src, toks, rhs_pos, "E1006", -1, "capturing closure cannot coerce to stateless `extern \"C\" fn(...)` pointer", "remove captured variables or use `fn(...)` / `sink fn(...)` instead");
+                    errs += 1;
+                }
+                cap_head = fmx_ast_push(cap_env, 1, la, lb_tok, cap_head);
+            } else if fc2_is_ident_at(toks, rhs_pos) && (rhs_pos + 1 >= end || fc2_is_semi_at(toks, rhs_pos + 1)) {
+                let ra: i64 = fmx_ast_a(toks, rhs_pos);
+                let rb_tok: i64 = fmx_ast_b(toks, rhs_pos);
+                if env_lookup(cap_env, src, cap_head, ra, rb_tok) == 1 {
+                    if lhs_is_cfn {
+                        emit_diag_with_hint(diag_out, src, toks, rhs_pos, "E1006", -1, "capturing closure cannot coerce to stateless `extern \"C\" fn(...)` pointer", "remove captured variables or use `fn(...)` / `sink fn(...)` instead");
+                        errs += 1;
+                    }
+                    cap_head = fmx_ast_push(cap_env, 1, la, lb_tok, cap_head);
+                } else {
+                    cap_head = fmx_ast_push(cap_env, 0, la, lb_tok, cap_head);
+                }
+            } else {
+                cap_head = fmx_ast_push(cap_env, 0, la, lb_tok, cap_head);
+            }
+            p = rhs_pos;
+            continue;
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 fn check_extern_c_fn_ptr_captures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     let cl_out: i64 = fmx_ast_new();
     let cl_meta: i64 = fmx_ast_new();
@@ -877,12 +1004,14 @@ fn check_extern_c_fn_ptr_captures(v2: FcoreV2Module, toks: i64, src: i64, diag_o
     var ignore_errs: i64 = 0;
     let cl_n: i64 = core_collect_module_closures_v2(v2, toks, src, cl_out, cl_meta, cl_ranges, cl_params, cl_caps, -1, inout ignore_errs);
     var errs: i64 = 0;
+    var has_any_cap: bool = false;
     var i: i64 = 0;
     while i < cl_n {
         let cl_pos: i64 = fmx_ast_tag(cl_out, i);
         let meta_idx: i64 = fmx_ast_c(cl_out, i);
         let cap_n: i64 = fmx_ast_c(cl_meta, meta_idx);
         if cap_n > 0 {
+            has_any_cap = true;
             var is_cfn_coercion: bool = false;
             let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, cl_pos);
             if exp_sig >= 2 && is_extern_c_fn_ptr_type(toks, src, exp_sig - 2) {
@@ -910,6 +1039,38 @@ fn check_extern_c_fn_ptr_captures(v2: FcoreV2Module, toks: i64, src: i64, diag_o
             }
         }
         i += 1;
+    }
+    if has_any_cap {
+        let cap_env: i64 = fmx_ast_new();
+        let cfn_env: i64 = fmx_ast_new();
+        var hi: i64 = 0;
+        while hi < v2.n_fn_hdrs {
+            if !fc2_fn_hdr_is_subscript(v2, hi) && fc2_fn_hdr_has_block_body(v2, hi) {
+                let lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
+                let rb: i64 = fc2_fn_hdr_body_end(v2, hi);
+                var fn_has_cap: bool = false;
+                var ci: i64 = 0;
+                while ci < cl_n {
+                    let cl_pos: i64 = fmx_ast_tag(cl_out, ci);
+                    if cl_pos > lb && cl_pos < rb {
+                        let meta_idx: i64 = fmx_ast_c(cl_out, ci);
+                        if fmx_ast_c(cl_meta, meta_idx) > 0 {
+                            fn_has_cap = true;
+                            break;
+                        }
+                    }
+                    ci += 1;
+                }
+                if fn_has_cap && rb > lb + 1 {
+                    var cap_head: i64 = -1;
+                    var cfn_head: i64 = -1;
+                    errs += cfn_check_fn_body_range(toks, src, diag_out, lb + 1, rb, cl_out, cl_meta, cl_n, cap_env, inout cap_head, cfn_env, inout cfn_head);
+                }
+            }
+            hi += 1;
+        }
+        fmx_ast_free(cfn_env);
+        fmx_ast_free(cap_env);
     }
     fmx_ast_free(cl_caps);
     fmx_ast_free(cl_params);
