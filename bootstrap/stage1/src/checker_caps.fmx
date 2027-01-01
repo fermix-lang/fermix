@@ -1143,16 +1143,16 @@ fn check_cap_body_range(
             if !has_flag_ffi(flags) {
                 let etag: i64 = env_lookup(ext_env, src, ext_head, qa, qb);
                 if etag == 1 {
-                    emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `extern \"C\"` function `", q, "` requires `using (FFI)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2004", name_pos, "call to `extern \"C\"` function `", q, "` requires `using (FFI)`", "add `using (FFI)` after the enclosing function's return type");
                     errs += 1;
                 }
             }
             if (is_direct_call || is_generic_call) && cap_slice_eq(src, qa, qb - qa, "vsetvl") && !has_flag_simd(flags) {
-                emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+                emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `vsetvl` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard", "add `using (Simd)` to the function signature or guard with `if @cpu_has(...)`");
                 errs += 1;
             }
             if (is_direct_call || is_generic_call) && cap_slice_eq(src, qa, qb - qa, "simd_chunks") && !has_flag_simd(flags) {
-                emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `simd_chunks` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard");
+                emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `simd_chunks` (`", q, "`) requires `using (Simd)` or `if @cpu_has(...)` guard", "add `using (Simd)` to the function signature or guard with `if @cpu_has(...)`");
                 errs += 1;
             }
             var cf: i64 = env_lookup(cap_env, src, cap_head, qa, qb);
@@ -1171,39 +1171,39 @@ fn check_cap_body_range(
             }
             if cf > 0 {
                 if has_flag_ffi(cf) && !has_flag_ffi(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2004", name_pos, "call to `using (FFI)` function `", q, "` requires `using (FFI)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2004", name_pos, "call to `using (FFI)` function `", q, "` requires `using (FFI)`", "add `using (FFI)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_raw_mem(cf) && !has_flag_raw_mem(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Mem)` function `", q, "` requires `using (Mem)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Mem)` function `", q, "` requires `using (Mem)`", "add `using (Mem)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_asm(cf) && !has_flag_asm(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Asm)` function `", q, "` requires `using (Asm)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Asm)` function `", q, "` requires `using (Asm)`", "add `using (Asm)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_spawn(cf) && !has_flag_spawn(flags) && !is_spawn_callee(toks, src, q) {
-                    emit_diag_ident(diag_out, src, toks, q, "E5002", name_pos, "call to `using (Spawn)` function `", q, "` requires `using (Spawn)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E5002", name_pos, "call to `using (Spawn)` function `", q, "` requires `using (Spawn)`", "add `using (Spawn)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_simd(cf) && !has_flag_simd(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Simd)` function `", q, "` requires `using (Simd)` or `if @cpu_has(...)` guard");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Simd)` function `", q, "` requires `using (Simd)` or `if @cpu_has(...)` guard", "add `using (Simd)` to the function signature or guard with `if @cpu_has(...)`");
                     errs += 1;
                 }
                 if has_flag_alloc(cf) && !has_flag_alloc(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Alloc)` function `", q, "` requires `using (Alloc)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (Alloc)` function `", q, "` requires `using (Alloc)`", "add `using (Alloc)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_io(cf) && !has_flag_io(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (IO)` function `", q, "` requires `using (IO)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (IO)` function `", q, "` requires `using (IO)`", "add `using (IO)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_fs(cf) && !has_flag_fs(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (FsCap)` function `", q, "` requires `using (FsCap)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (FsCap)` function `", q, "` requires `using (FsCap)`", "add `using (FsCap)` after the enclosing function's return type");
                     errs += 1;
                 }
                 if has_flag_net(cf) && !has_flag_net(flags) {
-                    emit_diag_ident(diag_out, src, toks, q, "E2007", name_pos, "call to `using (NetCap)` function `", q, "` requires `using (NetCap)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, q, "E2007", name_pos, "call to `using (NetCap)` function `", q, "` requires `using (NetCap)`", "add `using (NetCap)` after the enclosing function's return type");
                     errs += 1;
                 }
             }
@@ -2040,7 +2040,7 @@ fn nu_chk_body(
                                 env_node = nu_chk_env_lookup_by_type(env_pool, env_top, toks, src, req_type_tok);
                             }
                             if env_node < 0 {
-                                emit_diag_ident(diag_out, src, toks, p, "E2001", cur_fn_name, "missing required named capability `", req_name_tok, "` for call");
+                                emit_diag_ident_with_hint(diag_out, src, toks, p, "E2001", cur_fn_name, "missing required named capability `", req_name_tok, "` for call", "declare the capability in `using(...)` or provide it via `with(...)`");
                                 errs += 1;
                             } else {
                                 let eflags: i64 = fmx_ast_tag(env_pool, env_node);
@@ -2048,11 +2048,11 @@ fn nu_chk_body(
                                 let got_from_with: i64 = (eflags / 2) % 2;
                                 let env_var_tok: i64 = fmx_ast_b(env_pool, env_node);
                                 if req_inout == 1 && got_inout == 0 {
-                                    emit_diag_ident(diag_out, src, toks, p, "E2001", cur_fn_name, "capability `", req_name_tok, "` requires explicit `inout` at provider/call site");
+                                    emit_diag_ident_with_hint(diag_out, src, toks, p, "E2001", cur_fn_name, "capability `", req_name_tok, "` requires explicit `inout` at provider/call site", "declare the capability as `inout name: Type` in `using(...)` or `with(...)`");
                                     errs += 1;
                                 } else if req_inout == 1 && got_inout == 1 && env_var_tok >= 0 && got_from_with != 0 {
                                     if nu_chk_call_has_inout_arg(toks, src, p + 2, cp_rp, env_var_tok) {
-                                        emit_diag_ident(diag_out, src, toks, p, "E1003", cur_fn_name, "conflicting explicit `inout` and implicit capability alias of `", env_var_tok, "`");
+                                        emit_diag_ident_with_hint(diag_out, src, toks, p, "E1003", cur_fn_name, "conflicting explicit `inout` and implicit capability alias of `", env_var_tok, "`", "pass the value either via `with(...)` capability binding or as an explicit `inout` argument, not both");
                                         errs += 1;
                                     }
                                 }
@@ -2278,7 +2278,7 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
             while ccur >= 0 {
                 let cname_tok: i64 = fmx_ast_a(cap_pool, ccur);
                 if !nu_chk_is_cap_used(used_pool, used_head, toks, src, fid, cname_tok) {
-                    emit_diag_ident(diag_out, src, toks, cname_tok, "E2008", fn_name_tok, "unused named capability `", cname_tok, "` declared in `using(...)`");
+                    emit_diag_ident_with_hint(diag_out, src, toks, cname_tok, "E2008", fn_name_tok, "unused named capability `", cname_tok, "` declared in `using(...)`", "remove the unused capability from `using(...)`");
                     errs += 1;
                 }
                 ccur = fmx_ast_c(cap_pool, ccur);

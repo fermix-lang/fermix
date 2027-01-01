@@ -287,5 +287,201 @@ fn main() -> i64 {
         )
 
 
+    def test_expanded_single_spelling_e1005_fix_ids(self) -> None:
+        cases = [
+            (
+                "legacy_colon_colon",
+                """\
+mod Foo {
+    pub fn bar() -> i64 { return 1; }
+}
+fn main() -> i64 {
+    return Foo::bar();
+}
+""",
+                "E1005",
+                "use_dot_separator",
+            ),
+            (
+                "rust_ptr_mut",
+                """\
+fn take(p: *mut i64) -> i64 {
+    return 0;
+}
+fn main() -> i64 {
+    return 0;
+}
+""",
+                "E1005",
+                "use_star_var_pointer",
+            ),
+            (
+                "go_slice_type",
+                """\
+fn take(s: []i64) -> i64 {
+    return 0;
+}
+fn main() -> i64 {
+    return 0;
+}
+""",
+                "E1005",
+                "use_slice_bracket_type",
+            ),
+            (
+                "bare_void",
+                """\
+fn f() -> void {
+    return;
+}
+fn main() -> i64 {
+    f();
+    return 0;
+}
+""",
+                "E1005",
+                "replace_void_with_unit",
+            ),
+        ]
+        for label, src, expected_code, expected_fix_id in cases:
+            with self.subTest(case=label):
+                js = _run_check(self.compiler, src, json_format=True)
+                self.assertNotEqual(js.returncode, 0, js.stdout + js.stderr)
+                diags = _parse_json_diags(js)
+                matched = [
+                    d
+                    for d in diags
+                    if d["code"] == expected_code and d["fix_id"] == expected_fix_id
+                ]
+                self.assertTrue(
+                    matched,
+                    f"expected ({expected_code}, {expected_fix_id}), got: {diags}",
+                )
+
+    def test_expanded_checker_type_and_cap_fix_ids_and_hints(self) -> None:
+        cases = [
+            (
+                "int_literal_out_of_range",
+                """\
+fn main() -> i64 {
+    let x: u8 = 300;
+    return x as i64;
+}
+""",
+                "E1006",
+                "fit_int_literal_to_type",
+                "target range",
+            ),
+            (
+                "implicit_narrowing",
+                """\
+fn take_u8(x: u8) -> i64 {
+    return x as i64;
+}
+fn main() -> i64 {
+    let big: i64 = 10;
+    return take_u8(big);
+}
+""",
+                "E1006",
+                "add_explicit_as_cast",
+                "explicit cast",
+            ),
+            (
+                "immutable_let_assign",
+                """\
+fn main() -> i64 {
+    let x: i64 = 1;
+    x = 2;
+    return x;
+}
+""",
+                "E1008",
+                "declare_var_for_mutation",
+                "",
+            ),
+            (
+                "unscoped_raw",
+                """\
+fn main() -> i64 {
+    raw {
+        let x: i64 = 1;
+    }
+    return 0;
+}
+""",
+                "E2006",
+                "scope_raw_with_capability",
+                "",
+            ),
+            (
+                "await_outside_async",
+                """\
+async fn work() -> i64 {
+    return 1;
+}
+fn main() -> i64 {
+    return work().await;
+}
+""",
+                "E5006",
+                "mark_fn_async",
+                "",
+            ),
+        ]
+        for label, src, expected_code, expected_fix_id, hint_substr in cases:
+            with self.subTest(case=label):
+                js = _run_check(self.compiler, src, json_format=True)
+                self.assertNotEqual(js.returncode, 0, js.stdout + js.stderr)
+                diags = _parse_json_diags(js)
+                matched = [
+                    d
+                    for d in diags
+                    if d["code"] == expected_code and d["fix_id"] == expected_fix_id
+                ]
+                self.assertTrue(
+                    matched,
+                    f"expected ({expected_code}, {expected_fix_id}), got: {diags}",
+                )
+                if hint_substr:
+                    self.assertIn(
+                        hint_substr,
+                        matched[0]["hint"],
+                        f"expected hint containing {hint_substr!r}, got: {matched[0]}",
+                    )
+
+    def test_expanded_capability_hints_non_empty(self) -> None:
+        # Missing capability on extern/FFI call
+        src_missing_cap = """\
+extern "C" fn puts(s: str) -> i64;
+fn main() -> i64 {
+    return puts("hi");
+}
+"""
+        js = _run_check(self.compiler, src_missing_cap, json_format=True)
+        self.assertNotEqual(js.returncode, 0, js.stdout + js.stderr)
+        diags = _parse_json_diags(js)
+        cap_diags = [d for d in diags if d["code"] in ("E2001", "E2004", "E2007")]
+        self.assertTrue(cap_diags, f"expected capability diag, got: {diags}")
+        self.assertEqual(cap_diags[0]["fix_id"], "add_missing_capability")
+        self.assertTrue(cap_diags[0]["hint"], f"expected non-empty hint: {cap_diags[0]}")
+
+        # Unused named capability -> E2008
+        src_unused_cap = """\
+fn helper() -> i64 using (FFI) {
+    return 1;
+}
+fn main() -> i64 {
+    return 0;
+}
+"""
+        js2 = _run_check(self.compiler, src_unused_cap, json_format=True)
+        diags2 = _parse_json_diags(js2) if (js2.stdout.strip() or js2.stderr.strip()) else []
+        unused = [d for d in diags2 if d["code"] == "E2008"]
+        if unused:
+            self.assertEqual(unused[0]["fix_id"], "remove_unused_capability")
+            self.assertTrue(unused[0]["hint"], f"expected non-empty hint: {unused[0]}")
+
+
 if __name__ == "__main__":
     unittest.main()
