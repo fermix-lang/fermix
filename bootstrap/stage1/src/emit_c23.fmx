@@ -538,17 +538,44 @@ fn emit_simd_binop_fn(v2: FcoreV2Module, out: i64, tid: TypeId, lanes: i64, elem
 
 fn emit_cpu_has_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     if (v2.scan_flags & FC2_SCAN_CPU_HAS) == 0 { return; }
-    fmx_str_push_cstr(out, "#ifndef FMX_CPU_HAS_HELPERS\n#define FMX_CPU_HAS_HELPERS\n");
-    fmx_str_push_cstr(out, "#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))\n#define FMX_X86_CPU_HAS(f) (__builtin_cpu_init(), __builtin_cpu_supports(f) != 0)\n#else\n#define FMX_X86_CPU_HAS(f) false\n#endif\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx2(void) {\n#if defined(__AVX2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx2\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx(void) {\n#if defined(__AVX__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sse2(void) {\n#if defined(__SSE2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"sse2\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx512f(void) {\n#if defined(__AVX512F__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx512f\");\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_neon(void) {\n#if defined(__ARM_NEON) || defined(__aarch64__)\n    return true;\n#else\n    return false;\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_rvv(void) {\n#if defined(__riscv_vector)\n    return true;\n#else\n    return false;\n#endif\n}\n");
-    fmx_str_push_cstr(out, "#if defined(__aarch64__) && defined(__linux__) && (!defined(__STDC_HOSTED__) || __STDC_HOSTED__ == 1)\n#include <sys/auxv.h>\n#if defined(__has_include)\n#if __has_include(<asm/hwcap.h>)\n#include <asm/hwcap.h>\n#endif\n#endif\n#ifndef AT_HWCAP\n#define AT_HWCAP 16\n#endif\n#ifndef AT_HWCAP2\n#define AT_HWCAP2 26\n#endif\n#ifndef HWCAP_SVE\n#define HWCAP_SVE (1UL << 22)\n#endif\n#ifndef HWCAP2_SVE2\n#define HWCAP2_SVE2 (1UL << 1)\n#endif\n#define FMX_AARCH64_HWCAP_HAS(cap, bit) ((getauxval((unsigned long)(cap)) & (unsigned long)(bit)) != 0UL)\n#else\n#define FMX_AARCH64_HWCAP_HAS(cap, bit) false\n#endif\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve(void) {\n#if defined(__ARM_FEATURE_SVE)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP, HWCAP_SVE);\n#endif\n}\n");
-    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve2(void) {\n#if defined(__ARM_FEATURE_SVE2)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP2, HWCAP2_SVE2);\n#endif\n}\n");
+    fmx_str_push_cstr(out, "#ifndef FMX_CPU_HAS_HELPERS\n");
+    fmx_str_push_cstr(out, "#define FMX_CPU_HAS_HELPERS\n");
+    fmx_str_push_cstr(out, "#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))\n");
+    fmx_str_push_cstr(out, "#define FMX_X86_CPU_HAS(f) (__builtin_cpu_init(), __builtin_cpu_supports(f) != 0)\n");
+    fmx_str_push_cstr(out, "#else\n");
+    fmx_str_push_cstr(out, "#define FMX_X86_CPU_HAS(f) false\n");
+    fmx_str_push_cstr(out, "#endif\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx2(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__AVX2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx2\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__AVX__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sse2(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__SSE2__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"sse2\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_avx512f(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__AVX512F__)\n    return true;\n#else\n    return FMX_X86_CPU_HAS(\"avx512f\");\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_neon(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n    return true;\n#else\n    return false;\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_rvv(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__riscv_vector)\n    return true;\n#else\n    return false;\n#endif\n}\n");
+    fmx_str_push_cstr(out, "#if defined(__aarch64__) && defined(__linux__) && (!defined(__STDC_HOSTED__) || __STDC_HOSTED__ == 1)\n");
+    fmx_str_push_cstr(out, "#include <sys/auxv.h>\n");
+    fmx_str_push_cstr(out, "#if defined(__has_include)\n");
+    fmx_str_push_cstr(out, "#if __has_include(<asm/hwcap.h>)\n");
+    fmx_str_push_cstr(out, "#include <asm/hwcap.h>\n");
+    fmx_str_push_cstr(out, "#endif\n");
+    fmx_str_push_cstr(out, "#endif\n");
+    fmx_str_push_cstr(out, "#ifndef AT_HWCAP\n#define AT_HWCAP 16\n#endif\n");
+    fmx_str_push_cstr(out, "#ifndef AT_HWCAP2\n#define AT_HWCAP2 26\n#endif\n");
+    fmx_str_push_cstr(out, "#ifndef HWCAP_SVE\n#define HWCAP_SVE (1UL << 22)\n#endif\n");
+    fmx_str_push_cstr(out, "#ifndef HWCAP2_SVE2\n#define HWCAP2_SVE2 (1UL << 1)\n#endif\n");
+    fmx_str_push_cstr(out, "#define FMX_AARCH64_HWCAP_HAS(cap, bit) ((getauxval((unsigned long)(cap)) & (unsigned long)(bit)) != 0UL)\n");
+    fmx_str_push_cstr(out, "#else\n");
+    fmx_str_push_cstr(out, "#define FMX_AARCH64_HWCAP_HAS(cap, bit) false\n");
+    fmx_str_push_cstr(out, "#endif\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__ARM_FEATURE_SVE)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP, HWCAP_SVE);\n#endif\n}\n");
+    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_cpu_has_sve2(void) {\n");
+    fmx_str_push_cstr(out, "#if defined(__ARM_FEATURE_SVE2)\n    return true;\n#else\n    return FMX_AARCH64_HWCAP_HAS(AT_HWCAP2, HWCAP2_SVE2);\n#endif\n}\n");
     fmx_str_push_cstr(out, "#endif\n\n");
 }
 
@@ -558,7 +585,9 @@ fn emit_vla_helpers_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     // Guarantees 0 when rem <= 0 (or 0u) and 1 <= vl <= rem when rem > 0 for zero-tail FMX_RESTRICT slice loops.
     fmx_str_push_cstr(out, "#ifndef FMX_VLA_HELPERS\n#define FMX_VLA_HELPERS\n");
     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE size_t __fmx_vsetvl_u(uint64_t r) {\n");
-    fmx_str_push_cstr(out, "    if (r == 0u) { return 0u; }\n");
+    fmx_str_push_cstr(out, "    if (r == 0u) {\n");
+    fmx_str_push_cstr(out, "        return 0u;\n");
+    fmx_str_push_cstr(out, "    }\n");
     fmx_str_push_cstr(out, "#if defined(__riscv_vector)\n");
     fmx_str_push_cstr(out, "    size_t vl = 0u;\n");
     fmx_str_push_cstr(out, "    size_t req = r > (uint64_t)SIZE_MAX ? (size_t)SIZE_MAX : (size_t)r;\n");
@@ -628,22 +657,22 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
             fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "(");
             fc2_emit_vector_elem_c_type(v2, out, tid);
-            fmx_str_push_cstr(out, " x) { FmxSimd_");
+            fmx_str_push_cstr(out, " x) {\n    FmxSimd_");
             fc2_emit_vector_suffix(v2, out, tid);
-            fmx_str_push_cstr(out, " r; for (size_t i = 0; i < ");
+            fmx_str_push_cstr(out, " r;\n    for (size_t i = 0; i < ");
             fmx_str_push_i64(out, lanes);
-            fmx_str_push_cstr(out, "; i++) { r.lanes[i] = x; } return r; }\n");
+            fmx_str_push_cstr(out, "; i++) {\n        r.lanes[i] = x;\n    }\n    return r;\n}\n");
             fmx_str_push_cstr(out, "static FMX_INLINE ");
             fc2_emit_vector_elem_c_type(v2, out, tid);
             fmx_str_push_cstr(out, " fmx_simd_reduce_add_");
             fc2_emit_vector_suffix(v2, out, tid);
             fmx_str_push_cstr(out, "(FmxSimd_");
             fc2_emit_vector_suffix(v2, out, tid);
-            fmx_str_push_cstr(out, " a) { ");
+            fmx_str_push_cstr(out, " a) {\n    ");
             fc2_emit_vector_elem_c_type(v2, out, tid);
-            fmx_str_push_cstr(out, " r = 0; for (size_t i = 0; i < ");
+            fmx_str_push_cstr(out, " r = 0;\n    for (size_t i = 0; i < ");
             fmx_str_push_i64(out, lanes);
-            fmx_str_push_cstr(out, "; i++) { r += a.lanes[i]; } return r; }\n");
+            fmx_str_push_cstr(out, "; i++) {\n        r += a.lanes[i];\n    }\n    return r;\n}\n");
             emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "add", "+");
             emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "sub", "-");
             emit_simd_binop_fn(v2, out, tid, lanes, elem_bytes, "mul", "*");
@@ -687,14 +716,68 @@ fn emit_c_preamble_helpers_pruned(out: i64, ctx: i64, h: i64, a_u: i64, a_i0: i6
 
 fn emit_c_closure_typedefs_pruned(out: i64, h: i64) using (FFI) {
     if (h & PRL_H_CLOSURE) != 0 || (h & PRL_H_OWNED_CLOSURE) != 0 {
-        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n#define FMX_CLOSURE_DEFINED\n/* Type-erased callable code address (integer word paired with env). Cast via uintptr_t to the exact callee signature before calling. */\ntypedef struct { uintptr_t fn; void *env; } FmxClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n#endif\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_CLOSURE_DEFINED\n");
+        fmx_str_push_cstr(out, "#define FMX_CLOSURE_DEFINED\n");
+        fmx_str_push_cstr(out, "/* Type-erased callable code address (integer word paired with env).\n");
+        fmx_str_push_cstr(out, " * Cast via uintptr_t to the exact callee signature before calling. */\n");
+        fmx_str_push_cstr(out, "typedef struct { uintptr_t fn; void *env; } FmxClosure;\n");
+        fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n");
+        fmx_str_push_cstr(out, "_Static_assert(sizeof(FmxClosure) == 2 * sizeof(void *), \"closure pair must be 2 words\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxClosure, fn) == 0, \"FmxClosure fn offset\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxClosure, env) == sizeof(void *), \"FmxClosure env offset\");\n");
+        fmx_str_push_cstr(out, "#endif\n");
+        fmx_str_push_cstr(out, "#endif\n\n");
     }
     if (h & PRL_H_OWNED_CLOSURE) != 0 {
         abi_emit_abi_header_typedef(out);
-        fmx_str_push_cstr(out, "#ifndef FMX_OWNED_CLOSURE_DEFINED\n#define FMX_OWNED_CLOSURE_DEFINED\ntypedef struct FmxClosureVTable { FmxAbiHeader header; void (*drop)(void *env); } FmxClosureVTable;\ntypedef struct FmxOwnedClosure { void *env; const FmxClosureVTable *vtable; } FmxOwnedClosure;\n#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n_Static_assert(offsetof(FmxClosureVTable, header) == 0, \"FmxClosureVTable header offset\");\n_Static_assert(offsetof(FmxClosureVTable, drop) == 16, \"FmxClosureVTable drop offset\");\n_Static_assert(sizeof(FmxClosureVTable) == 16U + sizeof(void (*)(void *)), \"FmxClosureVTable base size\");\n_Static_assert(sizeof(FmxOwnedClosure) == 2 * sizeof(void *), \"owned closure must be 2 words\");\n_Static_assert(offsetof(FmxOwnedClosure, env) == 0, \"FmxOwnedClosure env offset\");\n_Static_assert(offsetof(FmxOwnedClosure, vtable) == sizeof(void *), \"FmxOwnedClosure vtable offset\");\n_Static_assert(_Alignof(FmxOwnedClosure) == _Alignof(void *), \"FmxOwnedClosure align\");\n#endif\nFMX_MAYBE_UNUSED static FMX_INLINE void __fmx_ocl_drop(FmxOwnedClosure *c) { if (c != NULL && c->env != NULL && c->vtable != NULL && c->vtable->drop != NULL) { c->vtable->drop(c->env); } if (c != NULL) { c->env = NULL; } }\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_OWNED_CLOSURE_DEFINED\n");
+        fmx_str_push_cstr(out, "#define FMX_OWNED_CLOSURE_DEFINED\n");
+        fmx_str_push_cstr(out, "typedef struct FmxClosureVTable {\n");
+        fmx_str_push_cstr(out, "    FmxAbiHeader header;\n");
+        fmx_str_push_cstr(out, "    void (*drop)(void *env);\n");
+        fmx_str_push_cstr(out, "} FmxClosureVTable;\n");
+        fmx_str_push_cstr(out, "typedef struct FmxOwnedClosure {\n");
+        fmx_str_push_cstr(out, "    void *env;\n");
+        fmx_str_push_cstr(out, "    const FmxClosureVTable *vtable;\n");
+        fmx_str_push_cstr(out, "} FmxOwnedClosure;\n");
+        fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxClosureVTable, header) == 0, \"FmxClosureVTable header offset\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxClosureVTable, drop) == 16, \"FmxClosureVTable drop offset\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(sizeof(FmxClosureVTable) == 16U + sizeof(void (*)(void *)), \"FmxClosureVTable base size\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(sizeof(FmxOwnedClosure) == 2 * sizeof(void *), \"owned closure must be 2 words\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxOwnedClosure, env) == 0, \"FmxOwnedClosure env offset\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(offsetof(FmxOwnedClosure, vtable) == sizeof(void *), \"FmxOwnedClosure vtable offset\");\n");
+        fmx_str_push_cstr(out, "_Static_assert(_Alignof(FmxOwnedClosure) == _Alignof(void *), \"FmxOwnedClosure align\");\n");
+        fmx_str_push_cstr(out, "#endif\n");
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE void __fmx_ocl_drop(FmxOwnedClosure *c) {\n");
+        fmx_str_push_cstr(out, "    if (c != NULL && c->env != NULL && c->vtable != NULL && c->vtable->drop != NULL) {\n");
+        fmx_str_push_cstr(out, "        c->vtable->drop(c->env);\n");
+        fmx_str_push_cstr(out, "    }\n");
+        fmx_str_push_cstr(out, "    if (c != NULL) {\n");
+        fmx_str_push_cstr(out, "        c->env = NULL;\n");
+        fmx_str_push_cstr(out, "    }\n");
+        fmx_str_push_cstr(out, "}\n");
+        fmx_str_push_cstr(out, "#endif\n\n");
     }
     if (h & PRL_H_FUTURE) != 0 {
-        fmx_str_push_cstr(out, "#ifndef FMX_FUTURE_RUNTIME_DEFINED\n#define FMX_FUTURE_RUNTIME_DEFINED\ntypedef enum FmxPollTag { FMX_POLL_PENDING = 0, FMX_POLL_READY_OK = 1, FMX_POLL_READY_ERR = 2 } FmxPollTag;\ntypedef struct FmxPollI64 { FmxPollTag tag; int64_t value; int32_t err; } FmxPollI64;\ntypedef struct FmxContext { int poll_count; int step_ready_on_poll[16]; int step_err[16]; } FmxContext;\n#endif\n\n");
+        fmx_str_push_cstr(out, "#ifndef FMX_FUTURE_RUNTIME_DEFINED\n");
+        fmx_str_push_cstr(out, "#define FMX_FUTURE_RUNTIME_DEFINED\n");
+        fmx_str_push_cstr(out, "typedef enum FmxPollTag {\n");
+        fmx_str_push_cstr(out, "    FMX_POLL_PENDING = 0,\n");
+        fmx_str_push_cstr(out, "    FMX_POLL_READY_OK = 1,\n");
+        fmx_str_push_cstr(out, "    FMX_POLL_READY_ERR = 2\n");
+        fmx_str_push_cstr(out, "} FmxPollTag;\n");
+        fmx_str_push_cstr(out, "typedef struct FmxPollI64 {\n");
+        fmx_str_push_cstr(out, "    FmxPollTag tag;\n");
+        fmx_str_push_cstr(out, "    int64_t value;\n");
+        fmx_str_push_cstr(out, "    int32_t err;\n");
+        fmx_str_push_cstr(out, "} FmxPollI64;\n");
+        fmx_str_push_cstr(out, "typedef struct FmxContext {\n");
+        fmx_str_push_cstr(out, "    int poll_count;\n");
+        fmx_str_push_cstr(out, "    int step_ready_on_poll[16];\n");
+        fmx_str_push_cstr(out, "    int step_err[16];\n");
+        fmx_str_push_cstr(out, "} FmxContext;\n");
+        fmx_str_push_cstr(out, "#endif\n\n");
     }
 }
 
