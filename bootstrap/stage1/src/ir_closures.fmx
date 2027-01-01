@@ -23,6 +23,110 @@ const CORE_ERR_PIPE_CLOSURE: i64 = 3;
 const CORE_ERR_MALFORMED_STRUCT_LIT: i64 = 4;
 const CORE_ERR_INVALID_ARRAY_PARAM: i64 = 6;
 
+// ---- Read-Only, Bounds-Checked, Fail-Closed Closure/Table Views ----
+
+pub struct IrParamEntryView {
+    pub valid: bool,
+    pub flags: i64,
+    pub name_pos: i64,
+    pub type_pos: i64,
+    pub end_pos: i64,
+}
+
+pub fn ir_param_entry_view(arena: i64, count: i64, idx: i64) -> IrParamEntryView using (FFI) {
+    if arena <= 0 || idx < 0 || idx >= count {
+        return IrParamEntryView.{
+            valid: false,
+            flags: 0,
+            name_pos: -1,
+            type_pos: -1,
+            end_pos: -1,
+        };
+    }
+    return IrParamEntryView.{
+        valid: true,
+        flags: fmx_ast_tag(arena, idx),
+        name_pos: fmx_ast_a(arena, idx),
+        type_pos: fmx_ast_b(arena, idx),
+        end_pos: fmx_ast_c(arena, idx),
+    };
+}
+
+pub struct IrLocalEntryView {
+    pub valid: bool,
+    pub flag: i64,
+    pub name_pos: i64,
+    pub type_pos: i64,
+}
+
+pub fn ir_local_entry_view(arena: i64, count: i64, idx: i64) -> IrLocalEntryView using (FFI) {
+    if arena <= 0 || idx < 0 || idx >= count {
+        return IrLocalEntryView.{
+            valid: false,
+            flag: 0,
+            name_pos: -1,
+            type_pos: -1,
+        };
+    }
+    return IrLocalEntryView.{
+        valid: true,
+        flag: fmx_ast_tag(arena, idx),
+        name_pos: fmx_ast_a(arena, idx),
+        type_pos: fmx_ast_b(arena, idx),
+    };
+}
+
+pub struct IrDeclView {
+    pub valid: bool,
+    pub kind: i64,
+    pub pos_a: i64,
+    pub name_pos: i64,
+    pub flags: i64,
+}
+
+pub fn ir_decl_view(v2: FcoreV2Module, idx: i64) -> IrDeclView using (FFI) {
+    if v2.decls <= 0 || idx < 0 || idx >= v2.n_decls {
+        return IrDeclView.{
+            valid: false,
+            kind: -1,
+            pos_a: -1,
+            name_pos: -1,
+            flags: 0,
+        };
+    }
+    return IrDeclView.{
+        valid: true,
+        kind: fmx_ast_tag(v2.decls, idx),
+        pos_a: fmx_ast_a(v2.decls, idx),
+        name_pos: fmx_ast_b(v2.decls, idx),
+        flags: fmx_ast_c(v2.decls, idx),
+    };
+}
+
+pub struct IrConstEvalView {
+    pub valid: bool,
+    pub ok_flag: i64,
+    pub val: i64,
+    pub end_pos: i64,
+}
+
+pub fn ir_const_eval_view(arena: i64, idx: i64) -> IrConstEvalView using (FFI) {
+    if arena <= 0 || idx < 0 || idx >= fmx_ast_len(arena) {
+        return IrConstEvalView.{
+            valid: false,
+            ok_flag: 0,
+            val: 0,
+            end_pos: -1,
+        };
+    }
+    return IrConstEvalView.{
+        valid: true,
+        ok_flag: fmx_ast_tag(arena, idx),
+        val: fmx_ast_a(arena, idx),
+        end_pos: fmx_ast_b(arena, idx),
+    };
+}
+
 // ---- 4. Recursive Post-Order F-Core Closure Lifting & Capture Analysis ----
 
 fn core_skip_closure_end(toks: i64, src: i64, fn_pos: i64) -> i64 using (FFI) {
@@ -234,7 +338,10 @@ fn core_fn_type_param_at(toks: i64, src: i64, fn_ty: i64, target_idx: i64) -> i6
     let pcount: i64 = core_parse_param_list_ir(toks, src, fn_ty + 1, rp_end, params_ir, true);
     var found_ty: i64 = -1;
     if target_idx >= 0 && target_idx < pcount {
-        found_ty = fmx_ast_b(params_ir, target_idx);
+        let pv: IrParamEntryView = ir_param_entry_view(params_ir, pcount, target_idx);
+        if pv.valid {
+            found_ty = pv.type_pos;
+        }
     }
     fmx_ast_free(params_ir);
     return found_ty;
@@ -330,16 +437,19 @@ fn core_collect_closures_in_expr(
                     let pcount: i64 = core_parse_param_list_ir(toks, src, lp, rp_end, params_ir, false);
                     var pi_ir: i64 = 0;
                     while pi_ir < pcount {
-                        let pf: i64 = fmx_ast_tag(params_ir, pi_ir);
-                        let pn: i64 = fmx_ast_a(params_ir, pi_ir);
-                        if (pf & 2) != 0 {
-                            fmx_ast_push(local_params, 1, pn, fmx_ast_b(params_ir, pi_ir), 0);
-                            lp_n += 1;
-                        } else if (pf & 4) != 0 && exp_sig >= 0 {
-                            let inf_pt: i64 = core_fn_type_param_at(toks, src, exp_sig, lp_n);
-                            if inf_pt >= 0 {
-                                fmx_ast_push(local_params, 1, pn, inf_pt, 0);
+                        let pv: IrParamEntryView = ir_param_entry_view(params_ir, pcount, pi_ir);
+                        if pv.valid {
+                            let pf: i64 = pv.flags;
+                            let pn: i64 = pv.name_pos;
+                            if (pf & 2) != 0 {
+                                fmx_ast_push(local_params, 1, pn, pv.type_pos, 0);
                                 lp_n += 1;
+                            } else if (pf & 4) != 0 && exp_sig >= 0 {
+                                let inf_pt: i64 = core_fn_type_param_at(toks, src, exp_sig, lp_n);
+                                if inf_pt >= 0 {
+                                    fmx_ast_push(local_params, 1, pn, inf_pt, 0);
+                                    lp_n += 1;
+                                }
                             }
                         }
                         pi_ir += 1;
@@ -360,11 +470,9 @@ fn core_collect_closures_in_expr(
                                     let cap_pos: i64 = fc2_expr_aux(bm, cap_eid);
                                     var ki0: i64 = cur_n - 1;
                                     while ki0 >= 0 {
-                                        let oname0: i64 = fmx_ast_a(cur_locals, ki0);
-                                        let otype0: i64 = fmx_ast_b(cur_locals, ki0);
-                                        let oflag0: i64 = fmx_ast_tag(cur_locals, ki0);
-                                        if tok_eq_tok(toks, src, oname0, cap_pos) {
-                                            if oflag0 != 0 {
+                                        let lv0: IrLocalEntryView = ir_local_entry_view(cur_locals, cur_n, ki0);
+                                        if lv0.valid && tok_eq_tok(toks, src, lv0.name_pos, cap_pos) {
+                                            if lv0.flag != 0 {
                                                 if cl_errs_out >= 0 {
                                                     fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, cap_pos, fn_name_pos, 0);
                                                     err_cnt += 1;
@@ -373,14 +481,15 @@ fn core_collect_closures_in_expr(
                                                 var already0: bool = false;
                                                 var dj0: i64 = 0;
                                                 while dj0 < lc_n {
-                                                    if tok_eq_tok(toks, src, fmx_ast_a(local_caps, dj0), oname0) {
+                                                    let cv0: IrLocalEntryView = ir_local_entry_view(local_caps, lc_n, dj0);
+                                                    if cv0.valid && tok_eq_tok(toks, src, cv0.name_pos, lv0.name_pos) {
                                                         already0 = true;
                                                         break;
                                                     }
                                                     dj0 += 1;
                                                 }
                                                 if !already0 {
-                                                    fmx_ast_push(local_caps, 1, oname0, otype0, 0);
+                                                    fmx_ast_push(local_caps, 1, lv0.name_pos, lv0.type_pos, 0);
                                                     lc_n += 1;
                                                 }
                                             }
@@ -404,7 +513,8 @@ fn core_collect_closures_in_expr(
                             var is_cl_p: bool = false;
                             var ci: i64 = 0;
                             while ci < lp_n {
-                                if tok_eq_tok(toks, src, fmx_ast_a(local_params, ci), t) {
+                                let pv_l: IrLocalEntryView = ir_local_entry_view(local_params, lp_n, ci);
+                                if pv_l.valid && tok_eq_tok(toks, src, pv_l.name_pos, t) {
                                     is_cl_p = true;
                                     break;
                                 }
@@ -413,11 +523,9 @@ fn core_collect_closures_in_expr(
                             if !is_cl_p {
                                 var ki: i64 = cur_n - 1;
                                 while ki >= 0 {
-                                    let oname: i64 = fmx_ast_a(cur_locals, ki);
-                                    let otype: i64 = fmx_ast_b(cur_locals, ki);
-                                    let oflag: i64 = fmx_ast_tag(cur_locals, ki);
-                                    if tok_eq_tok(toks, src, oname, t) {
-                                        if oflag != 0 {
+                                    let lv: IrLocalEntryView = ir_local_entry_view(cur_locals, cur_n, ki);
+                                    if lv.valid && tok_eq_tok(toks, src, lv.name_pos, t) {
+                                        if lv.flag != 0 {
                                             if cl_errs_out >= 0 {
                                                 fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, t, fn_name_pos, 0);
                                                 err_cnt += 1;
@@ -426,14 +534,15 @@ fn core_collect_closures_in_expr(
                                             var already: bool = false;
                                             var dj: i64 = 0;
                                             while dj < lc_n {
-                                                if tok_eq_tok(toks, src, fmx_ast_a(local_caps, dj), oname) {
+                                                let cv: IrLocalEntryView = ir_local_entry_view(local_caps, lc_n, dj);
+                                                if cv.valid && tok_eq_tok(toks, src, cv.name_pos, lv.name_pos) {
                                                     already = true;
                                                     break;
                                                 }
                                                 dj += 1;
                                             }
                                             if !already {
-                                                fmx_ast_push(local_caps, 1, oname, otype, 0);
+                                                fmx_ast_push(local_caps, 1, lv.name_pos, lv.type_pos, 0);
                                                 lc_n += 1;
                                             }
                                         }
@@ -452,14 +561,20 @@ fn core_collect_closures_in_expr(
                     var ch_n: i64 = 0;
                     var ci2: i64 = 0;
                     while ci2 < cur_n {
-                        fmx_ast_push(child_locals, fmx_ast_tag(cur_locals, ci2), fmx_ast_a(cur_locals, ci2), fmx_ast_b(cur_locals, ci2), 0);
-                        ch_n += 1;
+                        let clv: IrLocalEntryView = ir_local_entry_view(cur_locals, cur_n, ci2);
+                        if clv.valid {
+                            fmx_ast_push(child_locals, clv.flag, clv.name_pos, clv.type_pos, 0);
+                            ch_n += 1;
+                        }
                         ci2 += 1;
                     }
                     ci2 = 0;
                     while ci2 < lp_n {
-                        fmx_ast_push(child_locals, 0, fmx_ast_a(local_params, ci2), fmx_ast_b(local_params, ci2), 0);
-                        ch_n += 1;
+                        let plv: IrLocalEntryView = ir_local_entry_view(local_params, lp_n, ci2);
+                        if plv.valid {
+                            fmx_ast_push(child_locals, 0, plv.name_pos, plv.type_pos, 0);
+                            ch_n += 1;
+                        }
                         ci2 += 1;
                     }
 
@@ -491,12 +606,18 @@ fn core_collect_closures_in_expr(
 
                     var pi: i64 = 0;
                     while pi < lp_n {
-                        fmx_ast_push(cl_params_out, 1, fmx_ast_a(local_params, pi), fmx_ast_b(local_params, pi), 0);
+                        let pv_out: IrLocalEntryView = ir_local_entry_view(local_params, lp_n, pi);
+                        if pv_out.valid {
+                            fmx_ast_push(cl_params_out, 1, pv_out.name_pos, pv_out.type_pos, 0);
+                        }
                         pi += 1;
                     }
                     var cj: i64 = 0;
                     while cj < lc_n {
-                        fmx_ast_push(cl_caps_out, 1, fmx_ast_a(local_caps, cj), fmx_ast_b(local_caps, cj), 0);
+                        let cv_out: IrLocalEntryView = ir_local_entry_view(local_caps, lc_n, cj);
+                        if cv_out.valid {
+                            fmx_ast_push(cl_caps_out, 1, cv_out.name_pos, cv_out.type_pos, 0);
+                        }
                         cj += 1;
                     }
                     fmx_ast_push(cl_meta, is_block, ret_pos, lp_n, lc_n);
@@ -544,8 +665,11 @@ fn core_collect_closures_in_block(
     var cur_n: i64 = 0;
     var oi: i64 = 0;
     while oi < outer_n {
-        fmx_ast_push(cur_locals, fmx_ast_tag(outer_locals, oi), fmx_ast_a(outer_locals, oi), fmx_ast_b(outer_locals, oi), 0);
-        cur_n += 1;
+        let ov: IrLocalEntryView = ir_local_entry_view(outer_locals, outer_n, oi);
+        if ov.valid {
+            fmx_ast_push(cur_locals, ov.flag, ov.name_pos, ov.type_pos, 0);
+            cur_n += 1;
+        }
         oi += 1;
     }
     let count: i64 = if use_v2_blk { fc2_mod_block_count(v2, bid) } else { fc2_mod_block_count(bm, bid) };
@@ -701,12 +825,12 @@ fn core_collect_module_closures_v2(
                 let pcount: i64 = core_parse_param_list_ir(toks, src, plp, prp, params_ir, false);
                 var pi_ir: i64 = 0;
                 while pi_ir < pcount {
-                    let pf: i64 = fmx_ast_tag(params_ir, pi_ir);
-                    if (pf & 2) != 0 {
-                        let pname: i64 = fmx_ast_a(params_ir, pi_ir);
-                        let ptype: i64 = fmx_ast_b(params_ir, pi_ir);
+                    let pv: IrParamEntryView = ir_param_entry_view(params_ir, pcount, pi_ir);
+                    if pv.valid && (pv.flags & 2) != 0 {
+                        let pname: i64 = pv.name_pos;
+                        let ptype: i64 = pv.type_pos;
                         var pflag: i64 = 0;
-                        if (pf & 1) != 0 || is_slice_type(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
+                        if (pv.flags & 1) != 0 || is_slice_type(toks, src, ptype) || core_is_fixed_array_type(toks, src, ptype) {
                             pflag = 1;
                         }
                         fmx_ast_push(outer_locals, pflag, pname, ptype, 0);
@@ -765,8 +889,9 @@ fn core_collect_module_closures(
 fn core_v2_is_declared_struct(v2: FcoreV2Module, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let sname: i64 = fmx_ast_b(v2.decls, di);
+        let dv: IrDeclView = ir_decl_view(v2, di);
+        if dv.valid && dv.kind == FC2_DECL_STRUCT {
+            let sname: i64 = dv.name_pos;
             if sname >= 0 && tok_eq_tok(toks, src, sname, pos) {
                 return true;
             }
@@ -872,8 +997,9 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
             }
             var pi_ir: i64 = 0;
             while pi_ir < pcount {
-                if (fmx_ast_tag(params_ir, pi_ir) & 2) != 0 {
-                    let tp: i64 = fmx_ast_b(params_ir, pi_ir);
+                let pv: IrParamEntryView = ir_param_entry_view(params_ir, pcount, pi_ir);
+                if pv.valid && (pv.flags & 2) != 0 {
+                    let tp: i64 = pv.type_pos;
                     if core_is_fixed_array_type(toks, src, tp) {
                         let lp: i64 = core_fixed_array_len_pos(toks, src, tp);
                         if lp < 0 {
@@ -891,7 +1017,8 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                             } else if (len_op != FC2_EXPR_CONST_INT && len_op != FC2_EXPR_IDENT) || len_end != rb - 1 {
                                 let sc: i64 = fmx_ast_new();
                                 let ev: i64 = core_eval_module_const_int(toks, src, lp, rb - 1, -1, sc);
-                                let ok: bool = fmx_ast_tag(sc, ev) != 0 && fmx_ast_b(sc, ev) == rb - 1 && fmx_ast_a(sc, ev) > 0;
+                                let cev: IrConstEvalView = ir_const_eval_view(sc, ev);
+                                let ok: bool = cev.valid && cev.ok_flag != 0 && cev.end_pos == rb - 1 && cev.val > 0;
                                 fmx_ast_free(sc);
                                 if !ok {
                                     fmx_ast_push(errs_out, CORE_ERR_INVALID_ARRAY_PARAM, lp, fn_name_pos, 0);
@@ -964,7 +1091,12 @@ fn core_validate_expr_span(
                 let cp_count: i64 = core_parse_param_list_ir(toks, src, cl_lp, cl_rp, cl_params_ir, false);
                 var cp_idx: i64 = 0;
                 while cp_idx < cp_count {
-                    let cf: i64 = fmx_ast_tag(cl_params_ir, cp_idx);
+                    let cpv: IrParamEntryView = ir_param_entry_view(cl_params_ir, cp_count, cp_idx);
+                    if !cpv.valid {
+                        params_ok = false;
+                        break;
+                    }
+                    let cf: i64 = cpv.flags;
                     if (cf & 2) != 0 {
                         cp_idx += 1;
                         continue;
