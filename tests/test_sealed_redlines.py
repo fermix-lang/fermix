@@ -71,6 +71,33 @@ class TestSealedRedlines(unittest.TestCase):
             self.assertIn("bootstrap/stage1/src/cli.fmx:1:", proc.stderr)
             self.assertIn("Redline 3", proc.stderr)
 
+    def test_ir_encapsulation_ratchet_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            _seed_stage1_tree(
+                tmp_root,
+                {"checker.fmx": "let x = fmx_ast_tag(v2.intervals, 0);\n"},
+            )
+            proc = _run_verifier(tmp_root)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("bootstrap/stage1/src/checker.fmx:1:", proc.stderr)
+            self.assertIn("IR Encapsulation Ratchet", proc.stderr)
+
+    def test_ir_encapsulation_ratchet_allows_owning_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            _seed_stage1_tree(
+                tmp_root,
+                {
+                    "fcore_v2.fmx": "let x = fmx_ast_tag(m.intervals, 0);\n",
+                    "hir.fmx": "let y = fmx_ast_a(hir.blocks, 0);\n",
+                    "abi_ir.fmx": "let z = fmx_ast_b(abi.items, 0);\n",
+                },
+            )
+            proc = _run_verifier(tmp_root)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

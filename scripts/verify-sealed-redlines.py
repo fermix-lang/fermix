@@ -17,6 +17,8 @@ class RedlineRule:
     redline: str
     pattern: re.Pattern[str]
     target_files: tuple[str, ...] | None = None
+    exclude_files: tuple[str, ...] = ()
+    suffix: str | None = None
 
 
 REDLINE_RULES: tuple[RedlineRule, ...] = (
@@ -32,6 +34,12 @@ REDLINE_RULES: tuple[RedlineRule, ...] = (
         redline="Redline 3 (No FcoreV2 -> HirCfg bypass flags)",
         pattern=re.compile(r"(?:--bypass-hir-cfg\b|--skip-hir-cfg\b|hir_cfg_bypass=1)"),
         target_files=("cli.fmx", "fcore_v2.fmx"),
+    ),
+    RedlineRule(
+        redline="IR Encapsulation Ratchet (Zero external raw fmx_ast_* reads on v2/hir/amod)",
+        pattern=re.compile(r"fmx_ast_(?:tag|kind|a|b|c|d|e|len)\s*\(\s*(?:v2|m|hir|h|amod|abi)\."),
+        exclude_files=("fcore_v2.fmx", "hir.fmx", "abi_ir.fmx"),
+        suffix=".fmx",
     ),
 )
 
@@ -54,7 +62,11 @@ def scan_sealed_redlines(root: Path = ROOT) -> list[str]:
 
         for lineno, line in enumerate(text.splitlines(), start=1):
             for rule in REDLINE_RULES:
+                if rule.suffix is not None and path.suffix != rule.suffix:
+                    continue
                 if rule.target_files is not None and path.name not in rule.target_files:
+                    continue
+                if path.name in rule.exclude_files:
                     continue
                 match = rule.pattern.search(line)
                 if match is not None:

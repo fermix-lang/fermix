@@ -907,15 +907,15 @@ fn core_seed_fn_bounds_into_locals(v2: FcoreV2Module, name_pos: i64, fn_body_lbr
         var head: i64 = locals_head;
         var ii: i64 = 0;
         while ii < v2.n_intervals {
-            if fmx_ast_a(v2.intervals, ii) == fid.idx {
-                let scope_tok: i64 = fmx_ast_c(v2.intervals, ii);
+            if fc2_interval_fn_idx(v2, ii) == fid.idx {
+                let scope_tok: i64 = fc2_interval_scope_tok(v2, ii);
                 if fn_body_lbrace < 0 || scope_tok < fn_body_lbrace {
-                    let gk: i64 = fmx_ast_tag(v2.intervals, ii);
-                    let iex: i64 = fmx_ast_b(v2.intervals, ii);
-                    let sl_t: i64 = fmx_ast_tag(v2.interval_extras, iex);
-                    let bs_t: i64 = fmx_ast_a(v2.interval_extras, iex);
-                    let ln_t: i64 = fmx_ast_b(v2.interval_extras, iex);
-                    let nn: i64 = fmx_ast_c(v2.interval_extras, iex);
+                    let gk: i64 = fc2_interval_kind(v2, ii);
+                    let iex: i64 = fc2_interval_extra_idx(v2, ii);
+                    let sl_t: i64 = fc2_interval_extra_slice_tok(v2, iex);
+                    let bs_t: i64 = fc2_interval_extra_base_tok(v2, iex);
+                    let ln_t: i64 = fc2_interval_extra_len_tok(v2, iex);
+                    let nn: i64 = fc2_interval_extra_nonneg(v2, iex);
                     if gk == CORE_BCE_MIN_LEN && sl_t >= 0 && ln_t > 0 {
                         head = push_bound_min_len(locals, head, fmx_ast_a(stream, sl_t), fmx_ast_b(stream, sl_t), ln_t);
                     } else if gk == CORE_BCE_NONNEG && bs_t >= 0 {

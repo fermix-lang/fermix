@@ -2812,7 +2812,7 @@ fn enum_has_variant_tok(v2: FcoreV2Module, toks: i64, src: i64, enum_pos: i64, v
             if enm >= 0 && tok_eq_tok(toks, src, enm, enum_pos) {
                 var vi: i64 = 0;
                 while vi < v2.n_enum_variants {
-                    if fmx_ast_tag(v2.enum_variants, vi) == di && tok_eq_tok(toks, src, fmx_ast_a(v2.enum_variants, vi), var_pos) {
+                    if fc2_enum_var_def_idx(v2, vi) == di && tok_eq_tok(toks, src, fc2_enum_var_name_pos(v2, vi), var_pos) {
                         return true;
                     }
                     vi += 1;

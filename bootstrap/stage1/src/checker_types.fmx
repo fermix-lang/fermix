@@ -2337,7 +2337,7 @@ fn ct_check_narrow_mod_stmt(
         }
         var ai: i64 = 0;
         while ai < a0 {
-            let ablk: i64 = fmx_ast_b(v2.match_arms, p2 + ai);
+            let ablk: i64 = fc2_match_arm_body(v2, p2 + ai);
             errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, ablk, block_end, fn_pos, ret_nty, tenv, thead, true);
             ai += 1;
         }
@@ -3613,7 +3613,7 @@ fn ct_check_arith_mod_stmt(
         }
         var ai: i64 = 0;
         while ai < a0 {
-            let ablk: i64 = fmx_ast_b(v2.match_arms, p2 + ai);
+            let ablk: i64 = fc2_match_arm_body(v2, p2 + ai);
             errs += ct_check_arith_mod_block(inout v2, toks, src, diag_out, ctx, ablk, block_end, fn_pos, env, var_head, tenv, thead);
             ai += 1;
         }

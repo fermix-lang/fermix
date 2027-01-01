@@ -1456,6 +1456,52 @@ fn fc2_checked_disc_enum_pos(m: FcoreV2Module, ci: i64) -> i64 using (FFI) {
     return fmx_ast_a(m.checked_discriminants, ci);
 }
 
+// ---- Interval / BCE Proof Table Accessors ----
+fn fc2_interval_fn_name_pos(m: FcoreV2Module, fi: i64) -> i64 using (FFI) {
+    if fi < 0 || fi >= m.n_interval_fns { return -1; }
+    return fmx_ast_tag(m.interval_fns, fi);
+}
+
+fn fc2_interval_kind(m: FcoreV2Module, ii: i64) -> i64 using (FFI) {
+    if ii < 0 || ii >= m.n_intervals { return -1; }
+    return fmx_ast_tag(m.intervals, ii);
+}
+
+fn fc2_interval_fn_idx(m: FcoreV2Module, ii: i64) -> i64 using (FFI) {
+    if ii < 0 || ii >= m.n_intervals { return -1; }
+    return fmx_ast_a(m.intervals, ii);
+}
+
+fn fc2_interval_extra_idx(m: FcoreV2Module, ii: i64) -> i64 using (FFI) {
+    if ii < 0 || ii >= m.n_intervals { return -1; }
+    return fmx_ast_b(m.intervals, ii);
+}
+
+fn fc2_interval_scope_tok(m: FcoreV2Module, ii: i64) -> i64 using (FFI) {
+    if ii < 0 || ii >= m.n_intervals { return -1; }
+    return fmx_ast_c(m.intervals, ii);
+}
+
+fn fc2_interval_extra_slice_tok(m: FcoreV2Module, iex: i64) -> i64 using (FFI) {
+    if m.interval_extras <= 0 || iex < 0 || iex >= fmx_ast_len(m.interval_extras) { return -1; }
+    return fmx_ast_tag(m.interval_extras, iex);
+}
+
+fn fc2_interval_extra_base_tok(m: FcoreV2Module, iex: i64) -> i64 using (FFI) {
+    if m.interval_extras <= 0 || iex < 0 || iex >= fmx_ast_len(m.interval_extras) { return -1; }
+    return fmx_ast_a(m.interval_extras, iex);
+}
+
+fn fc2_interval_extra_len_tok(m: FcoreV2Module, iex: i64) -> i64 using (FFI) {
+    if m.interval_extras <= 0 || iex < 0 || iex >= fmx_ast_len(m.interval_extras) { return -1; }
+    return fmx_ast_b(m.interval_extras, iex);
+}
+
+fn fc2_interval_extra_nonneg(m: FcoreV2Module, iex: i64) -> i64 using (FFI) {
+    if m.interval_extras <= 0 || iex < 0 || iex >= fmx_ast_len(m.interval_extras) { return 0; }
+    return fmx_ast_c(m.interval_extras, iex);
+}
+
 // ---- P2: Expression Arg & Literal Side-Table Builders / Accessors ----
 fn fc2_push_expr_arg(inout m: FcoreV2Module, arg_expr_id: i64, name_tok: i64, flags: i64) -> i64 using (FFI) {
     let id: i64 = m.n_expr_args;
@@ -3511,6 +3557,11 @@ fn fc2_attr_arg_start(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
 fn fc2_attr_arg_count(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
     if id < 0 || id >= m.n_attrs { return 0; }
     return fmx_ast_tag(m.attr_aux, id);
+}
+
+fn fc2_attr_name_tok(m: FcoreV2Module, id: i64) -> i64 using (FFI) {
+    if id < 0 || id >= m.n_attrs { return -1; }
+    return fmx_ast_b(m.attrs, id);
 }
 
 // ---- Zero-New-Token Helper (uses fmx_ast_tag + fmx_str_slice_eq_cstr directly) ----
@@ -5596,7 +5647,18 @@ fn fc2_expr_flags(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
 }
 
 fn fc2_expr_fn_idx(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
+    if eid.idx < 0 || eid.idx >= m.n_exprs { return -1; }
     return fmx_ast_b(m.expr_aux, eid.idx);
+}
+
+fn fc2_load_fn_idx(m: FcoreV2Module, lid: i64) -> i64 using (FFI) {
+    if lid < 0 || lid >= m.n_loads { return -1; }
+    return fmx_ast_a(m.load_aux, lid);
+}
+
+fn fc2_store_fn_idx(m: FcoreV2Module, sid: i64) -> i64 using (FFI) {
+    if sid < 0 || sid >= m.n_stores { return -1; }
+    return fmx_ast_b(m.store_aux, sid);
 }
 
 fn fc2_push_load(inout m: FcoreV2Module, base_id: ExprId, off_id: ExprId, tid: TypeId, proof_id: i64, flags: i64, fn_idx: i64, field_pos: i64) -> LoadId using (FFI) {
