@@ -1220,8 +1220,8 @@ fn check_capability_propagation(v2: FcoreV2Module, toks: i64, src: i64, diag_out
 
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0 {
-            let np: i64 = fmx_ast_b(v2.decls, di) + 1;
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN && (fc2_decl_flags(v2, di) & FC2_DFLAG_EXTERN) != 0 {
+            let np: i64 = fc2_decl_aux_pos(v2, di) + 1;
             ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
         }
         di += 1;
@@ -1358,8 +1358,8 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
 
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0 {
-            let np: i64 = fmx_ast_b(v2.decls, di) + 1;
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN && (fc2_decl_flags(v2, di) & FC2_DFLAG_EXTERN) != 0 {
+            let np: i64 = fc2_decl_aux_pos(v2, di) + 1;
             ext_head = fmx_ast_push(ext_env, 1, fmx_ast_a(toks, np), fmx_ast_b(toks, np), ext_head);
         }
         di += 1;
@@ -2087,10 +2087,10 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     if !has_any {
         var pre_di: i64 = 0;
         while pre_di < v2.n_decls {
-            let pdk: i64 = fmx_ast_tag(v2.decls, pre_di);
-            let pdf: i64 = fmx_ast_c(v2.decls, pre_di);
+            let pdk: i64 = fc2_decl_kind_at(v2, pre_di);
+            let pdf: i64 = fc2_decl_flags(v2, pre_di);
             if pdk == FC2_DECL_FN && (pdf & FC2_DFLAG_SUBSCRIPT) == 0 {
-                let pfn: i64 = fmx_ast_b(v2.decls, pre_di) + 1;
+                let pfn: i64 = fc2_decl_aux_pos(v2, pre_di) + 1;
                 let phi: i64 = fc2_find_fn_hdr(v2, pfn);
                 if phi >= 0 && fc2_fn_hdr_has_using(v2, phi) {
                     let pafter: i64 = fc2_fn_hdr_after_params(v2, phi);
@@ -2124,10 +2124,10 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     // Pass 1: Collect top-level `fn` declarations with named `using(...)` capabilities via v2.decls/fn_hdr/using_clauses/cap_uses
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let df: i64 = fmx_ast_c(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let df: i64 = fc2_decl_flags(v2, di);
         if dk == FC2_DECL_FN && (df & FC2_DFLAG_SUBSCRIPT) == 0 {
-            let fn_name_tok: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let fn_name_tok: i64 = fc2_decl_aux_pos(v2, di) + 1;
             let hi: i64 = fc2_find_fn_hdr(v2, fn_name_tok);
             if hi >= 0 && fc2_fn_hdr_has_using(v2, hi) {
                 let after_lp: i64 = fc2_fn_hdr_after_params(v2, hi);
@@ -2207,10 +2207,10 @@ fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     var bm: FcoreV2Module = fc2_module_new();
     di = 0;
     while di < v2.n_decls {
-        let dk2: i64 = fmx_ast_tag(v2.decls, di);
-        let df2: i64 = fmx_ast_c(v2.decls, di);
+        let dk2: i64 = fc2_decl_kind_at(v2, di);
+        let df2: i64 = fc2_decl_flags(v2, di);
         if dk2 == FC2_DECL_FN && (df2 & FC2_DFLAG_SUBSCRIPT) == 0 && (df2 & FC2_DFLAG_EXTERN) == 0 {
-            let fn_name_tok: i64 = fmx_ast_b(v2.decls, di) + 1;
+            let fn_name_tok: i64 = fc2_decl_aux_pos(v2, di) + 1;
             let fn_node: i64 = nu_chk_fn_lookup(fn_list, fn_head, toks, src, fn_name_tok);
             if fn_node >= 0 {
                 let fid: i64 = fmx_ast_tag(fn_list, fn_node);

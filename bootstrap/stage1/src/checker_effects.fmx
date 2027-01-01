@@ -218,8 +218,8 @@ fn check_closures_and_aliases(v2: FcoreV2Module, toks: i64, src: i64, diag_out: 
     var sfi: i64 = 0;
     while sfi < n_sfields {
         let owner_di: i64 = fc2_struct_field_owner(v2, sfi);
-        if owner_di >= 0 && owner_di < v2.n_decls && fmx_ast_tag(v2.decls, owner_di) == FC2_DECL_STRUCT {
-            let sname: i64 = fmx_ast_b(v2.decls, owner_di);
+        if owner_di >= 0 && owner_di < v2.n_decls && fc2_decl_kind_at(v2, owner_di) == FC2_DECL_STRUCT {
+            let sname: i64 = fc2_decl_aux_pos(v2, owner_di);
             let ftype: i64 = fc2_struct_field_type_pos(v2, sfi);
             if ftype >= 0 {
                 if ce_is_fn_type_at(toks, src, ftype) {
@@ -358,9 +358,9 @@ fn ce_flags_from_v2_using(
 fn ce_fn_is_extern(v2: FcoreV2Module, name_pos: i64) -> bool using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN
-            && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_EXTERN) != 0
-            && fmx_ast_b(v2.decls, di) + 1 == name_pos {
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN
+            && (fc2_decl_flags(v2, di) & FC2_DFLAG_EXTERN) != 0
+            && fc2_decl_aux_pos(v2, di) + 1 == name_pos {
             return true;
         }
         di += 1;
@@ -1093,10 +1093,10 @@ fn check_async_futures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) ->
     var errs: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let df: i64 = fmx_ast_c(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let df: i64 = fc2_decl_flags(v2, di);
         if dk == FC2_DECL_FN && (df & FC2_DFLAG_EXTERN) == 0 {
-            let fn_kw_pos: i64 = fmx_ast_b(v2.decls, di);
+            let fn_kw_pos: i64 = fc2_decl_aux_pos(v2, di);
             let fname: i64 = fn_kw_pos + 1;
             let fid_idx: i64 = cap_fn_sig_idx(v2, fname);
             let root_blk: i64 = fc2_find_fn_body_blk(v2, fname);
@@ -2608,9 +2608,9 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
     var res_n: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let sname_p: i64 = fmx_ast_b(v2.decls, di);
-            let df: i64 = fmx_ast_c(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_STRUCT {
+            let sname_p: i64 = fc2_decl_aux_pos(v2, di);
+            let df: i64 = fc2_decl_flags(v2, di);
             if sname_p >= 0 {
                 let stid: TypeId = fc2_find_existing_type(v2, toks, src, FC2_TY_STRUCT, sname_p, 0);
                 let is_pub_or_exp: bool = (df & (FC2_DFLAG_PUB | FC2_DFLAG_EXPORT)) != 0;
@@ -2631,10 +2631,10 @@ fn check_resilient_c_abi(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) 
     var errs: i64 = 0;
     var di2: i64 = 0;
     while di2 < v2.n_decls {
-        let dk2: i64 = fmx_ast_tag(v2.decls, di2);
-        let df2: i64 = fmx_ast_c(v2.decls, di2);
+        let dk2: i64 = fc2_decl_kind_at(v2, di2);
+        let df2: i64 = fc2_decl_flags(v2, di2);
         if dk2 == FC2_DECL_FN && (df2 & FC2_DFLAG_EXPORT) != 0 && (df2 & FC2_DFLAG_EXTERN) == 0 {
-            let kw_fn: i64 = fmx_ast_b(v2.decls, di2);
+            let kw_fn: i64 = fc2_decl_aux_pos(v2, di2);
             let is_exp_c: bool = kw_fn >= 2 && fc2_tok_eq_cstr(toks, src, kw_fn - 2, "export") && fc2_is_str_at(toks, kw_fn - 1);
             if is_exp_c {
                 let fn_pos: i64 = kw_fn + 1;
@@ -2807,8 +2807,8 @@ fn is_prim_err_type_tok(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 fn enum_has_variant_tok(v2: FcoreV2Module, toks: i64, src: i64, enum_pos: i64, var_pos: i64) -> bool using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_ENUM {
-            let enm: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_ENUM {
+            let enm: i64 = fc2_decl_aux_pos(v2, di);
             if enm >= 0 && tok_eq_tok(toks, src, enm, enum_pos) {
                 var vi: i64 = 0;
                 while vi < v2.n_enum_variants {
@@ -3607,11 +3607,11 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
     var const_head: i64 = -1;
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        let gf: i64 = fmx_ast_c(v2.globals, gi);
-        let gname: i64 = fmx_ast_tag(v2.globals, gi);
-        let gkind: i64 = fmx_ast_b(v2.globals, gi);
+        let gf: i64 = fc2_global_flags(v2, gi);
+        let gname: i64 = fc2_global_name_pos(v2, gi);
+        let gkind: i64 = fc2_global_init_kind(v2, gi);
         if (gf & FC2_GFLAG_CONST) != 0 && gkind == FC2_GLOBAL_CONST_INT {
-            let gval: i64 = fmx_ast_tag(v2.global_aux, gi);
+            let gval: i64 = fc2_global_init_val(v2, gi);
             const_head = fmx_ast_push(const_env, gname, gval, const_head, 0);
         }
         gi += 1;

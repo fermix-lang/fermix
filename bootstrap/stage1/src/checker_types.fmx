@@ -1418,11 +1418,11 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
     var errs: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
         if dk == FC2_DECL_FN {
-            let df: i64 = fmx_ast_c(v2.decls, di);
+            let df: i64 = fc2_decl_flags(v2, di);
             if (df & FC2_DFLAG_EXTERN) == 0 {
-                let name_pos: i64 = fmx_ast_b(v2.decls, di) + 1;
+                let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
                 let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
                 let lparen_pos: i64 = if hi >= 0 { fc2_fn_hdr_lparen(v2, hi) } else { -1 };
                 let bp: i64 = if hi >= 0 { fc2_fn_hdr_body_pos(v2, hi) } else { -1 };
@@ -2400,9 +2400,9 @@ fn ct_collect_global_types(v2: FcoreV2Module, toks: i64, src: i64, base_tenv: i6
     var base_head: i64 = -1;
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        let gname: i64 = fmx_ast_tag(v2.globals, gi);
-        let ik: i64 = fmx_ast_b(v2.globals, gi);
-        let gf: i64 = fmx_ast_c(v2.globals, gi);
+        let gname: i64 = fc2_global_name_pos(v2, gi);
+        let ik: i64 = fc2_global_init_kind(v2, gi);
+        let gf: i64 = fc2_global_flags(v2, gi);
         if gname >= 0 && ik != FC2_GLOBAL_VWT && ik != FC2_GLOBAL_PWT {
             if fc2_is_colon_at(toks, gname + 1) {
                 if (gf & FC2_GFLAG_CONST) != 0 || (gname > 0 && cty_is_kw(toks, src, gname - 1, "var")) {
@@ -2913,7 +2913,7 @@ fn check_one_match(
             var di: i64 = 0;
             while di < v2.n_decls {
                 let did: DeclId = decl_id_new(di);
-                if fc2_decl_kind(v2, did) == FC2_DECL_ENUM && tok_eq_tok(toks, src, fmx_ast_b(v2.decls, di), enum_pos) {
+                if fc2_decl_kind(v2, did) == FC2_DECL_ENUM && tok_eq_tok(toks, src, fc2_decl_aux_pos(v2, di), enum_pos) {
                     edef_idx = di;
                     break;
                 }
@@ -4332,9 +4332,9 @@ fn rewrite_dot_enum_selectors(toks: i64, src: i64, ctx: i64, diag_out: i64, inou
     // 1. Collect top-level const / static var types via `v2.globals` and scan const initializers
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        let gname: i64 = fmx_ast_tag(v2.globals, gi);
-        let ik: i64 = fmx_ast_b(v2.globals, gi);
-        let gf: i64 = fmx_ast_c(v2.globals, gi);
+        let gname: i64 = fc2_global_name_pos(v2, gi);
+        let ik: i64 = fc2_global_init_kind(v2, gi);
+        let gf: i64 = fc2_global_flags(v2, gi);
         if gname >= 0 && ik != FC2_GLOBAL_VWT && ik != FC2_GLOBAL_PWT {
             if fc2_is_colon_at(toks, gname + 1) {
                 let gtype: i64 = gname + 2;
@@ -4663,8 +4663,8 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
     // Pass 1: collect top-level `const` declarations from `v2.globals`.
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        if (fmx_ast_c(v2.globals, gi) & FC2_GFLAG_CONST) != 0 {
-            let gname: i64 = fmx_ast_tag(v2.globals, gi);
+        if (fc2_global_flags(v2, gi) & FC2_GFLAG_CONST) != 0 {
+            let gname: i64 = fc2_global_name_pos(v2, gi);
             if gname >= 0 {
                 fmx_ast_push(consts, 1, gname, 0, 0);
                 consts_n += 1;

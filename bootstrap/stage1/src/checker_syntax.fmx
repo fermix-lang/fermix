@@ -397,9 +397,9 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
     var errs: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
         if dk == FC2_DECL_STRUCT {
-            let sname: i64 = fmx_ast_b(v2.decls, di);
+            let sname: i64 = fc2_decl_aux_pos(v2, di);
             let srb: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
             if sname >= 0 && srb > 0 {
                 var fi: i64 = 0;
@@ -427,7 +427,7 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                 }
             }
         } else if dk == FC2_DECL_ENUM {
-            let ename: i64 = fmx_ast_b(v2.decls, di);
+            let ename: i64 = fc2_decl_aux_pos(v2, di);
             var vi: i64 = 0;
             while vi < v2.n_enum_variants {
                 if fc2_enum_var_def_idx(v2, vi) == di && fc2_enum_var_is_payload(v2, vi) {
@@ -581,15 +581,15 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
 
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
         if (dk == FC2_DECL_STRUCT || dk == FC2_DECL_ENUM) && fc2_decl_has_attr(v2, toks, src, di, "must_use") {
-            let tname: i64 = fmx_ast_b(v2.decls, di);
+            let tname: i64 = fc2_decl_aux_pos(v2, di);
             if tname >= 0 {
                 fmx_ast_push(mu_types, 1, tname, 0, 0);
                 mut_n += 1;
             }
         } else if dk == FC2_DECL_FN && fc2_decl_has_attr(v2, toks, src, di, "must_use") {
-            let fp: i64 = fmx_ast_b(v2.decls, di);
+            let fp: i64 = fc2_decl_aux_pos(v2, di);
             if fp >= 0 {
                 fmx_ast_push(mu_fns, 1, fp + 1, 0, 0);
                 muf_n += 1;
@@ -1386,9 +1386,9 @@ fn check_method_call_modes(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64
 fn check_operator_target_value_type(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, type_pos: i64) -> i64 using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let kw_pos: i64 = fmx_ast_a(v2.decls, di);
-            let sname: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_STRUCT {
+            let kw_pos: i64 = fc2_decl_start_pos(v2, di);
+            let sname: i64 = fc2_decl_aux_pos(v2, di);
             if sname >= 0 && tok_eq_tok(toks, src, sname, type_pos) {
                 if fc2_tok_eq_cstr(toks, src, kw_pos, "resilient") {
                     emit_diag(diag_out, src, toks, type_pos, "E1006", type_pos, "operator overloading requires a value struct (resilient structs are not allowed)");
@@ -1810,9 +1810,9 @@ fn e0101_is_top_decl_start_v2(v2: FcoreV2Module, toks: i64, src: i64, p: i64) ->
     }
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let dp: i64 = fmx_ast_a(v2.decls, di);
-        let db: i64 = fmx_ast_b(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let dp: i64 = fc2_decl_start_pos(v2, di);
+        let db: i64 = fc2_decl_aux_pos(v2, di);
         if dp == p || ((dk == FC2_DECL_FN || dk == FC2_DECL_GLOBAL || dk == FC2_DECL_ENUM) && db == p) {
             return true;
         }
@@ -2363,8 +2363,8 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
     // Reject malformed `fn name.[T]` declarations using `v2.decls`.
     var di_g: i64 = 0;
     while di_g < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di_g) == FC2_DECL_FN && (fmx_ast_c(v2.decls, di_g) & FC2_DFLAG_EXTERN) == 0 {
-            let fn_pos_d: i64 = fmx_ast_b(v2.decls, di_g) + 1;
+        if fc2_decl_kind_at(v2, di_g) == FC2_DECL_FN && (fc2_decl_flags(v2, di_g) & FC2_DFLAG_EXTERN) == 0 {
+            let fn_pos_d: i64 = fc2_decl_aux_pos(v2, di_g) + 1;
             if fc2_is_dot_at(toks, fn_pos_d + 1) && fc2_is_lbracket_at(toks, fn_pos_d + 2) {
                 emit_diag_with_hint(diag_out, src, toks, fn_pos_d + 1, "E1005", -1,
                     "malformed generic function declaration `fn name.[T]`: call-site `.[T]` syntax is invalid at declaration site",

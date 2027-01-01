@@ -891,9 +891,9 @@ fn collect_deferred_structs_v2(ctx: i64, v2: FcoreV2Module, stream: i64, src: i6
     var def_n: i64 = 0;
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_STRUCT {
-            let sp: i64 = fmx_ast_a(v2.decls, di);
-            let sname: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_STRUCT {
+            let sp: i64 = fc2_decl_start_pos(v2, di);
+            let sname: i64 = fc2_decl_aux_pos(v2, di);
             fmx_ast_push(all_structs, 1, sp, sname, 0);
             all_n += 1;
             if struct_has_generic_field(ctx, stream, src, sp) {
@@ -1029,8 +1029,8 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
     let def_n: i64 = collect_deferred_structs_v2(ctx, v2, stream, src, deferred_structs);
     var di: i64 = 0;
     while di < v2.n_decls {
-        let dk: i64 = fmx_ast_tag(v2.decls, di);
-        let da: i64 = fmx_ast_a(v2.decls, di);
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        let da: i64 = fc2_decl_start_pos(v2, di);
         if dk == FC2_DECL_STRUCT {
             if !ast_contains_a(deferred_structs, def_n, da) {
                 emit_struct_decl_native(stream, src, out, da);
@@ -1040,8 +1040,8 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
         } else if dk == FC2_DECL_IFACE {
             emit_interface_decl(stream, src, out, da);
         } else if dk == FC2_DECL_TYPE {
-            let name_p: i64 = fmx_ast_b(v2.decls, di);
-            let rhs_p: i64 = fmx_ast_c(v2.decls, di);
+            let name_p: i64 = fc2_decl_aux_pos(v2, di);
+            let rhs_p: i64 = fc2_decl_flags(v2, di);
             fmx_str_push_cstr(out, "typedef ");
             if core_is_fixed_array_type(stream, src, rhs_p) {
                 let elem_p: i64 = core_fixed_array_elem_pos(stream, src, rhs_p);
@@ -1506,8 +1506,8 @@ const c23_CT_MAX_FUEL: i64 = 100000;
 fn c23_ct_find_comptime_fn_def(v2: FcoreV2Module, stream: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_FN {
-            let fn_p: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN {
+            let fn_p: i64 = fc2_decl_aux_pos(v2, di);
             if fn_p > 0 && fc2_tok_eq_cstr(stream, src, fn_p - 1, "comptime") && tok_eq_tok(stream, src, fn_p + 1, name_pos) {
                 return fn_p + 1;
             }
@@ -1899,8 +1899,8 @@ fn c23_ct_fold_global_const_expr(v2: FcoreV2Module, stream: i64, src: i64, expr_
     // Seed module-level consts evaluated so far from v2.decls
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_GLOBAL && (fmx_ast_c(v2.decls, di) & FC2_DFLAG_CONST) != 0 {
-            let cp: i64 = fmx_ast_b(v2.decls, di);
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_GLOBAL && (fc2_decl_flags(v2, di) & FC2_DFLAG_CONST) != 0 {
+            let cp: i64 = fc2_decl_aux_pos(v2, di);
             if cp < expr_s {
                 let cname: i64 = cp + 1;
                 let q: i64 = c23_find_decl_eq(stream, cname + 1, expr_s);
@@ -2298,7 +2298,7 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
     var has_gen: bool = false;
     var gdi: i64 = 0;
     while gdi < v2.n_decls {
-        if (fmx_ast_c(v2.decls, gdi) & FC2_DFLAG_EXPORT_GENERIC) != 0 {
+        if (fc2_decl_flags(v2, gdi) & FC2_DFLAG_EXPORT_GENERIC) != 0 {
             has_gen = true;
             break;
         }
@@ -2313,21 +2313,21 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
     var di: i64 = 0;
     while di < v2.n_decls {
         let dk: i64 = fc2_decl_kind(v2, decl_id_new(di));
-        let decl_start: i64 = fmx_ast_a(v2.decls, di);
-        var p: i64 = fmx_ast_b(v2.decls, di);
-        let df: i64 = fmx_ast_c(v2.decls, di);
+        let decl_start: i64 = fc2_decl_start_pos(v2, di);
+        var p: i64 = fc2_decl_aux_pos(v2, di);
+        let df: i64 = fc2_decl_flags(v2, di);
         let is_pub: bool = (df & FC2_DFLAG_PUB) != 0;
         let is_export: bool = (df & FC2_DFLAG_EXPORT) != 0;
         let is_extern: bool = (df & FC2_DFLAG_EXTERN) != 0;
 
         if dk == FC2_DECL_GLOBAL {
             let is_const: bool = (df & FC2_DFLAG_CONST) != 0;
-            while g_gi < v2.n_globals && (fmx_ast_b(v2.globals, g_gi) == FC2_GLOBAL_VWT || fmx_ast_b(v2.globals, g_gi) == FC2_GLOBAL_PWT) {
+            while g_gi < v2.n_globals && (fc2_global_init_kind(v2, g_gi) == FC2_GLOBAL_VWT || fc2_global_init_kind(v2, g_gi) == FC2_GLOBAL_PWT) {
                 g_gi += 1;
             }
             var name_pos: i64 = p + 1;
             if g_gi < v2.n_globals {
-                let gname_ir: i64 = fmx_ast_tag(v2.globals, g_gi);
+                let gname_ir: i64 = fc2_global_name_pos(v2, g_gi);
                 if gname_ir >= p + 1 && gname_ir <= p + 2 {
                     name_pos = gname_ir;
                     g_gi += 1;
@@ -2469,7 +2469,7 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
     var has_resilient: bool = false;
     var gi: i64 = 0;
     while gi < v2.n_globals {
-        if fmx_ast_b(v2.globals, gi) == FC2_GLOBAL_VWT {
+        if fc2_global_init_kind(v2, gi) == FC2_GLOBAL_VWT {
             has_resilient = true;
             break;
         }
@@ -2484,8 +2484,8 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
 
     gi = 0;
     while gi < v2.n_globals {
-        if fmx_ast_b(v2.globals, gi) == FC2_GLOBAL_VWT {
-            let sname_pos: i64 = fmx_ast_tag(v2.globals, gi);
+        if fc2_global_init_kind(v2, gi) == FC2_GLOBAL_VWT {
+            let sname_pos: i64 = fc2_global_name_pos(v2, gi);
             let has_drop: bool = ctx_is_drop_type(ctx, stream, src, sname_pos);
 
             // 1. init_default
@@ -2599,7 +2599,7 @@ fn emit_interface_pwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
 
     var di: i64 = 0;
     while di < v2.n_decls {
-        if fmx_ast_tag(v2.decls, di) == FC2_DECL_IMPL {
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_IMPL {
             let ib: i64 = fc2_find_impl_binding_by_decl(v2, di);
             let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
             let type_pos: i64 = fc2_impl_type_tok(v2, ib);

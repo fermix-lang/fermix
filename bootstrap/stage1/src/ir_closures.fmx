@@ -96,10 +96,10 @@ pub fn ir_decl_view(v2: FcoreV2Module, idx: i64) -> IrDeclView using (FFI) {
     }
     return IrDeclView.{
         valid: true,
-        kind: fmx_ast_tag(v2.decls, idx),
-        pos_a: fmx_ast_a(v2.decls, idx),
-        name_pos: fmx_ast_b(v2.decls, idx),
-        flags: fmx_ast_c(v2.decls, idx),
+        kind: fc2_decl_kind_at(v2, idx),
+        pos_a: fc2_decl_start_pos(v2, idx),
+        name_pos: fc2_decl_aux_pos(v2, idx),
+        flags: fc2_decl_flags(v2, idx),
     };
 }
 
