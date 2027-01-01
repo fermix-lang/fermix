@@ -682,9 +682,10 @@ fn core_collect_module_closures_v2(
                     if pname >= 0 {
                         let ptype: i64 = pname + 2;
                         let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+                        let tv: Fc2TypeView = fc2_type_view(v2, ptid);
                         var ptk: i64 = -1;
-                        if type_id_is_valid(ptid) {
-                            ptk = fmx_ast_tag(v2.types, ptid.idx);
+                        if tv.valid {
+                            ptk = tv.kind;
                         }
                         var pflag: i64 = 0;
                         if fc2_fn_param_mode(v2, fid, pi) == FC2_PM_INOUT || ptk == FC2_TY_SLICE || ptk == FC2_TY_ARRAY {
@@ -854,7 +855,8 @@ fn core_validate_module_exprs(v2: FcoreV2Module, toks: i64, src: i64, errs_out: 
                 var pi_fc2: i64 = 0;
                 while pi_fc2 < fc2_pc {
                     let ptid: TypeId = fc2_fn_param_type(v2, fid, pi_fc2);
-                    if type_id_is_valid(ptid) && (fmx_ast_tag(v2.types, ptid.idx) != FC2_TY_ARRAY || fmx_ast_b(v2.types, ptid.idx) > 0) {
+                    let tv: Fc2TypeView = fc2_type_view(v2, ptid);
+                    if tv.valid && (tv.kind != FC2_TY_ARRAY || tv.count_or_lanes > 0) {
                         pi_fc2 += 1;
                         continue;
                     }

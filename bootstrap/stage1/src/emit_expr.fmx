@@ -3068,7 +3068,8 @@ fn fc_init_lib_ctx(
             var pi: i64 = 0;
             while pi < pcount {
                 let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
-                if type_id_is_valid(ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_PRIM && fmx_ast_a(v2.types, ptid.idx) == ABI_PRIM_STR {
+                let tv: Fc2TypeView = fc2_type_view(v2, ptid);
+                if tv.valid && tv.kind == FC2_TY_PRIM && tv.elem.idx == ABI_PRIM_STR {
                     let sym: SymId = fc2_fn_param_name_sym(v2, fid, pi);
                     if sym_id_is_valid(sym) {
                         fmx_ast_push(fc, FC_LIB_STR_BIND_TAG, sym_id_idx(sym), 0, 0);

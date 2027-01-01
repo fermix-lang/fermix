@@ -612,7 +612,8 @@ fn async_emit_simple_stmt(
         m.default_bool_tid = type_id_new(1);
         var root_id: i64 = -1;
         let np: i64 = fc2_parse_expr_bin(inout m, stream, src, es, ee, 0, inout root_id, 0, 0);
-        let is_try: bool = np == ee && root_id >= 0 && fmx_ast_tag(m.exprs, root_id) == FC2_EXPR_TRY;
+        let ev: Fc2ExprView = fc2_expr_view(m, expr_id_new(root_id));
+        let is_try: bool = np == ee && ev.valid && ev.op == FC2_EXPR_TRY;
         fc2_module_free(m);
         if is_try {
             async_emit_try_assign(stream, src, out, ctx, name_pos, es, ee - 1, target_ident, fields, n_fields);
@@ -1126,7 +1127,8 @@ fn emit_async_future_c23(
     var fid: i64 = -1;
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
-        let sig_name: i64 = fmx_ast_tag(v2.fn_sigs, fi);
+        let fv: Fc2FnView = fc2_fn_view(v2, fn_id_new(fi));
+        let sig_name: i64 = sym_id_idx(fv.name_sym);
         if sig_name == name_pos || tok_eq_tok(stream, src, sig_name, name_pos) {
             fid = fi;
             break;
@@ -1145,8 +1147,9 @@ fn emit_async_future_c23(
     // fields: tag=is_param(1)/local(0), a=ident_pos, b=type_pos, c=0
     let fields: i64 = fmx_ast_new();
     var n_fields: i64 = 0;
-    let pstart: i64 = fmx_ast_b(v2.fn_sigs, fid);
-    let n_params: i64 = fmx_ast_c(v2.fn_sigs, fid);
+    let fv: Fc2FnView = fc2_fn_view(v2, fn_id_new(fid));
+    let pstart: i64 = fv.param_start;
+    let n_params: i64 = fv.param_count;
     var pi: i64 = 0;
     while pi < n_params {
         let pname: i64 = fmx_ast_b(v2.fn_params, pstart + pi);
