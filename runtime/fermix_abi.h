@@ -115,8 +115,51 @@ _Static_assert(offsetof(FmxExtHeader, ext_id) == 4U, "FmxExtHeader ext_id offset
 _Static_assert(offsetof(FmxExtHeader, ext_bytes) == 8U, "FmxExtHeader ext_bytes offset");
 _Static_assert(offsetof(FmxExtHeader, flags) == 12U, "FmxExtHeader flags offset");
 _Static_assert(offsetof(FmxExtHeader, next) == 16U, "FmxExtHeader next offset");
-#elif defined(__cplusplus)
+_Static_assert(
+    sizeof(FmxExtHeader) == (sizeof(void *) == 8U ? 24U : 20U),
+    "FmxExtHeader size must be 24 (LP64) or 20 (ILP32)"
+);
+_Static_assert(
+    offsetof(FmxExtHeader, next) + sizeof(const struct FmxExtHeader *) == sizeof(FmxExtHeader),
+    "FmxExtHeader must have no trailing padding"
+);
+_Static_assert(
+    _Alignof(FmxExtHeader) == _Alignof(const struct FmxExtHeader *) &&
+        _Alignof(FmxExtHeader) >= _Alignof(uint32_t),
+    "FmxExtHeader alignment must match native pointer"
+);
+#elif defined(__cplusplus) && __cplusplus >= 201103L
 static_assert(sizeof(FmxAbiHeader) == 16U, "FmxAbiHeader must be 16 bytes");
+static_assert(offsetof(FmxExtHeader, magic) == 0U, "FmxExtHeader magic offset");
+static_assert(offsetof(FmxExtHeader, ext_id) == 4U, "FmxExtHeader ext_id offset");
+static_assert(offsetof(FmxExtHeader, ext_bytes) == 8U, "FmxExtHeader ext_bytes offset");
+static_assert(offsetof(FmxExtHeader, flags) == 12U, "FmxExtHeader flags offset");
+static_assert(offsetof(FmxExtHeader, next) == 16U, "FmxExtHeader next offset");
+static_assert(
+    sizeof(FmxExtHeader) == (sizeof(void *) == 8U ? 24U : 20U),
+    "FmxExtHeader size must be 24 (LP64) or 20 (ILP32)"
+);
+static_assert(
+    offsetof(FmxExtHeader, next) + sizeof(const struct FmxExtHeader *) == sizeof(FmxExtHeader),
+    "FmxExtHeader must have no trailing padding"
+);
+static_assert(
+    alignof(FmxExtHeader) == alignof(const struct FmxExtHeader *) &&
+        alignof(FmxExtHeader) >= alignof(uint32_t),
+    "FmxExtHeader alignment must match native pointer"
+);
+#endif
+
+#if defined(__cplusplus) && __cplusplus >= 201103L
+#define FMX_ABI_EXT_ALIGN alignof(FmxExtHeader)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define FMX_ABI_EXT_ALIGN _Alignof(FmxExtHeader)
+#else
+typedef struct FmxExtHeaderAlignProbe_ {
+    char c;
+    FmxExtHeader h;
+} FmxExtHeaderAlignProbe_;
+#define FMX_ABI_EXT_ALIGN offsetof(FmxExtHeaderAlignProbe_, h)
 #endif
 
 /* =========================================================================
@@ -132,6 +175,7 @@ static_assert(sizeof(FmxAbiHeader) == 16U, "FmxAbiHeader must be 16 bytes");
 #define FMX_ABI_ERR_CYCLE           (-6)
 #define FMX_ABI_ERR_DUPLICATE_ID    (-7)
 #define FMX_ABI_ERR_UNKNOWN_CRIT    (-8)
+#define FMX_ABI_ERR_ALIGN           (-9)
 
 /* =========================================================================
  * Runtime Validators (freestanding, C89-C23 clean)
@@ -141,8 +185,9 @@ static_assert(sizeof(FmxAbiHeader) == 16U, "FmxAbiHeader must be 16 bytes");
  * Single-pass snapshot copy for versioned ABI structs.
  *
  * Rejects NULL dst/src, rejects src_bytes < 16 or dst_bytes < 16 or
- * src_bytes > dst_bytes. Copies src_bytes from src to dst and zero-fills
- * the trailing [src_bytes, dst_bytes) region.
+ * src_bytes > dst_bytes, validates FmxAbiHeader magic and struct_bytes
+ * alignment-safely, performs an overlap-safe byte copy from src to dst,
+ * and zero-fills the trailing [src_bytes, dst_bytes) region.
  *
  * Returns FMX_ABI_OK (0) on success, or a negative FMX_ABI_ERR_* code.
  */
@@ -154,6 +199,8 @@ FMX_ABI_INLINE int fmx_abi_copy_struct(
 ) {
     unsigned char *d;
     const unsigned char *s;
+    unsigned char *hb;
+    FmxAbiHeader hdr;
     size_t i;
 
     if (dst == NULL || src == NULL) {
@@ -167,10 +214,29 @@ FMX_ABI_INLINE int fmx_abi_copy_struct(
 
     d = (unsigned char *)dst;
     s = (const unsigned char *)src;
-    for (i = 0U; i < src_bytes; ++i) {
-        d[i] = s[i];
+    hb = (unsigned char *)&hdr;
+    for (i = 0U; i < sizeof(hdr); ++i) {
+        hb[i] = s[i];
     }
-    for (; i < dst_bytes; ++i) {
+    if (hdr.abi_magic != FERMIX_ABI_MAGIC) {
+        return FMX_ABI_ERR_MAGIC;
+    }
+    if (hdr.struct_bytes < (uint32_t)FERMIX_ABI_HEADER_BYTES ||
+        (size_t)hdr.struct_bytes > src_bytes) {
+        return FMX_ABI_ERR_SIZE;
+    }
+
+    if ((uintptr_t)d > (uintptr_t)s &&
+        (uintptr_t)d < (uintptr_t)s + src_bytes) {
+        for (i = src_bytes; i > 0U; --i) {
+            d[i - 1U] = s[i - 1U];
+        }
+    } else {
+        for (i = 0U; i < src_bytes; ++i) {
+            d[i] = s[i];
+        }
+    }
+    for (i = src_bytes; i < dst_bytes; ++i) {
         d[i] = (unsigned char)0U;
     }
     return FMX_ABI_OK;
@@ -181,6 +247,7 @@ FMX_ABI_INLINE int fmx_abi_copy_struct(
  *   - Empty chain (head == NULL) is valid.
  *   - Max FMX_EXT_MAX_NODES (16) nodes.
  *   - Max FMX_EXT_MAX_TOTAL_BYTES (4096) cumulative bytes, overflow-checked.
+ *   - Each node pointer must satisfy FmxExtHeader alignment before dereference.
  *   - Each node must have magic == FMX_EXT_MAGIC and
  *     ext_bytes >= sizeof(FmxExtHeader).
  *   - Cycle detection via a 16-entry visited-pointer stack array.
@@ -209,6 +276,9 @@ FMX_ABI_INLINE int fmx_abi_validate_ext_chain(
     while (cur != NULL) {
         if (count >= (size_t)FMX_EXT_MAX_NODES) {
             return FMX_ABI_ERR_TOO_MANY_NODES;
+        }
+        if (((uintptr_t)cur % (uintptr_t)FMX_ABI_EXT_ALIGN) != (uintptr_t)0u) {
+            return FMX_ABI_ERR_ALIGN;
         }
         for (i = 0U; i < count; ++i) {
             if (visited[i] == cur) {

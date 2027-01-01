@@ -962,7 +962,15 @@ bool fermix_uninit_buf_write_slice(FermixUninitBuf *b, const uint8_t *src, size_
     if (src == FERMIX_NULLPTR || len > b->cap - b->len_init) {
         return false;
     }
-    memcpy(b->data + b->len_init, src, len);
+    if (b->data != FERMIX_NULLPTR && b->len_init < b->cap) {
+        uintptr_t src_addr = (uintptr_t)src;
+        uintptr_t tail_addr = (uintptr_t)(b->data + b->len_init);
+        uintptr_t tail_end = (uintptr_t)(b->data + b->cap);
+        if (src_addr < tail_end && (tail_addr <= src_addr || len > tail_addr - src_addr)) {
+            fermix_trap("FermixUninitBuf write source overlaps uninitialized tail");
+        }
+    }
+    memmove(b->data + b->len_init, src, len);
     b->len_init += len;
     return true;
 }
