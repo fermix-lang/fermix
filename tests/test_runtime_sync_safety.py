@@ -677,6 +677,94 @@ int main(void) {
             self.assertEqual(tsan.returncode, 0, f"tsan failed:\n{tsan.stdout}\n{tsan.stderr}")
             self.assertIn("CONCURRENT_RUNTIME_OK", tsan.stdout)
 
+    def test_str_copy_cstr_snapshot_is_concurrent_safe(self) -> None:
+        harness = r"""
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "fermix_std.h"
+
+#define APPEND_COUNT 10000
+
+static _Atomic int g_writer_done = 0;
+
+static void append_worker(int64_t h) {
+    for (int i = 0; i < APPEND_COUNT; ++i) {
+        fmx_str_push_byte(h, 'a');
+    }
+    atomic_store_explicit(&g_writer_done, 1, memory_order_release);
+}
+
+int main(void) {
+    int64_t h = fmx_str_from_cstr("seed");
+    assert(h > 0);
+    int64_t tid = fmx_thread_spawn_i64(append_worker, h);
+    assert(tid > 0);
+
+    char buf[64];
+    int copies = 0;
+    while (!atomic_load_explicit(&g_writer_done, memory_order_acquire)) {
+        int64_t n = fmx_str_copy_cstr(h, buf, sizeof(buf));
+        assert(n >= 4 && n <= 4 + APPEND_COUNT);
+        size_t expected = ((size_t)n < sizeof(buf)) ? (size_t)n : (sizeof(buf) - 1);
+        assert(strlen(buf) == expected);
+        assert(buf[expected] == '\0');
+        assert(memcmp(buf, "seed", 4) == 0);
+        for (size_t i = 4; i < expected; ++i) {
+            assert(buf[i] == 'a');
+        }
+        copies++;
+    }
+    assert(fmx_thread_join(tid) == 0);
+
+    int64_t final_len = fmx_str_copy_cstr(h, buf, sizeof(buf));
+    assert(final_len == 4 + APPEND_COUNT);
+    assert(strlen(buf) == sizeof(buf) - 1);
+    assert(fmx_str_copy_cstr(h, NULL, 0) == final_len);
+
+    char full[APPEND_COUNT + 8];
+    assert(fmx_str_copy_cstr(h, full, sizeof(full)) == final_len);
+    assert(strlen(full) == (size_t)final_len);
+    assert(memcmp(full, "seed", 4) == 0);
+    assert(full[final_len - 1] == 'a');
+
+    fmx_str_free(h);
+    (void)copies;
+    printf("STR_COPY_CONCURRENT_OK\n");
+    return 0;
+}
+"""
+        asan_bin = self._compile_c_harness("runtime_str_copy_asan", harness)
+        ok = subprocess.run(
+            [str(asan_bin)],
+            env=_asan_env(),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ok.returncode, 0, f"asan failed:\n{ok.stdout}\n{ok.stderr}")
+        self.assertIn("STR_COPY_CONCURRENT_OK", ok.stdout)
+
+        if self._tsan_supported():
+            tsan_bin = self._compile_c_harness(
+                "runtime_str_copy_tsan",
+                harness,
+                sanitizer="thread",
+            )
+            tsan_env = os.environ.copy()
+            tsan_env["TSAN_OPTIONS"] = "halt_on_error=1:second_deadlock_stack=1"
+            tsan = subprocess.run(
+                [str(tsan_bin)],
+                env=tsan_env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(tsan.returncode, 0, f"tsan failed:\n{tsan.stdout}\n{tsan.stderr}")
+            self.assertIn("STR_COPY_CONCURRENT_OK", tsan.stdout)
+
     def test_slice_overflow_runtime(self) -> None:
         if self.fermix1 is None:
             self.skipTest("fermix1 compiler binary not available")

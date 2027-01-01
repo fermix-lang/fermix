@@ -213,7 +213,13 @@ pub extern "C" fn fmx_str_push_handle(dst_h: i64, src_h: i64) -> unit;
 pub extern "C" fn fmx_str_eq_cstr(h: i64, s: *i8) -> i64;
 pub extern "C" fn fmx_str_eq(a: i64, b: i64) -> i64;
 pub extern "C" fn fmx_str_slice(h: i64, start: i64, end: i64) -> i64;
+// Borrowed pointer owned by handle `h` (single-owner lifetime): mutating or
+// freeing `h` (including from another thread) may invalidate the result.
+// Use fmx_str_copy_cstr for a locked snapshot into caller-owned storage.
 pub extern "C" fn fmx_str_as_cstr(h: i64) -> *i8;
+// Copies `h` into `buf` under the runtime pool lock; returns full byte length
+// (excluding NUL) or -1 on invalid handle/buffer. Always NUL-terminates cap > 0.
+pub extern "C" fn fmx_str_copy_cstr(h: i64, buf: *i8, cap: usize) -> i64;
 pub extern "C" fn fmx_str_free(h: i64) -> unit;
 
 pub extern "C" fn fmx_file_read(path: *i8) -> i64 using (IO);
