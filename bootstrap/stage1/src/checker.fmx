@@ -145,8 +145,12 @@ fn check_fcore_v2_module(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, 
     return errs;
 }
 
+fn check_module_with_path_and_fuel_and_mods(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, mod_spans: i64) -> i64 using (FFI) {
+    return check_module_with_profile_and_fuel_and_mods(toks, src, base_path, diag_out, fuel_limit, PROFILE_HOSTED, C_STD_C23, mod_spans);
+}
+
 fn check_module_with_path_and_fuel(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
-    return check_module_with_profile_and_fuel(toks, src, base_path, diag_out, fuel_limit, PROFILE_HOSTED, C_STD_C23);
+    return check_module_with_path_and_fuel_and_mods(toks, src, base_path, diag_out, fuel_limit, -1);
 }
 
 fn check_const_array_oob(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
@@ -175,10 +179,13 @@ fn check_const_array_oob(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) 
     return n;
 }
 
-fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
+fn check_module_passes_with_ctx_and_mods(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64, mod_spans: i64) -> i64 using (FFI) {
     var v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
     var errs: i64 = 0;
     errs += check_fcore_v2_module(v2, toks, src, diag_out, ctx);
+    if mod_spans >= 0 {
+        errs += check_v2_sealed_fields(v2, toks, src, mod_spans, diag_out);
+    }
     errs += check_missing_syntax_tokens(v2, toks, src, diag_out);
     errs += check_strict_ll2_and_legacy_syntax(toks, src, diag_out, ctx);
     errs += check_vendor_attributes(v2, toks, src, diag_out, false);
@@ -229,7 +236,11 @@ fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, d
     return errs;
 }
 
-fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, profile: i64, c_std: i64) -> i64 using (FFI) {
+fn check_module_passes_with_ctx(toks: i64, src: i64, ctx: i64, base_path: str, diag_out: i64, fuel_limit: i64) -> i64 using (FFI) {
+    return check_module_passes_with_ctx_and_mods(toks, src, ctx, base_path, diag_out, fuel_limit, -1);
+}
+
+fn check_module_with_profile_and_fuel_and_mods(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, profile: i64, c_std: i64, mod_spans: i64) -> i64 using (FFI) {
     while true {
         let tmp_diag: i64 = fmx_str_new();
         if diag_is_structured(diag_out) {
@@ -241,14 +252,21 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         var cur_toks: i64 = toks;
         var ctx: i64 = init_ctx;
         var owned_rw: bool = false;
+        var pass_mods: i64 = mod_spans;
         if cur_src != src {
+            if mod_spans >= 0 {
+                let v2_pre: FcoreV2Module = fcore_v2_build(toks, src, init_ctx);
+                errs += check_v2_sealed_fields(v2_pre, toks, src, mod_spans, tmp_diag);
+                fc2_module_free(v2_pre);
+                pass_mods = -1;
+            }
             ctx_free(init_ctx);
             cur_toks = fmx_ast_new();
             lex_source(cur_src, cur_toks);
             ctx = prescan_module_with_path(cur_toks, cur_src, false, profile, c_std, base_path);
             owned_rw = true;
         }
-        errs += check_module_passes_with_ctx(cur_toks, cur_src, ctx, base_path, tmp_diag, fuel_limit);
+        errs += check_module_passes_with_ctx_and_mods(cur_toks, cur_src, ctx, base_path, tmp_diag, fuel_limit, pass_mods);
         pt_sort_diags_into(tmp_diag, diag_out);
         fmx_str_free(tmp_diag);
         ctx_free(ctx);
@@ -260,6 +278,10 @@ fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_
         break;
     }
     return 0;
+}
+
+fn check_module_with_profile_and_fuel(toks: i64, src: i64, base_path: str, diag_out: i64, fuel_limit: i64, profile: i64, c_std: i64) -> i64 using (FFI) {
+    return check_module_with_profile_and_fuel_and_mods(toks, src, base_path, diag_out, fuel_limit, profile, c_std, -1);
 }
 
 fn check_module(toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {

@@ -741,6 +741,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E2006` | Effects | Unscoped `raw { ... }` block or unknown raw capability in `raw(...)` (ADR-09, ADR-11) |
 | `E2007` | Effects | `raw(Cap)` block used without explicit `using(Cap)` capability (ADR-09, ADR-11) |
 | `E2008` | Effects | Declared `using(...)` capability (or expanded alias component) is never consumed by the function body or its transitive call subtree (always a compile-time error; no global opt-out) |
+| `E2040` | Encapsulation | Direct external-module field access to a `@sealed_fields`, `@opaque_ir`, or `@sealed` struct field |
 | `E3001` | Initialization | Reading uninitialized or partially initialized `UninitBuf` |
 | `E3002` | Initialization | Freezing uninitialized `UninitBuf` |
 | `E3003` | Bounds | Invalid buffer operation, static out-of-bounds index, invalid bitfield range/constant, or non-positive `loop(max = N)` bound |

@@ -331,6 +331,7 @@ pub struct SymId {
     pub idx: i64,
 }
 
+@sealed_fields
 pub struct Fc2Body {
     pub nodes: i64,
     pub n_nodes: i64,
@@ -355,15 +356,15 @@ pub struct Fc2Body {
 pub struct FcoreV2Module {
     // types[id]: (kind, elem_or_name_pos, count_or_lanes, layout_id)
     // type_flags[id]: (flags, aux_a, aux_b, 0)
-    pub types: i64,
-    pub type_flags: i64,
+    @sealed pub types: i64,
+    @sealed pub type_flags: i64,
     pub n_types: i64,
     // layouts[id]: (size_bytes, align_bytes, stride_bytes, layout_op)
     //   concrete: layout_op = 0; opaque resilient: (-1, -1, -1, -1)
-    pub layouts: i64,
+    @sealed pub layouts: i64,
     pub n_layouts: i64,
     // field_layouts[id]: (struct_type_id, fname_pos, field_type_id, offset_bytes)
-    pub field_layouts: i64,
+    @sealed pub field_layouts: i64,
     pub n_field_layouts: i64,
     // fn_sigs[id]: (name_pos, ret_type_id, param_start, param_count)
     // fn_sig_aux[id]: (err_type_id, eff_mask, abi_flags, 0)
@@ -371,10 +372,10 @@ pub struct FcoreV2Module {
     pub fn_sig_aux: i64,
     pub n_fn_sigs: i64,
     // fn_params[id]: (type_id, param_mode, name_pos, 0)
-    pub fn_params: i64,
+    @sealed pub fn_params: i64,
     pub n_fn_params: i64,
     // fn_spans[id]: (lparen_pos, body_lb, body_end, flags)
-    pub fn_spans: i64,
+    @sealed pub fn_spans: i64,
     // globals[id]: (name_pos, type_id, init_kind, flags)
     // global_aux[id]: (init_val_or_offset, init_len, linkage, init_expr_id_or_neg1)
     pub globals: i64,
@@ -382,16 +383,16 @@ pub struct FcoreV2Module {
     pub n_globals: i64,
     pub data_blob: i64,
     // Table 3: exprs[id]=(op, type_id, lhs_id, rhs_id), expr_aux[id]=(aux, flags, fn_idx, 0)
-    pub exprs: i64,
-    pub expr_aux: i64,
+    @sealed pub exprs: i64,
+    @sealed pub expr_aux: i64,
     pub n_exprs: i64,
     // loads[id]=(base_id, offset_expr_id, type_id, proof_id), load_aux[id]=(flags, fn_idx, field_pos, 0)
-    pub loads: i64,
-    pub load_aux: i64,
+    @sealed pub loads: i64,
+    @sealed pub load_aux: i64,
     pub n_loads: i64,
     // stores[id]=(base_id, offset_expr_id, value_id, type_id), store_aux[id]=(proof_id, flags, fn_idx, 0)
-    pub stores: i64,
-    pub store_aux: i64,
+    @sealed pub stores: i64,
+    @sealed pub store_aux: i64,
     pub n_stores: i64,
     pub default_i64_tid: TypeId,
     pub default_bool_tid: TypeId,
@@ -535,14 +536,14 @@ pub struct FcoreV2Module {
     // struct_fields[id]:     (owner_decl_idx, name_pos, type_pos, has_default)
     // decl_spans[decl_idx]:  (body_lbrace, end_pos, 0, 0)
     // struct_lit_fields[id]: (name_pos, has_colon, val_expr_id, is_spread)
-    pub struct_fields: i64,
+    @sealed pub struct_fields: i64,
     pub n_struct_fields: i64,
     pub decl_spans: i64,
     pub struct_lit_fields: i64,
     pub n_struct_lit_fields: i64,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
-    pub body: Fc2Body,
+    @sealed pub body: Fc2Body,
     pub has_stmt_arena: bool,
     pub stmt_arena: Fc2StmtArena,
 }
@@ -3591,8 +3592,12 @@ fn fc2_collect_struct_fields(inout m: FcoreV2Module, toks: i64, src: i64, owner_
     if fmx_ast_tag(toks, lb) != TOK_LBRACE { return; }
     var p: i64 = lb + 1;
     let lim: i64 = rb - 1;
+    var pending_sealed: i64 = 0;
     while p < lim {
         if fmx_ast_tag(toks, p) == TOK_AT {
+            if p + 1 < lim && fc2_tok_eq_cstr(toks, src, p + 1, "sealed") {
+                pending_sealed = 2;
+            }
             p = skip_decorator(toks, p);
             continue;
         }
@@ -3602,7 +3607,8 @@ fn fc2_collect_struct_fields(inout m: FcoreV2Module, toks: i64, src: i64, owner_
         if p + 2 < lim && fmx_ast_tag(toks, p) == TOK_IDENT && fmx_ast_tag(toks, p + 1) == TOK_COLON {
             let name_pos: i64 = p;
             let type_pos: i64 = p + 2;
-            var has_default: i64 = 0;
+            var field_flags: i64 = pending_sealed;
+            pending_sealed = 0;
             var depth: i64 = 0;
             p = type_pos;
             while p < lim {
@@ -3612,16 +3618,17 @@ fn fc2_collect_struct_fields(inout m: FcoreV2Module, toks: i64, src: i64, owner_
                 } else if k == TOK_RPAREN || k == TOK_RBRACKET || k == TOK_RBRACE {
                     if depth > 0 { depth -= 1; }
                 } else if depth == 0 && k == TOK_EQ {
-                    has_default = 1;
+                    field_flags = field_flags | 1;
                 } else if depth == 0 && k == TOK_COMMA {
                     p += 1;
                     break;
                 }
                 p += 1;
             }
-            fmx_ast_push(m.struct_fields, owner_decl_idx, name_pos, type_pos, has_default);
+            fmx_ast_push(m.struct_fields, owner_decl_idx, name_pos, type_pos, field_flags);
             m.n_struct_fields += 1;
         } else {
+            pending_sealed = 0;
             p += 1;
         }
     }
@@ -3648,7 +3655,12 @@ fn fc2_struct_field_type_pos(m: FcoreV2Module, idx: i64) -> i64 using (FFI) {
 
 fn fc2_struct_field_has_default(m: FcoreV2Module, idx: i64) -> bool using (FFI) {
     if idx < 0 || idx >= m.n_struct_fields { return false; }
-    return fmx_ast_c(m.struct_fields, idx) != 0;
+    return (fmx_ast_c(m.struct_fields, idx) & 1) != 0;
+}
+
+fn fc2_struct_field_is_sealed(m: FcoreV2Module, idx: i64) -> bool using (FFI) {
+    if idx < 0 || idx >= m.n_struct_fields { return false; }
+    return (fmx_ast_c(m.struct_fields, idx) & 2) != 0;
 }
 
 fn fc2_decl_body_lbrace(m: FcoreV2Module, did: DeclId) -> i64 using (FFI) {

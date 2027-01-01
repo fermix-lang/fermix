@@ -1833,3 +1833,262 @@ fn check_v2_inout_and_projection_safety(
     return errs;
 }
 
+// ============================================================================
+// P1-5: Zero-TCB Compile-Time Structural IR Encapsulation
+// Enforces `@sealed_fields` / `@opaque_ir` (all fields owner-module-only) and
+// per-field `@sealed` (marked field owner-module-only) across module boundaries,
+// regardless of variable/parameter renaming (e.g. `x.nodes` vs `v2.nodes`).
+// ============================================================================
+
+fn sealed_mod_id_for_byte(mod_spans: i64, byte_off: i64) -> i64 using (FFI) {
+    if mod_spans < 0 { return -1; }
+    let n: i64 = fmx_ast_len(mod_spans);
+    var i: i64 = 0;
+    while i < n {
+        let mid: i64 = fmx_ast_tag(mod_spans, i);
+        let s: i64 = fmx_ast_a(mod_spans, i);
+        let e: i64 = fmx_ast_b(mod_spans, i);
+        if byte_off >= s && byte_off < e {
+            return mid;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sealed_find_struct_by_name(sealed_structs: i64, n_sealed: i64, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    var i: i64 = 0;
+    while i < n_sealed {
+        let sname_pos: i64 = fmx_ast_a(sealed_structs, i);
+        if sname_pos >= 0 && tok_eq_tok(toks, src, sname_pos, name_pos) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sealed_struct_has_sealed_field(v2: FcoreV2Module, decl_idx: i64) -> bool using (FFI) {
+    let nf: i64 = fc2_struct_field_count(v2);
+    var i: i64 = 0;
+    while i < nf {
+        if fc2_struct_field_owner(v2, i) == decl_idx && fc2_struct_field_is_sealed(v2, i) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn sealed_field_is_protected(v2: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, all_sealed: bool, field_tok: i64) -> bool using (FFI) {
+    if all_sealed { return true; }
+    let nf: i64 = fc2_struct_field_count(v2);
+    var i: i64 = 0;
+    while i < nf {
+        if fc2_struct_field_owner(v2, i) == decl_idx {
+            let fn_pos: i64 = fc2_struct_field_name_pos(v2, i);
+            if fn_pos >= 0 && tok_eq_tok(toks, src, fn_pos, field_tok) {
+                return fc2_struct_field_is_sealed(v2, i);
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn sealed_field_type_tok(v2: FcoreV2Module, toks: i64, src: i64, decl_idx: i64, field_tok: i64) -> i64 using (FFI) {
+    let nf: i64 = fc2_struct_field_count(v2);
+    var i: i64 = 0;
+    while i < nf {
+        if fc2_struct_field_owner(v2, i) == decl_idx {
+            let fn_pos: i64 = fc2_struct_field_name_pos(v2, i);
+            if fn_pos >= 0 && tok_eq_tok(toks, src, fn_pos, field_tok) {
+                return fc2_struct_field_type_pos(v2, i);
+            }
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sealed_lookup_local(locals: i64, loc_n: i64, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
+    var i: i64 = loc_n - 1;
+    while i >= 0 {
+        if tok_eq_tok(toks, src, fmx_ast_a(locals, i), name_pos) {
+            return fmx_ast_b(locals, i);
+        }
+        i -= 1;
+    }
+    return -1;
+}
+
+fn sealed_tid_to_idx(v2: FcoreV2Module, tid: TypeId, sealed_structs: i64, n_sealed: i64, toks: i64, src: i64) -> i64 using (FFI) {
+    let tv: Fc2TypeView = fc2_type_view(v2, tid);
+    if !tv.valid || tv.kind != FC2_TY_STRUCT { return -1; }
+    let sname_pos: i64 = tv.elem.idx;
+    if sname_pos < 0 { return -1; }
+    return sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, sname_pos);
+}
+
+fn emit_sealed_field_error(diag_out: i64, src: i64, toks: i64, field_tok: i64, fn_name: i64, sname_pos: i64) using (FFI) {
+    let msg: i64 = fmx_str_new();
+    fmx_str_push_cstr(msg, "cannot access sealed field `");
+    let fs: i64 = fmx_ast_a(toks, field_tok);
+    let fe: i64 = fmx_ast_b(toks, field_tok);
+    let fslice: i64 = fmx_str_slice(src, fs, fe);
+    fmx_str_push_handle(msg, fslice);
+    fmx_str_free(fslice);
+    fmx_str_push_cstr(msg, "` of struct `");
+    let ss: i64 = fmx_ast_a(toks, sname_pos);
+    let se: i64 = fmx_ast_b(toks, sname_pos);
+    let sslice: i64 = fmx_str_slice(src, ss, se);
+    fmx_str_push_handle(msg, sslice);
+    fmx_str_free(sslice);
+    fmx_str_push_cstr(msg, "` outside its owning module");
+    let hint: i64 = fmx_str_new();
+    fmx_str_push_cstr(hint, "use the struct's public view API instead of reading raw fields directly");
+    emit_diag_core(diag_out, src, toks, field_tok, "error", "E2040", fn_name, fmx_str_as_cstr(msg), -1, "", "", hint);
+    fmx_str_free(msg);
+    fmx_str_free(hint);
+}
+
+fn check_v2_sealed_fields(v2: FcoreV2Module, toks: i64, src: i64, mod_spans: i64, diag_out: i64) -> i64 using (FFI) {
+    if mod_spans < 0 || fmx_ast_len(mod_spans) == 0 {
+        return 0;
+    }
+    // sealed_structs entries: (decl_idx, sname_pos, all_sealed, owner_mod_id)
+    let sealed_structs: i64 = fmx_ast_new();
+    var n_sealed: i64 = 0;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_STRUCT {
+            let is_all: bool = fc2_decl_has_attr(v2, toks, src, di, "sealed_fields")
+                || fc2_decl_has_attr(v2, toks, src, di, "opaque_ir");
+            let has_some: bool = is_all || sealed_struct_has_sealed_field(v2, di);
+            if has_some {
+                let sname_pos: i64 = fc2_decl_aux_pos(v2, di);
+                if sname_pos >= 0 {
+                    let owner_mod: i64 = sealed_mod_id_for_byte(mod_spans, fmx_ast_a(toks, sname_pos));
+                    var all_flag: i64 = 0;
+                    if is_all { all_flag = 1; }
+                    fmx_ast_push(sealed_structs, di, sname_pos, all_flag, owner_mod);
+                    n_sealed += 1;
+                }
+            }
+        }
+        di += 1;
+    }
+    if n_sealed == 0 {
+        fmx_ast_free(sealed_structs);
+        return 0;
+    }
+
+    var errs: i64 = 0;
+    var fi: i64 = 0;
+    while fi < v2.n_fn_sigs {
+        let fid: FnId = fn_id_new(fi);
+        if fc2_fn_has_body(v2, fid) {
+            let fname: SymId = fc2_fn_name_sym(v2, fid);
+            let fn_mod: i64 = if fname.idx >= 0 { sealed_mod_id_for_byte(mod_spans, fmx_ast_a(toks, fname.idx)) } else { -1 };
+            let body_lb: i64 = fc2_fn_body_start(v2, fid);
+            let body_end: i64 = fc2_fn_body_end(v2, fid);
+            let locals: i64 = fmx_ast_new();
+            var loc_n: i64 = 0;
+
+            let pcount: i64 = fc2_fn_param_count(v2, fid);
+            var pi: i64 = 0;
+            while pi < pcount {
+                let pname: SymId = fc2_fn_param_name_sym(v2, fid, pi);
+                let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
+                let sidx: i64 = sealed_tid_to_idx(v2, ptid, sealed_structs, n_sealed, toks, src);
+                if pname.idx >= 0 && sidx >= 0 {
+                    fmx_ast_push(locals, 1, pname.idx, sidx, 0);
+                    loc_n += 1;
+                }
+                pi += 1;
+            }
+
+            if body_lb >= 0 && body_end > body_lb + 1 {
+                var p: i64 = body_lb + 1;
+                let lim: i64 = body_end - 1;
+                while p < lim {
+                    // Track local bindings with explicit sealed struct type: `let x: S = ...;`
+                    if (fc2_tok_eq_cstr(toks, src, p, "let") || fc2_tok_eq_cstr(toks, src, p, "var"))
+                        && p + 3 < lim
+                        && fc2_is_ident_at(toks, p + 1)
+                        && fc2_is_colon_at(toks, p + 2)
+                        && fc2_is_ident_at(toks, p + 3) {
+                        let sidx: i64 = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, p + 3);
+                        if sidx >= 0 {
+                            fmx_ast_push(locals, 1, p + 1, sidx, 0);
+                            loc_n += 1;
+                        }
+                    } else if (fc2_tok_eq_cstr(toks, src, p, "let") || fc2_tok_eq_cstr(toks, src, p, "var"))
+                        && p + 3 < lim
+                        && fc2_is_ident_at(toks, p + 1)
+                        && fc2_is_eq_at(toks, p + 2)
+                        && fc2_is_ident_at(toks, p + 3) {
+                        // Track untyped alias `let y = x;` where x is a sealed local
+                        let sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, p + 3);
+                        if sidx >= 0 {
+                            fmx_ast_push(locals, 1, p + 1, sidx, 0);
+                            loc_n += 1;
+                        } else {
+                            // Track `let y = make_s(...);` where make_s returns a sealed struct
+                            let cfi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, p + 3);
+                            if cfi >= 0 {
+                                let rtid: TypeId = fc2_fn_ret_type_id(v2, fn_id_new(cfi));
+                                let rsidx: i64 = sealed_tid_to_idx(v2, rtid, sealed_structs, n_sealed, toks, src);
+                                if rsidx >= 0 {
+                                    fmx_ast_push(locals, 1, p + 1, rsidx, 0);
+                                    loc_n += 1;
+                                }
+                            }
+                        }
+                    }
+
+                    // Check `ident.field` (and chained `.sub_field`) accesses
+                    if fc2_is_ident_at(toks, p)
+                        && (p == body_lb + 1 || !fc2_is_dot_at(toks, p - 1))
+                        && p + 2 < lim
+                        && fc2_is_dot_at(toks, p + 1)
+                        && fc2_is_ident_at(toks, p + 2) {
+                        var cur_sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, p);
+                        var q: i64 = p + 2;
+                        while cur_sidx >= 0 && q < lim {
+                            let sdecl: i64 = fmx_ast_tag(sealed_structs, cur_sidx);
+                            let sname_pos: i64 = fmx_ast_a(sealed_structs, cur_sidx);
+                            let all_s: bool = fmx_ast_b(sealed_structs, cur_sidx) != 0;
+                            let owner_mod: i64 = fmx_ast_c(sealed_structs, cur_sidx);
+                            if fn_mod >= 0 && owner_mod >= 0 && fn_mod != owner_mod {
+                                if sealed_field_is_protected(v2, toks, src, sdecl, all_s, q) {
+                                    emit_sealed_field_error(diag_out, src, toks, q, fname.idx, sname_pos);
+                                    errs += 1;
+                                }
+                            }
+                            if q + 2 < lim && fc2_is_dot_at(toks, q + 1) && fc2_is_ident_at(toks, q + 2) {
+                                let ft_tok: i64 = sealed_field_type_tok(v2, toks, src, sdecl, q);
+                                if ft_tok >= 0 {
+                                    cur_sidx = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, ft_tok);
+                                } else {
+                                    cur_sidx = -1;
+                                }
+                                q += 2;
+                            } else {
+                                cur_sidx = -1;
+                            }
+                        }
+                    }
+                    p += 1;
+                }
+            }
+            fmx_ast_free(locals);
+        }
+        fi += 1;
+    }
+
+    fmx_ast_free(sealed_structs);
+    return errs;
+}
+
+

@@ -145,7 +145,14 @@ fn visited_contains(visited_buf: i64, path_h: i64) -> bool using (FFI) {
     return false;
 }
 
-fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mod: i64) -> i64 using (FFI) {
+fn load_file_recursive_with_mods(
+    path_h: i64,
+    visited_buf: i64,
+    out_src: i64,
+    out_entry_mod: i64,
+    out_mod_spans: i64,
+    inout next_mod_id: i64
+) -> i64 using (FFI) {
     let norm: i64 = normalize_path(path_h);
     if visited_contains(visited_buf, norm) {
         fmx_str_free(norm);
@@ -203,7 +210,7 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mo
             }
             let dep_path: i64 = resolve_import_path(norm, rel_h);
             fmx_str_free(rel_h);
-            let rc: i64 = load_file_recursive(dep_path, visited_buf, out_src, -1);
+            let rc: i64 = load_file_recursive_with_mods(dep_path, visited_buf, out_src, -1, out_mod_spans, inout next_mod_id);
             fmx_str_free(dep_path);
             if rc < 0 {
                 fmx_str_free(self_src);
@@ -218,6 +225,7 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mo
         di += 1;
     }
 
+    let mod_start: i64 = fmx_str_len(out_src);
     if self_src < 0 {
         fmx_str_push_handle(out_src, file_src);
         fmx_str_push_byte(out_src, 10);
@@ -231,12 +239,23 @@ fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mo
         }
         fmx_str_push_byte(out_src, 10);
     }
+    let mod_end: i64 = fmx_str_len(out_src);
+    if out_mod_spans >= 0 {
+        let my_mod_id: i64 = next_mod_id;
+        next_mod_id += 1;
+        fmx_ast_push(out_mod_spans, my_mod_id, mod_start, mod_end, 0);
+    }
 
     fmx_str_free(dir_paths);
     fmx_ast_free(dirs);
     fmx_str_free(file_src);
     fmx_str_free(norm);
     return 0;
+}
+
+fn load_file_recursive(path_h: i64, visited_buf: i64, out_src: i64, out_entry_mod: i64) -> i64 using (FFI) {
+    var next_mod_id: i64 = 0;
+    return load_file_recursive_with_mods(path_h, visited_buf, out_src, out_entry_mod, -1, inout next_mod_id);
 }
 
 fn unquote_str_tok(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
@@ -303,11 +322,12 @@ fn resolve_embed_bytes_path_h(base_h: i64, rel_h: i64) -> i64 using (FFI) {
 //  `using(cap: T, inout cap2: U)` / scoped `with(cap = expr, ...)` — are
 //  handled natively in the Stage-1 compiler pipeline.)
 
-fn load_source_with_entry_mod(in_path: str, out_entry_mod: i64) -> i64 using (FFI) {
+fn load_source_with_entry_mod_and_mods(in_path: str, out_entry_mod: i64, out_mod_spans: i64) -> i64 using (FFI) {
     let path_h: i64 = fmx_str_from_cstr(in_path);
     let visited_buf: i64 = fmx_str_new();
     let raw_src: i64 = fmx_str_new();
-    let rc: i64 = load_file_recursive(path_h, visited_buf, raw_src, out_entry_mod);
+    var next_mod_id: i64 = 0;
+    let rc: i64 = load_file_recursive_with_mods(path_h, visited_buf, raw_src, out_entry_mod, out_mod_spans, inout next_mod_id);
     fmx_str_free(visited_buf);
     fmx_str_free(path_h);
     if rc < 0 {
@@ -315,6 +335,14 @@ fn load_source_with_entry_mod(in_path: str, out_entry_mod: i64) -> i64 using (FF
         return -1;
     }
     return raw_src;
+}
+
+fn load_source_with_entry_mod(in_path: str, out_entry_mod: i64) -> i64 using (FFI) {
+    return load_source_with_entry_mod_and_mods(in_path, out_entry_mod, -1);
+}
+
+fn load_source_with_imports_and_mods(in_path: str, out_mod_spans: i64) -> i64 using (FFI) {
+    return load_source_with_entry_mod_and_mods(in_path, -1, out_mod_spans);
 }
 
 fn load_source_with_imports(in_path: str) -> i64 using (FFI) {
