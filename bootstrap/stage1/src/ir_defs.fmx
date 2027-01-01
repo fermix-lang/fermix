@@ -118,3 +118,23 @@ const CORE_GHOST_LET: i64 = 2;
 const CORE_GHOST_OBSERVE: i64 = 3;
 const CORE_GHOST_ASSERT: i64 = 4;
 
+// ---- Phase-1 Semantic Handle Type Aliases (zero-cost C23 typedefs, #552) ----
+// Distinguishes arena/table handles, dense 0-based IDs, token indices, bitmasks,
+// and counts in Core IR struct/view definitions with zero runtime overhead.
+pub type IrTableHandle = i64;
+pub type IrByteArena = i64;
+pub type IrCount = i64;
+pub type IrBitmask = i64;
+pub type TokIdx = i64;
+pub type Fc2NodeId = i64;
+pub type Fc2TypeId = i64;
+pub type Fc2DeclId = i64;
+pub type Fc2ExprId = i64;
+pub type Fc2SpanIdx = i64;
+pub type AbiTypeId = i64;
+pub type AbiFieldId = i64;
+pub type AbiFnId = i64;
+pub type AbiParamId = i64;
+pub type AbiStructId = i64;
+pub type AbiEnumId = i64;
+pub type AbiVariantId = i64;
