@@ -27,6 +27,7 @@ extern "C" fn fmx_file_write(path: str, str_h: i64) -> i64;
 
 extern "C" fn fmx_ast_new() -> i64;
 extern "C" fn fmx_ast_push(arena_h: i64, tag: i64, a: i64, b: i64, c: i64) -> i64;
+extern "C" fn fmx_ast_len(arena_h: i64) -> i64;
 extern "C" fn fmx_ast_tag(arena_h: i64, node_id: i64) -> i64;
 extern "C" fn fmx_ast_a(arena_h: i64, node_id: i64) -> i64;
 extern "C" fn fmx_ast_b(arena_h: i64, node_id: i64) -> i64;
