@@ -29,48 +29,31 @@ import checker_syntax;
 // ============================================================================
 
 fn check_v2_fn_name_pos(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
+    let fv: Fc2FnView = fc2_fn_view(v2, fn_id_new(fi));
+    if !fv.valid {
         return -1;
     }
-    return fmx_ast_tag(v2.fn_sigs, fi);
+    return fv.name_sym.idx;
 }
 
 fn check_v2_fn_ret_tid(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
-        return -1;
-    }
-    return fmx_ast_a(v2.fn_sigs, fi);
+    return fc2_fn_ret_type_id(v2, fn_id_new(fi)).idx;
 }
 
 fn check_v2_fn_param_count(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
+    let fv: Fc2FnView = fc2_fn_view(v2, fn_id_new(fi));
+    if !fv.valid {
         return 0;
     }
-    return fmx_ast_c(v2.fn_sigs, fi);
+    return fv.param_count;
 }
 
 fn check_v2_fn_param_tid(v2: FcoreV2Module, fi: i64, pi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
-        return -1;
-    }
-    let pstart: i64 = fmx_ast_b(v2.fn_sigs, fi);
-    let pcount: i64 = fmx_ast_c(v2.fn_sigs, fi);
-    if pi < 0 || pi >= pcount || pstart + pi >= v2.n_fn_params {
-        return -1;
-    }
-    return fmx_ast_tag(v2.fn_params, pstart + pi);
+    return fc2_fn_param_type(v2, fn_id_new(fi), pi).idx;
 }
 
 fn check_v2_fn_param_mode(v2: FcoreV2Module, fi: i64, pi: i64) -> i64 using (FFI) {
-    if fi < 0 || fi >= v2.n_fn_sigs {
-        return -1;
-    }
-    let pstart: i64 = fmx_ast_b(v2.fn_sigs, fi);
-    let pcount: i64 = fmx_ast_c(v2.fn_sigs, fi);
-    if pi < 0 || pi >= pcount || pstart + pi >= v2.n_fn_params {
-        return -1;
-    }
-    return fmx_ast_a(v2.fn_params, pstart + pi);
+    return fc2_fn_param_mode(v2, fn_id_new(fi), pi);
 }
 
 fn check_v2_fn_eff_mask(v2: FcoreV2Module, fi: i64) -> i64 using (FFI) {

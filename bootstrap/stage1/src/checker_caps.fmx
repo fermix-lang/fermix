@@ -1400,8 +1400,9 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         if ufn_idx >= 0 {
             let ufid: FnId = fn_id_new(ufn_idx);
             let urtid: TypeId = fc2_fn_ret_type(v2, ufid);
-            if fc2_type_is_valid(v2, urtid) {
-                let urk: i64 = fmx_ast_tag(v2.types, urtid.idx);
+            let urtv: Fc2TypeView = fc2_type_view(v2, urtid);
+            if urtv.valid {
+                let urk: i64 = urtv.kind;
                 if urk == FC2_TY_VECTOR || urk == FC2_TY_VLA {
                     df = df | 16;
                 }
@@ -1410,13 +1411,14 @@ fn check_unused_capabilities(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
             var upi: i64 = 0;
             while upi < upcnt {
                 let uptid: TypeId = fc2_fn_param_type(v2, ufid, upi);
-                if fc2_type_is_valid(v2, uptid) {
-                    let upk: i64 = fmx_ast_tag(v2.types, uptid.idx);
+                let uptv: Fc2TypeView = fc2_type_view(v2, uptid);
+                if uptv.valid {
+                    let upk: i64 = uptv.kind;
                     if upk == FC2_TY_VECTOR || upk == FC2_TY_VLA {
                         df = df | 16;
                     }
                     if fc2_fn_param_mode(v2, ufid, upi) == FC2_PM_SINK && upk == FC2_TY_STRUCT {
-                        df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, fmx_ast_a(v2.types, uptid.idx));
+                        df = df | drop_flags_for_type(udrop_names, udrop_flags, udrop_n, toks, src, uptv.elem.idx);
                     }
                 }
                 upi += 1;

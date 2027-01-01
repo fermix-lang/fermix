@@ -811,7 +811,8 @@ fn check_owned_closures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                     let ptid: TypeId = fc2_fn_param_type(v2, fid, pi);
                     if sym_id_is_valid(pname) {
                         let pp: i64 = pname.idx;
-                        let is_ptr: i64 = if type_id_is_valid(ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_PTR { 1 } else { 0 };
+                        let ptv: Fc2TypeView = fc2_type_view(v2, ptid);
+                        let is_ptr: i64 = if ptv.valid && ptv.kind == FC2_TY_PTR { 1 } else { 0 };
                         fmx_ast_push(locals, is_ptr, pp, pp + 2, 0);
                         loc_n += 1;
                         if pmode == FC2_PM_SINK {
@@ -1119,7 +1120,8 @@ fn check_async_futures(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) ->
                         if pmode == FC2_PM_INOUT {
                             vflags = vflags | 1;
                         }
-                        if fc2_type_is_valid(v2, ptid) && fmx_ast_tag(v2.types, ptid.idx) == FC2_TY_SLICE {
+                        let ptv: Fc2TypeView = fc2_type_view(v2, ptid);
+                        if ptv.valid && ptv.kind == FC2_TY_SLICE {
                             vflags = vflags | 1;
                         }
                         if type_is_no_await(toks, src, tpos) {
@@ -2578,10 +2580,11 @@ fn non_frozen_struct_kind(res_arr: i64, res_n: i64, toks: i64, src: i64, ty_pos:
 }
 
 fn ce_non_frozen_struct_kind_tid(v2: FcoreV2Module, mod_resilient: bool, tid: TypeId) -> i64 using (FFI) {
-    if !fc2_type_is_valid(v2, tid) || fmx_ast_tag(v2.types, tid.idx) != FC2_TY_STRUCT {
+    let tv: Fc2TypeView = fc2_type_view(v2, tid);
+    if !tv.valid || tv.kind != FC2_TY_STRUCT {
         return 0;
     }
-    let tflags: i64 = fmx_ast_tag(v2.type_flags, tid.idx);
+    let tflags: i64 = tv.flags;
     if (tflags & FC2_TY_FLAG_FROZEN) != 0 {
         return 0;
     }
@@ -3613,7 +3616,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
     var fi1: i64 = 0;
     while fi1 < v2.n_fn_sigs {
         let fid1: FnId = fn_id_new(fi1);
-        let fn_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi1);
+        let fn_pos: i64 = fc2_fn_view(v2, fid1).name_sym.idx;
         let w_first: i64 = fc2_fn_where_first(v2, fid1);
         let w_count: i64 = fc2_fn_where_count(v2, fid1);
         var wi: i64 = 0;
@@ -3695,7 +3698,7 @@ fn check_static_contracts(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64)
         var fi2: i64 = 0;
         while fi2 < v2.n_fn_sigs {
             let fid2: FnId = fn_id_new(fi2);
-            let fn_pos: i64 = fmx_ast_tag(v2.fn_sigs, fi2);
+            let fn_pos: i64 = fc2_fn_view(v2, fid2).name_sym.idx;
             let hi2: i64 = fc2_find_fn_hdr(v2, fn_pos);
             let cur: i64 = fc2_fn_hdr_body_pos(v2, hi2);
             let guards: i64 = fmx_ast_new();
