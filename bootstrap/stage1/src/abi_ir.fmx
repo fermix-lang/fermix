@@ -267,6 +267,42 @@ fn abi_type_kind_from_id(id: i64) -> AbiTypeKind {
     return AbiTypeKind.Prim;
 }
 
+// ---- Bounds-checked O(1) table accessors (fail-closed) ----
+fn abi_field_name_pos(m: AbiModule, idx: i64) -> i64 using (FFI) {
+    if m.fields <= 0 || idx < 0 || idx >= m.n_fields {
+        return -1;
+    }
+    return fmx_ast_a(m.fields, idx);
+}
+
+fn abi_field_type_id(m: AbiModule, idx: i64) -> i64 using (FFI) {
+    if m.fields <= 0 || idx < 0 || idx >= m.n_fields {
+        return -1;
+    }
+    return fmx_ast_b(m.fields, idx);
+}
+
+fn abi_variant_name_pos(m: AbiModule, idx: i64) -> i64 using (FFI) {
+    if m.variants <= 0 || idx < 0 || idx >= m.n_variants {
+        return -1;
+    }
+    return fmx_ast_a(m.variants, idx);
+}
+
+fn abi_type_kind(m: AbiModule, idx: i64) -> AbiTypeKind using (FFI) {
+    if m.types <= 0 || idx < 0 || idx >= m.n_types {
+        return AbiTypeKind.Prim;
+    }
+    return abi_type_kind_from_id(fmx_ast_tag(m.types, idx));
+}
+
+fn abi_type_a(m: AbiModule, idx: i64) -> i64 using (FFI) {
+    if m.types <= 0 || idx < 0 || idx >= m.n_types {
+        return -1;
+    }
+    return fmx_ast_a(m.types, idx);
+}
+
 fn abi_push_type(inout amod: AbiModule, kind: AbiTypeKind, a: i64, b: i64, c: i64) -> i64 using (FFI) {
     let idx: i64 = amod.n_types;
     fmx_ast_push(amod.types, abi_type_kind_to_id(kind), a, b, c);

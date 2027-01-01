@@ -1108,10 +1108,11 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
     var type_count: i64 = 0;
     var ei: i64 = 0;
     while ei < amod.n_enums {
-        let eflags: i64 = fmx_ast_tag(amod.enums, ei);
-        if (eflags & ABI_FLAG_PUB) != 0 {
-            let ename_pos: i64 = fmx_ast_a(amod.enums, ei);
-            let vcount: i64 = fmx_ast_c(amod.enums, ei);
+        let ev: AbiEnumView = abi_enum_view(amod, ei);
+        if ev.valid && (ev.flags & ABI_FLAG_PUB) != 0 {
+            let eflags: i64 = ev.flags;
+            let ename_pos: i64 = ev.name_pos;
+            let vcount: i64 = ev.variant_count;
             fmx_str_push_cstr(out, "  enum ");
             emit_tok_text(toks, src, out, ename_pos);
             if (eflags & ABI_FLAG_PAYLOAD_ENUM) != 0 {
@@ -1128,10 +1129,11 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
 
     var si: i64 = 0;
     while si < amod.n_structs {
-        let sflags: i64 = fmx_ast_tag(amod.structs, si);
-        let is_pub: bool = (sflags & (ABI_FLAG_PUB | ABI_FLAG_FROZEN | ABI_FLAG_RESILIENT)) != 0;
+        let sv: AbiStructView = abi_struct_view(amod, si);
+        let sflags: i64 = sv.flags;
+        let is_pub: bool = sv.valid && (sflags & (ABI_FLAG_PUB | ABI_FLAG_FROZEN | ABI_FLAG_RESILIENT)) != 0;
         if is_pub {
-            let sname_pos: i64 = fmx_ast_a(amod.structs, si);
+            let sname_pos: i64 = sv.name_pos;
             let is_res: bool = (sflags & ABI_FLAG_RESILIENT) != 0;
             let is_packed: bool = (sflags & ABI_FLAG_PACKED) != 0;
             fmx_str_push_cstr(out, "  struct ");
@@ -1145,8 +1147,8 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
                 abi_emit_vwt_symbol(toks, src, ctx, sname_pos, out);
                 fmx_str_push_cstr(out, "`, magic \"FMX1\")\n");
             } else {
-                let first_f: i64 = fmx_ast_b(amod.structs, si);
-                let fcount: i64 = fmx_ast_c(amod.structs, si);
+                let first_f: i64 = sv.first_field;
+                let fcount: i64 = sv.field_count;
                 fmx_str_push_cstr(out, ": frozen (C layout");
                 if is_packed {
                     fmx_str_push_cstr(out, ", @packed");
@@ -1156,8 +1158,8 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
                 fmx_str_push_cstr(out, " fields)\n");
                 var fi: i64 = 0;
                 while fi < fcount {
-                    let fname_pos: i64 = fmx_ast_a(amod.fields, first_f + fi);
-                    let ftid: i64 = fmx_ast_b(amod.fields, first_f + fi);
+                    let fname_pos: i64 = abi_field_name_pos(amod, first_f + fi);
+                    let ftid: i64 = abi_field_type_id(amod, first_f + fi);
                     fmx_str_push_cstr(out, "    field ");
                     emit_tok_text(toks, src, out, fname_pos);
                     fmx_str_push_cstr(out, ": ");
@@ -1180,16 +1182,17 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
     var fn_count: i64 = 0;
     var fi: i64 = 0;
     while fi < amod.n_fns {
-        let fflags: i64 = fmx_ast_tag(amod.fns, fi);
-        let is_exported: bool = (fflags & ABI_FN_EXTERN_C) == 0 && (fflags & (ABI_FN_EXPORT_C | ABI_FN_PUB)) != 0;
+        let fv: AbiFnView = abi_fn_view(amod, fi);
+        let fflags: i64 = fv.flags;
+        let is_exported: bool = fv.valid && (fflags & ABI_FN_EXTERN_C) == 0 && (fflags & (ABI_FN_EXPORT_C | ABI_FN_PUB)) != 0;
         if is_exported {
-            let fname_pos: i64 = fmx_ast_a(amod.fns, fi);
-            let first_p: i64 = fmx_ast_b(amod.fns, fi);
-            let pcount: i64 = fmx_ast_c(amod.fns, fi);
-            let has_ret: i64 = fmx_ast_tag(amod.fn_rets, fi);
-            let rtid: i64 = fmx_ast_a(amod.fn_rets, fi);
-            let ret_ok_pos: i64 = fmx_ast_b(amod.fn_rets, fi);
-            let ret_err_pos: i64 = fmx_ast_c(amod.fn_rets, fi);
+            let fname_pos: i64 = fv.name_pos;
+            let first_p: i64 = fv.first_param;
+            let pcount: i64 = fv.param_count;
+            let has_ret: i64 = fv.has_ret;
+            let rtid: i64 = fv.ret_tid;
+            let ret_ok_pos: i64 = fv.ret_ok_pos;
+            let ret_err_pos: i64 = fv.ret_err_pos;
 
             fmx_str_push_cstr(out, "  fn ");
             emit_tok_text(toks, src, out, fname_pos);
@@ -1218,7 +1221,8 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
                     if pi > 0 {
                         fmx_str_push_cstr(out, ", ");
                     }
-                    abi_project_c_param(amod, toks, src, out, fmx_ast_a(amod.params, first_p + pi), fmx_ast_b(amod.params, first_p + pi));
+                    let pv: AbiParamView = abi_param_view(amod, first_p + pi);
+                    abi_project_c_param(amod, toks, src, out, pv.name_pos, pv.tid);
                     pi += 1;
                 }
             }
@@ -1230,9 +1234,10 @@ fn fc2_emit_explain_report(v2: FcoreV2Module, amod: AbiModule, toks: i64, src: i
 
             var pi: i64 = 0;
             while pi < pcount {
-                let pname_pos: i64 = fmx_ast_a(amod.params, first_p + pi);
-                let ptid: i64 = fmx_ast_b(amod.params, first_p + pi);
-                let pmode: i64 = fmx_ast_c(amod.params, first_p + pi);
+                let pv: AbiParamView = abi_param_view(amod, first_p + pi);
+                let pname_pos: i64 = pv.name_pos;
+                let ptid: i64 = pv.tid;
+                let pmode: i64 = pv.mode;
                 fmx_str_push_cstr(out, "    param ");
                 emit_tok_text(toks, src, out, pname_pos);
                 fmx_str_push_cstr(out, ": ");
