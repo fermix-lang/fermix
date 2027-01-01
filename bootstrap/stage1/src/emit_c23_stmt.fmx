@@ -3804,6 +3804,130 @@ fn try_emit_extended_slice_binding(
         fmx_str_push_cstr(out, ";\n");
         return consume_opt_semi_tv(stream, rhs_pos + 1);
     }
+    // Array literal bound to slice variable: `let/var s: [T] = [e1, e2, ...];`
+    if fc2_is_lbracket_at(stream, rhs_pos) {
+        let rb: i64 = fc2_skip_lbracket_group(stream, rhs_pos);
+        let semi_pos: i64 = find_array_semi_pos(stream, rhs_pos, rb);
+        if rb <= rhs_pos + 2 {
+            // Empty literal `let/var s: [T] = [];` (ISO C23 forbids zero-length arrays)
+            emit_indent(out, depth);
+            if tok_starts_with_underscore_raw(stream, src, name_pos) {
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            }
+            if is_let_binding { fmx_str_push_cstr(out, "const "); }
+            emit_c_type_subst(stream, src, out, elem_pos, fc);
+            fmx_str_push_cstr(out, " * ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = NULL;\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, "_len = (size_t)0;\n");
+            return consume_opt_semi_tv(stream, rb);
+        }
+        if semi_pos >= 0 {
+            // Repeat literal `let/var s: [T] = [val; N];`
+            emit_indent(out, depth);
+            emit_c_type_subst(stream, src, out, elem_pos, fc);
+            fmx_str_push_cstr(out, " __fmx_slice_arr_");
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, "[");
+            emit_expr_ctx(stream, src, out, semi_pos + 1, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, "] = ");
+            emit_zero_init(out, ctx);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "{ ");
+            emit_c_auto_kw(out, ctx);
+            fmx_str_push_cstr(out, "__fmx_rep_v = ");
+            emit_expr_ctx(stream, src, out, rhs_pos + 1, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, "; for (size_t __fmx_rep_i = 0; __fmx_rep_i < (size_t)(");
+            emit_expr_ctx(stream, src, out, semi_pos + 1, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, "); __fmx_rep_i++) { __fmx_slice_arr_");
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, "[__fmx_rep_i] = __fmx_rep_v; } }\n");
+            emit_indent(out, depth);
+            if tok_starts_with_underscore_raw(stream, src, name_pos) {
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            }
+            if is_let_binding { fmx_str_push_cstr(out, "const "); }
+            emit_c_type_subst(stream, src, out, elem_pos, fc);
+            fmx_str_push_cstr(out, " * ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, " = __fmx_slice_arr_");
+            fmx_str_push_i64(out, rhs_pos);
+            fmx_str_push_cstr(out, ";\n");
+            emit_indent(out, depth);
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+            emit_tok_text(stream, src, out, name_pos);
+            fmx_str_push_cstr(out, "_len = (size_t)(");
+            emit_expr_ctx(stream, src, out, semi_pos + 1, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, ");\n");
+            return consume_opt_semi_tv(stream, rb);
+        }
+        // Element list literal `let/var s: [T] = [e1, e2, ...];`
+        var elem_count: i64 = 0;
+        var cp: i64 = rhs_pos + 1;
+        var nest: i64 = 0;
+        var saw_tok: bool = false;
+        while cp < rb - 1 && !fc2_is_eof_at(stream, cp) {
+            if fc2_is_lparen_at(stream, cp) || fc2_is_lbracket_at(stream, cp) || fc2_is_lbrace_at(stream, cp) {
+                nest += 1;
+                saw_tok = true;
+            } else if fc2_is_rparen_at(stream, cp) || fc2_is_rbracket_at(stream, cp) || fc2_is_rbrace_at(stream, cp) {
+                nest -= 1;
+                saw_tok = true;
+            } else if nest == 0 && fc2_is_comma_at(stream, cp) {
+                if saw_tok {
+                    elem_count += 1;
+                    saw_tok = false;
+                }
+            } else {
+                saw_tok = true;
+            }
+            cp += 1;
+        }
+        if saw_tok {
+            elem_count += 1;
+        }
+        emit_indent(out, depth);
+        if is_let_binding { fmx_str_push_cstr(out, "const "); }
+        emit_c_type_subst(stream, src, out, elem_pos, fc);
+        fmx_str_push_cstr(out, " __fmx_slice_arr_");
+        fmx_str_push_i64(out, rhs_pos);
+        fmx_str_push_cstr(out, "[");
+        fmx_str_push_i64(out, elem_count);
+        fmx_str_push_cstr(out, "] = {");
+        var ep: i64 = rhs_pos + 1;
+        var first_el: bool = true;
+        while ep < rb - 1 {
+            if !first_el {
+                fmx_str_push_cstr(out, ", ");
+            }
+            first_el = false;
+            ep = emit_expr_ctx(stream, src, out, ep, ctx, fc, locals_head, cur_top);
+            ep = ecb_skip_opt_comma(stream, ep, -1);
+        }
+        fmx_str_push_cstr(out, "};\n");
+        emit_indent(out, depth);
+        if tok_starts_with_underscore_raw(stream, src, name_pos) {
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+        }
+        if is_let_binding { fmx_str_push_cstr(out, "const "); }
+        emit_c_type_subst(stream, src, out, elem_pos, fc);
+        fmx_str_push_cstr(out, " * ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, " = __fmx_slice_arr_");
+        fmx_str_push_i64(out, rhs_pos);
+        fmx_str_push_cstr(out, ";\n");
+        emit_indent(out, depth);
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED const size_t ");
+        emit_tok_text(stream, src, out, name_pos);
+        fmx_str_push_cstr(out, "_len = (size_t)");
+        fmx_str_push_i64(out, elem_count);
+        fmx_str_push_cstr(out, ";\n");
+        return consume_opt_semi_tv(stream, rb);
+    }
     // Module-level `const LIT: [T; N]` or subslice `LIT[lo..hi]` bound to slice variable
     if fc2_is_ident_at(stream, rhs_pos) && fc >= 0 {
         let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, rhs_pos), fmx_ast_b(stream, rhs_pos));

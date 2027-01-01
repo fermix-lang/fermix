@@ -501,6 +501,84 @@ fn prescan_interface_item(
     return p + 1;
 }
 
+fn prescan_collect_impl_res_types(
+    toks: i64,
+    src: i64,
+    lb: i64,
+    gtp1: i64,
+    gtp2: i64,
+    res_types: i64,
+    inout rt_count: i64
+) using (FFI) {
+    if !fc2_is_lbrace_at(toks, lb) {
+        return;
+    }
+    let rb: i64 = fc2_skip_lbrace_group(toks, lb) - 1;
+    var mp: i64 = lb + 1;
+    while mp < rb && !fc2_is_eof_at(toks, mp) {
+        if fc2_is_at_at(toks, mp) {
+            mp = skip_decorator(toks, mp);
+            continue;
+        }
+        if fc2_tok_eq_cstr(toks, src, mp, "pub") {
+            mp += 1;
+            continue;
+        }
+        if fc2_tok_eq_cstr(toks, src, mp, "export") {
+            mp += 1;
+            if fc2_is_str_at(toks, mp) {
+                mp += 1;
+            }
+            continue;
+        }
+        if fc2_tok_eq_cstr(toks, src, mp, "async") && fc2_tok_eq_cstr(toks, src, mp + 1, "fn") {
+            mp += 1;
+        }
+        if fc2_tok_eq_cstr(toks, src, mp, "fn") || fc2_tok_eq_cstr(toks, src, mp, "subscript") {
+            var cur: i64 = mp + 1;
+            if fc2_is_ident_at(toks, cur) {
+                cur += 1;
+            }
+            var is_fn_generic: bool = false;
+            if fc2_is_lbracket_at(toks, cur) {
+                is_fn_generic = true;
+                cur = fc2_skip_lbracket_group(toks, cur);
+            }
+            if fc2_is_lparen_at(toks, cur) {
+                cur = fc2_skip_lparen_group(toks, cur);
+            }
+            if fc2_is_arrow_at(toks, cur) {
+                let ok_p: i64 = cur + 1;
+                let after_ok: i64 = skip_type_simple(toks, ok_p);
+                if !is_fn_generic && fc2_is_bang_at(toks, after_ok) {
+                    let err_p: i64 = after_ok + 1;
+                    let ok_is_gtp: bool = (gtp1 >= 0 && tok_eq_tok(toks, src, ok_p, gtp1))
+                        || (gtp2 >= 0 && tok_eq_tok(toks, src, ok_p, gtp2));
+                    let err_is_gtp: bool = (gtp1 >= 0 && tok_eq_tok(toks, src, err_p, gtp1))
+                        || (gtp2 >= 0 && tok_eq_tok(toks, src, err_p, gtp2));
+                    if !ok_is_gtp && !err_is_gtp {
+                        rt_count = record_res_type_entry(res_types, rt_count, toks, src, ok_p, err_p);
+                    }
+                }
+            }
+            cur = skip_fn_ret(toks, src, cur);
+            cur = skip_using_clause(toks, src, cur);
+            cur = skip_where_clause(toks, src, cur);
+            if fc2_is_lbrace_at(toks, cur) {
+                mp = fc2_skip_lbrace_group(toks, cur);
+                continue;
+            }
+            mp = cur;
+            continue;
+        }
+        if fc2_is_lbrace_at(toks, mp) {
+            mp = fc2_skip_lbrace_group(toks, mp);
+            continue;
+        }
+        mp += 1;
+    }
+}
+
 fn prescan_impl_item(
     toks: i64,
     src: i64,
@@ -508,12 +586,15 @@ fn prescan_impl_item(
     generic_drops: i64,
     inout gd_count: i64,
     drop_types: i64,
-    inout dt_count: i64
+    inout dt_count: i64,
+    res_types: i64,
+    inout rt_count: i64
 ) -> i64 using (FFI) {
+    var gtp1: i64 = -1;
+    var gtp2: i64 = -1;
     // Generic `impl[T] Drop for Name[T] { ... }` or `impl[K, V] Drop for Name[K, V] { ... }`
     if fc2_is_lbracket_at(toks, p + 1) {
-        let gtp1: i64 = p + 2;
-        var gtp2: i64 = -1;
+        gtp1 = p + 2;
         if fc2_is_comma_at(toks, p + 3) && fc2_is_ident_at(toks, p + 4) {
             gtp2 = p + 4;
         }
@@ -528,6 +609,7 @@ fn prescan_impl_item(
             if fc2_is_lbrace_at(toks, lb) {
                 fmx_ast_push(generic_drops, lb, gtype_pos, gtp1, gtp2);
                 gd_count += 1;
+                prescan_collect_impl_res_types(toks, src, lb, gtp1, gtp2, res_types, inout rt_count);
                 return fc2_skip_lbrace_group(toks, lb);
             }
         }
@@ -541,10 +623,12 @@ fn prescan_impl_item(
         }
         let lb: i64 = p + 4;
         if fc2_is_lbrace_at(toks, lb) {
+            prescan_collect_impl_res_types(toks, src, lb, gtp1, gtp2, res_types, inout rt_count);
             return fc2_skip_lbrace_group(toks, lb);
         }
     }
     let lb_end: i64 = skip_to_lbrace(toks, p);
+    prescan_collect_impl_res_types(toks, src, lb_end, gtp1, gtp2, res_types, inout rt_count);
     return fc2_skip_lbrace_group(toks, lb_end);
 }
 
@@ -1189,7 +1273,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
             continue;
         }
         if fc2_tok_eq_cstr(toks, src, p, "impl") {
-            p = prescan_impl_item(toks, src, p, generic_drops, inout gd_count, drop_types, inout dt_count);
+            p = prescan_impl_item(toks, src, p, generic_drops, inout gd_count, drop_types, inout dt_count, res_types, inout rt_count);
             continue;
         }
         if fc2_tok_eq_cstr(toks, src, p, "async") && fc2_tok_eq_cstr(toks, src, p + 1, "fn") {
