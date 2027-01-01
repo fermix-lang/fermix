@@ -16,14 +16,64 @@ import fcore_v2;
 // helpers, predicate evaluation against intervals, and `core_lookup_match_kind`.
 // ============================================================================
 
+// ---- Read-Only, Bounds-Checked, Fail-Closed Interval / Match Views ----
+pub struct IrMatchView {
+    pub valid: bool,
+    pub lbrace_pos: i64,
+    pub match_kind: i64,
+}
+
+pub fn ir_match_view(matches: i64, n_matches: i64, idx: i64) -> IrMatchView using (FFI) {
+    if matches < 0 || idx < 0 || idx >= n_matches {
+        return IrMatchView.{
+            valid: false,
+            lbrace_pos: -1,
+            match_kind: -1,
+        };
+    }
+    return IrMatchView.{
+        valid: true,
+        lbrace_pos: fmx_ast_tag(matches, idx),
+        match_kind: fmx_ast_a(matches, idx),
+    };
+}
+
+pub struct IrIntervalEnvView {
+    pub valid: bool,
+    pub name_pos: i64,
+    pub lo: i64,
+    pub hi: i64,
+    pub flags: i64,
+}
+
+pub fn ir_interval_env_view(iv: i64, n_iv: i64, idx: i64) -> IrIntervalEnvView using (FFI) {
+    if iv < 0 || idx < 0 || idx >= n_iv {
+        return IrIntervalEnvView.{
+            valid: false,
+            name_pos: -1,
+            lo: -1,
+            hi: -1,
+            flags: 0,
+        };
+    }
+    return IrIntervalEnvView.{
+        valid: true,
+        name_pos: fmx_ast_tag(iv, idx),
+        lo: fmx_ast_a(iv, idx),
+        hi: fmx_ast_b(iv, idx),
+        flags: fmx_ast_c(iv, idx),
+    };
+}
+
 fn core_lookup_match_kind(matches: i64, n_matches: i64, lbrace_pos: i64) -> i64 using (FFI) {
     if matches < 0 || n_matches <= 0 {
         return CORE_MATCH_PLAIN;
     }
     var i: i64 = 0;
     while i < n_matches {
-        if fmx_ast_tag(matches, i) == lbrace_pos {
-            return fmx_ast_a(matches, i);
+        let mv: IrMatchView = ir_match_view(matches, n_matches, i);
+        if mv.valid && mv.lbrace_pos == lbrace_pos {
+            return mv.match_kind;
         }
         i += 1;
     }
@@ -65,10 +115,12 @@ fn core_iv_find(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64, want_sli
 
         var i: i64 = n_iv - 1;
         while i >= 0 {
-            let fl: i64 = fmx_ast_c(iv, i);
-            let is_sl: bool = (fl & 4) != 0;
-            if is_sl == want_slice && tok_eq_tok(toks, src, fmx_ast_tag(iv, i), name_pos) {
-                return i;
+            let v: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, i);
+            if v.valid {
+                let is_sl: bool = (v.flags & 4) != 0;
+                if is_sl == want_slice && tok_eq_tok(toks, src, v.name_pos, name_pos) {
+                    return i;
+                }
             }
             i -= 1;
         }
@@ -87,22 +139,25 @@ fn core_iv_push_or_narrow(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64
         if has_lo { fl = fl | 1; }
         if has_hi { fl = fl | 2; }
         if idx >= 0 {
-            let old_fl: i64 = fmx_ast_c(iv, idx);
-            let old_lo: i64 = fmx_ast_a(iv, idx);
-            let old_hi: i64 = fmx_ast_b(iv, idx);
-            if (old_fl & 1) != 0 {
-                if !has_lo || old_lo > out_lo {
-                    out_lo = old_lo;
+            let old_v: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, idx);
+            if old_v.valid {
+                let old_fl: i64 = old_v.flags;
+                let old_lo: i64 = old_v.lo;
+                let old_hi: i64 = old_v.hi;
+                if (old_fl & 1) != 0 {
+                    if !has_lo || old_lo > out_lo {
+                        out_lo = old_lo;
+                    }
+                    fl = fl | 1;
                 }
-                fl = fl | 1;
-            }
-            if (old_fl & 2) != 0 {
-                if !has_hi || old_hi < out_hi {
-                    out_hi = old_hi;
+                if (old_fl & 2) != 0 {
+                    if !has_hi || old_hi < out_hi {
+                        out_hi = old_hi;
+                    }
+                    fl = fl | 2;
                 }
-                fl = fl | 2;
+                fl = fl | (old_fl & 12);
             }
-            fl = fl | (old_fl & 12);
         }
         fmx_ast_push(iv, name_pos, out_lo, out_hi, fl);
         return n_iv + 1;
@@ -168,8 +223,8 @@ fn core_iv_is_nonneg(iv: i64, n_iv: i64, toks: i64, src: i64, name_pos: i64) -> 
         if idx < 0 {
             return false;
         }
-        let fl: i64 = fmx_ast_c(iv, idx);
-        return (fl & 1) != 0 && fmx_ast_a(iv, idx) >= 0;
+        let v: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, idx);
+        return v.valid && (v.flags & 1) != 0 && v.lo >= 0;
     }
     return false;
 }
@@ -317,11 +372,13 @@ fn core_eval_atom_fc2(
         var lo: i64 = 0;
         var hi: i64 = 0;
         if idx >= 0 {
-            let fl: i64 = fmx_ast_c(iv, idx);
-            has_lo = (fl & 1) != 0;
-            has_hi = (fl & 2) != 0;
-            lo = fmx_ast_a(iv, idx);
-            hi = fmx_ast_b(iv, idx);
+            let v: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, idx);
+            if v.valid {
+                has_lo = (v.flags & 1) != 0;
+                has_hi = (v.flags & 2) != 0;
+                lo = v.lo;
+                hi = v.hi;
+            }
         } else if want_sl {
             has_lo = true;
             lo = 0;
@@ -377,18 +434,22 @@ fn core_eval_atom_fc2(
         let ia: i64 = core_iv_find(iv, n_iv, toks, src, ls, false);
         let ib: i64 = core_iv_find(iv, n_iv, toks, src, rs, false);
         if ia >= 0 && ib >= 0 {
-            let fla: i64 = fmx_ast_c(iv, ia);
-            let flb: i64 = fmx_ast_c(iv, ib);
-            let loa: i64 = fmx_ast_a(iv, ia);
-            let hia: i64 = fmx_ast_b(iv, ia);
-            let lob: i64 = fmx_ast_a(iv, ib);
-            let hib: i64 = fmx_ast_b(iv, ib);
-            if op == TOK_LE && (fla & 2) != 0 && (flb & 1) != 0 && hia <= lob { return CORE_PROOF_PROVEN; }
-            if op == TOK_LT && (fla & 2) != 0 && (flb & 1) != 0 && hia < lob { return CORE_PROOF_PROVEN; }
-            if op == TOK_GE && (fla & 1) != 0 && (flb & 2) != 0 && loa >= hib { return CORE_PROOF_PROVEN; }
-            if op == TOK_GT && (fla & 1) != 0 && (flb & 2) != 0 && loa > hib { return CORE_PROOF_PROVEN; }
-            if op == TOK_LE && (fla & 1) != 0 && (flb & 2) != 0 && loa > hib { w_var = ls; w_val = loa; w_op = op; w_rhs = hib; return CORE_PROOF_VIOLATED; }
-            if op == TOK_LT && (fla & 1) != 0 && (flb & 2) != 0 && loa >= hib { w_var = ls; w_val = loa; w_op = op; w_rhs = hib; return CORE_PROOF_VIOLATED; }
+            let va: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, ia);
+            let vb: IrIntervalEnvView = ir_interval_env_view(iv, n_iv, ib);
+            if va.valid && vb.valid {
+                let fla: i64 = va.flags;
+                let flb: i64 = vb.flags;
+                let loa: i64 = va.lo;
+                let hia: i64 = va.hi;
+                let lob: i64 = vb.lo;
+                let hib: i64 = vb.hi;
+                if op == TOK_LE && (fla & 2) != 0 && (flb & 1) != 0 && hia <= lob { return CORE_PROOF_PROVEN; }
+                if op == TOK_LT && (fla & 2) != 0 && (flb & 1) != 0 && hia < lob { return CORE_PROOF_PROVEN; }
+                if op == TOK_GE && (fla & 1) != 0 && (flb & 2) != 0 && loa >= hib { return CORE_PROOF_PROVEN; }
+                if op == TOK_GT && (fla & 1) != 0 && (flb & 2) != 0 && loa > hib { return CORE_PROOF_PROVEN; }
+                if op == TOK_LE && (fla & 1) != 0 && (flb & 2) != 0 && loa > hib { w_var = ls; w_val = loa; w_op = op; w_rhs = hib; return CORE_PROOF_VIOLATED; }
+                if op == TOK_LT && (fla & 1) != 0 && (flb & 2) != 0 && loa >= hib { w_var = ls; w_val = loa; w_op = op; w_rhs = hib; return CORE_PROOF_VIOLATED; }
+            }
         }
         w_var = ls;
         w_val = 0;
@@ -515,6 +576,106 @@ fn ir_interval_tables_new() -> IrIntervalTables using (FFI) {
         n_fns: 0,
         contracts: fmx_ast_new(),
         n_contracts: 0,
+    };
+}
+
+// ---- Read-Only, Bounds-Checked, Fail-Closed IrIntervalTables Views ----
+pub struct IrIntervalView {
+    pub valid: bool,
+    pub guard_kind: i64,
+    pub func_idx: i64,
+    pub extra_idx: i64,
+    pub scope_tok: i64,
+}
+
+pub fn ir_interval_view(itab: IrIntervalTables, idx: i64) -> IrIntervalView using (FFI) {
+    if itab.intervals < 0 || idx < 0 || idx >= itab.n_intervals {
+        return IrIntervalView.{
+            valid: false,
+            guard_kind: -1,
+            func_idx: -1,
+            extra_idx: -1,
+            scope_tok: -1,
+        };
+    }
+    return IrIntervalView.{
+        valid: true,
+        guard_kind: fmx_ast_tag(itab.intervals, idx),
+        func_idx: fmx_ast_a(itab.intervals, idx),
+        extra_idx: fmx_ast_b(itab.intervals, idx),
+        scope_tok: fmx_ast_c(itab.intervals, idx),
+    };
+}
+
+pub struct IrContractView {
+    pub valid: bool,
+    pub kind: i64,
+    pub func_idx: i64,
+    pub extra_idx: i64,
+    pub cond_tok: i64,
+}
+
+pub fn ir_contract_view(itab: IrIntervalTables, idx: i64) -> IrContractView using (FFI) {
+    if itab.contracts < 0 || idx < 0 || idx >= itab.n_contracts {
+        return IrContractView.{
+            valid: false,
+            kind: -1,
+            func_idx: -1,
+            extra_idx: -1,
+            cond_tok: -1,
+        };
+    }
+    return IrContractView.{
+        valid: true,
+        kind: fmx_ast_tag(itab.contracts, idx),
+        func_idx: fmx_ast_a(itab.contracts, idx),
+        extra_idx: fmx_ast_b(itab.contracts, idx),
+        cond_tok: fmx_ast_c(itab.contracts, idx),
+    };
+}
+
+pub struct IrExtraView {
+    pub valid: bool,
+    pub tag: i64,
+    pub a: i64,
+    pub b: i64,
+    pub c: i64,
+}
+
+pub fn ir_extra_view(itab: IrIntervalTables, idx: i64) -> IrExtraView using (FFI) {
+    if itab.extras < 0 || idx < 0 || idx >= itab.n_extras {
+        return IrExtraView.{
+            valid: false,
+            tag: -1,
+            a: -1,
+            b: -1,
+            c: -1,
+        };
+    }
+    return IrExtraView.{
+        valid: true,
+        tag: fmx_ast_tag(itab.extras, idx),
+        a: fmx_ast_a(itab.extras, idx),
+        b: fmx_ast_b(itab.extras, idx),
+        c: fmx_ast_c(itab.extras, idx),
+    };
+}
+
+pub struct IrFnView {
+    pub valid: bool,
+    pub name_pos: i64,
+}
+
+pub fn ir_fn_view(itab: IrIntervalTables, idx: i64) -> IrFnView using (FFI) {
+    if itab.fns < 0 || idx < 0 || idx >= itab.n_fns {
+        return IrFnView.{
+            valid: false,
+            name_pos: -1,
+        };
+    }
+    return IrFnView.{
+        valid: true,
+        name_pos: fmx_ast_tag(itab.fns, idx),
     };
 }
 
@@ -1222,9 +1383,9 @@ fn ir_analyze_intervals_and_contracts(inout bm: FcoreV2Module, inout itab: IrInt
     ir_collect_module_matches(inout bm, inout itab, toks, src);
     var fi: i64 = 0;
     while fi < itab.n_fns {
-        let name_pos: i64 = fmx_ast_tag(itab.fns, fi);
-        if name_pos > 0 {
-            ir_analyze_single_fn(inout bm, inout itab, fi, toks, src, name_pos - 1);
+        let fv: IrFnView = ir_fn_view(itab, fi);
+        if fv.valid && fv.name_pos > 0 {
+            ir_analyze_single_fn(inout bm, inout itab, fi, toks, src, fv.name_pos - 1);
         }
         fi += 1;
     }
