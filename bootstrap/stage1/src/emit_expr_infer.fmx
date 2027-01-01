@@ -28,17 +28,6 @@ fn ei_ident_eq(stream: i64, src: i64, pos: i64, kw: str) -> bool using (FFI) {
     return fmx_str_slice_eq_cstr(src, off, len, kw) != 0;
 }
 
-fn ei_tok_is_kw_k(stream: i64, src: i64, pos: i64, k: i64, kw: str) -> bool using (FFI) {
-    if k != TOK_IDENT {
-        return false;
-    }
-    return ei_ident_eq(stream, src, pos, kw);
-}
-
-fn ei_is_dot_or_lbracket(k: i64) -> bool {
-    return k == TOK_DOT || k == TOK_LBRACKET;
-}
-
 fn ei_skip_paren_or_brack(stream: i64, p: i64, k: i64) -> i64 using (FFI) {
     if k == TOK_LPAREN {
         return core_skip_balanced(stream, p, TOK_LPAREN, TOK_RPAREN);
