@@ -170,8 +170,14 @@ class Stage1DxCapabilitiesTests(Stage1TestCase):
                 "add_missing_capability",
             ),
             (
+                "implicit_narrowing.fmx",
+                "module m_narrow;\nfn main() -> i32 { let x: i64 = 1; return x; }\n",
+                "E1006",
+                "add_explicit_as_cast",
+            ),
+            (
                 "fallback_none.fmx",
-                "module m_fallback;\nfn main() -> i32 { let x: i64 = true; return x; }\n",
+                "module m_fallback;\nfn main() -> i32 { let x: i64 = if true { 1 } else { true }; return 0; }\n",
                 "E1006",
                 "none",
             ),
