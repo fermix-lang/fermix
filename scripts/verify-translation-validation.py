@@ -392,6 +392,13 @@ def fmx_tv_supports_source_crosscheck(lake_bin: Path, formal_dir: Path) -> bool:
         timeout=60,
         check=False,
     )
+    if proc.returncode != 0:
+        stdout_snippet = (proc.stdout or "")[:400].strip()
+        stderr_snippet = (proc.stderr or "")[:400].strip()
+        raise RuntimeError(
+            f"fmx-tv --help probe failed (rc={proc.returncode}); "
+            f"stdout={stdout_snippet!r}; stderr={stderr_snippet!r}"
+        )
     combined = f"{proc.stdout}\n{proc.stderr}"
     return "--source" in combined
 
