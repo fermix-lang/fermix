@@ -106,20 +106,24 @@ fn emit_indent(out: i64, depth: i64) using (FFI) {
 
 // ---- `where [static] requires <expr>` contract lowering ----
 fn eval_fc2_int_expr(m: FcoreV2Module, eid: ExprId, inout out_val: i64, inout fuel: i64) -> bool using (FFI) {
-    if !expr_id_is_valid(eid) || fuel <= 0 {
+    if fuel <= 0 {
+        return false;
+    }
+    let ev: Fc2ExprView = fc2_expr_view(m, eid);
+    if !ev.valid {
         return false;
     }
     fuel -= 1;
-    let op: i64 = fc2_expr_op(m, eid);
+    let op: i64 = ev.op;
     if op == FC2_EXPR_CONST_INT {
-        out_val = fc2_expr_aux(m, eid);
+        out_val = ev.aux;
         return true;
     }
     if op == FC2_EXPR_UNOP {
-        let u_op: i64 = fc2_expr_aux(m, eid);
+        let u_op: i64 = ev.aux;
         if u_op == TOK_MINUS {
             var inner: i64 = 0;
-            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout inner, inout fuel) {
+            if !eval_fc2_int_expr(m, ev.lhs, inout inner, inout fuel) {
                 return false;
             }
             out_val = 0 - inner;
@@ -128,14 +132,14 @@ fn eval_fc2_int_expr(m: FcoreV2Module, eid: ExprId, inout out_val: i64, inout fu
         return false;
     }
     if op == FC2_EXPR_BINOP {
-        let b_op: i64 = fc2_expr_aux(m, eid);
+        let b_op: i64 = ev.aux;
         if b_op == TOK_PLUS || b_op == TOK_MINUS || b_op == TOK_STAR {
             var lv: i64 = 0;
             var rv: i64 = 0;
-            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout lv, inout fuel) {
+            if !eval_fc2_int_expr(m, ev.lhs, inout lv, inout fuel) {
                 return false;
             }
-            if !eval_fc2_int_expr(m, fc2_expr_rhs(m, eid), inout rv, inout fuel) {
+            if !eval_fc2_int_expr(m, ev.rhs, inout rv, inout fuel) {
                 return false;
             }
             if b_op == TOK_PLUS {
@@ -152,20 +156,24 @@ fn eval_fc2_int_expr(m: FcoreV2Module, eid: ExprId, inout out_val: i64, inout fu
 }
 
 fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 using (FFI) {
-    if !expr_id_is_valid(eid) || fuel <= 0 {
+    if fuel <= 0 {
+        return PROOF_UNKNOWN;
+    }
+    let ev: Fc2ExprView = fc2_expr_view(m, eid);
+    if !ev.valid {
         return PROOF_UNKNOWN;
     }
     fuel -= 1;
-    let op: i64 = fc2_expr_op(m, eid);
+    let op: i64 = ev.op;
     if op == FC2_EXPR_CONST_BOOL {
-        if fc2_expr_aux(m, eid) != 0 {
+        if ev.aux != 0 {
             return PROOF_PROVEN;
         }
         return PROOF_VIOLATED;
     }
     if op == FC2_EXPR_UNOP {
-        if fc2_expr_aux(m, eid) == TOK_BANG {
-            let inner: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
+        if ev.aux == TOK_BANG {
+            let inner: i64 = eval_fc2_bool_expr(m, ev.lhs, inout fuel);
             if inner == PROOF_PROVEN {
                 return PROOF_VIOLATED;
             }
@@ -176,10 +184,10 @@ fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 usi
         return PROOF_UNKNOWN;
     }
     if op == FC2_EXPR_BINOP {
-        let b_op: i64 = fc2_expr_aux(m, eid);
+        let b_op: i64 = ev.aux;
         if b_op == TOK_ANDAND {
-            let ls: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
-            let rs: i64 = eval_fc2_bool_expr(m, fc2_expr_rhs(m, eid), inout fuel);
+            let ls: i64 = eval_fc2_bool_expr(m, ev.lhs, inout fuel);
+            let rs: i64 = eval_fc2_bool_expr(m, ev.rhs, inout fuel);
             if ls == PROOF_VIOLATED || rs == PROOF_VIOLATED {
                 return PROOF_VIOLATED;
             }
@@ -189,8 +197,8 @@ fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 usi
             return PROOF_UNKNOWN;
         }
         if b_op == TOK_OROR {
-            let ls: i64 = eval_fc2_bool_expr(m, fc2_expr_lhs(m, eid), inout fuel);
-            let rs: i64 = eval_fc2_bool_expr(m, fc2_expr_rhs(m, eid), inout fuel);
+            let ls: i64 = eval_fc2_bool_expr(m, ev.lhs, inout fuel);
+            let rs: i64 = eval_fc2_bool_expr(m, ev.rhs, inout fuel);
             if ls == PROOF_PROVEN || rs == PROOF_PROVEN {
                 return PROOF_PROVEN;
             }
@@ -202,10 +210,10 @@ fn eval_fc2_bool_expr(m: FcoreV2Module, eid: ExprId, inout fuel: i64) -> i64 usi
         if b_op == TOK_LT || b_op == TOK_LE || b_op == TOK_GT || b_op == TOK_GE || b_op == TOK_EQEQ || b_op == TOK_NE {
             var lv: i64 = 0;
             var rv: i64 = 0;
-            if !eval_fc2_int_expr(m, fc2_expr_lhs(m, eid), inout lv, inout fuel) {
+            if !eval_fc2_int_expr(m, ev.lhs, inout lv, inout fuel) {
                 return PROOF_UNKNOWN;
             }
-            if !eval_fc2_int_expr(m, fc2_expr_rhs(m, eid), inout rv, inout fuel) {
+            if !eval_fc2_int_expr(m, ev.rhs, inout rv, inout fuel) {
                 return PROOF_UNKNOWN;
             }
             var holds: bool = false;

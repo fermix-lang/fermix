@@ -487,7 +487,8 @@ fn emit_simd_vec_loop(
 fn emit_simd_binop_fn(v2: FcoreV2Module, out: i64, tid: TypeId, lanes: i64, elem_bytes: i64, op_name: str, op_sym: str) using (FFI) {
     let total_bytes: i64 = elem_bytes * lanes;
     let elem_tid: TypeId = fc2_type_elem(v2, tid);
-    let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid.idx);
+    let elem_tv: Fc2TypeView = fc2_type_view(v2, elem_tid);
+    let elem_prim: i64 = elem_tv.elem.idx;
     let is_flt: bool = elem_prim == ABI_PRIM_F32 || elem_prim == ABI_PRIM_F64;
     fmx_str_push_cstr(out, "static FMX_INLINE FmxSimd_");
     fc2_emit_vector_suffix(v2, out, tid);
@@ -582,11 +583,13 @@ fn emit_simd_typedefs_v2(v2: FcoreV2Module, out: i64) using (FFI) {
     emit_vla_helpers_v2(v2, out);
     var ti: i64 = 0;
     while ti < v2.n_types {
-        if fmx_ast_tag(v2.types, ti) == FC2_TY_VECTOR {
-            let tid: TypeId = type_id_new(ti);
-            let elem_tid: TypeId = fc2_type_elem(v2, tid);
-            let lanes: i64 = fmx_ast_b(v2.types, tid.idx);
-            let elem_prim: i64 = fmx_ast_a(v2.types, elem_tid.idx);
+        let tid: TypeId = type_id_new(ti);
+        let tv: Fc2TypeView = fc2_type_view(v2, tid);
+        if tv.valid && tv.kind == FC2_TY_VECTOR {
+            let elem_tid: TypeId = tv.elem;
+            let lanes: i64 = tv.count_or_lanes;
+            let elem_tv: Fc2TypeView = fc2_type_view(v2, elem_tid);
+            let elem_prim: i64 = elem_tv.elem.idx;
             let elem_bytes: i64 = fc2_prim_size(elem_prim);
             let total_bytes: i64 = elem_bytes * lanes;
             let is_flt: bool = elem_prim == ABI_PRIM_F32 || elem_prim == ABI_PRIM_F64;
@@ -1195,9 +1198,10 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
                     var mp: i64 = fc2_fn_hdr_after_params(v2, main_hdr);
                     let main_expr_kind: i64 = fc2_fn_hdr_expr_kind(v2, main_hdr);
                     let main_fid: FnId = fc2_find_fn_sig_id(v2, stream, src, sym_id_new(name_pos));
-                    let main_ret_tid: TypeId = fc2_fn_ret_type(v2, main_fid);
-                    let main_has_ret: bool = fn_id_is_valid(main_fid) && type_id_is_valid(main_ret_tid)
-                        && !(fmx_ast_tag(v2.types, main_ret_tid.idx) == FC2_TY_PRIM && fmx_ast_a(v2.types, main_ret_tid.idx) == ABI_PRIM_VOID);
+                    let main_ret_tid: TypeId = fc2_fn_ret_type_id(v2, main_fid);
+                    let main_ret_tv: Fc2TypeView = fc2_type_view(v2, main_ret_tid);
+                    let main_has_ret: bool = fn_id_is_valid(main_fid) && main_ret_tv.valid
+                        && !(main_ret_tv.kind == FC2_TY_PRIM && main_ret_tv.elem.idx == ABI_PRIM_VOID);
                     let main_expr_ret: bool = main_has_ret && !is_expr_fn_unit_ret(stream, src, mp);
                     mp = skip_fn_ret(stream, src, mp);
                     mp = skip_using_clause(stream, src, mp);
