@@ -66,17 +66,24 @@ class Stage1ShellExecHygieneTests(unittest.TestCase):
             self.assertIn("helper.fmx:2", errors[0])
             self.assertIn("helper.fmx:3", errors[1])
 
-    def test_rejects_allowlisted_line_when_count_exceeds_ratchet(self) -> None:
+    def test_allowlist_is_empty_and_rejects_formerly_allowlisted_lines(self) -> None:
+        self.assertEqual(gov.LEGACY_SHELL_EXEC_ALLOWLIST, {})
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             src_dir = root / "bootstrap" / "stage1" / "src"
             src_dir.mkdir(parents=True)
-            lines = ['fmx_str_push_cstr(cmd, "d=\'");'] * 4
-            body = "\n".join(lines) + "\nfermix_os_exec(cmd);\n"
-            (src_dir / "cache.fmx").write_text(body, encoding="utf-8")
+            (src_dir / "cache.fmx").write_text(
+                'fmx_str_push_cstr(cmd, "d=\'");\nfermix_os_exec(cmd);\n',
+                encoding="utf-8",
+            )
+            (src_dir / "cli.fmx").write_text(
+                'fmx_str_push_cstr(rm_cmd, "rm -f \'");\nfermix_os_exec(rm_cmd);\n',
+                encoding="utf-8",
+            )
             errors = gov.check_stage1_shell_exec_hygiene(root)
-            self.assertEqual(len(errors), 1, errors)
-            self.assertIn("exceeded ratchet limit (4 > 3", errors[0])
+            self.assertEqual(len(errors), 2, errors)
+            self.assertIn("cache.fmx:1", errors[0])
+            self.assertIn("cli.fmx:1", errors[1])
 
     def test_accepts_quoted_helper_calls(self) -> None:
         with tempfile.TemporaryDirectory() as td:
