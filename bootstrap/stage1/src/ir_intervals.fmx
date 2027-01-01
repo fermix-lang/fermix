@@ -24,7 +24,7 @@ pub struct IrMatchView {
 }
 
 pub fn ir_match_view(matches: i64, n_matches: i64, idx: i64) -> IrMatchView using (FFI) {
-    if matches < 0 || idx < 0 || idx >= n_matches {
+    if matches <= 0 || idx < 0 || idx >= n_matches {
         return IrMatchView.{
             valid: false,
             lbrace_pos: -1,
@@ -47,7 +47,7 @@ pub struct IrIntervalEnvView {
 }
 
 pub fn ir_interval_env_view(iv: i64, n_iv: i64, idx: i64) -> IrIntervalEnvView using (FFI) {
-    if iv < 0 || idx < 0 || idx >= n_iv {
+    if iv <= 0 || idx < 0 || idx >= n_iv {
         return IrIntervalEnvView.{
             valid: false,
             name_pos: -1,
@@ -66,7 +66,7 @@ pub fn ir_interval_env_view(iv: i64, n_iv: i64, idx: i64) -> IrIntervalEnvView u
 }
 
 fn core_lookup_match_kind(matches: i64, n_matches: i64, lbrace_pos: i64) -> i64 using (FFI) {
-    if matches < 0 || n_matches <= 0 {
+    if matches <= 0 || n_matches <= 0 {
         return CORE_MATCH_PLAIN;
     }
     var i: i64 = 0;
@@ -580,94 +580,13 @@ fn ir_interval_tables_new() -> IrIntervalTables using (FFI) {
 }
 
 // ---- Read-Only, Bounds-Checked, Fail-Closed IrIntervalTables Views ----
-pub struct IrIntervalView {
-    pub valid: bool,
-    pub guard_kind: i64,
-    pub func_idx: i64,
-    pub extra_idx: i64,
-    pub scope_tok: i64,
-}
-
-pub fn ir_interval_view(itab: IrIntervalTables, idx: i64) -> IrIntervalView using (FFI) {
-    if itab.intervals < 0 || idx < 0 || idx >= itab.n_intervals {
-        return IrIntervalView.{
-            valid: false,
-            guard_kind: -1,
-            func_idx: -1,
-            extra_idx: -1,
-            scope_tok: -1,
-        };
-    }
-    return IrIntervalView.{
-        valid: true,
-        guard_kind: fmx_ast_tag(itab.intervals, idx),
-        func_idx: fmx_ast_a(itab.intervals, idx),
-        extra_idx: fmx_ast_b(itab.intervals, idx),
-        scope_tok: fmx_ast_c(itab.intervals, idx),
-    };
-}
-
-pub struct IrContractView {
-    pub valid: bool,
-    pub kind: i64,
-    pub func_idx: i64,
-    pub extra_idx: i64,
-    pub cond_tok: i64,
-}
-
-pub fn ir_contract_view(itab: IrIntervalTables, idx: i64) -> IrContractView using (FFI) {
-    if itab.contracts < 0 || idx < 0 || idx >= itab.n_contracts {
-        return IrContractView.{
-            valid: false,
-            kind: -1,
-            func_idx: -1,
-            extra_idx: -1,
-            cond_tok: -1,
-        };
-    }
-    return IrContractView.{
-        valid: true,
-        kind: fmx_ast_tag(itab.contracts, idx),
-        func_idx: fmx_ast_a(itab.contracts, idx),
-        extra_idx: fmx_ast_b(itab.contracts, idx),
-        cond_tok: fmx_ast_c(itab.contracts, idx),
-    };
-}
-
-pub struct IrExtraView {
-    pub valid: bool,
-    pub tag: i64,
-    pub a: i64,
-    pub b: i64,
-    pub c: i64,
-}
-
-pub fn ir_extra_view(itab: IrIntervalTables, idx: i64) -> IrExtraView using (FFI) {
-    if itab.extras < 0 || idx < 0 || idx >= itab.n_extras {
-        return IrExtraView.{
-            valid: false,
-            tag: -1,
-            a: -1,
-            b: -1,
-            c: -1,
-        };
-    }
-    return IrExtraView.{
-        valid: true,
-        tag: fmx_ast_tag(itab.extras, idx),
-        a: fmx_ast_a(itab.extras, idx),
-        b: fmx_ast_b(itab.extras, idx),
-        c: fmx_ast_c(itab.extras, idx),
-    };
-}
-
 pub struct IrFnView {
     pub valid: bool,
     pub name_pos: i64,
 }
 
 pub fn ir_fn_view(itab: IrIntervalTables, idx: i64) -> IrFnView using (FFI) {
-    if itab.fns < 0 || idx < 0 || idx >= itab.n_fns {
+    if itab.fns <= 0 || idx < 0 || idx >= itab.n_fns {
         return IrFnView.{
             valid: false,
             name_pos: -1,
