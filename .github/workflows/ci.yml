@@ -65,6 +65,29 @@ jobs:
         run: |
           python3 scripts/verify-governance.py
 
+      - name: Checkout fermix-formal IR contract gate (read-only)
+        if: needs.route.outputs.docs_only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/fermix-formal
+          ref: main
+          path: _fermix_formal_ref
+          sparse-checkout: |
+            scripts
+            FermixFormal
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - name: Cross-repo IR contract anti-drift gate
+        if: needs.route.outputs.docs_only != 'true'
+        run: |
+          set -euo pipefail
+          trap 'rm -rf _fermix_formal_ref' EXIT
+          python3 _fermix_formal_ref/scripts/verify_ir_contract_sync.py \
+            --formal-root _fermix_formal_ref \
+            --snapshot _fermix_formal_ref/scripts/ir_contract_snapshot.json \
+            --fermix-root .
+
       - name: New syntax gate watermark ratchet (PRs)
         if: github.event_name == 'pull_request'
         env:
