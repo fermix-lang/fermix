@@ -338,11 +338,11 @@ fn check_p32_decls(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64
     // 1. Validate all declaration-attached attributes via `v2.attrs` / `v2.attr_aux`.
     var ai: i64 = 0;
     while ai < v2.n_attrs {
-        let owner: i64 = fmx_ast_tag(v2.attrs, ai);
-        let ak: i64 = fmx_ast_a(v2.attrs, ai);
-        let p1: i64 = fmx_ast_b(v2.attrs, ai);
+        let owner: i64 = fc2_attr_owner_decl(v2, ai);
+        let ak: i64 = fc2_attr_kind(v2, ai);
+        let p1: i64 = fc2_attr_name_tok(v2, ai);
         let p: i64 = p1 - 1;
-        let has_args: bool = fmx_ast_tag(v2.attr_aux, ai) > 0;
+        let has_args: bool = fc2_attr_arg_count(v2, ai) > 0;
         let owner_k: i64 = if owner >= 0 && owner < v2.n_decls { fc2_decl_kind_at(v2, owner) } else { 0 };
         var aeid: ExprId = expr_id_none();
         var a_start: i64 = -1;
@@ -2912,11 +2912,11 @@ fn bitset_scan_enum_props(
                 var vi: i64 = 0;
                 var cnt: i64 = 0;
                 while vi < v2.n_enum_variants {
-                    if fmx_ast_tag(v2.enum_variants, vi) == di {
+                    if fc2_enum_var_def_idx(v2, vi) == di {
                         cnt += 1;
-                        let tag_val: i64 = fmx_ast_b(v2.enum_variants, vi);
-                        let is_pay: i64 = fmx_ast_c(v2.enum_variants, vi);
-                        if is_pay != 0 {
+                        let tag_val: i64 = fc2_enum_var_tag_val(v2, vi);
+                        let is_pay: bool = fc2_enum_var_is_payload(v2, vi);
+                        if is_pay {
                             has_payload = true;
                         }
                         if tag_val < 0 || (max_bits > 0 && tag_val >= max_bits) {

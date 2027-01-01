@@ -1998,21 +1998,21 @@ fn tv_count_fc2_fn_ops(v2: FcoreV2Module, fn_idx: i64) -> i64 using (FFI) {
     var cnt: i64 = 0;
     var i: i64 = 0;
     while i < v2.n_exprs {
-        if fmx_ast_b(v2.expr_aux, i) == fn_idx {
+        if fc2_expr_fn_idx(v2, expr_id_new(i)) == fn_idx {
             cnt += 1;
         }
         i += 1;
     }
     i = 0;
     while i < v2.n_loads {
-        if fmx_ast_a(v2.load_aux, i) == fn_idx {
+        if fc2_load_fn_idx(v2, i) == fn_idx {
             cnt += 1;
         }
         i += 1;
     }
     i = 0;
     while i < v2.n_stores {
-        if fmx_ast_b(v2.store_aux, i) == fn_idx {
+        if fc2_store_fn_idx(v2, i) == fn_idx {
             cnt += 1;
         }
         i += 1;
@@ -3596,11 +3596,11 @@ fn tv_emit_subk_bce_v3_module(stream: i64, src: i64, source_path: str, out: i64)
     var first_wc: bool = true;
     var ii: i64 = 0;
     while ii < v2.n_intervals {
-        let gk: i64 = fmx_ast_tag(v2.intervals, ii);
-        let fn_idx: i64 = fmx_ast_a(v2.intervals, ii);
-        let iex: i64 = fmx_ast_b(v2.intervals, ii);
-        let ln_t: i64 = fmx_ast_b(v2.interval_extras, iex);
-        let nn: i64 = fmx_ast_c(v2.interval_extras, iex);
+        let gk: i64 = fc2_interval_kind(v2, ii);
+        let fn_idx: i64 = fc2_interval_fn_idx(v2, ii);
+        let iex: i64 = fc2_interval_extra_idx(v2, ii);
+        let ln_t: i64 = fc2_interval_extra_len_tok(v2, iex);
+        let nn: i64 = fc2_interval_extra_nonneg(v2, iex);
         if gk == CORE_BCE_WINDOW || gk == CORE_BCE_MIN_LEN || gk == CORE_BCE_IDX_LT {
             var k_val: i64 = 1;
             var strict_val: bool = false;

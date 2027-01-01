@@ -1012,7 +1012,7 @@ fn chk_collect_contracts_and_ghosts(
     // Collect per-function contracts and body ghost/observe entries using v2.interval_fns + v2.where_clauses + v2.fn_hdr
     var fi: i64 = 0;
     while fi < v2.n_interval_fns {
-        let name_pos: i64 = fmx_ast_tag(v2.interval_fns, fi);
+        let name_pos: i64 = fc2_interval_fn_name_pos(v2, fi);
         let hi: i64 = fc2_find_fn_hdr(v2, name_pos);
         if hi >= 0 {
             let iv: i64 = fmx_ast_new();
@@ -1218,7 +1218,7 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
             if ci > 0 { fmx_str_push_cstr(json_out, ","); }
             fmx_str_push_cstr(json_out, "\n    {\"function\": \"");
             if fi >= 0 && fi < v2.n_interval_fns {
-                emit_tok_text(toks, src, json_out, fmx_ast_tag(v2.interval_fns, fi));
+                emit_tok_text(toks, src, json_out, fc2_interval_fn_name_pos(v2, fi));
             }
             fmx_str_push_cstr(json_out, "\", \"kind\": \"");
             chk_dump_contract_kind(json_out, ck);
@@ -1264,17 +1264,17 @@ fn check_module_contracts_json(toks: i64, src: i64, file_path: str, json_out: i6
 
         var ii: i64 = 0;
         while ii < v2.n_intervals {
-            let gk: i64 = fmx_ast_tag(v2.intervals, ii);
-            let fi: i64 = fmx_ast_a(v2.intervals, ii);
-            let iex: i64 = fmx_ast_b(v2.intervals, ii);
-            let sl_t: i64 = fmx_ast_tag(v2.interval_extras, iex);
-            let bs_t: i64 = fmx_ast_a(v2.interval_extras, iex);
-            let ln_t: i64 = fmx_ast_b(v2.interval_extras, iex);
-            let nn: i64 = fmx_ast_c(v2.interval_extras, iex);
+            let gk: i64 = fc2_interval_kind(v2, ii);
+            let fi: i64 = fc2_interval_fn_idx(v2, ii);
+            let iex: i64 = fc2_interval_extra_idx(v2, ii);
+            let sl_t: i64 = fc2_interval_extra_slice_tok(v2, iex);
+            let bs_t: i64 = fc2_interval_extra_base_tok(v2, iex);
+            let ln_t: i64 = fc2_interval_extra_len_tok(v2, iex);
+            let nn: i64 = fc2_interval_extra_nonneg(v2, iex);
             if ii > 0 { fmx_str_push_cstr(json_out, ","); }
             fmx_str_push_cstr(json_out, "\n    {\"function\": \"");
             if fi >= 0 && fi < v2.n_interval_fns {
-                emit_tok_text(toks, src, json_out, fmx_ast_tag(v2.interval_fns, fi));
+                emit_tok_text(toks, src, json_out, fc2_interval_fn_name_pos(v2, fi));
             }
             fmx_str_push_cstr(json_out, "\", \"kind\": \"");
             chk_dump_bce_kind(json_out, gk);
