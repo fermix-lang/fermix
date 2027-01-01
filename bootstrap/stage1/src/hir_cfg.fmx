@@ -7,6 +7,7 @@ import ir_defs;
 import ir_const;
 import ir_closures;
 import fcore_v2;
+import fcore_v2_stmt;
 
 // ============================================================================
 // Stage-1 Typed HIR + Explicit CFG Basic-Block Semantic Checker (Issue #34 G6)
@@ -56,23 +57,43 @@ const HIR_SYM_UNINIT_BUF: i64 = 16;
 const HIR_SYM_PARAM: i64 = 32;
 const HIR_SYM_SINK: i64 = 64;
 
-// ---- HIR Statement Kinds ----
-const HIR_STMT_DECL: i64 = 1;
-const HIR_STMT_ASSIGN: i64 = 2;
-const HIR_STMT_EXPR: i64 = 3;
-const HIR_STMT_BUF_FILL: i64 = 4;
-const HIR_STMT_BUF_WRITE: i64 = 5;
-const HIR_STMT_COND: i64 = 6;
-const HIR_STMT_RETURN: i64 = 7;
+// ---- HIR Statement Kinds (bridged to canonical FC2_STMT_* via fcore_v2_stmt) ----
+const HIR_STMT_DECL: i64 = 1;      // -> FC2_STMT_LET
+const HIR_STMT_ASSIGN: i64 = 2;    // -> FC2_STMT_ASSIGN
+const HIR_STMT_EXPR: i64 = 3;      // -> FC2_STMT_EXPR
+const HIR_STMT_BUF_FILL: i64 = 4;  // -> FC2_STMT_EXPR
+const HIR_STMT_BUF_WRITE: i64 = 5; // -> FC2_STMT_EXPR
+const HIR_STMT_COND: i64 = 6;      // -> FC2_STMT_IF
+const HIR_STMT_RETURN: i64 = 7;    // -> FC2_STMT_RETURN
 
-// ---- CFG Terminator Kinds ----
-const CFG_TERM_JUMP: i64 = 1;
-const CFG_TERM_BRANCH: i64 = 2;
-const CFG_TERM_SWITCH: i64 = 3;
-const CFG_TERM_RETURN: i64 = 4;
-const CFG_TERM_BREAK: i64 = 5;
-const CFG_TERM_CONTINUE: i64 = 6;
-const CFG_TERM_UNREACHABLE: i64 = 7;
+// ---- CFG Terminator Kinds (bridged to canonical FC2_STMT_* via fcore_v2_stmt) ----
+const CFG_TERM_JUMP: i64 = 1;        // -> FC2_STMT_NONE (fallthrough/unconditional jump)
+const CFG_TERM_BRANCH: i64 = 2;      // -> FC2_STMT_IF
+const CFG_TERM_SWITCH: i64 = 3;      // -> FC2_STMT_MATCH_STMT
+const CFG_TERM_RETURN: i64 = 4;      // -> FC2_STMT_RETURN
+const CFG_TERM_BREAK: i64 = 5;       // -> FC2_STMT_BREAK
+const CFG_TERM_CONTINUE: i64 = 6;    // -> FC2_STMT_CONTINUE
+const CFG_TERM_UNREACHABLE: i64 = 7; // -> FC2_STMT_NONE
+
+pub fn hir_stmt_to_fc2_kind(sk: i64) -> i64 {
+    return fc2_stmt_from_hir_kind(sk);
+}
+
+pub fn hir_stmt_is_binding(sk: i64) -> bool {
+    return fc2_stmt_kind_is_binding(fc2_stmt_from_hir_kind(sk));
+}
+
+pub fn hir_stmt_is_control_flow(sk: i64) -> bool {
+    return fc2_stmt_kind_is_control_flow(fc2_stmt_from_hir_kind(sk));
+}
+
+pub fn hir_stmt_is_terminator(sk: i64) -> bool {
+    return fc2_stmt_kind_is_terminator(fc2_stmt_from_hir_kind(sk));
+}
+
+pub fn cfg_term_to_fc2_kind(tk: i64) -> i64 {
+    return fc2_stmt_from_cfg_term(tk);
+}
 
 // ---- CFG Edge Kinds ----
 const CFG_EDGE_FALLTHROUGH: i64 = 1;
@@ -2976,8 +2997,8 @@ pub fn hir_cfg_fn_has_loop(g: HirCfg) -> bool using (FFI) {
     }
     var si: i64 = 0;
     while si < g.n_seals {
-        let tk: i64 = fmx_ast_c(g.bb_seals, si);
-        if tk == CFG_TERM_CONTINUE || tk == CFG_TERM_BREAK {
+        let tk: i64 = fc2_stmt_from_cfg_term(fmx_ast_c(g.bb_seals, si));
+        if tk == FC2_STMT_CONTINUE || tk == FC2_STMT_BREAK {
             return true;
         }
         si += 1;
@@ -2988,14 +3009,14 @@ pub fn hir_cfg_fn_has_loop(g: HirCfg) -> bool using (FFI) {
 pub fn hir_cfg_fn_has_return(g: HirCfg) -> bool using (FFI) {
     var i: i64 = 0;
     while i < g.n_stmts {
-        if fmx_ast_tag(g.stmts, i) == HIR_STMT_RETURN {
+        if fc2_stmt_from_hir_kind(fmx_ast_tag(g.stmts, i)) == FC2_STMT_RETURN {
             return true;
         }
         i += 1;
     }
     var si: i64 = 0;
     while si < g.n_seals {
-        if fmx_ast_c(g.bb_seals, si) == CFG_TERM_RETURN {
+        if fc2_stmt_from_cfg_term(fmx_ast_c(g.bb_seals, si)) == FC2_STMT_RETURN {
             return true;
         }
         si += 1;
@@ -3140,17 +3161,18 @@ fn hir_tv_push_json_cstr(out: i64, s: str) using (FFI) {
 }
 
 fn hir_tv_push_term_str(out: i64, term_kind: i64) using (FFI) {
+    let fc2_k: i64 = fc2_stmt_from_cfg_term(term_kind);
     if term_kind == CFG_TERM_JUMP {
         fmx_str_push_cstr(out, "\"jump\"");
-    } else if term_kind == CFG_TERM_BRANCH {
+    } else if fc2_k == FC2_STMT_IF {
         fmx_str_push_cstr(out, "\"branch\"");
-    } else if term_kind == CFG_TERM_SWITCH {
+    } else if fc2_k == FC2_STMT_MATCH_STMT {
         fmx_str_push_cstr(out, "\"switch\"");
-    } else if term_kind == CFG_TERM_RETURN {
+    } else if fc2_k == FC2_STMT_RETURN {
         fmx_str_push_cstr(out, "\"return\"");
-    } else if term_kind == CFG_TERM_BREAK {
+    } else if fc2_k == FC2_STMT_BREAK {
         fmx_str_push_cstr(out, "\"break\"");
-    } else if term_kind == CFG_TERM_CONTINUE {
+    } else if fc2_k == FC2_STMT_CONTINUE {
         fmx_str_push_cstr(out, "\"continue\"");
     } else {
         fmx_str_push_cstr(out, "\"unreachable\"");

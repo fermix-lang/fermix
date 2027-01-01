@@ -427,8 +427,7 @@ fn fc2_block_item(a: Fc2StmtArena, bid: BlockId, offset: i64) -> StmtId using (F
 }
 
 // ---- Structured Query Helpers ----
-fn fc2_stmt_is_control_flow(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
-    let kind: i64 = fc2_stmt_kind(a, sid);
+fn fc2_stmt_kind_is_control_flow(kind: i64) -> bool {
     return kind == FC2_STMT_IF
         || kind == FC2_STMT_WHILE
         || kind == FC2_STMT_RETURN
@@ -441,12 +440,44 @@ fn fc2_stmt_is_control_flow(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
         || kind == FC2_STMT_COMPTIME_FOR;
 }
 
-fn fc2_stmt_is_comptime(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
-    let kind: i64 = fc2_stmt_kind(a, sid);
+fn fc2_stmt_kind_is_terminator(kind: i64) -> bool {
+    return kind == FC2_STMT_RETURN
+        || kind == FC2_STMT_BREAK
+        || kind == FC2_STMT_CONTINUE;
+}
+
+fn fc2_stmt_kind_is_comptime(kind: i64) -> bool {
     return kind == FC2_STMT_COMPTIME_BLOCK
         || kind == FC2_STMT_COMPTIME_IF
         || kind == FC2_STMT_COMPTIME_FOR
         || kind == FC2_STMT_CONST_LOCAL;
+}
+
+fn fc2_stmt_kind_is_binding(kind: i64) -> bool {
+    return kind == FC2_STMT_LET
+        || kind == FC2_STMT_LET_TUPLE
+        || kind == FC2_STMT_LET_STRUCT
+        || kind == FC2_STMT_INOUT_BIND
+        || kind == FC2_STMT_CONST_LOCAL;
+}
+
+fn fc2_stmt_kind_is_block_like(kind: i64) -> bool {
+    return kind == FC2_STMT_BLOCK
+        || kind == FC2_STMT_UNSAFE_SCOPED
+        || kind == FC2_STMT_COMPTIME_BLOCK
+        || kind == FC2_STMT_RAW_BLOCK;
+}
+
+fn fc2_stmt_is_control_flow(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    return fc2_stmt_kind_is_control_flow(fc2_stmt_kind(a, sid));
+}
+
+fn fc2_stmt_is_terminator(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    return fc2_stmt_kind_is_terminator(fc2_stmt_kind(a, sid));
+}
+
+fn fc2_stmt_is_comptime(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
+    return fc2_stmt_kind_is_comptime(fc2_stmt_kind(a, sid));
 }
 
 fn fc2_stmt_has_label(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
@@ -480,24 +511,57 @@ fn fc2_stmt_label_sym(a: Fc2StmtArena, sid: StmtId) -> StmtSymId using (FFI) {
 }
 
 fn fc2_stmt_is_binding(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
-    let kind: i64 = fc2_stmt_kind(a, sid);
-    return kind == FC2_STMT_LET
-        || kind == FC2_STMT_LET_TUPLE
-        || kind == FC2_STMT_LET_STRUCT
-        || kind == FC2_STMT_INOUT_BIND
-        || kind == FC2_STMT_CONST_LOCAL;
+    return fc2_stmt_kind_is_binding(fc2_stmt_kind(a, sid));
 }
 
 fn fc2_stmt_is_block_like(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
-    let kind: i64 = fc2_stmt_kind(a, sid);
-    return kind == FC2_STMT_BLOCK
-        || kind == FC2_STMT_UNSAFE_SCOPED
-        || kind == FC2_STMT_COMPTIME_BLOCK
-        || kind == FC2_STMT_RAW_BLOCK;
+    return fc2_stmt_kind_is_block_like(fc2_stmt_kind(a, sid));
 }
 
 fn fc2_stmt_is_asm(a: Fc2StmtArena, sid: StmtId) -> bool using (FFI) {
     return fc2_stmt_kind(a, sid) == FC2_STMT_ASM;
+}
+
+// ---- Canonical HIR <-> FC2_STMT_* Bridge Helpers (#1227) ----
+// Maps HIR statement kinds (1..7) onto canonical FC2_STMT_* tags.
+fn fc2_stmt_from_hir_kind(hir_kind: i64) -> i64 {
+    if hir_kind == 1 { return FC2_STMT_LET; }       // HIR_STMT_DECL
+    if hir_kind == 2 { return FC2_STMT_ASSIGN; }    // HIR_STMT_ASSIGN
+    if hir_kind == 3 { return FC2_STMT_EXPR; }      // HIR_STMT_EXPR
+    if hir_kind == 4 { return FC2_STMT_EXPR; }      // HIR_STMT_BUF_FILL
+    if hir_kind == 5 { return FC2_STMT_EXPR; }      // HIR_STMT_BUF_WRITE
+    if hir_kind == 6 { return FC2_STMT_IF; }        // HIR_STMT_COND
+    if hir_kind == 7 { return FC2_STMT_RETURN; }    // HIR_STMT_RETURN
+    return FC2_STMT_NONE;
+}
+
+// Maps canonical FC2_STMT_* tags back to HIR statement kinds (1..7, or 0 for unmapped).
+fn fc2_stmt_to_hir_kind(fc2_kind: i64) -> i64 {
+    if fc2_stmt_kind_is_binding(fc2_kind) { return 1; }
+    if fc2_kind == FC2_STMT_ASSIGN || fc2_kind == FC2_STMT_ASSIGN_OP { return 2; }
+    if fc2_kind == FC2_STMT_EXPR || fc2_kind == FC2_STMT_DEFER || fc2_kind == FC2_STMT_ASSERT || fc2_kind == FC2_STMT_ASM {
+        return 3;
+    }
+    if fc2_kind == FC2_STMT_IF || fc2_kind == FC2_STMT_COMPTIME_IF || fc2_kind == FC2_STMT_MATCH_STMT {
+        return 6;
+    }
+    if fc2_kind == FC2_STMT_RETURN { return 7; }
+    return 0;
+}
+
+// Maps CFG terminator kinds (1..7) onto canonical FC2_STMT_* tags (or FC2_STMT_NONE).
+fn fc2_stmt_from_cfg_term(term_kind: i64) -> i64 {
+    if term_kind == 2 { return FC2_STMT_IF; }         // CFG_TERM_BRANCH
+    if term_kind == 3 { return FC2_STMT_MATCH_STMT; } // CFG_TERM_SWITCH
+    if term_kind == 4 { return FC2_STMT_RETURN; }     // CFG_TERM_RETURN
+    if term_kind == 5 { return FC2_STMT_BREAK; }      // CFG_TERM_BREAK
+    if term_kind == 6 { return FC2_STMT_CONTINUE; }   // CFG_TERM_CONTINUE
+    return FC2_STMT_NONE;
+}
+
+// Returns true when a CFG terminator maps to a canonical FC2_STMT_* terminator.
+fn fc2_cfg_term_is_stmt_terminator(term_kind: i64) -> bool {
+    return fc2_stmt_kind_is_terminator(fc2_stmt_from_cfg_term(term_kind));
 }
 
 // ---- Structural Verifier ----
