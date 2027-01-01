@@ -741,6 +741,12 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
         if ei_slice_eq(src, poff, plen, "vsetvl") && p + 1 < end && fc2_is_lparen_at(stream, p + 1) {
             return INFER_TY_USIZE;
         }
+        if ei_slice_eq(src, poff, plen, "vsetvl") && p + 2 < end && fc2_is_dot_at(stream, p + 1) && fc2_is_lbracket_at(stream, p + 2) {
+            let vrb: i64 = fc2_skip_lbracket_group(stream, p + 2);
+            if vrb < end && fc2_is_lparen_at(stream, vrb) {
+                return INFER_TY_USIZE;
+            }
+        }
         if ei_slice_eq(src, poff, plen, "Simd") && p + 1 < end && fc2_is_lbracket_at(stream, p + 1) {
             let srb: i64 = core_skip_balanced(stream, p + 1, TOK_LBRACKET, TOK_RBRACKET);
             if srb < end && fc2_is_dot_at(stream, srb) {
