@@ -55,13 +55,11 @@ fn check_v2_concrete_struct_for_tid(
     toks: i64,
     src: i64
 ) -> i64 using (FFI) {
-    if !fc2_type_is_valid(v2, tid) {
+    let tv: Fc2TypeView = fc2_type_view(v2, tid);
+    if !tv.valid || tv.kind != FC2_TY_STRUCT {
         return -1;
     }
-    if fmx_ast_tag(v2.types, tid.idx) != FC2_TY_STRUCT {
-        return -1;
-    }
-    let sname_pos: i64 = fmx_ast_a(v2.types, tid.idx);
+    let sname_pos: i64 = tv.elem.idx;
     if sname_pos < 0 {
         return -1;
     }
@@ -124,22 +122,25 @@ fn check_v2_resolve_arg_struct(
         return -1;
     }
     let eid: ExprId = expr_id_new(root_id);
-    let op: i64 = fc2_expr_op(em, eid);
-    if op == FC2_EXPR_IDENT {
-        return check_v2_lookup_local_struct(locals, loc_n, toks, src, fc2_expr_aux(em, eid));
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return -1;
     }
-    if op == FC2_EXPR_STRUCT_LIT {
-        let sname_pos: i64 = fc2_expr_aux(em, eid);
+    if ev.op == FC2_EXPR_IDENT {
+        return check_v2_lookup_local_struct(locals, loc_n, toks, src, ev.aux);
+    }
+    if ev.op == FC2_EXPR_STRUCT_LIT {
+        let sname_pos: i64 = ev.aux;
         if check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
             return sname_pos;
         }
         return -1;
     }
-    if op == FC2_EXPR_CALL {
-        let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, fc2_expr_aux(em, eid));
+    if ev.op == FC2_EXPR_CALL {
+        let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, ev.aux);
         if helper_fi >= 0 {
             let hfid: FnId = fn_id_new(helper_fi);
-            let rtid: TypeId = fc2_fn_ret_type(v2, hfid);
+            let rtid: TypeId = fc2_fn_ret_type_id(v2, hfid);
             return check_v2_concrete_struct_for_tid(v2, rtid, concrete_structs, cs_n, toks, src);
         }
     }
@@ -157,25 +158,25 @@ fn check_v2_resolve_arg_struct_from_eid(
     loc_n: i64,
     eid: ExprId
 ) -> i64 using (FFI) {
-    if !expr_id_is_valid(eid) {
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
         return -1;
     }
-    let op: i64 = fc2_expr_op(em, eid);
-    if op == FC2_EXPR_IDENT {
-        return check_v2_lookup_local_struct(locals, loc_n, toks, src, fc2_expr_aux(em, eid));
+    if ev.op == FC2_EXPR_IDENT {
+        return check_v2_lookup_local_struct(locals, loc_n, toks, src, ev.aux);
     }
-    if op == FC2_EXPR_STRUCT_LIT {
-        let sname_pos: i64 = fc2_expr_aux(em, eid);
+    if ev.op == FC2_EXPR_STRUCT_LIT {
+        let sname_pos: i64 = ev.aux;
         if check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
             return sname_pos;
         }
         return -1;
     }
-    if op == FC2_EXPR_CALL {
-        let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, fc2_expr_aux(em, eid));
+    if ev.op == FC2_EXPR_CALL {
+        let helper_fi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, ev.aux);
         if helper_fi >= 0 {
             let hfid: FnId = fn_id_new(helper_fi);
-            let rtid: TypeId = fc2_fn_ret_type(v2, hfid);
+            let rtid: TypeId = fc2_fn_ret_type_id(v2, hfid);
             return check_v2_concrete_struct_for_tid(v2, rtid, concrete_structs, cs_n, toks, src);
         }
     }
@@ -244,18 +245,23 @@ fn check_v2_scan_expr_ir_calls(
         return;
     }
     let eid: ExprId = expr_id_new(eid_raw);
-    let op: i64 = fc2_expr_op(em, eid);
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return;
+    }
+    let op: i64 = ev.op;
     if op == FC2_EXPR_CALL {
         if fc2_expr_call_is_raw(em, toks, src, eid) {
             return;
         }
-        let callee_pos: i64 = fc2_expr_aux(em, eid);
-        let argc: i64 = fc2_expr_rhs(em, eid).idx;
+        let callee_pos: i64 = ev.aux;
+        let argc: i64 = ev.rhs.idx;
         let arg_start: i64 = fc2_expr_arg_start(em, eid);
         if argc > 0 && arg_start >= 0 {
             let last_eid: ExprId = expr_id_new(fc2_expr_arg_expr_id(em, arg_start + argc - 1));
-            if expr_id_is_valid(last_eid) && fc2_expr_op(em, last_eid) == FC2_EXPR_IDENT {
-                let last_tok: i64 = fc2_expr_aux(em, last_eid);
+            let last_ev: Fc2ExprView = fc2_expr_view(em, last_eid);
+            if last_ev.valid && last_ev.op == FC2_EXPR_IDENT {
+                let last_tok: i64 = last_ev.aux;
                 if prescan_is_kw_str(toks, src, last_tok, "inout") || prescan_is_kw_str(toks, src, last_tok, "sink") || prescan_is_kw_str(toks, src, last_tok, "in") {
                     check_v2_scan_call_args_fallback(v2, inout em, toks, src, concrete_structs, cs_n, locals, loc_n, callee_pos, out_mismatches, inout n_mismatches);
                     return;
@@ -416,8 +422,9 @@ fn check_v2_scan_nominal_blk(
             } else if has_init != 0 && es >= 0 && ee > es {
                 var init_eid: i64 = -1;
                 let _ip: i64 = fc2_parse_expr_primary(inout em, toks, src, es, ee, 0, inout init_eid, 0);
-                if init_eid >= 0 && fc2_expr_op(em, expr_id_new(init_eid)) == FC2_EXPR_STRUCT_LIT {
-                    let sname_pos: i64 = fc2_expr_aux(em, expr_id_new(init_eid));
+                let init_ev: Fc2ExprView = fc2_expr_view(em, expr_id_new(init_eid));
+                if init_ev.valid && init_ev.op == FC2_EXPR_STRUCT_LIT {
+                    let sname_pos: i64 = init_ev.aux;
                     if check_v2_tok_in_list(concrete_structs, cs_n, toks, src, sname_pos) {
                         fmx_ast_push(locals, 1, lname, sname_pos, depth);
                         loc_n += 1;
@@ -732,9 +739,12 @@ fn check_v2_rhs_calls_mut_subscript(
         return false;
     }
     let eid: ExprId = expr_id_new(root_id);
-    let op: i64 = fc2_expr_op(em, eid);
-    if op == FC2_EXPR_CALL || op == FC2_EXPR_METHOD_CALL {
-        let name_tok: i64 = fc2_expr_aux(em, eid);
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return false;
+    }
+    if ev.op == FC2_EXPR_CALL || ev.op == FC2_EXPR_METHOD_CALL {
+        let name_tok: i64 = ev.aux;
         if name_tok >= pos && check_v2_tok_in_list(mut_subs, ms_n, toks, src, name_tok) {
             return true;
         }
@@ -1082,7 +1092,7 @@ fn check_v2_projection_blk(
                 } else if !ret_is_slice {
                     var slice_eid: i64 = -1;
                     let _sp: i64 = fc2_parse_expr_primary(inout em, toks, src, es, ee, 0, inout slice_eid, 0);
-                    if slice_eid >= 0 && fc2_expr_op(em, expr_id_new(slice_eid)) == FC2_EXPR_SLICE {
+                    if fc2_expr_op_by_id(em, expr_id_new(slice_eid)) == FC2_EXPR_SLICE {
                         emit_diag_with_hint(
                             diag_out, src, toks, es, "E1004", fn_name,
                             "non-escaping slice view cannot escape function scope via `return`",
@@ -1319,15 +1329,18 @@ fn si_extract_root_tok(inout em: FcoreV2Module, toks: i64, src: i64, rhs_s: i64,
     var steps: i64 = 0;
     while root_id >= 0 && steps < 32 {
         let eid: ExprId = expr_id_new(root_id);
-        let op: i64 = fc2_expr_op(em, eid);
+        let ev: Fc2ExprView = fc2_expr_view(em, eid);
+        if !ev.valid {
+            break;
+        }
+        let op: i64 = ev.op;
         if op == FC2_EXPR_IDENT {
-            return fc2_expr_aux(em, eid);
+            return ev.aux;
         }
         if op == FC2_EXPR_FIELD || op == FC2_EXPR_INDEX || op == FC2_EXPR_SLICE || op == FC2_EXPR_METHOD_CALL {
-            let lhs: ExprId = fc2_expr_lhs(em, eid);
-            root_id = lhs.idx;
+            root_id = ev.lhs.idx;
         } else if op == FC2_EXPR_LOAD_REF {
-            let lid: i64 = fc2_expr_aux(em, eid);
+            let lid: i64 = ev.aux;
             let base: ExprId = fc2_load_base(em, load_id_new(lid));
             root_id = base.idx;
         } else {
