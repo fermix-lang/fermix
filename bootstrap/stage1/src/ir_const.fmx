@@ -1129,10 +1129,23 @@ fn core_eval_bitmask_upper_bound(toks: i64, src: i64, bs: i64, be: i64) -> i64 u
         return -1;
     }
     var eid: ExprId = expr_id_new(eid_raw);
+    var signed_cap: i64 = -1;
     while fc2_expr_op(bm, eid) == FC2_EXPR_CAST {
-        if fc2_parse_int_suffix_prim(toks, src, fc2_expr_aux(bm, eid), be) < 0 {
+        let prim: i64 = fc2_parse_int_suffix_prim(toks, src, fc2_expr_aux(bm, eid), be);
+        if prim < 0 {
             fc2_module_free(bm);
             return -1;
+        }
+        var cast_signed_cap: i64 = -1;
+        if prim == ABI_PRIM_I8 {
+            cast_signed_cap = 127;
+        } else if prim == ABI_PRIM_I16 {
+            cast_signed_cap = 32767;
+        } else if prim == ABI_PRIM_I32 || prim == ABI_PRIM_ISIZE {
+            cast_signed_cap = 2147483647;
+        }
+        if cast_signed_cap >= 0 && (signed_cap < 0 || cast_signed_cap < signed_cap) {
+            signed_cap = cast_signed_cap;
         }
         eid = fc2_expr_lhs(bm, eid);
         if !expr_id_is_valid(eid) {
@@ -1156,6 +1169,9 @@ fn core_eval_bitmask_upper_bound(toks: i64, src: i64, bs: i64, be: i64) -> i64 u
         fmx_ast_free(env);
     }
     fc2_module_free(bm);
+    if signed_cap >= 0 && best > signed_cap {
+        return -1;
+    }
     return best;
 }
 
