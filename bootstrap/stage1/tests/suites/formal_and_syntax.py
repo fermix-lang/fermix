@@ -1660,9 +1660,15 @@ def verify_const_bce_if_expr_diag(
     if "FMX_MAYBE_UNUSED int32_t _y" not in c_code or "FMX_MAYBE_UNUSED int32_t _ignored" not in c_code:
         raise RuntimeError("Expected `FMX_MAYBE_UNUSED` on `_`-prefixed closure parameters for #96 Item 4")
 
-    # Item 5: Expression-position `if ... else ...` lowered to C ternary
-    if " ? " not in c_code or " : " not in c_code:
-        raise RuntimeError("Expected C23 ternary expression for #96 Item 5")
+    # Item 5: Expression-position `if ... else ...` lowered inside the target functions
+    for fn_name in ("clamp_with_if_expr", "pick_max_if_expr"):
+        fn_body = _extract_c_fn_body(c_code, fn_name)
+        has_ternary = " ? " in fn_body and " : " in fn_body
+        has_hoisted_if_expr = "__fmx_expr_" in fn_body and "if (" in fn_body and "else" in fn_body
+        if not (has_ternary or has_hoisted_if_expr):
+            raise RuntimeError(
+                f"Expected lowered expression-position `if ... else ...` in `{fn_name}` for #96 Item 5, got:\n{fn_body}"
+            )
 
     # Compile with strict GCC `-std=c23 -Wall -Wextra -Werror` (catches sign-compare & unused-parameter)
     exe_out = work / f"test_const_bce_if_expr_diag{exe_suffix}"
