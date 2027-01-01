@@ -427,24 +427,54 @@ All external interface projections (`export-h`, `emit --lib`, and `bindgen-rust`
   - `ghost fn`, `ghost let`, `ghost { ... }`, `ghost assert <expr>;`, and `observe <expr>;` are checked for strict purity (`E4002` rejects runtime state mutation, `raw(...)`, `inout`, and non-pure/FFI calls), extracted into Lean 4 (`emit-lean`) as executable definitions/theorem obligations, and completely erased (0 bytes, 0 symbols, 0 runtime overhead) in C23 codegen (`emit`).
   - `fermix check --json-contracts <file.fmx>` (alias `--json`) emits machine-readable JSON containing `status`, `abi_mode`, `summary`, `contracts` (proven vs unknown/refuted with concrete counterexample witnesses), `bce_proofs`, and `diagnostics`.
 
-### 3.14 Vector Length Agnostic (VLA) SIMD & `Simd` Capability Lattice (`#639`, ADR-16)
+### 3.14 Vector Length Agnostic (VLA) SIMD & `Simd` Capability Lattice (`#639`, ADR-16, ADR-18)
 
 Fermix establishes **Vector Length Agnostic (VLA) SIMD** as its canonical, first-class portable vector abstraction, decoupling portable language semantics from hardware register widths and vendor-specific instruction sets:
 
-- **Sizeless Register-Only Isolation (`E6002`):** VLA vector values are **sizeless and register-only** temporaries whose lane count is determined dynamically by the target hardware/lowering tier. They are statically forbidden in:
-  1. `struct` fields (including `frozen` and `resilient struct` definitions),
-  2. `sizeof` / compile-time layout queries, and
-  3. `@export`, `export "C"`, `extern "C"`, and `"FMX1"` witness/ABI boundaries.
-  Violations are rejected by the extended `E6002` diagnostic; callers pass scalar slices (`[T]` / `inout [T]`) across memory and ABI boundaries.
-- **Explicit `vsetvl(rem)` Active-Lane Slice Binding:** Portable VLA loops explicitly bind the active lane count `vl = vsetvl(rem)` to the remaining slice length `rem` with the invariant `1 <= vl <= rem` (when `rem > 0`). Because every vector load/store operates strictly on the active `vl`-lane prefix within the remaining slice, loops require **zero separate scalar tail**, remain **`FMX_TRAP_OOB`-safe** by construction, and admit **hardware-width-independent Lean 4 (`fermix-formal`) scalar-vs-vector equivalence reduction** (proving loop semantics independent of any concrete ISA vector width).
+- **VLA Vector Type (`vvec[T]`) & Sizeless Register-Only Isolation (`E6002`):**
+  - The canonical portable VLA vector type is **`vvec[T]`** (lowered in `FcoreV2Module` as `FC2_TY_VLA`), where `T` is a supported scalar lane element type (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`). Nested vectors (`vvec[vvec[T]]`) and aggregate/pointer lane types are rejected at check time (`E1006`).
+  - `vvec[T]` values are **sizeless and register-only** temporaries whose lane count is determined dynamically by the target hardware/lowering tier. They have no static byte size or layout entry in `FcoreV2Module.layouts` and are statically forbidden in:
+    1. `struct` fields (including `frozen` and `resilient struct` definitions),
+    2. `sizeof` / `@size_of` / `@align_of` / compile-time layout queries, and
+    3. `@export`, `export "C"`, `extern "C"`, and `"FMX1"` witness/ABI boundaries.
+  - Violations are rejected by the extended `E6002` diagnostic; callers pass scalar slices (`[T]` / `inout [T]`) across memory and ABI boundaries.
+- **Explicit `vsetvl.[T](rem)` Active-Lane Slice Binding:**
+  - The low-level primitive **`vsetvl.[T](rem: usize) -> usize`** (or inferred `vsetvl(rem)` when `T` is uniquely determined from surrounding `vvec[T]` context, per Principle E1; lowered to `FC2_EXPR_VSETVL` in `FcoreV2Module`) binds the active lane count `vl` directly to the remaining slice length `rem`:
+    - For `rem > 0`, the returned lane count satisfies the hard invariant **`1 <= vl <= rem`** (aligned with RVV 1.0 `vsetvl` and ARM SVE2 `whilelt`).
+    - For `rem == 0`, `vsetvl.[T](0)` returns **`0`**.
+  - Because every vector load/store operates strictly on the active `vl`-lane prefix within the remaining slice, loops require **zero separate scalar tail**, remain **`FMX_TRAP_OOB`-safe** by construction, guarantee strict forward progress (`rem' = rem - vl < rem`), and admit **hardware-width-independent Lean 4 (`fermix-formal`) scalar-vs-vector equivalence reduction** (proving loop semantics independent of any concrete ISA vector width).
+- **Frontend Syntactic Sugar (`simd_chunks`) & F-Core v2 Desugaring:**
+  - To keep common VLA slice-bound loops concise without adding new reserved keywords, Fermix provides loop sugar reusing the existing `for ... in ...` grammar (matching §3.9 range/collection `for`-loops):
+    - Read-only slice: `for (vl, chunk) in simd_chunks(slice) { ... }`
+    - Mutable slice: `for (vl, inout chunk) in simd_chunks(inout slice) { ... }`
+  - Inside the loop body, `vl: usize` is an immutable active-lane binding with proven interval `1 <= vl <= chunk.len`, and `chunk` is a non-escaping sub-slice view of exact length `vl` (`slice[i .. i + vl]`). Vector loads/stores operating on `chunk` inherit the dominated `vl <= chunk.len` BCE proof, eliminating redundant `fmx_idx_check` traps.
+  - **Canonical Desugaring (F-Core v2):** The frontend deterministically desugars `simd_chunks` before analysis and backend emission into the explicit `vsetvl.[T](rem)` loop:
+    ```fermix
+    // Surface sugar:
+    for (vl, inout chunk) in simd_chunks(inout data) {
+        // vl: usize (immutable, 1 <= vl <= chunk.len), chunk: inout [T]
+        ...
+    }
+
+    // Desugars to explicit vsetvl(rem) slice-bound loop (FC2_EXPR_VSETVL):
+    var __simd_i: usize = 0;
+    while __simd_i < data.len {
+        let __simd_rem: usize = data.len - __simd_i;
+        let vl: usize = vsetvl.[T](__simd_rem);
+        // `chunk` is the non-escaping sub-slice view `inout data[__simd_i .. __simd_i + vl]`
+        ...
+        __simd_i = __simd_i + vl;
+    }
+    ```
+  - When iterating multiple slices in lockstep, authors MUST either enforce equal lengths via `where requires(a.len == b.len)` or write the explicit `while` + `vsetvl.[T](rem)` loop with `rem` bounded by the shortest slice so no hidden bounds trap can occur.
 - **Capability Lattice Decoupling (`using(Simd)` vs. `@cpu_has(...)`):**
-  - The capability lattice is decoupled from x86-specific `Avx2` to the architecture-agnostic **`Simd`** capability (`using(Simd)`).
+  - The capability lattice is decoupled from x86-specific `Avx2` (legacy bit `CORE_EFF_AVX2 = 64`) to the architecture-agnostic **`Simd`** capability (`using(Simd)`).
   - `@cpu_has(...)` (e.g. `@cpu_has(Avx2)`) is retained strictly for **target microarchitecture specialization** inside an always-correct fallback branch; it does not define the portable capability lattice.
 - **Multi-Tier Lowering Contract:**
-  1. **Native VLA tier:** RVV 1.0 and ARM SVE2 lower `vsetvl(rem)` and active-lane vector operations directly to native scalable vector instructions with predicated/active-lane zero-tail execution.
+  1. **Native VLA tier:** RVV 1.0 and ARM SVE2 lower `vsetvl.[T](rem)` and active-lane `vvec[T]` operations directly to native scalable vector instructions with predicated/active-lane zero-tail execution (`vsetvl` / `whilelt`).
   2. **Fixed-width SIMD tier:** x86 AVX2/AVX10 and ARM NEON lower VLA loops to fixed-width vector bodies plus masked or scalar tail loops preserving identical `1 <= vl <= rem` observable semantics.
   3. **Tier 1 ISO C23 portable fallback:** Targets without native SIMD lowering emit readable ISO C23 `FMX_RESTRICT` slice loops, guaranteeing deterministic, alias-free execution on any host compiler.
-- **Pre-1.0 Disposition of Fixed-Width `Simd[T, N]`:** Fixed-width `Simd[T, N]` (`1 <= N <= 64`) is retained solely as a **target-specialized** construct and is **superseded by VLA** as Fermix's portable pre-1.0 surface abstraction. All `E6002` ABI, `struct`-field, and `resilient struct` exclusions remain intact for both VLA vectors and fixed-width `Simd[T, N]`.
+- **Pre-1.0 Disposition of Fixed-Width `Simd[T, N]`:** Fixed-width `Simd[T, N]` (`1 <= N <= 64`) is demoted to a **low-level, target-specific specialization** (gated by `@cpu_has(...)`) and is **superseded by `vvec[T]`** for portable user-space SIMD prior to 1.0. It is never exposed as a stable cross-ABI memory type; all `E6002` ABI, `struct`-field, `sizeof`/layout, and `resilient struct` exclusions remain intact for both `vvec[T]` and fixed-width `Simd[T, N]`.
 
 ## 4. Formal Context-Free Grammar (EBNF)
 
