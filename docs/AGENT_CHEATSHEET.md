@@ -1,9 +1,9 @@
 # Fermix Coding-Agent Cheat Sheet / 编码代理速查卡
 
-> **Note / 说明** *(last synced at commit `d4c7ae8` / 最后同步基线：`d4c7ae8`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `b3bff7a` / 最后同步基线：`b3bff7a`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-> Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2026-12-17`).
+> Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2027-01-01`).
 > Authoritative specs: [`SPEC.md`](../SPEC.md), [`docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md`](specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md), [`docs/specs/FMXLIB_AND_MANIFEST_RFC.md`](specs/FMXLIB_AND_MANIFEST_RFC.md).
 > 本卡聚焦 Fermix 与 Rust/C/Zig 的常见语法差异、核心片段、诊断码、CLI 工具链与 Android/JNI 嵌入要点。
 
@@ -117,7 +117,7 @@ interface Reader {
 
 fn pull(inout r: dyn Reader, inout buf: Slice[u8]) -> usize {
     return r.inout.read(buf);          // 2-word fat pointer: { void *data; const VTable *vtable; }
-}                                      // VTable starts with 40-byte "FMX1" FmxPwtHeader
+}                                      // VTable starts with 64-byte "FMX1" FmxPwtHeader (1 cache line, interface_hash[4], drop_fn at offset 64)
 ```
 - `r: dyn I` / `inout r: dyn I`: non-escaping borrowed view (**`E1004`**). `sink r: dyn I`: owned erased object (calls `vtable->drop_fn(data)` on scope exit).
 - **`E1011` object-safety rules** (verified in `bootstrap/stage1/src/checker.fmx`): an interface is **not** dyn-compatible if any method is generic, lacks a `self` receiver, uses `Self` in a non-receiver parameter, or returns `Self`.
