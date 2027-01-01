@@ -154,7 +154,17 @@ class CStdDialectCompatTests(unittest.TestCase):
         for c_std in ("c11", "c99", "c23"):
             with self.subTest(c_std=c_std):
                 out_c, c_text = self._emit("dialect_suite", c_std, source)
-                self._assert_no_bare_auto_or_typeof(c_text, f"dialect_suite/{c_std}")
+                if c_std == "c23":
+                    body = _strip_comments_and_strings(_strip_pp_lines(c_text))
+                    self.assertIn("auto __fmx_rep_v = ", body)
+                    self.assertIn("auto s = ", body)
+                    self.assertIn("typeof(", body)
+                    self.assertNotIn("FMX_AUTO", body)
+                    self.assertNotIn("FMX_TYPEOF", body)
+                else:
+                    self._assert_no_bare_auto_or_typeof(c_text, f"dialect_suite/{c_std}")
+                    self.assertIn("FMX_AUTO", c_text)
+                    self.assertIn("FMX_TYPEOF(", c_text)
                 self.assertIn(
                     "FMX_MAYBE_UNUSED static FMX_INLINE void __fmx_print_kv_i64(const char *k, int64_t v) {\n    printf(",
                     c_text,

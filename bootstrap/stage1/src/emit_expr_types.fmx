@@ -265,6 +265,22 @@ fn emit_c_prim_or_ident(stream: i64, src: i64, out: i64, pos: i64) -> i64 using 
     return pos + 1;
 }
 
+fn emit_c_auto_kw(out: i64, ctx: i64) using (FFI) {
+    if ctx < 0 || ctx_c_std(ctx) == C_STD_C23 {
+        fmx_str_push_cstr(out, "auto ");
+    } else {
+        fmx_str_push_cstr(out, "FMX_AUTO ");
+    }
+}
+
+fn emit_c_typeof_open(out: i64, ctx: i64) using (FFI) {
+    if ctx < 0 || ctx_c_std(ctx) == C_STD_C23 {
+        fmx_str_push_cstr(out, "typeof(");
+    } else {
+        fmx_str_push_cstr(out, "FMX_TYPEOF(");
+    }
+}
+
 fn emit_c_extern_fn_ptr_type(stream: i64, src: i64, out: i64, pos: i64, fc: i64) -> i64 using (FFI) {
     let fn_pos: i64 = pos + 2;
     let lp: i64 = fn_pos + 1;

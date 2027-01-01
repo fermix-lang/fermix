@@ -704,7 +704,9 @@ fn emit_tuple_destructure_stmt(
             var eidx: i64 = 0;
             while ep < rhs_rp - 1 {
                 emit_indent(out, depth);
-                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_tup_");
+                fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+                emit_c_auto_kw(out, ctx);
+                fmx_str_push_cstr(out, "__fmx_tup_");
                 fmx_str_push_i64(out, pos);
                 fmx_str_push_cstr(out, "_");
                 fmx_str_push_i64(out, eidx);
@@ -725,7 +727,7 @@ fn emit_tuple_destructure_stmt(
                     if tok_starts_with_underscore_raw(stream, src, bp) {
                         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
                     }
-                    fmx_str_push_cstr(out, "FMX_AUTO ");
+                    emit_c_auto_kw(out, ctx);
                     emit_tok_text(stream, src, out, bp);
                     fmx_str_push_cstr(out, " = __fmx_tup_");
                     fmx_str_push_i64(out, pos);
@@ -740,7 +742,9 @@ fn emit_tuple_destructure_stmt(
             p = rhs_rp;
         } else {
             emit_indent(out, depth);
-            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED FMX_AUTO __fmx_tup_");
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+            emit_c_auto_kw(out, ctx);
+            fmx_str_push_cstr(out, "__fmx_tup_");
             fmx_str_push_i64(out, pos);
             fmx_str_push_cstr(out, " = ");
             p = emit_expr_ctx(stream, src, out, rhs_pos, ctx, fc, locals_head, cur_top);
@@ -756,7 +760,7 @@ fn emit_tuple_destructure_stmt(
                     if tok_starts_with_underscore_raw(stream, src, bp) {
                         fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
                     }
-                    fmx_str_push_cstr(out, "FMX_AUTO ");
+                    emit_c_auto_kw(out, ctx);
                     emit_tok_text(stream, src, out, bp);
                     fmx_str_push_cstr(out, " = __fmx_tup_");
                     fmx_str_push_i64(out, pos);
@@ -1714,7 +1718,9 @@ fn emit_array_binding_stmt(
                     emit_zero_init(out, ctx);
                     fmx_str_push_cstr(out, ";\n");
                     emit_indent(out, depth);
-                    fmx_str_push_cstr(out, "{ FMX_AUTO __fmx_rep_v = ");
+                    fmx_str_push_cstr(out, "{ ");
+                    emit_c_auto_kw(out, ctx);
+                    fmx_str_push_cstr(out, "__fmx_rep_v = ");
                     emit_expr_ctx(stream, src, out, p + 1, ctx, fc, locals_head, cur_top);
                     fmx_str_push_cstr(out, "; for (size_t __fmx_rep_i = 0; __fmx_rep_i < (size_t)(");
                     emit_expr_ctx(stream, src, out, semi_pos + 1, ctx, fc, locals_head, cur_top);
@@ -1805,7 +1811,9 @@ fn emit_drop_assign_stmt(
         let drop_tp: i64 = find_drop_local_type(stream, src, fc_cleanups(fc), cur_top, pos);
         if drop_tp >= 0 {
             emit_indent(out, depth);
-            fmx_str_push_cstr(out, "{ FMX_AUTO __fmx_assign_rhs = ");
+            fmx_str_push_cstr(out, "{ ");
+            emit_c_auto_kw(out, ctx);
+            fmx_str_push_cstr(out, "__fmx_assign_rhs = ");
             let p: i64 = emit_expr_ctx(stream, src, out, pos + 2, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, "; if (_fmx_drop_");
             emit_tok_text(stream, src, out, pos);
@@ -1843,7 +1851,9 @@ fn emit_drop_assign_stmt(
             let lhs_end: i64 = emit_expr_ctx(stream, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
             if lhs_end == fp {
                 emit_indent(out, depth);
-                fmx_str_push_cstr(out, "{ FMX_AUTO __fmx_assign_rhs = ");
+                fmx_str_push_cstr(out, "{ ");
+                emit_c_auto_kw(out, ctx);
+                fmx_str_push_cstr(out, "__fmx_assign_rhs = ");
                 let p: i64 = emit_expr_ctx(stream, src, out, fp + 1, ctx, fc, locals_head, cur_top);
                 fmx_str_push_cstr(out, "; ");
                 emit_drop_type_name(ctx, stream, src, out, cur_tp, fc);
