@@ -148,6 +148,7 @@ def _build_tasks(
         ("unused_binding_resilient", lambda w: formal_and_syntax.verify_unused_binding_resilient_guard(stage1, cc, root, w, env, exe_suffix)),
         ("match_tuples_for_bce", lambda w: formal_and_syntax.verify_match_tuples_for_bce(stage1, cc, root, w, env, exe_suffix)),
         ("const_bce_if_expr_diag", lambda w: formal_and_syntax.verify_const_bce_if_expr_diag(stage1, cc, root, w, env, exe_suffix)),
+        ("where_requires_and_angle_generics_diag", lambda w: formal_and_syntax.verify_where_requires_and_angle_generics_diag(stage1, root, w, env)),
         ("negative_soundness_suite", lambda w: negative_soundness.verify_negative_soundness_suite(stage1, root, w, env, cc, exe_suffix)),
     ]
 
