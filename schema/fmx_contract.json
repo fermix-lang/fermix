@@ -1,0 +1,425 @@
+{
+  "schema_version": "1.0.0",
+  "abi_protocol": "FMX1",
+  "abi_version": "1.0.0",
+  "source_ssot": "runtime/fermix_abi.h",
+  "notes": [
+    "Scoped to the stable ABI 1.0 surface only (no pre-1.0 ir_tags_gen.fmx).",
+    "Generated artifacts: runtime/fermix_abi_gen.h, docs/abi_tables.md, and optional AbiSchema.lean."
+  ],
+  "magic_and_version": [
+    {
+      "name": "FERMIX_ABI_MAGIC",
+      "value": "0x464D5831",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "Shared FmxAbiHeader wire protocol magic (\"FMX1\" little-endian)"
+    },
+    {
+      "name": "FERMIX_ABI_MAJOR",
+      "value": "1",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "ABI major version number for the 1.x line"
+    },
+    {
+      "name": "FMX_ABI_VER_MAJOR",
+      "value": "1",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "alias_of": "FERMIX_ABI_MAJOR",
+      "description": "Alias for FERMIX_ABI_MAJOR"
+    },
+    {
+      "name": "FMX_ABI_VER_MINOR",
+      "value": "0",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "ABI minor version number for 1.0.0"
+    },
+    {
+      "name": "FERMIX_ABI_HEADER_BYTES",
+      "value": "16",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "Fixed byte size of shared FmxAbiHeader prefix"
+    },
+    {
+      "name": "FERMIX_ABI_FLAG_COMPAT_MASK",
+      "value": "0x0000FFFF",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "Low 16 advisory/compatible flag bits (unknown ignored)"
+    },
+    {
+      "name": "FERMIX_ABI_FLAG_INCOMPAT_MASK",
+      "value": "0xFFFF0000",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "High 16 mandatory fail-closed flag bits (unknown rejected)"
+    },
+    {
+      "name": "FMX_EXT_MAGIC",
+      "value": "0x45584D46",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "FmxExtHeader node magic (\"FMXE\" little-endian)"
+    },
+    {
+      "name": "FMX_EXT_CRITICAL_BIT",
+      "value": "0x80000000",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "FmxExtHeader.ext_id bit 31: unknown critical extension fails closed"
+    },
+    {
+      "name": "FMX_EXT_MAX_NODES",
+      "value": "16",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "Maximum number of nodes permitted in an FmxExtHeader chain"
+    },
+    {
+      "name": "FMX_EXT_MAX_TOTAL_BYTES",
+      "value": "4096",
+      "c_type": "uint32_t",
+      "lean_type": "UInt32",
+      "description": "Maximum cumulative byte size permitted across an FmxExtHeader chain"
+    }
+  ],
+  "ext_ids": [
+    {
+      "name": "FMX_EXT_ID_SIMD_DISPATCH",
+      "value": 1,
+      "description": "Runtime CPU feature dispatch table for multi-ISA SIMD kernels"
+    },
+    {
+      "name": "FMX_EXT_ID_ASSOC_VWT",
+      "value": 2,
+      "description": "Associated-type Value Witness Table sidecar links"
+    },
+    {
+      "name": "FMX_EXT_ID_ENUM_LAYOUT",
+      "value": 3,
+      "description": "Resilient tagged-enum layout and discriminant metadata"
+    },
+    {
+      "name": "FMX_EXT_ID_CAP_WITNESS",
+      "value": 4,
+      "description": "Cryptographic capability witness attachment"
+    },
+    {
+      "name": "FMX_EXT_ID_ALLOC_VTABLE",
+      "value": 5,
+      "description": "Explicit opt-in allocator vtable extension"
+    },
+    {
+      "name": "FMX_EXT_ID_ASYNC_SHIM",
+      "value": 6,
+      "description": "Cross-boundary opaque async executor shim descriptor"
+    },
+    {
+      "name": "FMX_EXT_ID_DMA_DESC",
+      "value": 7,
+      "description": "Hardware DMA descriptor alignment and burst metadata"
+    },
+    {
+      "name": "FMX_EXT_ID_TRAP_EX",
+      "value": 8,
+      "description": "Extended trap diagnostic metadata (non-unwinding)"
+    }
+  ],
+  "incompat_flags": [
+    {
+      "name": "FMX_ABI_INCOMPAT_REQUIRES_SIMD",
+      "bit": 16,
+      "value": "0x00010000",
+      "description": "Requires SIMD instructions (kernel profile fails closed when set)"
+    },
+    {
+      "name": "FMX_ABI_INCOMPAT_VEC128",
+      "bit": 17,
+      "value": "0x00020000",
+      "description": "Opt-in profile permitting 16-byte aligned fmx_v128_t passed by pointer"
+    },
+    {
+      "name": "FMX_ABI_INCOMPAT_TABLE64",
+      "bit": 18,
+      "value": "0x00040000",
+      "description": "Requires 64-bit table/memory addressing (e.g. Wasm memory64/table64)"
+    },
+    {
+      "name": "FMX_ABI_INCOMPAT_HAS_EXT_CHAIN",
+      "bit": 19,
+      "value": "0x00080000",
+      "description": "Enclosing table/header carries a trailing const FmxExtHeader* chain root"
+    },
+    {
+      "name": "FMX_ABI_INCOMPAT_REQ_EXT_CHAIN",
+      "bit": 20,
+      "value": "0x00100000",
+      "description": "Consumer must validate critical nodes in the attached FmxExtHeader chain"
+    }
+  ],
+  "incompat_mask": {
+    "name": "FMX_ABI_INCOMPAT_MASK",
+    "value": "0xFFFF0000",
+    "description": "Bitmask covering all high-16 mandatory INCOMPAT flags (bits 21..31 reserved MBZ)"
+  },
+  "vwt_flags": [
+    {
+      "name": "FERMIX_VWT_FLAG_TRIVIAL",
+      "bit": 0,
+      "value": "0x00000001",
+      "description": "Type is trivially copyable/destructible (bitwise memcpy fast-path)"
+    },
+    {
+      "name": "FERMIX_VWT_FLAG_BITWISE_TAKABLE",
+      "bit": 1,
+      "value": "0x00000002",
+      "description": "Type is bitwise relocatable on move/take (no address-dependent pointers)"
+    }
+  ],
+  "error_codes": [
+    {
+      "name": "FMX_ABI_OK",
+      "value": 0,
+      "description": "Success"
+    },
+    {
+      "name": "FMX_ABI_ERR_NULL",
+      "value": -1,
+      "description": "Required pointer argument is NULL"
+    },
+    {
+      "name": "FMX_ABI_ERR_SIZE",
+      "value": -2,
+      "description": "Struct or buffer byte size violates minimum or capacity bounds"
+    },
+    {
+      "name": "FMX_ABI_ERR_MAGIC",
+      "value": -3,
+      "description": "Unexpected header or extension magic value"
+    },
+    {
+      "name": "FMX_ABI_ERR_OVERFLOW",
+      "value": -4,
+      "description": "Cumulative byte size overflowed or exceeded FMX_EXT_MAX_TOTAL_BYTES"
+    },
+    {
+      "name": "FMX_ABI_ERR_TOO_MANY_NODES",
+      "value": -5,
+      "description": "Extension chain length exceeded FMX_EXT_MAX_NODES"
+    },
+    {
+      "name": "FMX_ABI_ERR_CYCLE",
+      "value": -6,
+      "description": "Cycle detected in FmxExtHeader linked chain"
+    },
+    {
+      "name": "FMX_ABI_ERR_DUPLICATE_ID",
+      "value": -7,
+      "description": "Duplicate base ext_id encountered in FmxExtHeader chain"
+    },
+    {
+      "name": "FMX_ABI_ERR_UNKNOWN_CRIT",
+      "value": -8,
+      "description": "Unknown critical extension node (bit 31 set and not in known_critical_mask)"
+    }
+  ],
+  "error_code_extensibility_note": "Error codes 0..-8 are frozen for ABI 1.x; future validator errors MUST be appended starting at -9.",
+  "trap_ranges": [
+    {
+      "domain": "CORE",
+      "base_name": "FMX_TRAP_RANGE_CORE_BASE",
+      "base": "0x0000",
+      "end_name": "FMX_TRAP_RANGE_CORE_END",
+      "end": "0x00FF",
+      "description": "Core runtime traps (OOB, CONTRACT, UNREACHABLE, AUDIT, ARITH)"
+    },
+    {
+      "domain": "ABI",
+      "base_name": "FMX_TRAP_RANGE_ABI_BASE",
+      "base": "0x0100",
+      "end_name": "FMX_TRAP_RANGE_ABI_END",
+      "end": "0x01FF",
+      "description": "ABI header/extension validation, indirect-call/CFI, and Wasm boundary traps"
+    },
+    {
+      "domain": "KERNEL",
+      "base_name": "FMX_TRAP_RANGE_KERNEL_BASE",
+      "base": "0x0200",
+      "end_name": "FMX_TRAP_RANGE_KERNEL_END",
+      "end": "0x02FF",
+      "description": "Capability attenuation violations, Ring 0 / Bridge policy traps"
+    },
+    {
+      "domain": "FPGA",
+      "base_name": "FMX_TRAP_RANGE_FPGA_BASE",
+      "base": "0x0300",
+      "end_name": "FMX_TRAP_RANGE_FPGA_END",
+      "end": "0x03FF",
+      "description": "DMA descriptor bounds/alignment, MMIO violations, HLS contract traps"
+    },
+    {
+      "domain": "EXP",
+      "base_name": "FMX_TRAP_RANGE_EXP_BASE",
+      "base": "0x8000",
+      "end_name": "FMX_TRAP_RANGE_EXP_END",
+      "end": "0xFFFF",
+      "description": "Experimental/vendor prototype trap codes (non-stable)"
+    }
+  ],
+  "headers": [
+    {
+      "name": "FmxAbiHeader",
+      "size_lp64": 16,
+      "size_ilp32": 16,
+      "align_lp64": 4,
+      "align_ilp32": 4,
+      "description": "Shared 16-byte wire prefix at offset 0 of ABI 1.0 witness tables",
+      "fields": [
+        {
+          "name": "abi_magic",
+          "c_type": "uint32_t",
+          "offset": 0,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "0x464D5831 (\"FMX1\")"
+        },
+        {
+          "name": "abi_major",
+          "c_type": "uint16_t",
+          "offset": 4,
+          "size_lp64": 2,
+          "size_ilp32": 2,
+          "description": "1U for ABI 1.x line"
+        },
+        {
+          "name": "abi_minor",
+          "c_type": "uint16_t",
+          "offset": 6,
+          "size_lp64": 2,
+          "size_ilp32": 2,
+          "description": "0U for v1.0, monotonic minor revision"
+        },
+        {
+          "name": "struct_bytes",
+          "c_type": "uint32_t",
+          "offset": 8,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Total byte size of enclosing table struct"
+        },
+        {
+          "name": "flags",
+          "c_type": "uint32_t",
+          "offset": 12,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Low 16 compat advisory bits, high 16 incompat fail-closed bits"
+        }
+      ]
+    },
+    {
+      "name": "FmxPwtHeader",
+      "size_lp64": 64,
+      "size_ilp32": 64,
+      "align_lp64": 8,
+      "align_ilp32": 8,
+      "description": "64-byte single-cache-line Monotonic-Prefix Protocol Witness Table header",
+      "fields": [
+        {
+          "name": "header",
+          "c_type": "FmxAbiHeader",
+          "offset": 0,
+          "size_lp64": 16,
+          "size_ilp32": 16,
+          "description": "Shared 16-byte FMX1 prefix"
+        },
+        {
+          "name": "slot_count",
+          "c_type": "uint32_t",
+          "offset": 16,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Number of populated trailing method witness slots"
+        },
+        {
+          "name": "_pad",
+          "c_type": "uint32_t",
+          "offset": 20,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Explicit padding, MUST be zero-initialized (0U)"
+        },
+        {
+          "name": "interface_hash",
+          "c_type": "uint64_t[4]",
+          "offset": 24,
+          "size_lp64": 32,
+          "size_ilp32": 32,
+          "description": "Full 256-bit SHA-256 root-prefix interface digest"
+        },
+        {
+          "name": "reserved",
+          "c_type": "uint64_t",
+          "offset": 56,
+          "size_lp64": 8,
+          "size_ilp32": 8,
+          "description": "Reserved, MUST be zero-initialized (0)"
+        }
+      ]
+    },
+    {
+      "name": "FmxExtHeader",
+      "size_lp64": 24,
+      "size_ilp32": 20,
+      "align_lp64": 8,
+      "align_ilp32": 4,
+      "description": "Provenance-safe sparse extension chain node header (native pointer link)",
+      "fields": [
+        {
+          "name": "magic",
+          "c_type": "uint32_t",
+          "offset": 0,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "0x45584D46 (\"FMXE\")"
+        },
+        {
+          "name": "ext_id",
+          "c_type": "uint32_t",
+          "offset": 4,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Extension ID (low 31 bits); bit 31 = critical"
+        },
+        {
+          "name": "ext_bytes",
+          "c_type": "uint32_t",
+          "offset": 8,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Total node byte size including header (>= sizeof(FmxExtHeader))"
+        },
+        {
+          "name": "flags",
+          "c_type": "uint32_t",
+          "offset": 12,
+          "size_lp64": 4,
+          "size_ilp32": 4,
+          "description": "Extension-specific flags (0 in v1.0)"
+        },
+        {
+          "name": "next",
+          "c_type": "const struct FmxExtHeader *",
+          "offset": 16,
+          "size_lp64": 8,
+          "size_ilp32": 4,
+          "description": "Native pointer to next extension node (CHERI/strict-provenance safe)"
+        }
+      ]
+    }
+  ]
+}
