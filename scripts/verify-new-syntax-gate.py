@@ -297,7 +297,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_c23_stmt.fmx": 384,
     "bootstrap/stage1/src/emit_c23_types.fmx": 21,
     "bootstrap/stage1/src/emit_expr.fmx": 250,
-    "bootstrap/stage1/src/emit_expr_calls.fmx": 111,
+    "bootstrap/stage1/src/emit_expr_calls.fmx": 94,
     "bootstrap/stage1/src/emit_expr_contracts.fmx": 13,
     "bootstrap/stage1/src/emit_expr_infer.fmx": 94,
     "bootstrap/stage1/src/emit_expr_types.fmx": 24,
