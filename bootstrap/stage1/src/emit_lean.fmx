@@ -1576,7 +1576,7 @@ fn lean_emit_expr_node(
             lean_emit_ident(stream, src, out, fc2_struct_lit_field_name_pos(v2mod, f_idx));
             fmx_str_push_cstr(out, " := (");
             let f_expr: ExprId = fc2_struct_lit_field_val_expr(v2mod, f_idx);
-            if !lean_emit_expr_node(inout v2mod, amod, lctx, out, f_expr, bv_mode, false, false, false, false, false, -1, 0, -1, false, depth + 1) {
+            if !lean_emit_expr_node(inout v2mod, amod, lctx, out, f_expr, bv_mode, false, false, false, false, false, -1, 0, -1, plain_int_vars, depth + 1) {
                 return false;
             }
             fmx_str_push_cstr(out, ")");
@@ -1634,7 +1634,7 @@ fn lean_extract_expr(
     if np != end_pos || eid_i < 0 {
         return false;
     }
-    return lean_emit_expr_node(inout v2mod, amod, lctx, out, expr_id_new(eid_i), bv_mode, prop_mode, false, false, false, false, -1, 0, -1, false, 0);
+    return lean_emit_expr_node(inout v2mod, amod, lctx, out, expr_id_new(eid_i), bv_mode, prop_mode, false, false, false, false, -1, 0, -1, !bv_mode, 0);
 }
 
 // ============================================================================
