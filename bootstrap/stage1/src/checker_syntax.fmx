@@ -27,17 +27,6 @@ import checker_types;
 // Shared local syntax-navigation and keyword helpers (Cut 3b)
 // ============================================================================
 
-fn syn_skip_paren_or_bracket(toks: i64, p: i64) -> i64 using (FFI) {
-    if fc2_is_lparen_at(toks, p) { return fc2_skip_lparen_group(toks, p); }
-    if fc2_is_lbracket_at(toks, p) { return fc2_skip_lbracket_group(toks, p); }
-    return p + 1;
-}
-
-fn syn_skip_group_step(toks: i64, p: i64) -> i64 using (FFI) {
-    if fc2_is_lbrace_at(toks, p) { return fc2_skip_lbrace_group(toks, p); }
-    return syn_skip_paren_or_bracket(toks, p);
-}
-
 fn syn_skip_clauses(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     var cur: i64 = skip_fn_ret(toks, src, pos);
     cur = skip_using_clause(toks, src, cur);
@@ -112,22 +101,6 @@ fn syn_check_iface_ret_match(
         return 1;
     }
     return 0;
-}
-
-fn is_if_expr_preceder(toks: i64, src: i64, prev_pos: i64) -> bool using (FFI) {
-    if prev_pos < 0 {
-        return false;
-    }
-    if fc2_is_eq_at(toks, prev_pos) || fc2_is_plus_eq_at(toks, prev_pos) || fc2_is_minus_eq_at(toks, prev_pos) || fc2_is_star_eq_at(toks, prev_pos) || fc2_is_slash_eq_at(toks, prev_pos) || fc2_is_percent_eq_at(toks, prev_pos) || fc2_is_lparen_at(toks, prev_pos) || fc2_is_comma_at(toks, prev_pos) || fc2_is_lbracket_at(toks, prev_pos) {
-        return true;
-    }
-    if fc2_is_plus_at(toks, prev_pos) || fc2_is_minus_at(toks, prev_pos) || fc2_is_star_at(toks, prev_pos) || fc2_is_slash_at(toks, prev_pos) || fc2_is_percent_at(toks, prev_pos) {
-        return true;
-    }
-    if fc2_tok_eq_cstr(toks, src, prev_pos, "return") {
-        return true;
-    }
-    return false;
 }
 
 fn cs_val_kind_ir(m: FcoreV2Module, toks: i64, src: i64, eid: ExprId, depth: i64) -> i64 using (FFI) {
@@ -320,28 +293,155 @@ fn check_match_expr_arms(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out:
     return errs;
 }
 
+fn cs_ie_is_expr_preceder(toks: i64, src: i64, prev_pos: i64) -> bool using (FFI) {
+    if prev_pos < 0 {
+        return false;
+    }
+    if fc2_is_eq_at(toks, prev_pos) || fc2_is_plus_eq_at(toks, prev_pos) || fc2_is_minus_eq_at(toks, prev_pos) || fc2_is_star_eq_at(toks, prev_pos) || fc2_is_slash_eq_at(toks, prev_pos) || fc2_is_percent_eq_at(toks, prev_pos) || fc2_is_lparen_at(toks, prev_pos) || fc2_is_comma_at(toks, prev_pos) || fc2_is_lbracket_at(toks, prev_pos) {
+        return true;
+    }
+    if fc2_is_plus_at(toks, prev_pos) || fc2_is_minus_at(toks, prev_pos) || fc2_is_star_at(toks, prev_pos) || fc2_is_slash_at(toks, prev_pos) || fc2_is_percent_at(toks, prev_pos) {
+        return true;
+    }
+    if fc2_tok_eq_cstr(toks, src, prev_pos, "return") {
+        return true;
+    }
+    return false;
+}
+
+fn cs_ie_check_expr_span(inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, fn_name: i64, es: i64, ee: i64) -> i64 using (FFI) {
+    if es < 0 || ee <= es {
+        return 0;
+    }
+    var errs: i64 = 0;
+    var q: i64 = es;
+    while q < ee {
+        if fc2_tok_eq_cstr(toks, src, q, "if") && cs_ie_is_expr_preceder(toks, src, q - 1) {
+            var np: i64 = q;
+            let sid: i64 = fc2_lower_mod_if(inout bm, toks, src, q, ee + 1048576, inout np);
+            errs += check_if_expr_chain_ir(bm, sid, toks, src, diag_out, q, fn_name, 0, np);
+            q = if np > q { np } else { q + 1 };
+            continue;
+        }
+        if fc2_tok_eq_cstr(toks, src, q, "match") && cs_ie_is_expr_preceder(toks, src, q - 1) {
+            var np: i64 = q;
+            let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, q, ee + 1048576, inout np);
+            if msid >= 0 {
+                let arm_start: i64 = fc2_mod_stmt_p2(bm, msid);
+                let arm_cnt: i64 = fc2_mod_stmt_a0(bm, msid);
+                var first_kind: i64 = 0;
+                var ai: i64 = 0;
+                while ai < arm_cnt {
+                    let body_blk: i64 = fc2_match_arm_body(bm, arm_start + ai);
+                    let is_blk: i64 = fc2_match_arm_flags(bm, arm_start + ai);
+                    let pid: i64 = fc2_match_arm_pat(bm, arm_start + ai);
+                    let arm_tok: i64 = if pid >= 0 { fc2_mod_pat_end(bm, pid) + 1 } else { q };
+                    var ak: i64 = 0;
+                    if is_blk != 0 && fc2_mod_block_count(bm, body_blk) == 0 {
+                        emit_diag_with_hint(diag_out, src, toks, arm_tok, "E1006", fn_name, "empty arm block in expression-position `match`", "provide a value expression inside `{ ... }`");
+                        errs += 1;
+                    } else {
+                        ak = cs_mod_block_tail_kind(bm, toks, src, body_blk);
+                    }
+                    if ak > 0 {
+                        if first_kind > 0 && ak != first_kind {
+                            emit_diag_with_hint(diag_out, src, toks, arm_tok, "E1006", fn_name, "incompatible arm types in expression-position `match`", "ensure all arms of a `match` expression produce compatible types");
+                            errs += 1;
+                        } else {
+                            first_kind = ak;
+                        }
+                    }
+                    ai += 1;
+                }
+            }
+            q = if np > q { np } else { q + 1 };
+            continue;
+        }
+        q += 1;
+    }
+    return errs;
+}
+
+fn cs_ie_walk_stmt(st: FcoreV2Module, inout bm: FcoreV2Module, sid: i64, toks: i64, src: i64, diag_out: i64, fn_name: i64) -> i64 using (FFI) {
+    if sid < 0 { return 0; }
+    let sk: i64 = fc2_mod_stmt_kind(st, sid);
+    let p0: i64 = fc2_mod_stmt_p0(st, sid);
+    let p1: i64 = fc2_mod_stmt_p1(st, sid);
+    let p2: i64 = fc2_mod_stmt_p2(st, sid);
+    let a0: i64 = fc2_mod_stmt_a0(st, sid);
+    let a1: i64 = fc2_mod_stmt_a1(st, sid);
+    if sk == FC2_STMT_LET {
+        return if a1 != 0 { cs_ie_check_expr_span(inout bm, toks, src, diag_out, fn_name, p2, a0) } else { 0 };
+    }
+    if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+        return cs_ie_check_expr_span(inout bm, toks, src, diag_out, fn_name, p1, p2);
+    }
+    if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+        return cs_ie_check_expr_span(inout bm, toks, src, diag_out, fn_name, p0, p1);
+    }
+    if sk == FC2_STMT_IF {
+        var errs: i64 = cs_ie_check_expr_span(inout bm, toks, src, diag_out, fn_name, p0, p1);
+        errs += cs_ie_walk_block(st, inout bm, p2, toks, src, diag_out, fn_name);
+        if a0 >= 0 {
+            errs += cs_ie_walk_block(st, inout bm, a0, toks, src, diag_out, fn_name);
+        }
+        if a1 >= 0 {
+            errs += cs_ie_walk_stmt(st, inout bm, a1, toks, src, diag_out, fn_name);
+        }
+        return errs;
+    }
+    if sk == FC2_STMT_WHILE || sk == FC2_STMT_FOR_RANGE || sk == FC2_STMT_UNSAFE_SCOPED {
+        return cs_ie_walk_block(st, inout bm, p2, toks, src, diag_out, fn_name);
+    }
+    if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
+        return cs_ie_walk_block(st, inout bm, p0, toks, src, diag_out, fn_name);
+    }
+    if sk == FC2_STMT_MATCH_STMT {
+        var errs: i64 = cs_ie_check_expr_span(inout bm, toks, src, diag_out, fn_name, p0, p1);
+        var ai: i64 = 0;
+        while ai < a0 {
+            errs += cs_ie_walk_block(st, inout bm, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, fn_name);
+            ai += 1;
+        }
+        return errs;
+    }
+    return 0;
+}
+
+fn cs_ie_walk_block(st: FcoreV2Module, inout bm: FcoreV2Module, blk_id: i64, toks: i64, src: i64, diag_out: i64, fn_name: i64) -> i64 using (FFI) {
+    if blk_id < 0 { return 0; }
+    var errs: i64 = 0;
+    let cnt: i64 = fc2_mod_block_count(st, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        errs += cs_ie_walk_stmt(st, inout bm, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, fn_name);
+        bi += 1;
+    }
+    return errs;
+}
+
 fn check_if_expr_validity(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
+    var st: FcoreV2Module = fc2_module_new();
     var bm: FcoreV2Module = fc2_module_new();
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let fn_name: i64 = fc2_fn_hdr_name(v2, hi);
         let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_name >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi) && fc2_fn_hdr_has_block_body(v2, hi) {
-            let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-            var q: i64 = cur + 1;
-            while q < body_end - 1 {
-                if fc2_tok_eq_cstr(toks, src, q, "if") && is_if_expr_preceder(toks, src, q - 1) {
-                    errs += check_if_expr_chain_k(inout bm, toks, src, diag_out, q, fn_name, 0);
-                } else if fc2_tok_eq_cstr(toks, src, q, "match") && is_if_expr_preceder(toks, src, q - 1) {
-                    errs += check_match_expr_arms(inout bm, toks, src, diag_out, q, body_end, fn_name);
-                }
-                q += 1;
+            let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name);
+            if existing_blk >= 0 {
+                errs += cs_ie_walk_block(v2, inout bm, existing_blk, toks, src, diag_out, fn_name);
+            } else {
+                let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
+                let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, cur + 1, body_end - 1);
+                errs += cs_ie_walk_block(st, inout bm, root_blk, toks, src, diag_out, fn_name);
             }
         }
         hi += 1;
     }
     fc2_module_free(bm);
+    fc2_module_free(st);
     return errs;
 }
 
@@ -408,10 +508,9 @@ fn check_bare_ref_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -
                     if fc2_struct_field_owner(v2, fi) == di {
                         let fpos: i64 = fc2_struct_field_name_pos(v2, fi);
                         let tpos: i64 = fc2_struct_field_type_pos(v2, fi);
-                        var te: i64 = tpos;
-                        while te < srb - 1 {
-                            if fc2_is_comma_at(toks, te) || fc2_is_semi_at(toks, te) { break; }
-                            te = syn_skip_group_step(toks, te);
+                        var te: i64 = srb - 1;
+                        if fi + 1 < n_sf && fc2_struct_field_owner(v2, fi + 1) == di {
+                            te = fc2_struct_field_name_pos(v2, fi + 1);
                         }
                         let ref_pos: i64 = scan_type_for_bare_ref(toks, src, tpos, te);
                         if ref_pos >= 0 {
@@ -628,7 +727,7 @@ fn check_must_use(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i6
         while hi2 < v2.n_fn_hdrs {
             let fn_name2: i64 = fc2_fn_hdr_name(v2, hi2);
             let rp2: i64 = fc2_fn_hdr_after_params(v2, hi2);
-            if fn_name2 >= 0 && rp2 >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi2) && fc2_fn_hdr_has_ret(v2, hi2) && fc2_is_ident_at(toks, rp2 + 1) {
+            if fn_name2 >= 0 && rp2 >= 0 && !fc2_fn_hdr_is_unnamed_sub(v2, hi2) && fc2_fn_hdr_has_ret(v2, hi2) {
                 if tok_list_contains(mu_types, mut_n, toks, src, rp2 + 1) && !tok_list_contains(mu_fns, muf_n, toks, src, fn_name2) {
                     fmx_ast_push(mu_fns, 1, fn_name2, 0, 0);
                     muf_n += 1;
@@ -1611,7 +1710,7 @@ fn check_dyn_iface_caps(
                         let irp: i64 = fc2_fn_hdr_after_params(v2, imp_hi);
                         let iafter_ret: i64 = skip_fn_ret(toks, src, irp);
                         let iu_lp: i64 = iafter_ret + 1;
-                        let iu_rp: i64 = fc2_skip_lparen_group(toks, iu_lp);
+                        let iu_rp: i64 = fc2_fn_hdr_after_using(v2, imp_hi);
                         if iu_rp > iu_lp {
                             var if_u_lp: i64 = -1;
                             var if_u_rp: i64 = -1;
@@ -1626,7 +1725,7 @@ fn check_dyn_iface_caps(
                                                 let frp: i64 = fc2_fn_hdr_after_params(v2, if_hi);
                                                 let fafter_ret: i64 = skip_fn_ret(toks, src, frp);
                                                 let cand_lp: i64 = fafter_ret + 1;
-                                                let cand_rp: i64 = fc2_skip_lparen_group(toks, cand_lp);
+                                                let cand_rp: i64 = fc2_fn_hdr_after_using(v2, if_hi);
                                                 if cand_rp > cand_lp {
                                                     if_u_lp = cand_lp;
                                                     if_u_rp = cand_rp;
@@ -1640,7 +1739,6 @@ fn check_dyn_iface_caps(
                             }
                             var cq: i64 = iu_lp + 1;
                             while cq < iu_rp - 1 {
-                                if fc2_is_eof_at(toks, cq) { break; }
                                 if fc2_is_ident_at(toks, cq) && !syn_is_param_mode_kw(toks, src, cq) && !fc2_tok_eq_cstr(toks, src, cq, "let") && !fc2_tok_eq_cstr(toks, src, cq, "var") {
                                     if fc2_is_colon_at(toks, cq + 1) {
                                         cq += 1;
@@ -1812,7 +1910,6 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
         var pcount: i64 = 0;
         var q: i64 = lp + 1;
         while q < rp - 1 {
-            if fc2_is_eof_at(toks, q) { break; }
             if syn_is_param_mode_kw(toks, src, q) {
                 emit_diag(diag_out, src, toks, q, "E1006", itype, "operator overloads require by-value parameters (no `inout`/`in`/`sink` modes)");
                 errs += 1;
@@ -2001,7 +2098,7 @@ fn check_missing_syntax_tokens(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
                 );
                 errs += 1;
             }
-            p = fc2_skip_opt_semi(toks, q);
+            p = q;
             continue;
         }
         // Inside function body: `return <expr>` or `let`/`var` missing `;` before next line statement keyword
@@ -2518,7 +2615,6 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
             var n_gv: i64 = 0;
             var pp: i64 = plp + 1;
             while pp < p_lim {
-                if fc2_is_eof_at(toks, pp) { break; }
                 if syn_is_param_mode_kw(toks, src, pp) || fc2_tok_eq_cstr(toks, src, pp, "comptime") || fc2_tok_eq_cstr(toks, src, pp, "let") {
                     pp += 1;
                     continue;
@@ -2533,11 +2629,7 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                             n_gv += 1;
                         }
                     }
-                    pp = ptype + 1;
-                    while pp < p_lim {
-                        if fc2_is_comma_at(toks, pp) { break; }
-                        pp = syn_skip_paren_or_bracket(toks, pp);
-                    }
+                    pp = find_arg_end(toks, ptype + 1, p_lim);
                     if pp < p_lim { pp += 1; }
                     continue;
                 }
@@ -2552,10 +2644,7 @@ fn check_generic_def_site_bounds(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                 cur += 1;
                 while cur < body_pos {
                     if fc2_tok_eq_cstr(toks, src, cur, "static") || fc2_tok_eq_cstr(toks, src, cur, "requires") || fc2_tok_eq_cstr(toks, src, cur, "ensures") {
-                        while cur < body_pos {
-                            if fc2_is_comma_at(toks, cur) { break; }
-                            cur = syn_skip_paren_or_bracket(toks, cur);
-                        }
+                        cur = find_arg_end(toks, cur, body_pos);
                         if cur < body_pos { cur += 1; } else { break; }
                         continue;
                     }
