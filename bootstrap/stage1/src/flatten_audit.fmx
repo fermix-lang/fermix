@@ -1786,18 +1786,14 @@ fn flatten_is_wrap_intrinsic(toks: i64, src: i64, pos: i64) -> bool using (FFI) 
 fn flatten_find_subslice_dotdot(toks: i64, idx_s: i64, idx_e: i64) -> i64 using (FFI) {
     var sq: i64 = idx_s;
     while sq + 1 < idx_e {
-        if fc2_is_lparen_at(toks, sq) {
-            sq = fc2_skip_lparen_group(toks, sq);
-            continue;
+        let dot_p: i64 = fc2_scan_balanced_until(toks, sq, idx_e - 1, TOK_DOT);
+        if dot_p + 1 >= idx_e {
+            return -1;
         }
-        if fc2_is_lbracket_at(toks, sq) {
-            sq = fc2_skip_lbracket_group(toks, sq);
-            continue;
+        if fc2_is_range_at(toks, dot_p) {
+            return dot_p;
         }
-        if fc2_is_dot_at(toks, sq) && fc2_is_dot_at(toks, sq + 1) {
-            return sq;
-        }
-        sq += 1;
+        sq = dot_p + 1;
     }
     return -1;
 }
@@ -2733,7 +2729,7 @@ fn flatten_analyze_fn(
             q = skipped;
             continue;
         }
-        if fc2_is_ident_at(toks, q) && fc2_is_lbracket_at(toks, q + 1) {
+        if fc2_is_generic_app_at(toks, q) {
             let rb: i64 = skip_slice_type(toks, src, q + 1);
             flatten_analyze_index_access(inout fm, g, body_lb, q, rb, guards, n_guards, loops, n_loops, wrap_vars, n_wrap, cwins, n_cwins, inout fa);
             q = rb;
