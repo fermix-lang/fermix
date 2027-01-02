@@ -628,9 +628,6 @@ fn is_drop_local(toks: i64, src: i64, cleanups: i64, top: i64, ident_pos: i64) -
 //          5=wrap_add, 6=wrap_sub, 7=wrap_mul,
 //          8=checked_add, 9=checked_sub, 10=checked_mul, 11=checked_div, 0=none.
 fn arith_intrinsic_kind(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
-    if !fc2_is_ident_at(toks, pos) {
-        return 0;
-    }
     if fc2_tok_eq_cstr(toks, src, pos, "sat_add") {
         return 1;
     }
@@ -668,9 +665,6 @@ fn arith_intrinsic_kind(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn is_removed_arith_alias(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
-    if !fc2_is_ident_at(toks, pos) {
-        return false;
-    }
     return fc2_tok_eq_cstr(toks, src, pos, "saturating_add")
         || fc2_tok_eq_cstr(toks, src, pos, "saturating_sub")
         || fc2_tok_eq_cstr(toks, src, pos, "saturating_mul")
