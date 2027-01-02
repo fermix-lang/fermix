@@ -2848,6 +2848,62 @@ fn hir_cfg_init_from_fcore_v2(
     };
 }
 
+fn hir_type_info_from_fc2_type(
+    v2: FcoreV2Module,
+    tid: TypeId,
+    toks: i64,
+    src: i64,
+    ctx: i64,
+    ns_arr: i64,
+    ns_count: i64,
+    fallback_tok: i64
+) -> HirTypeInfo using (FFI) {
+    if !fc2_type_is_valid(v2, tid) {
+        return hir_classify_type_pos(toks, src, ctx, ns_arr, ns_count, fallback_tok);
+    }
+    let tk: i64 = fc2_type_kind_by_id(v2, tid);
+    let ta: i64 = fc2_type_elem(v2, tid).idx;
+    if tk == FC2_TY_PRIM {
+        if ta == FC2_PRIM_BOOL {
+            return HirTypeInfo.{ kind: HIR_TY_BOOL, tok: fallback_tok, flags: 0, buf_len: -1 };
+        }
+        if ta == FC2_PRIM_STR {
+            return HirTypeInfo.{ kind: HIR_TY_STR, tok: fallback_tok, flags: 0, buf_len: -1 };
+        }
+        if ta == FC2_PRIM_F32 || ta == FC2_PRIM_F64 {
+            return HirTypeInfo.{ kind: HIR_TY_FLOAT, tok: fallback_tok, flags: 0, buf_len: -1 };
+        }
+        if ta >= FC2_PRIM_I8 && ta <= FC2_PRIM_USIZE {
+            return HirTypeInfo.{ kind: HIR_TY_INT, tok: fallback_tok, flags: 0, buf_len: -1 };
+        }
+        return hir_classify_type_pos(toks, src, ctx, ns_arr, ns_count, fallback_tok);
+    }
+    if tk == FC2_TY_PTR {
+        let elem_tid: TypeId = type_id_new(ta);
+        if fc2_type_is_valid(v2, elem_tid)
+            && fc2_type_kind_by_id(v2, elem_tid) == FC2_TY_PRIM
+            && fc2_type_elem(v2, elem_tid).idx == FC2_PRIM_VOID {
+            return HirTypeInfo.{ kind: HIR_TY_VOID_PTR, tok: fallback_tok, flags: HIR_SYM_NON_SEND | HIR_SYM_VOID_PTR, buf_len: -1 };
+        }
+        return HirTypeInfo.{ kind: HIR_TY_RAW_PTR, tok: fallback_tok, flags: HIR_SYM_NON_SEND, buf_len: -1 };
+    }
+    if tk == FC2_TY_ARRAY {
+        var fl: i64 = 0;
+        if fallback_tok >= 0 && hir_type_expr_is_non_send(toks, src, fallback_tok, ns_arr, ns_count, 0) {
+            fl = fl | HIR_SYM_NON_SEND;
+        }
+        return HirTypeInfo.{ kind: HIR_TY_ARRAY, tok: fallback_tok, flags: fl, buf_len: -1 };
+    }
+    if tk == FC2_TY_SLICE {
+        var fl: i64 = 0;
+        if fallback_tok >= 0 && hir_type_expr_is_non_send(toks, src, fallback_tok, ns_arr, ns_count, 0) {
+            fl = fl | HIR_SYM_NON_SEND;
+        }
+        return HirTypeInfo.{ kind: HIR_TY_SLICE, tok: fallback_tok, flags: fl, buf_len: -1 };
+    }
+    return hir_classify_type_pos(toks, src, ctx, ns_arr, ns_count, fallback_tok);
+}
+
 fn hir_cfg_bind_fn_params_from_fcore_v2(
     inout g: HirCfg,
     v2: FcoreV2Module,
@@ -2859,7 +2915,7 @@ fn hir_cfg_bind_fn_params_from_fcore_v2(
     while pi < pcount {
         let pname_sym: SymId = fc2_fn_param_name_sym(v2, fn_id, pi);
         let pmode: i64 = fc2_fn_param_mode(v2, fn_id, pi);
-        let _ptid: TypeId = fc2_fn_param_type(v2, fn_id, pi);
+        let ptid: TypeId = fc2_fn_param_type(v2, fn_id, pi);
         var extra_fl: i64 = HIR_SYM_PARAM;
         if pmode == FC2_PM_INOUT {
             extra_fl = extra_fl | HIR_SYM_MUT;
@@ -2871,11 +2927,11 @@ fn hir_cfg_bind_fn_params_from_fcore_v2(
         var tinfo: HirTypeInfo = HirTypeInfo.{ kind: HIR_TY_UNKNOWN, tok: -1, flags: 0, buf_len: -1 };
         let pname_pos: i64 = pname_sym.idx;
         if pname_pos >= 0 && fc2_is_ident_at(g.toks, pname_pos) {
-            var tp: i64 = pname_pos + 1;
-            if fc2_is_colon_at(g.toks, tp) {
-                tp += 1;
-                tinfo = hir_classify_type_pos(g.toks, g.src, g.ctx, g.ns_arr, g.ns_count, tp);
+            var tp: i64 = -1;
+            if fc2_is_colon_at(g.toks, pname_pos + 1) {
+                tp = pname_pos + 2;
             }
+            tinfo = hir_type_info_from_fc2_type(v2, ptid, g.toks, g.src, g.ctx, g.ns_arr, g.ns_count, tp);
             head = hir_bind_sym(inout g, head, 0, pname_pos, tinfo, extra_fl, pname_pos);
         }
         pi += 1;
