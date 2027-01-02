@@ -127,7 +127,8 @@ fn main() -> i32 {
 }
 """
         c_text = self._run_case("c3_const_array", src)
-        self.assertIn("constexpr size_t N = 8;", c_text)
+        self.assertIn("#define FMX_CONSTEXPR constexpr", c_text)
+        self.assertIn("FMX_CONSTEXPR size_t N = 8;", c_text)
 
     def test_c4_ordinary_impl_add_inout(self) -> None:
         src = """

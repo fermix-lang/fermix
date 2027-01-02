@@ -2035,7 +2035,7 @@ fn emit_global_typed_var(
         } else {
             let cprim_g: i64 = et_classify_prim(stream, src, p);
             if is_const && !is_extern && ctx_c_std(ctx) == C_STD_C23 && cprim_g >= ET_PRIM_I8 && cprim_g <= ET_PRIM_BOOL {
-                fmx_str_push_cstr(out, "constexpr ");
+                fmx_str_push_cstr(out, "FMX_CONSTEXPR ");
             } else if is_const {
                 fmx_str_push_cstr(out, "const ");
             }
