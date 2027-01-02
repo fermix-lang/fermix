@@ -24,18 +24,6 @@ fn cv2_skip_if_kind(toks: i64, src: i64, p: i64, expected_k: i64) -> i64 using (
     return p;
 }
 
-fn cv2_skip_asm_attr(toks: i64, src: i64, p: i64) -> i64 using (FFI) {
-    if prescan_is_kw_str(toks, src, p + 1, "asm") || prescan_is_kw_str(toks, src, p + 1, "global_asm") {
-        return cv2_skip_if_kind(toks, src, p + 2, TOK_LPAREN);
-    }
-    return p;
-}
-
-fn cv2_is_standalone_ident(toks: i64, p: i64, start_p: i64) -> bool using (FFI) {
-    if p == start_p { return true; }
-    return !fc2_is_dot_at(toks, p - 1) && !fc2_is_at_at(toks, p - 1) && !fc2_is_colon_at(toks, p - 1);
-}
-
 fn check_v2_tok_in_list(arr: i64, n: i64, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     var i: i64 = 0;
     while i < n {
@@ -1430,7 +1418,102 @@ fn si_bind_fn_params_mut(v2: FcoreV2Module, toks: i64, src: i64, fn_name: i64, m
     return head;
 }
 
+fn si_scan_expr_ir_for_slots(
+    em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_name: i64,
+    eid_raw: i64,
+    borrow_pool: i64,
+    borrow_head: i64,
+    inout errs: i64,
+    depth: i64
+) using (FFI) {
+    if eid_raw < 0 || depth > 32 {
+        return;
+    }
+    let eid: ExprId = expr_id_new(eid_raw);
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return;
+    }
+    let op: i64 = ev.op;
+    if op == FC2_EXPR_IDENT {
+        let q: i64 = ev.aux;
+        if q >= 0 && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, q) >= 0 {
+            emit_diag_ident_with_hint(
+                diag_out, src, toks, q, "E1004", fn_name,
+                "scoped `inout` binding `", q, "` cannot escape into `sink fn` closure",
+                "copy the projected value into a `let` local before capturing it"
+            );
+            errs += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_FIELD {
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.lhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_CALL || op == FC2_EXPR_AT_INTRINSIC {
+        let argc: i64 = ev.rhs.idx;
+        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, fc2_expr_arg_expr_id(em, arg_start + ai), borrow_pool, borrow_head, inout errs, depth + 1);
+            ai += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.lhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        let m_argc: i64 = ev.rhs.idx;
+        let m_arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var mi: i64 = 0;
+        while mi < m_argc && m_arg_start >= 0 {
+            si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, fc2_expr_arg_expr_id(em, m_arg_start + mi), borrow_pool, borrow_head, inout errs, depth + 1);
+            mi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_STRUCT_LIT {
+        let f_start: i64 = fc2_struct_lit_field_start(em, eid);
+        let f_cnt: i64 = fc2_struct_lit_field_count(em, eid);
+        var fi: i64 = 0;
+        while fi < f_cnt && f_start >= 0 {
+            let val_eid: ExprId = fc2_struct_lit_field_val_expr(em, f_start + fi);
+            if expr_id_is_valid(val_eid) {
+                si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, val_eid.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+            }
+            fi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = ev.aux;
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, fc2_load_base(em, load_id_new(lid)).idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, fc2_load_offset(em, lid).idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_TRY || op == FC2_EXPR_CAST || op == FC2_EXPR_AWAIT || op == FC2_EXPR_VSETVL || op == FC2_EXPR_CLOSURE {
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.lhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_RANGE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE || op == FC2_EXPR_INDEX {
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.lhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.rhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_IF_EXPR || op == FC2_EXPR_SLICE {
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.lhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.rhs.idx, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir_for_slots(em, toks, src, diag_out, fn_name, ev.aux, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+}
+
 fn si_check_sink_closure_capture(
+    inout root_em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1443,58 +1526,24 @@ fn si_check_sink_closure_capture(
     var errs: i64 = 0;
     var q: i64 = c_start;
     while q < c_end {
-        if cv2_is_standalone_ident(toks, q, c_start) {
-            let bi: i64 = si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, q);
-            if bi >= 0 {
-                emit_diag_ident_with_hint(
-                    diag_out, src, toks, q, "E1004", fn_name,
-                    "scoped `inout` binding `", q, "` cannot escape into `sink fn` closure",
-                    "copy the projected value into a `let` local before capturing it"
-                );
-                errs += 1;
-            }
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout root_em, toks, src, q, c_end, 0, inout root_id, 0, 0);
+        if root_id >= 0 {
+            si_scan_expr_ir_for_slots(root_em, toks, src, diag_out, fn_name, root_id, borrow_pool, borrow_head, inout errs, 0);
         }
-        q += 1;
+        if np <= q {
+            q += 1;
+        } else {
+            q = np;
+        }
     }
     return errs;
-}
-
-// Checks `@ptr_of(slot)` / `@ptr_mut(slot)` at `p` (where token at `p` is `@`).
-// Returns updated position (> p) if matched, otherwise `p`.
-fn cv2_check_ptr_escape(
-    toks: i64,
-    src: i64,
-    diag_out: i64,
-    fn_name: i64,
-    p: i64,
-    borrow_pool: i64,
-    borrow_head: i64,
-    inout errs: i64
-) -> i64 using (FFI) {
-    if prescan_is_kw_str(toks, src, p + 1, "ptr_of") || prescan_is_kw_str(toks, src, p + 1, "ptr_mut") {
-        let rp_end: i64 = cv2_skip_if_kind(toks, src, p + 2, TOK_LPAREN);
-        if rp_end > p + 2 {
-            var ap: i64 = p + 3;
-            if prescan_is_kw_str(toks, src, ap, "inout") {
-                ap += 1;
-            }
-            if ap < rp_end - 1 && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, ap) >= 0 {
-                emit_diag_ident_with_hint(
-                    diag_out, src, toks, ap, "E1004", fn_name,
-                    "cannot take escaping pointer to scoped `inout` binding `", ap, "`",
-                    "keep the scoped `inout` binding within its lexical block"
-                );
-                errs += 1;
-            }
-            return rp_end;
-        }
-    }
-    return p;
 }
 
 // Checks `sink fn(...) { ... }` closure at `p` (where `p` is `sink` keyword).
 // Returns updated position (> p) if matched, otherwise `p`.
 fn cv2_check_sink_closure(
+    inout root_em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1512,7 +1561,7 @@ fn cv2_check_sink_closure(
             if prescan_is_lbrace_tok(toks, cl_b) {
                 let cl_end: i64 = cv2_skip_any_balanced(toks, src, cl_b, TOK_LBRACE);
                 if borrow_head >= 0 {
-                    errs += si_check_sink_closure_capture(toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
+                    errs += si_check_sink_closure_capture(inout root_em, toks, src, diag_out, fn_name, cl_b + 1, cl_end - 1, borrow_pool, borrow_head);
                 }
                 return cl_end;
             }
@@ -1541,7 +1590,135 @@ fn cv2_check_active_borrow_access(
     }
 }
 
+fn si_scan_expr_ir(
+    em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    fn_name: i64,
+    eid_raw: i64,
+    skip_tok: i64,
+    borrow_pool: i64,
+    borrow_head: i64,
+    inout errs: i64,
+    depth: i64
+) using (FFI) {
+    if eid_raw < 0 || depth > 32 {
+        return;
+    }
+    let eid: ExprId = expr_id_new(eid_raw);
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return;
+    }
+    let op: i64 = ev.op;
+    if op == FC2_EXPR_IDENT {
+        let pos: i64 = ev.aux;
+        if pos >= 0 && (skip_tok < 0 || pos != skip_tok) {
+            if !prescan_is_kw_str(toks, src, pos, "sink")
+                && !prescan_is_kw_str(toks, src, pos, "inout")
+                && !prescan_is_kw_str(toks, src, pos, "in") {
+                cv2_check_active_borrow_access(toks, src, diag_out, fn_name, pos, borrow_pool, borrow_head, inout errs);
+            }
+        }
+        return;
+    }
+    if op == FC2_EXPR_FIELD {
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.lhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let ik: i64 = fc2_expr_at_intrinsic_kind(em, toks, src, eid);
+        if ik == FC2_INTRIN_ASM || ik == FC2_INTRIN_GLOBAL_ASM {
+            return;
+        }
+        let is_ptr_esc: bool = fc2_tok_eq_cstr(toks, src, ev.aux, "ptr_of")
+            || fc2_tok_eq_cstr(toks, src, ev.aux, "ptr_mut");
+        let i_argc: i64 = ev.rhs.idx;
+        let i_arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var ii: i64 = 0;
+        while ii < i_argc && i_arg_start >= 0 {
+            let iarg_raw: i64 = fc2_expr_arg_expr_id(em, i_arg_start + ii);
+            if is_ptr_esc && ii == 0 {
+                let aev: Fc2ExprView = fc2_expr_view(em, expr_id_new(iarg_raw));
+                if aev.valid && aev.op == FC2_EXPR_IDENT && aev.aux >= 0 {
+                    if si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, aev.aux) >= 0 {
+                        emit_diag_ident_with_hint(
+                            diag_out, src, toks, aev.aux, "E1004", fn_name,
+                            "cannot take escaping pointer to scoped `inout` binding `", aev.aux, "`",
+                            "keep the scoped `inout` binding within its lexical block"
+                        );
+                        errs += 1;
+                    }
+                }
+            }
+            si_scan_expr_ir(em, toks, src, diag_out, fn_name, iarg_raw, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+            ii += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_CALL {
+        if fc2_expr_call_is_raw(em, toks, src, eid) {
+            return;
+        }
+        let argc: i64 = ev.rhs.idx;
+        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            si_scan_expr_ir(em, toks, src, diag_out, fn_name, fc2_expr_arg_expr_id(em, arg_start + ai), skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+            ai += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.lhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        let m_argc: i64 = ev.rhs.idx;
+        let m_arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var mi: i64 = 0;
+        while mi < m_argc && m_arg_start >= 0 {
+            si_scan_expr_ir(em, toks, src, diag_out, fn_name, fc2_expr_arg_expr_id(em, m_arg_start + mi), skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+            mi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_STRUCT_LIT {
+        let f_start: i64 = fc2_struct_lit_field_start(em, eid);
+        let f_cnt: i64 = fc2_struct_lit_field_count(em, eid);
+        var fi: i64 = 0;
+        while fi < f_cnt && f_start >= 0 {
+            let val_eid: ExprId = fc2_struct_lit_field_val_expr(em, f_start + fi);
+            if expr_id_is_valid(val_eid) {
+                si_scan_expr_ir(em, toks, src, diag_out, fn_name, val_eid.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+            }
+            fi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = ev.aux;
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, fc2_load_base(em, load_id_new(lid)).idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, fc2_load_offset(em, lid).idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_TRY || op == FC2_EXPR_CAST || op == FC2_EXPR_AWAIT || op == FC2_EXPR_VSETVL || op == FC2_EXPR_CLOSURE {
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.lhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_RANGE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE || op == FC2_EXPR_INDEX {
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.lhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.rhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_IF_EXPR || op == FC2_EXPR_SLICE {
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.lhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.rhs.idx, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        si_scan_expr_ir(em, toks, src, diag_out, fn_name, ev.aux, skip_tok, borrow_pool, borrow_head, inout errs, depth + 1);
+        return;
+    }
+}
+
 fn si_scan_expr_for_borrows(
+    inout root_em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1558,45 +1735,33 @@ fn si_scan_expr_for_borrows(
     }
     var rq: i64 = es;
     while rq < ee {
-        if fc2_is_eof_at(toks, rq) { break; }
-        if fc2_is_at_at(toks, rq) {
-            let aq: i64 = cv2_skip_asm_attr(toks, src, rq);
-            if aq != rq {
-                rq = aq;
+        if prescan_is_kw_str(toks, src, rq, "sink") {
+            let cq: i64 = cv2_check_sink_closure(inout root_em, toks, src, diag_out, fn_name, rq, borrow_pool, borrow_head, inout errs);
+            if cq != rq {
+                rq = cq;
                 continue;
             }
-            let pq: i64 = cv2_check_ptr_escape(toks, src, diag_out, fn_name, rq, borrow_pool, borrow_head, inout errs);
-            if pq != rq {
-                rq = pq;
-                continue;
+            if rq + 1 < ee && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, rq + 1) >= 0 {
+                emit_diag_ident_with_hint(
+                    diag_out, src, toks, rq, "E1004", fn_name,
+                    "cannot move scoped `inout` binding `", rq + 1, "` via `sink`",
+                    "a scoped `inout` binding is borrowed and cannot escape via `sink`"
+                );
+                errs += 1;
             }
             rq += 1;
             continue;
         }
-        if fc2_is_ident_at(toks, rq) {
-            if prescan_is_kw_str(toks, src, rq, "sink") {
-                let cq: i64 = cv2_check_sink_closure(toks, src, diag_out, fn_name, rq, borrow_pool, borrow_head, inout errs);
-                if cq != rq {
-                    rq = cq;
-                    continue;
-                }
-                if rq + 1 < ee && si_find_borrow_by_slot(borrow_pool, borrow_head, toks, src, rq + 1) >= 0 {
-                    emit_diag_ident_with_hint(
-                        diag_out, src, toks, rq, "E1004", fn_name,
-                        "cannot move scoped `inout` binding `", rq + 1, "` via `sink`",
-                        "a scoped `inout` binding is borrowed and cannot escape via `sink`"
-                    );
-                    errs += 1;
-                }
-            } else if cv2_is_standalone_ident(toks, rq, es) {
-                if skip_tok < 0 || rq != skip_tok {
-                    if !prescan_is_kw_str(toks, src, rq - 1, "fn") && !prescan_is_kw_str(toks, src, rq - 1, "struct") && !prescan_is_kw_str(toks, src, rq - 1, "enum") {
-                        cv2_check_active_borrow_access(toks, src, diag_out, fn_name, rq, borrow_pool, borrow_head, inout errs);
-                    }
-                }
-            }
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout root_em, toks, src, rq, ee, 0, inout root_id, 0, 0);
+        if root_id >= 0 {
+            si_scan_expr_ir(root_em, toks, src, diag_out, fn_name, root_id, skip_tok, borrow_pool, borrow_head, inout errs, 0);
         }
-        rq += 1;
+        if np <= rq {
+            rq += 1;
+        } else {
+            rq = np;
+        }
     }
 }
 
@@ -1648,7 +1813,7 @@ fn check_v2_scoped_inout_blk(
                     errs += 1;
                 }
             }
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, rhs_s, rhs_e, root_tok, borrow_pool, borrow_head, inout errs);
+            si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, rhs_s, rhs_e, root_tok, borrow_pool, borrow_head, inout errs);
             borrow_head = fmx_ast_push(borrow_pool, 1, slot_tok, root_tok, borrow_head);
             mut_head = fmx_ast_push(mut_pool, 1, slot_tok, 0, mut_head);
         } else if sk == FC2_STMT_LET {
@@ -1658,7 +1823,7 @@ fn check_v2_scoped_inout_blk(
             let has_init: i64 = fc2_mod_stmt_a1(m, sid);
             let is_mut: i64 = fc2_mod_stmt_a2(m, sid);
             if has_init != 0 {
-                si_scan_expr_for_borrows(toks, src, diag_out, fn_name, es, ee, -1, borrow_pool, borrow_head, inout errs);
+                si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, es, ee, -1, borrow_pool, borrow_head, inout errs);
             }
             mut_head = fmx_ast_push(mut_pool, is_mut, name_tok, 0, mut_head);
         } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
@@ -1667,10 +1832,10 @@ fn check_v2_scoped_inout_blk(
                 if lhs_tok >= 0 {
                     cv2_check_active_borrow_access(toks, src, diag_out, fn_name, lhs_tok, borrow_pool, borrow_head, inout errs);
                 }
-                si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p1(m, sid), fc2_mod_stmt_p2(m, sid), -1, borrow_pool, borrow_head, inout errs);
+                si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, fc2_mod_stmt_p1(m, sid), fc2_mod_stmt_p2(m, sid), -1, borrow_pool, borrow_head, inout errs);
             }
         } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
+            si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, fc2_mod_stmt_p0(m, sid), fc2_mod_stmt_p1(m, sid), -1, borrow_pool, borrow_head, inout errs);
         } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
             let sub_blk: i64 = fc2_mod_stmt_p0(m, sid);
             errs += check_v2_scoped_inout_blk(m, sub_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
@@ -1683,7 +1848,7 @@ fn check_v2_scoped_inout_blk(
             let tblk: i64 = fc2_mod_stmt_p2(m, sid);
             var cur_else_blk: i64 = fc2_mod_stmt_a0(m, sid);
             var cur_else_if: i64 = fc2_mod_stmt_a1(m, sid);
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
+            si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
             errs += check_v2_scoped_inout_blk(m, tblk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
             while cur_else_if >= 0 {
                 let ei_cs: i64 = fc2_mod_stmt_p0(m, cur_else_if);
@@ -1691,7 +1856,7 @@ fn check_v2_scoped_inout_blk(
                 let ei_blk: i64 = fc2_mod_stmt_p2(m, cur_else_if);
                 let next_else_blk: i64 = fc2_mod_stmt_a0(m, cur_else_if);
                 let next_else_if: i64 = fc2_mod_stmt_a1(m, cur_else_if);
-                si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ei_cs, ei_ce, -1, borrow_pool, borrow_head, inout errs);
+                si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, ei_cs, ei_ce, -1, borrow_pool, borrow_head, inout errs);
                 errs += check_v2_scoped_inout_blk(m, ei_blk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
                 cur_else_blk = next_else_blk;
                 cur_else_if = next_else_if;
@@ -1703,7 +1868,7 @@ fn check_v2_scoped_inout_blk(
             let ces: i64 = fc2_mod_stmt_p0(m, sid);
             let cee: i64 = fc2_mod_stmt_p1(m, sid);
             let wblk: i64 = fc2_mod_stmt_p2(m, sid);
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
+            si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, ces, cee, -1, borrow_pool, borrow_head, inout errs);
             errs += check_v2_scoped_inout_blk(m, wblk, inout root_em, toks, src, diag_out, fn_name, mut_pool, mut_head, borrow_pool, borrow_head);
         } else if sk == FC2_STMT_FOR_RANGE {
             let fblk: i64 = fc2_mod_stmt_p2(m, sid);
@@ -1713,7 +1878,7 @@ fn check_v2_scoped_inout_blk(
             let ms_e: i64 = fc2_mod_stmt_p1(m, sid);
             let arm_start: i64 = fc2_mod_stmt_p2(m, sid);
             let arm_count: i64 = fc2_mod_stmt_a0(m, sid);
-            si_scan_expr_for_borrows(toks, src, diag_out, fn_name, ms_s, ms_e, -1, borrow_pool, borrow_head, inout errs);
+            si_scan_expr_for_borrows(inout root_em, toks, src, diag_out, fn_name, ms_s, ms_e, -1, borrow_pool, borrow_head, inout errs);
             var ai: i64 = 0;
             while ai < arm_count {
                 let ablk: i64 = fc2_match_arm_body(m, arm_start + ai);
@@ -1952,6 +2117,343 @@ fn emit_sealed_field_error(diag_out: i64, src: i64, toks: i64, field_tok: i64, f
     fmx_str_free(hint);
 }
 
+fn sealed_check_expr_ir(
+    v2: FcoreV2Module,
+    inout em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    sealed_structs: i64,
+    n_sealed: i64,
+    locals: i64,
+    loc_n: i64,
+    fn_mod: i64,
+    fn_name: i64,
+    diag_out: i64,
+    eid_raw: i64,
+    inout errs: i64,
+    depth: i64
+) using (FFI) {
+    if eid_raw < 0 || depth > 32 {
+        return;
+    }
+    let eid: ExprId = expr_id_new(eid_raw);
+    let ev: Fc2ExprView = fc2_expr_view(em, eid);
+    if !ev.valid {
+        return;
+    }
+    let op: i64 = ev.op;
+    var is_field_load: bool = false;
+    if op == FC2_EXPR_LOAD_REF {
+        let chk_lid: i64 = ev.aux;
+        if !expr_id_is_valid(fc2_load_offset(em, chk_lid)) && fc2_load_field_pos(em, chk_lid) >= 0 {
+            is_field_load = true;
+        }
+    }
+    if op == FC2_EXPR_FIELD || is_field_load {
+        var ftoks: [i64; 16] = @zeroed();
+        var fn_len: i64 = 0;
+        var cur_id: i64 = eid_raw;
+        var steps: i64 = 0;
+        while cur_id >= 0 && steps < 32 {
+            let cev: Fc2ExprView = fc2_expr_view(em, expr_id_new(cur_id));
+            if !cev.valid {
+                break;
+            }
+            if cev.op == FC2_EXPR_FIELD {
+                if fn_len < 16 {
+                    ftoks[fn_len] = cev.aux;
+                    fn_len += 1;
+                }
+                cur_id = cev.lhs.idx;
+                steps += 1;
+                continue;
+            }
+            if cev.op == FC2_EXPR_LOAD_REF {
+                let flid: i64 = cev.aux;
+                let fpos: i64 = fc2_load_field_pos(em, flid);
+                let foff: ExprId = fc2_load_offset(em, flid);
+                if !expr_id_is_valid(foff) && fpos >= 0 {
+                    if fn_len < 16 {
+                        ftoks[fn_len] = fpos;
+                        fn_len += 1;
+                    }
+                    cur_id = fc2_load_base(em, load_id_new(flid)).idx;
+                    steps += 1;
+                    continue;
+                }
+            }
+            break;
+        }
+        if cur_id >= 0 {
+            let rev: Fc2ExprView = fc2_expr_view(em, expr_id_new(cur_id));
+            if rev.valid && rev.op == FC2_EXPR_IDENT {
+                var cur_sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, rev.aux);
+                var fi_idx: i64 = fn_len - 1;
+                while cur_sidx >= 0 && fi_idx >= 0 {
+                    let q: i64 = ftoks[fi_idx];
+                    let sdecl: i64 = fmx_ast_tag(sealed_structs, cur_sidx);
+                    let sname_pos: i64 = fmx_ast_a(sealed_structs, cur_sidx);
+                    let all_s: bool = fmx_ast_b(sealed_structs, cur_sidx) != 0;
+                    let owner_mod: i64 = fmx_ast_c(sealed_structs, cur_sidx);
+                    if fn_mod >= 0 && owner_mod >= 0 && fn_mod != owner_mod {
+                        if sealed_field_is_protected(v2, toks, src, sdecl, all_s, q) {
+                            emit_sealed_field_error(diag_out, src, toks, q, fn_name, sname_pos);
+                            errs += 1;
+                        }
+                    }
+                    if fi_idx > 0 {
+                        let ft_tok: i64 = sealed_field_type_tok(v2, toks, src, sdecl, q);
+                        if ft_tok >= 0 {
+                            cur_sidx = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, ft_tok);
+                        } else {
+                            cur_sidx = -1;
+                        }
+                    }
+                    fi_idx -= 1;
+                }
+                return;
+            }
+            sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, cur_id, inout errs, depth + 1);
+        }
+        return;
+    }
+    if op == FC2_EXPR_CALL {
+        if fc2_expr_call_is_raw(em, toks, src, eid) {
+            return;
+        }
+        let argc: i64 = ev.rhs.idx;
+        let arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var ai: i64 = 0;
+        while ai < argc && arg_start >= 0 {
+            let arg_raw: i64 = fc2_expr_arg_expr_id(em, arg_start + ai);
+            sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, arg_raw, inout errs, depth + 1);
+            ai += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_METHOD_CALL {
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.lhs.idx, inout errs, depth + 1);
+        let m_argc: i64 = ev.rhs.idx;
+        let m_arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var mi: i64 = 0;
+        while mi < m_argc && m_arg_start >= 0 {
+            let marg_raw: i64 = fc2_expr_arg_expr_id(em, m_arg_start + mi);
+            sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, marg_raw, inout errs, depth + 1);
+            mi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_AT_INTRINSIC {
+        let ik: i64 = fc2_expr_at_intrinsic_kind(em, toks, src, eid);
+        if ik == FC2_INTRIN_ASM || ik == FC2_INTRIN_GLOBAL_ASM {
+            return;
+        }
+        let i_argc: i64 = ev.rhs.idx;
+        let i_arg_start: i64 = fc2_expr_arg_start(em, eid);
+        var ii: i64 = 0;
+        while ii < i_argc && i_arg_start >= 0 {
+            let iarg_raw: i64 = fc2_expr_arg_expr_id(em, i_arg_start + ii);
+            sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, iarg_raw, inout errs, depth + 1);
+            ii += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_STRUCT_LIT {
+        let f_start: i64 = fc2_struct_lit_field_start(em, eid);
+        let f_cnt: i64 = fc2_struct_lit_field_count(em, eid);
+        var fi: i64 = 0;
+        while fi < f_cnt && f_start >= 0 {
+            let val_eid: ExprId = fc2_struct_lit_field_val_expr(em, f_start + fi);
+            if expr_id_is_valid(val_eid) {
+                sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, val_eid.idx, inout errs, depth + 1);
+            }
+            fi += 1;
+        }
+        return;
+    }
+    if op == FC2_EXPR_LOAD_REF {
+        let lid: i64 = ev.aux;
+        let base_raw: i64 = fc2_load_base(em, load_id_new(lid)).idx;
+        let off_raw: i64 = fc2_load_offset(em, lid).idx;
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, base_raw, inout errs, depth + 1);
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, off_raw, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_UNOP || op == FC2_EXPR_TRY || op == FC2_EXPR_CAST || op == FC2_EXPR_AWAIT || op == FC2_EXPR_VSETVL || op == FC2_EXPR_CLOSURE {
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.lhs.idx, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_BINOP || op == FC2_EXPR_RANGE || op == FC2_EXPR_CATCH || op == FC2_EXPR_ORELSE {
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.lhs.idx, inout errs, depth + 1);
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.rhs.idx, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_IF_EXPR || op == FC2_EXPR_SLICE {
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.lhs.idx, inout errs, depth + 1);
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.rhs.idx, inout errs, depth + 1);
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.aux, inout errs, depth + 1);
+        return;
+    }
+    if op == FC2_EXPR_INDEX {
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.lhs.idx, inout errs, depth + 1);
+        sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, ev.rhs.idx, inout errs, depth + 1);
+        return;
+    }
+}
+
+fn sealed_scan_expr_span(
+    v2: FcoreV2Module,
+    inout em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    sealed_structs: i64,
+    n_sealed: i64,
+    locals: i64,
+    loc_n: i64,
+    fn_mod: i64,
+    fn_name: i64,
+    diag_out: i64,
+    es: i64,
+    ee: i64,
+    inout errs: i64
+) using (FFI) {
+    if es < 0 || ee <= es {
+        return;
+    }
+    var q: i64 = es;
+    while q < ee {
+        if prescan_is_kw_str(toks, src, q, "raw") {
+            q = cv2_skip_if_kind(toks, src, q + 1, TOK_LPAREN);
+            q = cv2_skip_if_kind(toks, src, q, TOK_LBRACE);
+            continue;
+        }
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout em, toks, src, q, ee, 0, inout root_id, 0, 0);
+        if root_id >= 0 {
+            sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, root_id, inout errs, 0);
+        }
+        if np <= q {
+            q += 1;
+        } else {
+            q = np;
+        }
+    }
+}
+
+fn sealed_check_blk_ir(
+    v2: FcoreV2Module,
+    mod_ir: FcoreV2Module,
+    blk_id: i64,
+    inout em: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    sealed_structs: i64,
+    n_sealed: i64,
+    locals: i64,
+    inout loc_n: i64,
+    fn_mod: i64,
+    fn_name: i64,
+    diag_out: i64,
+    inout errs: i64
+) using (FFI) {
+    if blk_id < 0 {
+        return;
+    }
+    let cnt: i64 = fc2_mod_block_count(mod_ir, blk_id);
+    var bi: i64 = 0;
+    while bi < cnt {
+        let sid: i64 = fc2_mod_block_item(mod_ir, blk_id, bi);
+        let sk: i64 = fc2_mod_stmt_kind(mod_ir, sid);
+        if sk == FC2_STMT_LET {
+            let lname: i64 = fc2_mod_stmt_p0(mod_ir, sid);
+            let ttype: i64 = fc2_mod_stmt_p1(mod_ir, sid);
+            let es: i64 = fc2_mod_stmt_p2(mod_ir, sid);
+            let ee: i64 = fc2_mod_stmt_a0(mod_ir, sid);
+            let has_init: i64 = fc2_mod_stmt_a1(mod_ir, sid);
+            if ttype >= 0 {
+                let sidx: i64 = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, ttype);
+                if sidx >= 0 && lname >= 0 {
+                    fmx_ast_push(locals, 1, lname, sidx, 0);
+                    loc_n += 1;
+                }
+            } else if has_init != 0 && es >= 0 && ee > es && lname >= 0 {
+                var init_eid: i64 = -1;
+                let _ip: i64 = fc2_parse_expr_primary(inout em, toks, src, es, ee, 0, inout init_eid, 0);
+                if init_eid >= 0 {
+                    let iev: Fc2ExprView = fc2_expr_view(em, expr_id_new(init_eid));
+                    if iev.valid && iev.op == FC2_EXPR_IDENT {
+                        let sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, iev.aux);
+                        if sidx >= 0 {
+                            fmx_ast_push(locals, 1, lname, sidx, 0);
+                            loc_n += 1;
+                        }
+                    } else if iev.valid && iev.op == FC2_EXPR_CALL {
+                        let cfi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, iev.aux);
+                        if cfi >= 0 {
+                            let rtid: TypeId = fc2_fn_ret_type_id(v2, fn_id_new(cfi));
+                            let rsidx: i64 = sealed_tid_to_idx(v2, rtid, sealed_structs, n_sealed, toks, src);
+                            if rsidx >= 0 {
+                                fmx_ast_push(locals, 1, lname, rsidx, 0);
+                                loc_n += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if has_init != 0 {
+                sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, es, ee, inout errs);
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            let lhs_s: i64 = fc2_mod_stmt_p0(mod_ir, sid);
+            let rhs_s: i64 = fc2_mod_stmt_p1(mod_ir, sid);
+            let rhs_e: i64 = fc2_mod_stmt_p2(mod_ir, sid);
+            if lhs_s >= 0 && rhs_s > lhs_s {
+                var lhs_eid: i64 = -1;
+                let _lp: i64 = fc2_parse_expr_primary(inout em, toks, src, lhs_s, rhs_s, 0, inout lhs_eid, 0);
+                if lhs_eid >= 0 {
+                    sealed_check_expr_ir(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, lhs_eid, inout errs, 0);
+                }
+            }
+            sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, rhs_s, rhs_e, inout errs);
+        } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
+            sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, fc2_mod_stmt_p0(mod_ir, sid), fc2_mod_stmt_p1(mod_ir, sid), inout errs);
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p0(mod_ir, sid), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+        } else if sk == FC2_STMT_UNSAFE_SCOPED {
+            sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p2(mod_ir, sid), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+        } else if sk == FC2_STMT_IF {
+            sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, fc2_mod_stmt_p0(mod_ir, sid), fc2_mod_stmt_p1(mod_ir, sid), inout errs);
+            sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p2(mod_ir, sid), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+            var cur_else_if: i64 = fc2_mod_stmt_a1(mod_ir, sid);
+            var cur_else_blk: i64 = fc2_mod_stmt_a0(mod_ir, sid);
+            while cur_else_if >= 0 {
+                sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, fc2_mod_stmt_p0(mod_ir, cur_else_if), fc2_mod_stmt_p1(mod_ir, cur_else_if), inout errs);
+                sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p2(mod_ir, cur_else_if), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+                cur_else_blk = fc2_mod_stmt_a0(mod_ir, cur_else_if);
+                cur_else_if = fc2_mod_stmt_a1(mod_ir, cur_else_if);
+            }
+            if cur_else_blk >= 0 {
+                sealed_check_blk_ir(v2, mod_ir, cur_else_blk, inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+            }
+        } else if sk == FC2_STMT_WHILE {
+            sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, fc2_mod_stmt_p0(mod_ir, sid), fc2_mod_stmt_p1(mod_ir, sid), inout errs);
+            sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p2(mod_ir, sid), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+        } else if sk == FC2_STMT_FOR_RANGE {
+            sealed_check_blk_ir(v2, mod_ir, fc2_mod_stmt_p2(mod_ir, sid), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+        } else if sk == FC2_STMT_MATCH_STMT {
+            sealed_scan_expr_span(v2, inout em, toks, src, sealed_structs, n_sealed, locals, loc_n, fn_mod, fn_name, diag_out, fc2_mod_stmt_p0(mod_ir, sid), fc2_mod_stmt_p1(mod_ir, sid), inout errs);
+            let arm_start: i64 = fc2_mod_stmt_p2(mod_ir, sid);
+            let arm_count: i64 = fc2_mod_stmt_a0(mod_ir, sid);
+            var ai: i64 = 0;
+            while ai < arm_count {
+                sealed_check_blk_ir(v2, mod_ir, fc2_match_arm_body(mod_ir, arm_start + ai), inout em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fn_name, diag_out, inout errs);
+                ai += 1;
+            }
+        }
+        bi += 1;
+    }
+}
+
 fn check_v2_sealed_fields(v2: FcoreV2Module, toks: i64, src: i64, mod_spans: i64, diag_out: i64) -> i64 using (FFI) {
     if mod_spans < 0 || fmx_ast_len(mod_spans) == 0 {
         return 0;
@@ -1984,14 +2486,14 @@ fn check_v2_sealed_fields(v2: FcoreV2Module, toks: i64, src: i64, mod_spans: i64
     }
 
     var errs: i64 = 0;
+    var em: FcoreV2Module = fc2_module_new();
+    var expr_em: FcoreV2Module = fc2_module_new();
     var fi: i64 = 0;
     while fi < v2.n_fn_sigs {
         let fid: FnId = fn_id_new(fi);
         if fc2_fn_has_body(v2, fid) {
             let fname: SymId = fc2_fn_name_sym(v2, fid);
             let fn_mod: i64 = if fname.idx >= 0 { sealed_mod_id_for_byte(mod_spans, fmx_ast_a(toks, fname.idx)) } else { -1 };
-            let body_lb: i64 = fc2_fn_body_start(v2, fid);
-            let body_end: i64 = fc2_fn_body_end(v2, fid);
             let locals: i64 = fmx_ast_new();
             var loc_n: i64 = 0;
 
@@ -2008,78 +2510,15 @@ fn check_v2_sealed_fields(v2: FcoreV2Module, toks: i64, src: i64, mod_spans: i64
                 pi += 1;
             }
 
-            if body_lb >= 0 && body_end > body_lb + 1 {
-                var p: i64 = body_lb + 1;
-                let lim: i64 = body_end - 1;
-                while p < lim {
-                    // Track local bindings with explicit sealed struct type: `let x: S = ...;`
-                    if (fc2_tok_eq_cstr(toks, src, p, "let") || fc2_tok_eq_cstr(toks, src, p, "var"))
-                        && p + 3 < lim
-                        && fc2_is_ident_at(toks, p + 1)
-                        && fc2_is_colon_at(toks, p + 2)
-                        && fc2_is_ident_at(toks, p + 3) {
-                        let sidx: i64 = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, p + 3);
-                        if sidx >= 0 {
-                            fmx_ast_push(locals, 1, p + 1, sidx, 0);
-                            loc_n += 1;
-                        }
-                    } else if (fc2_tok_eq_cstr(toks, src, p, "let") || fc2_tok_eq_cstr(toks, src, p, "var"))
-                        && p + 3 < lim
-                        && fc2_is_ident_at(toks, p + 1)
-                        && fc2_is_eq_at(toks, p + 2)
-                        && fc2_is_ident_at(toks, p + 3) {
-                        // Track untyped alias `let y = x;` where x is a sealed local
-                        let sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, p + 3);
-                        if sidx >= 0 {
-                            fmx_ast_push(locals, 1, p + 1, sidx, 0);
-                            loc_n += 1;
-                        } else {
-                            // Track `let y = make_s(...);` where make_s returns a sealed struct
-                            let cfi: i64 = check_v2_find_unique_fn_idx(v2, toks, src, p + 3);
-                            if cfi >= 0 {
-                                let rtid: TypeId = fc2_fn_ret_type_id(v2, fn_id_new(cfi));
-                                let rsidx: i64 = sealed_tid_to_idx(v2, rtid, sealed_structs, n_sealed, toks, src);
-                                if rsidx >= 0 {
-                                    fmx_ast_push(locals, 1, p + 1, rsidx, 0);
-                                    loc_n += 1;
-                                }
-                            }
-                        }
-                    }
-
-                    // Check `ident.field` (and chained `.sub_field`) accesses
-                    if fc2_is_ident_at(toks, p)
-                        && (p == body_lb + 1 || !fc2_is_dot_at(toks, p - 1))
-                        && p + 2 < lim
-                        && fc2_is_dot_at(toks, p + 1)
-                        && fc2_is_ident_at(toks, p + 2) {
-                        var cur_sidx: i64 = sealed_lookup_local(locals, loc_n, toks, src, p);
-                        var q: i64 = p + 2;
-                        while cur_sidx >= 0 && q < lim {
-                            let sdecl: i64 = fmx_ast_tag(sealed_structs, cur_sidx);
-                            let sname_pos: i64 = fmx_ast_a(sealed_structs, cur_sidx);
-                            let all_s: bool = fmx_ast_b(sealed_structs, cur_sidx) != 0;
-                            let owner_mod: i64 = fmx_ast_c(sealed_structs, cur_sidx);
-                            if fn_mod >= 0 && owner_mod >= 0 && fn_mod != owner_mod {
-                                if sealed_field_is_protected(v2, toks, src, sdecl, all_s, q) {
-                                    emit_sealed_field_error(diag_out, src, toks, q, fname.idx, sname_pos);
-                                    errs += 1;
-                                }
-                            }
-                            if q + 2 < lim && fc2_is_dot_at(toks, q + 1) && fc2_is_ident_at(toks, q + 2) {
-                                let ft_tok: i64 = sealed_field_type_tok(v2, toks, src, sdecl, q);
-                                if ft_tok >= 0 {
-                                    cur_sidx = sealed_find_struct_by_name(sealed_structs, n_sealed, toks, src, ft_tok);
-                                } else {
-                                    cur_sidx = -1;
-                                }
-                                q += 2;
-                            } else {
-                                cur_sidx = -1;
-                            }
-                        }
-                    }
-                    p += 1;
+            let root_blk: i64 = fc2_find_fn_body_blk(v2, fname.idx);
+            if root_blk >= 0 {
+                sealed_check_blk_ir(v2, v2, root_blk, inout expr_em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fname.idx, diag_out, inout errs);
+            } else {
+                let body_lb: i64 = fc2_fn_body_start(v2, fid);
+                let body_end: i64 = fc2_fn_body_end(v2, fid);
+                if body_lb >= 0 && body_end > body_lb + 1 {
+                    let local_blk: i64 = fc2_lower_mod_block(inout em, toks, src, body_lb + 1, body_end - 1);
+                    sealed_check_blk_ir(v2, em, local_blk, inout expr_em, toks, src, sealed_structs, n_sealed, locals, inout loc_n, fn_mod, fname.idx, diag_out, inout errs);
                 }
             }
             fmx_ast_free(locals);
@@ -2087,6 +2526,8 @@ fn check_v2_sealed_fields(v2: FcoreV2Module, toks: i64, src: i64, mod_spans: i64
         fi += 1;
     }
 
+    fc2_module_free(expr_em);
+    fc2_module_free(em);
     fmx_ast_free(sealed_structs);
     return errs;
 }
