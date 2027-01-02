@@ -77,7 +77,7 @@ class UnitAndClosureContractTests(unittest.TestCase):
     def test_spec_and_docs_document_canonical_unit_closures_and_ll2_dot_rule(self) -> None:
         spec = (REPO_ROOT / "SPEC.md").read_text(encoding="utf-8")
         self.assertIn("Canonical Unit Type (`unit` vs. `()` vs. `void`)", spec)
-        self.assertIn("LL(2) Dot-Disambiguation", spec)
+        self.assertIn("LL(2) Core + Bounded LL(3) Fixed Prefixes", spec)
         self.assertIn("OwnedClosureType", spec)
         self.assertIn("OwnedClosureExpr", spec)
         self.assertIn('@volatile_write.[T](ptr, val) -> unit', spec)
