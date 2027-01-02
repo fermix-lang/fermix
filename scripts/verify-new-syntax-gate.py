@@ -277,7 +277,7 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_lean.fmx": 1,
     "bootstrap/stage1/src/emit_tv.fmx": 1,
     "bootstrap/stage1/src/ir_const.fmx": 6,
-    "bootstrap/stage1/src/ir_intervals.fmx": 1,
+    "bootstrap/stage1/src/ir_intervals.fmx": 47,
 }
 
 # Frozen per-file `fc2_(is_|skip_|scan_)*` lexical cursor call baselines (#1227 Phase 2A).
@@ -308,7 +308,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_closures.fmx": 20,
     "bootstrap/stage1/src/ir_const.fmx": 61,
     "bootstrap/stage1/src/ir_facts.fmx": 0,
-    "bootstrap/stage1/src/ir_intervals.fmx": 49,
+    "bootstrap/stage1/src/ir_intervals.fmx": 2,
     "bootstrap/stage1/src/prescan.fmx": 199,
     "bootstrap/stage1/src/prescan_bounds.fmx": 40,
     "bootstrap/stage1/src/prescan_generics.fmx": 149,

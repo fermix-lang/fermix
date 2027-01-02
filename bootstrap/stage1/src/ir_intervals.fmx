@@ -1245,7 +1245,7 @@ fn ir_analyze_single_fn(v2: FcoreV2Module, inout bm: FcoreV2Module, inout itab: 
 // Classifies every lowered `match ... { ... }` block once from FcoreV2Module IR as
 // CORE_MATCH_PAYLOAD, CORE_MATCH_BOOL, or CORE_MATCH_PLAIN so `emit_c23` never
 // re-scans surface patterns.
-fn ir_collect_module_matches(v2: FcoreV2Module, inout itab: IrIntervalTables, toks: i64, src: i64) using (FFI) {
+fn ir_collect_module_matches(v2: FcoreV2Module, inout bm: FcoreV2Module, inout itab: IrIntervalTables, toks: i64, src: i64) using (FFI) {
     let penums: i64 = fmx_ast_new();
     var n_penums: i64 = 0;
     var di: i64 = 0;
@@ -1269,45 +1269,50 @@ fn ir_collect_module_matches(v2: FcoreV2Module, inout itab: IrIntervalTables, to
         di += 1;
     }
 
-    var msid: i64 = 0;
-    while msid < v2.n_mod_stmts {
-        if fc2_mod_stmt_kind(v2, msid) == FC2_STMT_MATCH_STMT {
-            let lbrace_pos: i64 = fc2_mod_stmt_p1(v2, msid);
-            let arm_start: i64 = fc2_mod_stmt_p2(v2, msid);
-            let n_arms: i64 = fc2_mod_stmt_a0(v2, msid);
-            var is_payload: bool = false;
-            var is_bool: bool = false;
-            var ai: i64 = 0;
-            while ai < n_arms {
-                let pid: i64 = fc2_match_arm_pat(v2, arm_start + ai);
-                if pid >= 0 {
-                    let pk: i64 = fc2_pat_kind(v2, pid);
-                    if pk == FC2_PAT_PAYLOAD || pk == FC2_PAT_STRUCT || pk == FC2_PAT_VARIANT {
-                        let enum_tok: i64 = fc2_pat_sym(v2, pid);
-                        var ei: i64 = 0;
-                        while ei < n_penums {
-                            if tok_eq_tok(toks, src, fmx_ast_tag(penums, ei), enum_tok) {
-                                is_payload = true;
-                                break;
+    let n_toks: i64 = fmx_ast_len(toks);
+    var p: i64 = 0;
+    while p < n_toks {
+        if fc2_tok_eq_cstr(toks, src, p, "match") && !fc2_is_member_base_at(toks, p) {
+            var match_next_p: i64 = p + 1;
+            let msid: i64 = fc2_lower_mod_match(inout bm, toks, src, p, n_toks, inout match_next_p);
+            if msid >= 0 && fc2_mod_stmt_kind(bm, msid) == FC2_STMT_MATCH_STMT {
+                let lbrace_pos: i64 = fc2_mod_stmt_p1(bm, msid);
+                let arm_start: i64 = fc2_mod_stmt_p2(bm, msid);
+                let n_arms: i64 = fc2_mod_stmt_a0(bm, msid);
+                var is_payload: bool = false;
+                var is_bool: bool = false;
+                var ai: i64 = 0;
+                while ai < n_arms {
+                    let pid: i64 = fc2_match_arm_pat(bm, arm_start + ai);
+                    if pid >= 0 {
+                        let pk: i64 = fc2_pat_kind(bm, pid);
+                        if pk == FC2_PAT_PAYLOAD || pk == FC2_PAT_STRUCT || pk == FC2_PAT_VARIANT {
+                            let enum_tok: i64 = fc2_pat_sym(bm, pid);
+                            var ei: i64 = 0;
+                            while ei < n_penums {
+                                if tok_eq_tok(toks, src, fmx_ast_tag(penums, ei), enum_tok) {
+                                    is_payload = true;
+                                    break;
+                                }
+                                ei += 1;
                             }
-                            ei += 1;
+                            if is_payload { break; }
+                        } else if pk == FC2_PAT_LIT && fc2_pat_val_b(bm, pid) == 2 {
+                            is_bool = true;
                         }
-                        if is_payload { break; }
-                    } else if pk == FC2_PAT_LIT && fc2_pat_val_b(v2, pid) == 2 {
-                        is_bool = true;
                     }
+                    ai += 1;
                 }
-                ai += 1;
+                var mkind: i64 = CORE_MATCH_PLAIN;
+                if is_payload {
+                    mkind = CORE_MATCH_PAYLOAD;
+                } else if is_bool {
+                    mkind = CORE_MATCH_BOOL;
+                }
+                ir_it_push_match(inout itab, lbrace_pos, mkind);
             }
-            var mkind: i64 = CORE_MATCH_PLAIN;
-            if is_payload {
-                mkind = CORE_MATCH_PAYLOAD;
-            } else if is_bool {
-                mkind = CORE_MATCH_BOOL;
-            }
-            ir_it_push_match(inout itab, lbrace_pos, mkind);
         }
-        msid += 1;
+        p += 1;
     }
     fmx_ast_free(penums);
 }
@@ -1315,7 +1320,7 @@ fn ir_collect_module_matches(v2: FcoreV2Module, inout itab: IrIntervalTables, to
 fn ir_analyze_intervals_and_contracts(v2: FcoreV2Module, inout bm: FcoreV2Module, inout itab: IrIntervalTables, toks: i64, src: i64) using (FFI) {
     bm.default_i64_tid = type_id_new(0);
     bm.default_bool_tid = type_id_new(1);
-    ir_collect_module_matches(v2, inout itab, toks, src);
+    ir_collect_module_matches(v2, inout bm, inout itab, toks, src);
     var fi: i64 = 0;
     while fi < itab.n_fns {
         let fv: IrFnView = ir_fn_view(itab, fi);
