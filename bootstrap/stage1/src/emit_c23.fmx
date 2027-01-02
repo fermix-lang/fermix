@@ -828,7 +828,7 @@ fn emit_pruned_preamble_and_body(
         }
         fmx_str_push_cstr(out, "#include <stddef.h>\n#include <stdint.h>\n");
         if ctx_c_std(ctx) == C_STD_C11 && !ctx_is_freestanding(ctx) {
-            fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)\n#include <stdatomic.h>\n#endif\n");
+            fmx_str_push_cstr(out, "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)\n#include <stdatomic.h>\n#undef atomic_load\n#undef atomic_store\n#undef atomic_fetch_add\n#undef atomic_fetch_sub\n#undef atomic_fetch_and\n#undef atomic_fetch_or\n#undef atomic_fetch_xor\n#undef atomic_exchange\n#undef atomic_compare_exchange_strong\n#undef atomic_compare_exchange_weak\n#endif\n");
         }
     }
     if !ctx_is_freestanding(ctx) {
