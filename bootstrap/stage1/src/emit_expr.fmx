@@ -1879,6 +1879,7 @@ fn emit_add_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
         if fc2_is_plus_at(stream, p) { k = TOK_PLUS; }
         else if fc2_is_minus_at(stream, p) { k = TOK_MINUS; }
         else { break; }
+        let op_pos: i64 = p;
         let rhs_start: i64 = p + 1;
         let rhs_buf: i64 = fmx_str_new();
         p = emit_mul_ctx(stream, src, rhs_buf, rhs_start, ctx, fc, locals_head, cur_top);
@@ -1889,6 +1890,13 @@ fn emit_add_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
             && lhs_safe_val >= 0
             && rhs_safe_val >= 0
             && lhs_safe_val + rhs_safe_val <= 1000000000;
+        let sl_sub_tok: i64 = if k == TOK_MINUS && fc >= 0 && rhs_safe_val >= 0 {
+            core_match_slice_len_tok(stream, src, lhs_start, op_pos)
+        } else {
+            -1
+        };
+        let safe_slice_sub: bool = sl_sub_tok >= 0
+            && bounds_lookup_min_len(fc_locals(fc), src, locals_head, fmx_ast_a(stream, sl_sub_tok), fmx_ast_b(stream, sl_sub_tok)) >= rhs_safe_val;
         let simd_l: bool = is_simd_type_tok_ss(stream, src, lhs_tp);
         let simd_r: bool = is_simd_type_tok_ss(stream, src, rhs_tp);
         var wrapped: i64 = -1;
@@ -1917,7 +1925,7 @@ fn emit_add_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64, lo
         } else if !is_primitive_value_type_name_tok(stream, src, lhs_tp)
             && find_operator_impl_type_pos(stream, src, lhs_tp, k) >= 0 {
             wrapped = wrap_user_operator(stream, src, ctx, fc, lhs_tp, k, lhs_buf, rhs_buf);
-        } else if fc >= 0 && !add_safe_lit {
+        } else if fc >= 0 && !add_safe_lit && !safe_slice_sub {
             let sk: i64 = choose_signed_wrap_kind(stream, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
             if sk > 0 {
                 if k == TOK_PLUS { wrapped = wrap_signed_binop("add", sk, lhs_buf, rhs_buf); }
