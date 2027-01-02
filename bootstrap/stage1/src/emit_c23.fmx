@@ -1065,7 +1065,7 @@ fn emit_fn_body_or_expr_tv(
         }
         return consume_opt_semi_tv(stream, ep);
     }
-    let end_p: i64 = emit_block_body_tv(stream, src, out, pos, ctx, fc, locals_head, cur_top, scope_depth, depth);
+    let end_p: i64 = emit_block_body_tv_ret(stream, src, out, pos, ctx, fc, locals_head, cur_top, scope_depth, depth, emit_return);
     if scope_depth == 1 && fc >= 0 && fc_res_ok(fc) >= 0 && core_is_unit_type_tok(stream, src, fc_res_ok(fc)) {
         emit_indent(out, depth);
         fmx_str_push_cstr(out, "return (");
