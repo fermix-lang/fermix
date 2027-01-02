@@ -65,7 +65,7 @@ fermix run hello.fmx
 
 ```bash
 # 编译、运行、测试与静态检查
-fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx>
+fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx> | fermix inspect <file.fmx> [--format=json]
 
 # C/Rust 互操作、裸机 C 输出与形式化导出
 fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] <file.fmx> <out_prefix>

@@ -65,7 +65,7 @@ fermix run hello.fmx
 
 ```bash
 # Build, run, test, and check
-fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx>
+fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx> | fermix inspect <file.fmx> [--format=json]
 
 # C/Rust interop, freestanding C emission, and formal extraction
 fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] <file.fmx> <out_prefix>
