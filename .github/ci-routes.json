@@ -55,6 +55,7 @@
     "install.sh",
     "runtime",
     "rustfmt.toml",
+    "schema",
     "scripts",
     "ssot",
     "std",

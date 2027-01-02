@@ -1,0 +1,458 @@
+module ir_tags_gen;
+
+// ============================================================================
+// GENERATED FILE — DO NOT EDIT BY HAND.
+// Source of Truth: schema/fmx_ir_tags.json
+// Generator:       scripts/gen_ir_tags.py --write
+// Check:           python3 scripts/gen_ir_tags.py --check
+// ============================================================================
+
+// ---- fc2_type_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_TY_PRIM: i64 = 0;
+const FC2_TY_ARRAY: i64 = 1;
+const FC2_TY_SLICE: i64 = 2;
+const FC2_TY_PTR: i64 = 3;
+const FC2_TY_ENUM: i64 = 4;
+const FC2_TY_STRUCT: i64 = 5;
+const FC2_TY_VECTOR: i64 = 6;
+const FC2_TY_VLA: i64 = 7;
+
+// ---- fc2_type_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_TY_FLAG_FROZEN: i64 = 1;
+const FC2_TY_FLAG_RESILIENT: i64 = 2;
+const FC2_TY_FLAG_PACKED: i64 = 4;
+const FC2_TY_FLAG_FALLIBLE_ERR: i64 = 8;
+const FC2_TY_FLAG_SIZELESS: i64 = 16;
+
+// ---- fc2_prim (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_PRIM_VOID: i64 = 0;
+const FC2_PRIM_BOOL: i64 = 1;
+const FC2_PRIM_I8: i64 = 2;
+const FC2_PRIM_I16: i64 = 3;
+const FC2_PRIM_I32: i64 = 4;
+const FC2_PRIM_I64: i64 = 5;
+const FC2_PRIM_U8: i64 = 6;
+const FC2_PRIM_U16: i64 = 7;
+const FC2_PRIM_U32: i64 = 8;
+const FC2_PRIM_U64: i64 = 9;
+const FC2_PRIM_ISIZE: i64 = 10;
+const FC2_PRIM_USIZE: i64 = 11;
+const FC2_PRIM_F32: i64 = 12;
+const FC2_PRIM_F64: i64 = 13;
+const FC2_PRIM_STR: i64 = 14;
+const FC2_PRIM_CLOSURE: i64 = 15;
+const FC2_PRIM_CSTR: i64 = 16;
+
+// ---- fc2_fn_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_FN_FLAG_EXPORT_C: i64 = 1;
+const FC2_FN_FLAG_PUB: i64 = 2;
+const FC2_FN_FLAG_EXTERN_C: i64 = 4;
+const FC2_FN_FLAG_RESILIENT_VWT: i64 = 8;
+const FC2_FN_FLAG_VARIADIC: i64 = 16;
+
+// ---- fc2_param_mode (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_PM_LET: i64 = 0;
+const FC2_PM_INOUT: i64 = 1;
+const FC2_PM_IN: i64 = 2;
+const FC2_PM_SINK: i64 = 3;
+const FC2_PM_COMPTIME: i64 = 4;
+
+// ---- fc2_global_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_GLOBAL_ZERO: i64 = 0;
+const FC2_GLOBAL_CONST_INT: i64 = 1;
+const FC2_GLOBAL_BYTES: i64 = 2;
+const FC2_GLOBAL_VWT: i64 = 3;
+const FC2_GLOBAL_PWT: i64 = 4;
+
+// ---- fc2_global_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_GFLAG_PUB: i64 = 1;
+const FC2_GFLAG_CONST: i64 = 2;
+const FC2_GFLAG_EXPORT: i64 = 4;
+const FC2_GFLAG_TLS_FORBIDDEN: i64 = 8;
+
+// ---- fc2_expr (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_EXPR_CONST_INT: i64 = 1;
+const FC2_EXPR_CONST_BOOL: i64 = 2;
+const FC2_EXPR_IDENT: i64 = 3;
+const FC2_EXPR_UNOP: i64 = 4;
+const FC2_EXPR_BINOP: i64 = 5;
+const FC2_EXPR_CALL: i64 = 6;
+const FC2_EXPR_LOAD_REF: i64 = 7;
+const FC2_EXPR_CPU_HAS: i64 = 8;
+const FC2_EXPR_SIMD_CTOR: i64 = 9;
+const FC2_EXPR_CONST_STR: i64 = 10;
+const FC2_EXPR_CONST_FLOAT: i64 = 11;
+const FC2_EXPR_CONST_CHAR: i64 = 12;
+const FC2_EXPR_FIELD: i64 = 13;
+const FC2_EXPR_INDEX: i64 = 14;
+const FC2_EXPR_SLICE: i64 = 15;
+const FC2_EXPR_CAST: i64 = 16;
+const FC2_EXPR_STRUCT_LIT: i64 = 17;
+const FC2_EXPR_ARRAY_LIT: i64 = 18;
+const FC2_EXPR_IF_EXPR: i64 = 19;
+const FC2_EXPR_MATCH_EXPR: i64 = 20;
+const FC2_EXPR_TRY: i64 = 21;
+const FC2_EXPR_CATCH: i64 = 22;
+const FC2_EXPR_METHOD_CALL: i64 = 23;
+const FC2_EXPR_CLOSURE: i64 = 24;
+const FC2_EXPR_AWAIT: i64 = 25;
+const FC2_EXPR_VSETVL: i64 = 26;
+const FC2_EXPR_STRUCT_UPDATE: i64 = 27;
+const FC2_EXPR_AT_INTRINSIC: i64 = 28;
+const FC2_EXPR_ORELSE: i64 = 29;
+const FC2_EXPR_RANGE: i64 = 30;
+const FC2_EXPR_TUPLE: i64 = 31;
+
+// ---- fc2_pat (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_PAT_WILD: i64 = 1;
+const FC2_PAT_BIND: i64 = 2;
+const FC2_PAT_LIT: i64 = 3;
+const FC2_PAT_VARIANT: i64 = 4;
+const FC2_PAT_STRUCT: i64 = 5;
+const FC2_PAT_OR: i64 = 6;
+const FC2_PAT_RANGE: i64 = 7;
+const FC2_PAT_PAYLOAD: i64 = 8;
+
+// ---- fc2_pat_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_PAT_FLAG_AT_MATCHES: i64 = 1;
+const FC2_PAT_FLAG_RANGE_INCLUSIVE: i64 = 2;
+
+// ---- fc2_expr_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_EXPR_FLAG_AT_MATCHES: i64 = 1;
+
+// ---- fc2_type_expr (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_TYEXPR_NAME: i64 = 1;
+const FC2_TYEXPR_PTR: i64 = 2;
+const FC2_TYEXPR_SLICE: i64 = 3;
+const FC2_TYEXPR_ARRAY: i64 = 4;
+const FC2_TYEXPR_FN: i64 = 5;
+const FC2_TYEXPR_TUPLE: i64 = 6;
+const FC2_TYEXPR_RESULT: i64 = 7;
+const FC2_TYEXPR_GENERIC: i64 = 8;
+
+// ---- fc2_iface_mflag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_IFACE_MFLAG_HAS_DEFAULT: i64 = 1;
+const FC2_IFACE_MFLAG_SUBSCRIPT: i64 = 2;
+const FC2_IFACE_MFLAG_DROP: i64 = 4;
+const FC2_IFACE_MFLAG_INOUT_RET: i64 = 8;
+const FC2_IFACE_MFLAG_MUST_USE: i64 = 16;
+
+// ---- fc2_impl_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_IMPL_FLAG_GENERIC: i64 = 1;
+const FC2_IMPL_FLAG_DROP: i64 = 2;
+
+// ---- fc2_fnhdr_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_FNHDR_HAS_RET: i64 = 1;
+const FC2_FNHDR_UNIT_RET: i64 = 2;
+const FC2_FNHDR_EXPR_SHIFT: i64 = 2;
+const FC2_FNHDR_HAS_USING: i64 = 16;
+const FC2_FNHDR_INOUT_RET: i64 = 32;
+const FC2_FNHDR_UNNAMED_SUB: i64 = 64;
+const FC2_FNHDR_SUBSCRIPT: i64 = 128;
+
+// ---- fc2_attr (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_ATTR_MUST_USE: i64 = 1;
+const FC2_ATTR_ALIGN: i64 = 2;
+const FC2_ATTR_PACKED: i64 = 3;
+const FC2_ATTR_REPR: i64 = 4;
+const FC2_ATTR_INLINE: i64 = 5;
+const FC2_ATTR_EXPORT: i64 = 6;
+const FC2_ATTR_EXTERN: i64 = 7;
+const FC2_ATTR_RESILIENT: i64 = 8;
+const FC2_ATTR_C_PRELUDE: i64 = 9;
+const FC2_ATTR_MAX_FUTURE_BYTES: i64 = 10;
+const FC2_ATTR_BITFIELD: i64 = 11;
+const FC2_ATTR_ALIGNED: i64 = 12;
+const FC2_ATTR_SECTION: i64 = 13;
+const FC2_ATTR_NAKED: i64 = 14;
+const FC2_ATTR_FLATTEN: i64 = 15;
+const FC2_ATTR_USED: i64 = 16;
+const FC2_ATTR_WEAK: i64 = 17;
+const FC2_ATTR_LINK_NAME: i64 = 18;
+const FC2_ATTR_CALLING_CONV: i64 = 19;
+const FC2_ATTR_MMIO: i64 = 20;
+const FC2_ATTR_CUSTOM: i64 = 99;
+
+// ---- fc2_intrin (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_INTRIN_UNKNOWN: i64 = 0;
+const FC2_INTRIN_WRAP_ADD: i64 = 1;
+const FC2_INTRIN_WRAP_SUB: i64 = 2;
+const FC2_INTRIN_WRAP_MUL: i64 = 3;
+const FC2_INTRIN_SAT_ADD: i64 = 4;
+const FC2_INTRIN_SAT_SUB: i64 = 5;
+const FC2_INTRIN_CLAMP: i64 = 6;
+const FC2_INTRIN_BF_GET: i64 = 7;
+const FC2_INTRIN_BF_SET: i64 = 8;
+const FC2_INTRIN_ASM: i64 = 9;
+const FC2_INTRIN_GLOBAL_ASM: i64 = 10;
+const FC2_INTRIN_SIZE_OF: i64 = 11;
+const FC2_INTRIN_ALIGN_OF: i64 = 12;
+
+// ---- fc2_cap_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_CAP_NAMED: i64 = 1;
+const FC2_CAP_REQUIRED: i64 = 2;
+
+// ---- fc2_cap_mode (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_CAP_MODE_READ: i64 = 0;
+const FC2_CAP_MODE_INOUT: i64 = 1;
+
+// ---- fc2_closure_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_CL_OWNED: i64 = 1;
+const FC2_CL_BLOCK_BODY: i64 = 2;
+const FC2_CL_FALLIBLE: i64 = 4;
+
+// ---- fc2_fallible_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_FALLIBLE_TRY: i64 = 1;
+const FC2_FALLIBLE_FAIL: i64 = 2;
+const FC2_FALLIBLE_CATCH: i64 = 3;
+
+// ---- fc2_mem_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_MEM_CHECKED: i64 = 1;
+const FC2_MEM_ELIDED_EXACT: i64 = 2;
+const FC2_MEM_VOLATILE: i64 = 4;
+const FC2_MEM_UNALIGNED_OK: i64 = 8;
+const FC2_MEM_OVERLAP_SAFE: i64 = 16;
+
+// ---- fc2_scan_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_SCAN_ARITH: i64 = 1;
+const FC2_SCAN_BITFIELD: i64 = 2;
+const FC2_SCAN_BYTES: i64 = 4;
+const FC2_SCAN_SLICE_BULK: i64 = 8;
+const FC2_SCAN_PRINT: i64 = 16;
+const FC2_SCAN_CPU_HAS: i64 = 32;
+const FC2_SCAN_OS_ARGS: i64 = 64;
+const FC2_SCAN_VOLATILE: i64 = 128;
+const FC2_SCAN_IDX_CHECK: i64 = 256;
+const FC2_SCAN_CLOSURE: i64 = 512;
+const FC2_SCAN_VLA: i64 = 1024;
+
+// ---- fc2_decl (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_DECL_STRUCT: i64 = 1;
+const FC2_DECL_ENUM: i64 = 2;
+const FC2_DECL_IFACE: i64 = 3;
+const FC2_DECL_TYPE: i64 = 4;
+const FC2_DECL_GLOBAL: i64 = 5;
+const FC2_DECL_FN: i64 = 6;
+const FC2_DECL_IMPL: i64 = 7;
+const FC2_DECL_RAW_ASM: i64 = 8;
+const FC2_DECL_GHOST_FN: i64 = 9;
+
+// ---- fc2_decl_flag (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_DFLAG_PUB: i64 = 1;
+const FC2_DFLAG_EXPORT: i64 = 2;
+const FC2_DFLAG_EXTERN: i64 = 4;
+const FC2_DFLAG_CONST: i64 = 8;
+const FC2_DFLAG_GENERIC: i64 = 16;
+const FC2_DFLAG_MAIN: i64 = 32;
+const FC2_DFLAG_EXPORT_GENERIC: i64 = 64;
+const FC2_DFLAG_SUBSCRIPT: i64 = 128;
+const FC2_DFLAG_ASYNC: i64 = 256;
+
+// ---- fc2_bce_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_BCE_MIN_LEN: i64 = 1;
+const FC2_BCE_BITMASK: i64 = 4;
+const FC2_BCE_WINDOW: i64 = 7;
+
+// ---- fc2_contract_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_CONTRACT_OBSERVE: i64 = 4;
+const FC2_CONTRACT_GHOST_ASSERT: i64 = 5;
+
+// ---- fc2_ghost_kind (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_GHOST_BLOCK: i64 = 1;
+const FC2_GHOST_ASSERT: i64 = 2;
+const FC2_GHOST_LET: i64 = 3;
+const FC2_GHOST_STMT: i64 = 4;
+const FC2_GHOST_OBSERVE: i64 = 5;
+const FC2_GHOST_FN_INOUT: i64 = 6;
+const FC2_GHOST_FN_USING: i64 = 7;
+const FC2_GHOST_FN_BODY: i64 = 8;
+
+// ---- fc2_anf_op (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_ANF_OP_STORE: i64 = 100;
+
+// ---- fc2_val_synth (bootstrap/stage1/src/fcore_v2.fmx) ----
+const FC2_VAL_SYNTH_GUARD: i64 = 100;
+const FC2_VAL_SYNTH_INC: i64 = 102;
+const FC2_VAL_SYNTH_MATCH_CMP: i64 = 103;
+const FC2_VAL_SYNTH_PAYLOAD_BIND: i64 = 104;
+
+// ---- fc2_stmt (bootstrap/stage1/src/fcore_v2_stmt.fmx) ----
+const FC2_STMT_NONE: i64 = 0;
+const FC2_STMT_LET: i64 = 1;
+const FC2_STMT_ASSIGN: i64 = 2;
+const FC2_STMT_IF: i64 = 3;
+const FC2_STMT_WHILE: i64 = 4;
+const FC2_STMT_RETURN: i64 = 5;
+const FC2_STMT_BREAK: i64 = 6;
+const FC2_STMT_CONTINUE: i64 = 7;
+const FC2_STMT_DEFER: i64 = 8;
+const FC2_STMT_EXPR: i64 = 9;
+const FC2_STMT_BLOCK: i64 = 10;
+const FC2_STMT_FOR_RANGE: i64 = 11;
+const FC2_STMT_MATCH_STMT: i64 = 12;
+const FC2_STMT_LOOP_LABELED: i64 = 13;
+const FC2_STMT_ASSIGN_OP: i64 = 14;
+const FC2_STMT_ASSERT: i64 = 15;
+const FC2_STMT_UNSAFE_SCOPED: i64 = 16;
+const FC2_STMT_COMPTIME_BLOCK: i64 = 17;
+const FC2_STMT_LET_TUPLE: i64 = 18;
+const FC2_STMT_ERASED: i64 = 19;
+const FC2_STMT_INOUT_BIND: i64 = 20;
+const FC2_STMT_LET_STRUCT: i64 = 21;
+const FC2_STMT_COMPTIME_IF: i64 = 22;
+const FC2_STMT_COMPTIME_FOR: i64 = 23;
+const FC2_STMT_ASM: i64 = 24;
+const FC2_STMT_CONST_LOCAL: i64 = 25;
+const FC2_STMT_RAW_BLOCK: i64 = 26;
+const FC2_STMT_KIND_MIN: i64 = 1;
+const FC2_STMT_KIND_MAX: i64 = 26;
+const FC2_STMT_MAX_EMIT_DEPTH: i64 = 64;
+
+// ---- fc2_stmt_let_flag (bootstrap/stage1/src/fcore_v2_stmt.fmx) ----
+const FC2_LET_IMMUT: i64 = 0;
+const FC2_LET_MUT: i64 = 1;
+
+// ---- core_node (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_LET: i64 = 1;
+const CORE_BRANCH: i64 = 2;
+const CORE_BOUNDED_LOOP: i64 = 3;
+const CORE_VALUE: i64 = 4;
+const CORE_INOUT: i64 = 5;
+const CORE_DROP: i64 = 6;
+const CORE_ASSERT: i64 = 7;
+const CORE_TAGGED_RET: i64 = 8;
+const CORE_EFFECT_CALL: i64 = 9;
+const CORE_BIND: i64 = 10;
+const CORE_LOOP: i64 = 11;
+const CORE_BREAK: i64 = 12;
+const CORE_CONTINUE: i64 = 13;
+const CORE_PRINT: i64 = 14;
+
+// ---- core_let_flag (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_LET_IMMUT: i64 = 0;
+const CORE_LET_MUT: i64 = 1;
+const CORE_LET_SINK: i64 = 2;
+
+// ---- core_bind_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_BIND_PAYLOAD: i64 = 1;
+const CORE_BIND_ERR: i64 = 2;
+
+// ---- core_val_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_VAL_EXPR: i64 = 0;
+const CORE_VAL_CONST_INT: i64 = 1;
+const CORE_VAL_CONST_BOOL: i64 = 2;
+const CORE_VAL_IDENT: i64 = 3;
+const CORE_VAL_IS_ERR: i64 = 4;
+const CORE_VAL_TAG_EQ: i64 = 5;
+
+// ---- core_inout_mode (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_INOUT_BORROW: i64 = 0;
+const CORE_INOUT_ASSIGN: i64 = 1;
+const CORE_INOUT_COMPOUND: i64 = 2;
+
+// ---- core_drop_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_DROP_AUTO: i64 = 1;
+const CORE_DROP_DEFER: i64 = 2;
+const CORE_DROP_ERRDEFER: i64 = 3;
+
+// ---- fc2_expr_int_flag (bootstrap/stage1/src/ir_defs.fmx) ----
+const FC2_EXPR_INT_FLAG_HAS_SUFFIX: i64 = 1;
+const FC2_EXPR_INT_FLAG_NEG_OVERFLOW: i64 = 2;
+
+// ---- core_trap_code (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_TRAP_CONTRACT: i64 = 1;
+const CORE_TRAP_BOUNDS: i64 = 2;
+const CORE_TRAP_OVERFLOW: i64 = 3;
+const CORE_TRAP_AUDIT: i64 = 4;
+
+// ---- core_proof_status (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_PROOF_UNKNOWN: i64 = 0;
+const CORE_PROOF_PROVEN: i64 = 1;
+const CORE_PROOF_VIOLATED: i64 = 2;
+
+// ---- core_ret_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_RET_PLAIN: i64 = 0;
+const CORE_RET_OK: i64 = 1;
+const CORE_RET_ERR: i64 = 2;
+
+// ---- core_effect_mask (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_EFF_NONE: i64 = 0;
+const CORE_EFF_MEM: i64 = 1;
+const CORE_EFF_ASM: i64 = 2;
+const CORE_EFF_FFI: i64 = 4;
+const CORE_EFF_IO: i64 = 8;
+const CORE_EFF_ALLOC: i64 = 16;
+const CORE_EFF_SPAWN: i64 = 32;
+const CORE_EFF_SIMD: i64 = 64;
+const CORE_EFF_AVX2: i64 = 64;
+
+// ---- core_abi_mode (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_ABI_STATIC: i64 = 0;
+const CORE_ABI_RESILIENT: i64 = 1;
+
+// ---- core_bce_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_BCE_MIN_LEN: i64 = 1;
+const CORE_BCE_IDX_LT: i64 = 2;
+const CORE_BCE_INTERVAL_SUM: i64 = 3;
+const CORE_BCE_BITMASK: i64 = 4;
+const CORE_BCE_SLICE_LE: i64 = 5;
+const CORE_BCE_NONNEG: i64 = 6;
+const CORE_BCE_WINDOW: i64 = 7;
+const CORE_BCE_VAR_LE_SLICE: i64 = 8;
+
+// ---- core_match_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_MATCH_PLAIN: i64 = 0;
+const CORE_MATCH_PAYLOAD: i64 = 1;
+const CORE_MATCH_BOOL: i64 = 2;
+
+// ---- core_contract_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_CONTRACT_REQUIRES: i64 = 1;
+const CORE_CONTRACT_STATIC_REQUIRES: i64 = 2;
+const CORE_CONTRACT_ENSURES: i64 = 3;
+const CORE_CONTRACT_OBSERVE: i64 = 4;
+const CORE_CONTRACT_GHOST_ASSERT: i64 = 5;
+const CORE_CONTRACT_BOUNDS: i64 = 6;
+
+// ---- core_ghost_kind (bootstrap/stage1/src/ir_defs.fmx) ----
+const CORE_GHOST_FN: i64 = 1;
+const CORE_GHOST_LET: i64 = 2;
+const CORE_GHOST_OBSERVE: i64 = 3;
+const CORE_GHOST_ASSERT: i64 = 4;
+
+// ---- abi_prim (bootstrap/stage1/src/abi_ir.fmx) ----
+const ABI_PRIM_VOID: i64 = 0;
+const ABI_PRIM_BOOL: i64 = 1;
+const ABI_PRIM_I8: i64 = 2;
+const ABI_PRIM_I16: i64 = 3;
+const ABI_PRIM_I32: i64 = 4;
+const ABI_PRIM_I64: i64 = 5;
+const ABI_PRIM_U8: i64 = 6;
+const ABI_PRIM_U16: i64 = 7;
+const ABI_PRIM_U32: i64 = 8;
+const ABI_PRIM_U64: i64 = 9;
+const ABI_PRIM_ISIZE: i64 = 10;
+const ABI_PRIM_USIZE: i64 = 11;
+const ABI_PRIM_F32: i64 = 12;
+const ABI_PRIM_F64: i64 = 13;
+const ABI_PRIM_STR: i64 = 14;
+const ABI_PRIM_CLOSURE: i64 = 15;
+const ABI_PRIM_CSTR: i64 = 16;
+
+// ---- abi_flag (bootstrap/stage1/src/abi_ir.fmx) ----
+const ABI_FLAG_PUB: i64 = 1;
+const ABI_FLAG_RESILIENT: i64 = 2;
+const ABI_FLAG_FROZEN: i64 = 4;
+const ABI_FLAG_PAYLOAD_ENUM: i64 = 8;
+const ABI_FLAG_PACKED: i64 = 16;
+
+// ---- abi_fn_flag (bootstrap/stage1/src/abi_ir.fmx) ----
+const ABI_FN_EXPORT_C: i64 = 1;
+const ABI_FN_PUB: i64 = 2;
+const ABI_FN_EXTERN_C: i64 = 4;
+
+// ---- abi_closure_flag (bootstrap/stage1/src/abi_ir.fmx) ----
+const ABI_CL_STR: i64 = 1;
+const ABI_CL_CLOSURE: i64 = 2;
+const ABI_CL_ATOMICS: i64 = 4;
+const ABI_CL_RESILIENT: i64 = 8;
+const ABI_CL_PACKED: i64 = 16;
