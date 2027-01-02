@@ -1301,32 +1301,23 @@ fn estimate_struct_size_at(ctx: i64, toks: i64, src: i64, slb: i64, depth: i64) 
     if depth > 8 {
         return 64;
     }
+    let rb: i64 = fc2_skip_lbrace_group(toks, slb) - 1;
     var total: i64 = 0;
     var fp: i64 = slb + 1;
-    while !fc2_is_rbrace_at(toks, fp) && !fc2_is_eof_at(toks, fp) {
-        while fc2_is_at_at(toks, fp) {
+    while fp < rb && !fc2_is_eof_at(toks, fp) {
+        while fp < rb && fc2_is_at_at(toks, fp) {
             fp = skip_decorator(toks, fp);
         }
-        if fc2_tok_eq_cstr(toks, src, fp, "pub") {
+        if fp < rb && fc2_tok_eq_cstr(toks, src, fp, "pub") {
             fp += 1;
         }
         fp += 1;
-        if fc2_is_colon_at(toks, fp) {
+        if fp < rb && fc2_is_colon_at(toks, fp) {
             fp += 1;
         }
         total += estimate_type_size(ctx, toks, src, fp, depth + 1);
-        while !fc2_is_comma_at(toks, fp) && !fc2_is_semi_at(toks, fp) && !fc2_is_rbrace_at(toks, fp) && !fc2_is_eof_at(toks, fp) {
-            if fc2_is_lbracket_at(toks, fp) {
-                fp = fc2_skip_lbracket_group(toks, fp);
-            } else if fc2_is_lparen_at(toks, fp) {
-                fp = fc2_skip_lparen_group(toks, fp);
-            } else if fc2_is_lbrace_at(toks, fp) {
-                fp = fc2_skip_lbrace_group(toks, fp);
-            } else {
-                fp += 1;
-            }
-        }
-        if fc2_is_comma_at(toks, fp) || fc2_is_semi_at(toks, fp) {
+        fp = skip_struct_field_tail(toks, fp, rb);
+        if fp < rb && (fc2_is_comma_at(toks, fp) || fc2_is_semi_at(toks, fp)) {
             fp += 1;
         }
     }
@@ -1536,18 +1527,7 @@ fn warn_export_c_oversized_byval_params(toks: i64, src: i64, ctx: i64, fn_name_p
                 }
             }
         }
-        while p < rp - 1 && !fc2_is_comma_at(toks, p) && !fc2_is_eof_at(toks, p) {
-            if fc2_is_lparen_at(toks, p) {
-                p = fc2_skip_lparen_group(toks, p);
-            } else if fc2_is_lbracket_at(toks, p) {
-                p = fc2_skip_lbracket_group(toks, p);
-            } else {
-                p += 1;
-            }
-        }
-        if fc2_is_comma_at(toks, p) {
-            p += 1;
-        }
+        p = skip_param_to_comma(toks, p, rp);
     }
 }
 
@@ -1583,18 +1563,7 @@ fn find_impl_param_info(toks: i64, src: i64, lp_m: i64, target_idx: i64, inout p
                 return p;
             }
         }
-        while p < rp_m - 1 && !fc2_is_comma_at(toks, p) && !fc2_is_eof_at(toks, p) {
-            if fc2_is_lparen_at(toks, p) {
-                p = fc2_skip_lparen_group(toks, p);
-            } else if fc2_is_lbracket_at(toks, p) {
-                p = fc2_skip_lbracket_group(toks, p);
-            } else {
-                p += 1;
-            }
-        }
-        if p < rp_m - 1 && fc2_is_comma_at(toks, p) {
-            p += 1;
-        }
+        p = skip_param_to_comma(toks, p, rp_m);
         idx += 1;
     }
     return -1;
