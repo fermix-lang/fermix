@@ -4509,7 +4509,23 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
             p = emit_expr_ctx(stream, src, out, p + 1, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ";\n");
         } else {
-            emit_fc2_expr_stmt(out, lhs_tmp_buf, depth);
+            let eff_tp: i64 = if lhs_val_tp >= 0 && lhs_val_tp < INFER_TY_BASE { lhs_val_tp } else if lhs_val_tp <= -100 { lhs_val_tp } else { -1 };
+            let is_drop_val: bool = ctx >= 0 && eff_tp != -1 && (ctx_is_drop_type(ctx, stream, src, eff_tp) || is_owned_closure_type(stream, src, eff_tp));
+            if is_drop_val {
+                emit_indent(out, depth);
+                fmx_str_push_cstr(out, "{ ");
+                emit_c_auto_kw(out, ctx);
+                fmx_str_push_cstr(out, "__fmx_discard = ");
+                fmx_str_push_handle(out, lhs_tmp_buf);
+                fmx_str_push_cstr(out, "; ");
+                let dbuf: i64 = fmx_str_new();
+                fmx_str_push_cstr(dbuf, "__fmx_discard");
+                emit_drop_call_buf(ctx, stream, src, out, eff_tp, fc, dbuf);
+                fmx_str_free(dbuf);
+                fmx_str_push_cstr(out, "; }\n");
+            } else {
+                emit_fc2_expr_stmt(out, lhs_tmp_buf, depth);
+            }
         }
     }
     fmx_str_free(lhs_tmp_buf);
@@ -6873,16 +6889,8 @@ fn emit_cleanup_entry(inout bm: FcoreV2Module, stream: i64, src: i64,
         fmx_str_push_cstr(out, "if (_fmx_drop_");
         emit_tok_text(stream, src, out, name_pos);
         fmx_str_push_cstr(out, ") { ");
-        if is_owned_closure_type(stream, src, type_pos) {
-            fmx_str_push_cstr(out, "__fmx_ocl_drop(&");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, "); }\n");
-        } else {
-            emit_drop_type_name(ctx, stream, src, out, type_pos, fc);
-            fmx_str_push_cstr(out, "_drop(");
-            emit_tok_text(stream, src, out, name_pos);
-            fmx_str_push_cstr(out, "); }\n");
-        }
+        emit_drop_call_tok(ctx, stream, src, out, type_pos, fc, name_pos);
+        fmx_str_push_cstr(out, "; }\n");
         return;
     }
     let defer_pos: i64 = fmx_ast_a(cleanups, entry_id);

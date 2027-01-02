@@ -1736,6 +1736,36 @@ fn ecb_fc2_resolve_field_chain_type(
     return ctx_find_struct_field_type_pos(ctx, stream, src, parent_tp, fpos);
 }
 
+// Unified type-dispatched drop call emitter:
+// - owned closures (`sink [...] fn(...)`) -> `__fmx_ocl_drop(&target)`
+// - `impl Drop` taking `inout self`       -> `T_drop(&target)`
+// - `impl Drop` taking by-value `self`    -> `T_drop(target)`
+fn emit_drop_call_buf(ctx: i64, stream: i64, src: i64, out: i64, type_pos: i64, fc: i64, target_buf: i64) using (FFI) {
+    if is_owned_closure_type(stream, src, type_pos) {
+        fmx_str_push_cstr(out, "__fmx_ocl_drop(&");
+        fmx_str_push_handle(out, target_buf);
+        fmx_str_push_cstr(out, ")");
+        return;
+    }
+    let eff_tp: i64 = resolve_type_pos(stream, src, fc, type_pos);
+    let drop_lb: i64 = ctx_drop_impl_lbrace(ctx, stream, src, eff_tp);
+    let takes_inout: bool = drop_lb >= 0 && fc2_impl_drop_takes_inout(stream, src, drop_lb);
+    emit_drop_type_name(ctx, stream, src, out, type_pos, fc);
+    fmx_str_push_cstr(out, "_drop(");
+    if takes_inout {
+        fmx_str_push_cstr(out, "&");
+    }
+    fmx_str_push_handle(out, target_buf);
+    fmx_str_push_cstr(out, ")");
+}
+
+fn emit_drop_call_tok(ctx: i64, stream: i64, src: i64, out: i64, type_pos: i64, fc: i64, name_pos: i64) using (FFI) {
+    let tbuf: i64 = fmx_str_new();
+    emit_tok_text(stream, src, tbuf, name_pos);
+    emit_drop_call_buf(ctx, stream, src, out, type_pos, fc, tbuf);
+    fmx_str_free(tbuf);
+}
+
 fn emit_drop_assign_stmt(
     stream: i64, src: i64,
     out: i64,
@@ -1771,10 +1801,8 @@ fn emit_drop_assign_stmt(
             fmx_str_push_cstr(out, "; if (_fmx_drop_");
             emit_tok_text(stream, src, out, pos);
             fmx_str_push_cstr(out, ") { ");
-            emit_drop_type_name(ctx, stream, src, out, drop_tp, fc);
-            fmx_str_push_cstr(out, "_drop(");
-            emit_tok_text(stream, src, out, pos);
-            fmx_str_push_cstr(out, "); } ");
+            emit_drop_call_tok(ctx, stream, src, out, drop_tp, fc, pos);
+            fmx_str_push_cstr(out, "; } ");
             emit_tok_text(stream, src, out, pos);
             fmx_str_push_cstr(out, " = __fmx_assign_rhs; _fmx_drop_");
             emit_tok_text(stream, src, out, pos);
@@ -1799,7 +1827,7 @@ fn emit_drop_assign_stmt(
             }
         }
         fc2_module_free(m);
-        if cur_tp >= 0 && ctx_is_drop_type(ctx, stream, src, cur_tp) {
+        if cur_tp >= 0 && (ctx_is_drop_type(ctx, stream, src, cur_tp) || is_owned_closure_type(stream, src, cur_tp)) {
             let lhs_buf: i64 = fmx_str_new();
             let lhs_end: i64 = emit_expr_ctx(stream, src, lhs_buf, pos, ctx, fc, locals_head, cur_top);
             if lhs_end == fp {
@@ -1809,10 +1837,8 @@ fn emit_drop_assign_stmt(
                 fmx_str_push_cstr(out, "__fmx_assign_rhs = ");
                 let p: i64 = emit_expr_ctx(stream, src, out, fp + 1, ctx, fc, locals_head, cur_top);
                 fmx_str_push_cstr(out, "; ");
-                emit_drop_type_name(ctx, stream, src, out, cur_tp, fc);
-                fmx_str_push_cstr(out, "_drop(");
-                fmx_str_push_handle(out, lhs_buf);
-                fmx_str_push_cstr(out, "); ");
+                emit_drop_call_buf(ctx, stream, src, out, cur_tp, fc, lhs_buf);
+                fmx_str_push_cstr(out, "; ");
                 fmx_str_push_handle(out, lhs_buf);
                 fmx_str_push_cstr(out, " = __fmx_assign_rhs; }\n");
                 fmx_str_free(lhs_buf);
