@@ -1005,7 +1005,7 @@ fn core_validate_struct_lit_fields(toks: i64, lb: i64) -> i64 using (FFI) {
             if fc2_is_eof_at(toks, q) {
                 break;
             }
-            if fc2_is_dot_at(toks, q) && fc2_is_dot_at(toks, q + 1) {
+            if fc2_is_range_at(toks, q) {
                 q = find_expr_arg_end(toks, q + 2, rb - 1);
                 if q < rb - 1 {
                     q += 1;
@@ -1246,7 +1246,7 @@ fn core_validate_expr_span(
     while bp < ee {
         let at_ret_start: bool = is_ret_start && bp == es;
         if fc2_is_ident_at(toks, bp) && core_v2_is_declared_struct(v2, toks, src, bp) && fc2_is_lbrace_at(toks, bp + 1) {
-            let is_range_eq: bool = bp >= es + 3 && fc2_is_eq_at(toks, bp - 1) && fc2_is_dot_at(toks, bp - 2) && fc2_is_dot_at(toks, bp - 3);
+            let is_range_eq: bool = bp >= es + 3 && fc2_is_eq_at(toks, bp - 1) && fc2_is_range_at(toks, bp - 3);
             if (!is_range_eq && !is_cond && bp > es && fc2_is_eq_at(toks, bp - 1)) || (bp > es && (fc2_is_lparen_at(toks, bp - 1) || fc2_is_comma_at(toks, bp - 1))) || at_ret_start {
                 let bad_f: i64 = core_validate_struct_lit_fields(toks, bp + 1);
                 if bad_f >= 0 {

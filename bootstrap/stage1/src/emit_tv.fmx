@@ -114,21 +114,13 @@ fn tv_skip_if_brace(stream: i64, pos: i64, end_pos: i64, inout after_rb: i64) ->
     return false;
 }
 
-fn tv_find_brace_skipping_groups(stream: i64, src: i64, start: i64, end_pos: i64, stop_on_semi: bool) -> i64 using (FFI) {
-    var p: i64 = start;
-    while end_pos < 0 || p < end_pos {
-        if fc2_is_eof_at(stream, p) || fc2_is_lbrace_at(stream, p) || (stop_on_semi && fc2_is_semi_at(stream, p)) {
-            return p;
-        }
-        if fc2_is_lparen_at(stream, p) {
-            p = tv_skip_group_step(stream, src, p, TOK_LPAREN);
-        } else if fc2_is_lbracket_at(stream, p) {
-            p = tv_skip_group_step(stream, src, p, TOK_LBRACKET);
-        } else {
-            p += 1;
-        }
+fn tv_find_brace_skipping_groups(stream: i64, start: i64, end_pos: i64, stop_on_semi: bool) -> i64 using (FFI) {
+    let lim: i64 = if end_pos < 0 { 1000000000 } else { end_pos };
+    let bpos: i64 = fc2_scan_balanced_until(stream, start, lim, TOK_LBRACE);
+    if !stop_on_semi {
+        return bpos;
     }
-    return p;
+    return fc2_scan_balanced_until(stream, start, bpos, TOK_SEMI);
 }
 
 fn tv_is_assign_op(tk: i64) -> bool {
@@ -1580,7 +1572,7 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
             let dflags: i64 = fc2_decl_flags(v2, di);
             if (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_EXTERN) == 0 {
                 let name_pos: i64 = fc2_decl_aux_pos(v2, di) + 1;
-                let q: i64 = tv_find_brace_skipping_groups(stream, src, name_pos + 1, -1, true);
+                let q: i64 = tv_find_brace_skipping_groups(stream, name_pos + 1, -1, true);
                 if prescan_is_lbrace_tok(stream, q) {
                     let after_rb: i64 = prescan_skip_lbrace_tok(stream, q);
                     if first_name < 0 {
