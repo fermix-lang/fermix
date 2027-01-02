@@ -3341,7 +3341,7 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
         return fc2_push_mod_stmt(inout m, FC2_STMT_RETURN, es, ee, is_fail, 0, 0, 0);
     }
     let is_var_kw: bool = tok_is_kw(toks, src, sp, "var");
-    let is_let_or_var: bool = is_var_kw || tok_is_kw(toks, src, sp, "let");
+    let is_let_or_var: bool = is_var_kw || tok_is_kw(toks, src, sp, "let") || fc2_tok_eq_cstr(toks, src, sp, "const");
     if is_let_or_var {
         let k1: i64 = tok_kind(toks, sp + 1);
         let k2: i64 = tok_kind(toks, sp + 2);
@@ -10023,4 +10023,122 @@ fn fc2_range_contains_ident(stream: i64, src: i64, s: i64, e: i64, needle_pos: i
 
 fn fc2_rhs_ends_with_semi(stream: i64, rhs_e: i64) -> bool using (FFI) {
     return rhs_e >= 0 && fc2_is_semi_at(stream, rhs_e);
+}
+
+fn fc2_paren_group_end(toks: i64, lparen_pos: i64) -> i64 using (FFI) {
+    if !fc2_is_lparen_at(toks, lparen_pos) {
+        return -1;
+    }
+    return fc2_skip_lparen_group(toks, lparen_pos);
+}
+
+fn fc2_fn_sig_returns_unit(toks: i64, src: i64, lparen_pos: i64) -> bool using (FFI) {
+    let after_lp: i64 = fc2_skip_lparen_group(toks, lparen_pos);
+    if after_lp <= lparen_pos {
+        return false;
+    }
+    if !fc2_is_arrow_at(toks, after_lp) {
+        return true;
+    }
+    return fc2_tok_eq_cstr(toks, src, after_lp + 1, "unit") || fc2_tok_eq_cstr(toks, src, after_lp + 1, "void");
+}
+
+fn fc2_generic_struct_lit_lb(toks: i64, p: i64) -> i64 using (FFI) {
+    if fc2_is_dot_at(toks, p + 1) && fc2_is_lbracket_at(toks, p + 2) {
+        return p + 2;
+    }
+    if fc2_is_lbracket_at(toks, p + 1) {
+        let after_rb: i64 = fc2_skip_lbracket_group(toks, p + 1);
+        if after_rb > p + 1 && fc2_is_dot_at(toks, after_rb) && fc2_is_lbrace_at(toks, after_rb + 1) {
+            return p + 1;
+        }
+    }
+    return -1;
+}
+
+fn fc2_named_struct_paren_end(toks: i64, name_pos: i64) -> i64 using (FFI) {
+    let lp: i64 = name_pos + 1;
+    if !fc2_is_lparen_at(toks, lp) {
+        return -1;
+    }
+    let rp: i64 = fc2_skip_lparen_group(toks, lp);
+    if rp <= lp + 2 {
+        return -1;
+    }
+    if fc2_is_ident_at(toks, lp + 1) && fc2_is_colon_at(toks, lp + 2) {
+        return rp;
+    }
+    return -1;
+}
+
+fn fc2_c_stdlib_fn_collision(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return fc2_tok_eq_cstr(toks, src, pos, "rename") || fc2_tok_eq_cstr(toks, src, pos, "remove")
+        || fc2_tok_eq_cstr(toks, src, pos, "exit") || fc2_tok_eq_cstr(toks, src, pos, "abort")
+        || fc2_tok_eq_cstr(toks, src, pos, "free") || fc2_tok_eq_cstr(toks, src, pos, "malloc")
+        || fc2_tok_eq_cstr(toks, src, pos, "calloc") || fc2_tok_eq_cstr(toks, src, pos, "realloc")
+        || fc2_tok_eq_cstr(toks, src, pos, "printf") || fc2_tok_eq_cstr(toks, src, pos, "sprintf")
+        || fc2_tok_eq_cstr(toks, src, pos, "snprintf") || fc2_tok_eq_cstr(toks, src, pos, "fprintf")
+        || fc2_tok_eq_cstr(toks, src, pos, "puts") || fc2_tok_eq_cstr(toks, src, pos, "fputs")
+        || fc2_tok_eq_cstr(toks, src, pos, "getchar") || fc2_tok_eq_cstr(toks, src, pos, "putchar")
+        || fc2_tok_eq_cstr(toks, src, pos, "fopen") || fc2_tok_eq_cstr(toks, src, pos, "fclose")
+        || fc2_tok_eq_cstr(toks, src, pos, "fread") || fc2_tok_eq_cstr(toks, src, pos, "fwrite")
+        || fc2_tok_eq_cstr(toks, src, pos, "abs") || fc2_tok_eq_cstr(toks, src, pos, "labs")
+        || fc2_tok_eq_cstr(toks, src, pos, "llabs") || fc2_tok_eq_cstr(toks, src, pos, "div")
+        || fc2_tok_eq_cstr(toks, src, pos, "ldiv") || fc2_tok_eq_cstr(toks, src, pos, "lldiv")
+        || fc2_tok_eq_cstr(toks, src, pos, "atoi") || fc2_tok_eq_cstr(toks, src, pos, "atol")
+        || fc2_tok_eq_cstr(toks, src, pos, "atoll") || fc2_tok_eq_cstr(toks, src, pos, "strtol")
+        || fc2_tok_eq_cstr(toks, src, pos, "strtoll") || fc2_tok_eq_cstr(toks, src, pos, "strtod")
+        || fc2_tok_eq_cstr(toks, src, pos, "memcpy") || fc2_tok_eq_cstr(toks, src, pos, "memmove")
+        || fc2_tok_eq_cstr(toks, src, pos, "memset") || fc2_tok_eq_cstr(toks, src, pos, "memcmp")
+        || fc2_tok_eq_cstr(toks, src, pos, "strlen") || fc2_tok_eq_cstr(toks, src, pos, "strcmp")
+        || fc2_tok_eq_cstr(toks, src, pos, "strncmp") || fc2_tok_eq_cstr(toks, src, pos, "strcpy")
+        || fc2_tok_eq_cstr(toks, src, pos, "strncpy") || fc2_tok_eq_cstr(toks, src, pos, "strcat")
+        || fc2_tok_eq_cstr(toks, src, pos, "strncat") || fc2_tok_eq_cstr(toks, src, pos, "strchr")
+        || fc2_tok_eq_cstr(toks, src, pos, "strstr") || fc2_tok_eq_cstr(toks, src, pos, "qsort")
+        || fc2_tok_eq_cstr(toks, src, pos, "bsearch") || fc2_tok_eq_cstr(toks, src, pos, "signal")
+        || fc2_tok_eq_cstr(toks, src, pos, "raise") || fc2_tok_eq_cstr(toks, src, pos, "system")
+        || fc2_tok_eq_cstr(toks, src, pos, "getenv") || fc2_tok_eq_cstr(toks, src, pos, "clock")
+        || fc2_tok_eq_cstr(toks, src, pos, "time") || fc2_tok_eq_cstr(toks, src, pos, "rand")
+        || fc2_tok_eq_cstr(toks, src, pos, "srand") || fc2_tok_eq_cstr(toks, src, pos, "sqrt")
+        || fc2_tok_eq_cstr(toks, src, pos, "sin") || fc2_tok_eq_cstr(toks, src, pos, "cos")
+        || fc2_tok_eq_cstr(toks, src, pos, "tan") || fc2_tok_eq_cstr(toks, src, pos, "log")
+        || fc2_tok_eq_cstr(toks, src, pos, "exp") || fc2_tok_eq_cstr(toks, src, pos, "pow")
+        || fc2_tok_eq_cstr(toks, src, pos, "floor") || fc2_tok_eq_cstr(toks, src, pos, "ceil")
+        || fc2_tok_eq_cstr(toks, src, pos, "round") || fc2_tok_eq_cstr(toks, src, pos, "fabs")
+        || fc2_tok_eq_cstr(toks, src, pos, "fmod");
+}
+
+fn fc2_extern_c_fn_declared(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    var q: i64 = 0;
+    while true {
+        if fc2_is_eof_at(stream, q) {
+            break;
+        }
+        if fc2_tok_eq_cstr(stream, src, q, "extern") && fc2_is_str_at(stream, q + 1) {
+            if fc2_tok_eq_cstr(stream, src, q + 2, "fn") && fc2_is_ident_at(stream, q + 3) {
+                if tok_eq_tok(stream, src, q + 3, name_pos) {
+                    return true;
+                }
+            } else if fc2_is_lbrace_at(stream, q + 2) {
+                let eb: i64 = fc2_skip_lbrace_group(stream, q + 2);
+                var inner: i64 = q + 3;
+                while inner < eb {
+                    if fc2_tok_eq_cstr(stream, src, inner, "fn") && fc2_is_ident_at(stream, inner + 1) {
+                        if tok_eq_tok(stream, src, inner + 1, name_pos) {
+                            return true;
+                        }
+                    }
+                    inner += 1;
+                }
+                q = eb;
+                continue;
+            }
+        }
+        if fc2_is_lbrace_at(stream, q) {
+            q = fc2_skip_lbrace_group(stream, q);
+            continue;
+        }
+        q += 1;
+    }
+    return false;
 }

@@ -256,6 +256,22 @@ fn emit_return_value_expr(stream: i64, src: i64,
             fmx_str_push_cstr(out, "){ .is_ok = 0, .u = { .err = (");
             p = emit_expr_ctx(stream, src, out, p, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ") } };\n");
+        } else if fc2_tok_eq_cstr(stream, src, p, "err") && fc2_paren_group_end(stream, p + 1) > p + 1 {
+            let err_rp: i64 = fc2_paren_group_end(stream, p + 1);
+            fmx_str_push_cstr(out, "){ .is_ok = 0, .u = { .err = (");
+            emit_expr_ctx(stream, src, out, p + 2, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(out, ") } };\n");
+            p = err_rp;
+        } else if fc2_tok_eq_cstr(stream, src, p, "ok") && fc2_paren_group_end(stream, p + 1) > p + 1 {
+            let ok_rp: i64 = fc2_paren_group_end(stream, p + 1);
+            if is_unit_ok {
+                fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { ._unit = 0 } };\n");
+            } else {
+                fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { .ok = (");
+                emit_expr_ctx(stream, src, out, p + 2, ctx, fc, locals_head, cur_top);
+                fmx_str_push_cstr(out, ") } };\n");
+            }
+            p = ok_rp;
         } else if is_unit_ok {
             fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { ._unit = 0 } };\n");
             if fc2_is_unit_type_at(stream, p) {
@@ -6637,12 +6653,13 @@ fn emit_block_body_tv_ret(stream: i64, src: i64,
                     if type_pos < 0 {
                         type_pos = find_drop_local_type(stream, src, cleanups, cur_top, rhs_p + 1);
                     }
-                } else if core_struct_lit_lbrace(stream, src, rhs_p, -1) >= 0 {
+                } else if core_struct_lit_lbrace(stream, src, rhs_p, -1) >= 0
+                    || (ctx >= 0 && fc2_named_struct_paren_end(stream, rhs_p) > rhs_p + 2 && ctx_find_struct_lbrace(ctx, stream, src, rhs_p) >= 0) {
                     type_pos = rhs_p;
-                } else if fc2_is_ident_at(stream, rhs_p) && fc2_is_dot_at(stream, rhs_p + 1) && fc2_is_lbracket_at(stream, rhs_p + 2) {
+                } else if fc2_is_ident_at(stream, rhs_p) && fc2_generic_struct_lit_lb(stream, rhs_p) >= 0 {
                     var raw_a1: i64 = -1;
                     var raw_a2: i64 = -1;
-                    let after_cb: i64 = parse_generic_type_args(stream, rhs_p + 2, -1, inout raw_a1, inout raw_a2);
+                    let after_cb: i64 = parse_generic_type_args(stream, fc2_generic_struct_lit_lb(stream, rhs_p), -1, inout raw_a1, inout raw_a2);
                     if after_cb >= 0 {
                         let ca1: i64 = resolve_type_pos(stream, src, fc, raw_a1);
                         var ca2: i64 = -1;

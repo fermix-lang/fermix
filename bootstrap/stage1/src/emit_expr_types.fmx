@@ -2347,6 +2347,9 @@ fn emit_anf_call_seq(
 
 // Return true if `call_start` is a direct call spanning exactly up to the next `;` / `}`.
 fn anf_call_ends_stmt(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool using (FFI) {
+    if ctx >= 0 && fc2_named_struct_paren_end(stream, call_start) > call_start + 2 && ctx_find_struct_lbrace(ctx, stream, src, call_start) >= 0 {
+        return false;
+    }
     if !anf_call_is_direct_multi_arg_seq(stream, src, ctx, call_start) {
         return false;
     }
