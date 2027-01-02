@@ -1370,7 +1370,7 @@ fn abi_emit_module_ident(toks: i64, src: i64, ctx: i64, out: i64) using (FFI) {
     if mod_pos >= 0 {
         abi_emit_sanitized_mod_span(src, fmx_ast_a(toks, mod_pos), fmx_ast_b(toks, mod_pos), out);
         var mp: i64 = mod_pos;
-        while fc2_is_dot_at(toks, mp + 1) && fc2_is_ident_at(toks, mp + 2) {
+        while fc2_is_dot_field_at(toks, mp + 1) {
             fmx_str_push_cstr(out, "_");
             mp += 2;
             abi_emit_sanitized_mod_span(src, fmx_ast_a(toks, mp), fmx_ast_b(toks, mp), out);
