@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Zero-dependency CLI for Fermix `.fmxlib` (`FMXPKG1`) and `fermix.toml` / `fermix.lock`.
 
-Subcommands: pack, inspect, verify, extract-obj, extract-header, check-manifest, lock.
+Subcommands: pack, inspect, verify, extract-obj, extract-header, check-manifest, lock, build, test.
 """
 
 from __future__ import annotations
@@ -10,6 +10,9 @@ import argparse
 import importlib
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -165,6 +168,115 @@ def _cmd_lock(args: argparse.Namespace) -> int:
     return 0
 
 
+def _find_fermix_compiler(explicit: str | None = None) -> Path:
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    for env_key in ("FERMIX_BIN", "FERMIX1_BIN", "FERMIX_STAGE1_BIN"):
+        env_val = os.environ.get(env_key)
+        if env_val:
+            candidates.append(env_val)
+    for name in ("fermix", "fermix1"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+    for cand in candidates:
+        p = Path(cand)
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    raise manifest.ManifestError(
+        "could not locate Fermix compiler (pass --fermix or set FERMIX_BIN / FERMIX1_BIN)"
+    )
+
+
+def _resolve_package_entry(pkg_dir: Path, explicit: str | None) -> Path:
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = pkg_dir / p
+        if not p.is_file():
+            raise manifest.ManifestError(f"entry file not found: {p}")
+        return p
+    for rel in ("src/main.fmx", "main.fmx", "src/lib.fmx"):
+        cand = pkg_dir / rel
+        if cand.is_file():
+            return cand
+    raise manifest.ManifestError(
+        f"no entry file found in {pkg_dir} (checked src/main.fmx, main.fmx, src/lib.fmx)"
+    )
+
+
+def _resolve_package_tests(pkg_dir: Path, explicit: list[str] | None) -> list[Path]:
+    if explicit:
+        out: list[Path] = []
+        for raw in explicit:
+            p = Path(raw)
+            if not p.is_absolute():
+                p = pkg_dir / p
+            if not p.is_file():
+                raise manifest.ManifestError(f"test file not found: {p}")
+            out.append(p)
+        return out
+    tests_dir = pkg_dir / "tests"
+    if tests_dir.is_dir():
+        found = sorted(p for p in tests_dir.glob("*.fmx") if p.is_file())
+        if found:
+            return found
+    for rel in ("src/main.fmx", "main.fmx"):
+        cand = pkg_dir / rel
+        if cand.is_file():
+            return [cand]
+    raise manifest.ManifestError(
+        f"no test files found in {pkg_dir} (checked tests/*.fmx, src/main.fmx, main.fmx)"
+    )
+
+
+def _cmd_build(args: argparse.Namespace) -> int:
+    raw_path = Path(args.manifest)
+    manifest_path = manifest.find_manifest_file(raw_path) if raw_path.is_dir() else raw_path
+    pkg_dir = manifest_path.parent
+    parsed = manifest.load_manifest(manifest_path)
+    entry = _resolve_package_entry(pkg_dir, args.entry)
+    compiler = _find_fermix_compiler(args.fermix)
+    out_path = Path(args.output) if args.output else pkg_dir / "build" / parsed.package.name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd: list[str] = [str(compiler), "build"]
+    if args.std:
+        cmd.append("--std")
+    if args.static:
+        cmd.append("--static")
+    if args.profile:
+        cmd.append(f"--profile={args.profile}")
+    if args.no_cache:
+        cmd.append("--no-cache")
+    cmd.extend([str(entry), "-o", str(out_path)])
+    proc = subprocess.run(cmd, cwd=pkg_dir, check=False)
+    if proc.returncode == 0:
+        print(f"built {parsed.package.name}@{parsed.package.version} -> {out_path}")
+    return proc.returncode
+
+
+def _cmd_test(args: argparse.Namespace) -> int:
+    raw_path = Path(args.manifest)
+    manifest_path = manifest.find_manifest_file(raw_path) if raw_path.is_dir() else raw_path
+    pkg_dir = manifest_path.parent
+    parsed = manifest.load_manifest(manifest_path)
+    test_files = _resolve_package_tests(pkg_dir, args.file)
+    compiler = _find_fermix_compiler(args.fermix)
+    failures = 0
+    for tf in test_files:
+        cmd: list[str] = [str(compiler), "test"]
+        if args.std:
+            cmd.append("--std")
+        cmd.append(str(tf))
+        proc = subprocess.run(cmd, cwd=pkg_dir, check=False)
+        if proc.returncode != 0:
+            failures += 1
+    passed = len(test_files) - failures
+    print(f"tested {parsed.package.name}@{parsed.package.version}: {passed}/{len(test_files)} passed")
+    return 1 if failures else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fermix-pkg",
@@ -236,6 +348,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_lock.add_argument("-o", "--output", default=None, help="Output fermix.lock path.")
     p_lock.add_argument("--check", action="store_true", help="Fail if fermix.lock has drifted.")
     p_lock.set_defaults(func=_cmd_lock)
+
+    p_build = sub.add_parser("build", help="Validate fermix.toml and build package entry with fermix build.")
+    p_build.add_argument("manifest", nargs="?", default="fermix.toml", help="Path to fermix.toml or package directory.")
+    p_build.add_argument("--entry", default=None, help="Override entry .fmx file (default: src/main.fmx, main.fmx, src/lib.fmx).")
+    p_build.add_argument("-o", "--output", default=None, help="Output binary path (default: build/<package.name>).")
+    p_build.add_argument("--fermix", default=None, help="Path to fermix/fermix1 compiler binary.")
+    p_build.add_argument("--std", action="store_true", help="Pass --std to fermix build.")
+    p_build.add_argument("--static", action="store_true", help="Pass --static to fermix build.")
+    p_build.add_argument("--profile", default=None, help="Pass --profile=<P> to fermix build.")
+    p_build.add_argument("--no-cache", action="store_true", help="Pass --no-cache to fermix build.")
+    p_build.set_defaults(func=_cmd_build)
+
+    p_test = sub.add_parser("test", help="Validate fermix.toml and run package tests with fermix test.")
+    p_test.add_argument("manifest", nargs="?", default="fermix.toml", help="Path to fermix.toml or package directory.")
+    p_test.add_argument("--file", action="append", default=None, help="Override test .fmx file(s) (repeatable).")
+    p_test.add_argument("--fermix", default=None, help="Path to fermix/fermix1 compiler binary.")
+    p_test.add_argument("--std", action="store_true", help="Pass --std to fermix test.")
+    p_test.set_defaults(func=_cmd_test)
 
     return parser
 
