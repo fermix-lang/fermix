@@ -37,8 +37,8 @@ class UnitAndClosureContractTests(unittest.TestCase):
             text,
         )
         self.assertIn('return fc2_tok_eq_cstr(toks, src, pos, "void");', text)
-        self.assertIn("if fc2_is_lparen_at(toks, p) {", text)
-        self.assertIn("return fc2_skip_lparen_group(toks, p);", text)
+        self.assertIn("let after_par: i64 = fc2_skip_lparen_group(toks, p);", text)
+        self.assertIn("if after_par > p {", text)
 
     def test_abi_and_emitters_use_shared_unit_type_helper(self) -> None:
         abi_text = (SRC_DIR / "abi_ir.fmx").read_text(encoding="utf-8")
