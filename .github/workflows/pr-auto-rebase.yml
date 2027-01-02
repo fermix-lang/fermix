@@ -12,7 +12,11 @@ on:
       max_prs:
         description: "Maximum number of PRs to rebase in a single run"
         required: false
-        default: "5"
+        default: "8"
+      include_drafts:
+        description: "Also auto-rebase eligible Draft PRs (true/false)"
+        required: false
+        default: "true"
 
 permissions:
   contents: read
@@ -44,7 +48,8 @@ jobs:
           GH_TOKEN: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           TARGET_PR: ${{ inputs.pr_number || '' }}
-          MAX_PRS: ${{ inputs.max_prs || '5' }}
+          MAX_PRS: ${{ inputs.max_prs || '8' }}
+          INCLUDE_DRAFTS: ${{ inputs.include_drafts || 'true' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -55,14 +60,14 @@ jobs:
           import json
           import os
           import subprocess
-          import sys
 
           repo = os.environ["REPO"]
           target_pr = os.environ.get("TARGET_PR", "").strip()
+          include_drafts = os.environ.get("INCLUDE_DRAFTS", "true").strip().lower() != "false"
           try:
-              max_prs = max(1, int(os.environ.get("MAX_PRS", "5") or "5"))
+              max_prs = max(1, int(os.environ.get("MAX_PRS", "8") or "8"))
           except ValueError:
-              max_prs = 5
+              max_prs = 8
 
 
           def run(cmd, check=True):
@@ -70,7 +75,10 @@ jobs:
 
 
           def ensure_label(name, color, description):
-              res = run(["gh", "label", "create", name, "--color", color, "--description", description, "--force"], check=False)
+              res = run(
+                  ["gh", "label", "create", name, "--color", color, "--description", description, "--force"],
+                  check=False,
+              )
               if res.returncode != 0:
                   print(f"Note: could not ensure label {name}: {res.stderr.strip()}")
 
@@ -83,7 +91,9 @@ jobs:
               "number,headRefName,baseRefName,isDraft,mergeable,mergeStateStatus,"
               "autoMergeRequest,labels,headRepository,headRepositoryOwner,statusCheckRollup"
           )
-          raw = run(["gh", "pr", "list", "--state", "open", "--base", "main", "--limit", "50", "--json", fields]).stdout
+          raw = run(
+              ["gh", "pr", "list", "--state", "open", "--base", "main", "--limit", "50", "--json", fields]
+          ).stdout
           prs = json.loads(raw)
           prs.sort(key=lambda p: p["number"], reverse=True)
 
@@ -92,7 +102,7 @@ jobs:
               num = pr["number"]
               if target_pr and str(num) != target_pr:
                   continue
-              if pr.get("isDraft"):
+              if pr.get("isDraft") and not include_drafts and not target_pr:
                   continue
 
               head_owner = (pr.get("headRepositoryOwner") or {}).get("login", "")
@@ -104,30 +114,15 @@ jobs:
               if not target_pr:
                   if "no-auto-rebase" in labels or "rebase-conflict" in labels:
                       continue
-                  if pr.get("autoMergeRequest") is None and "auto-rebase" not in labels:
-                      continue
 
               mergeable = pr.get("mergeable") or ""
               merge_state = pr.get("mergeStateStatus") or ""
               checks = pr.get("statusCheckRollup") or []
-              has_failure = any(
-                  (c.get("conclusion") or c.get("state") or "").upper() in {"FAILURE", "ERROR", "TIMED_OUT"}
-                  for c in checks
-              )
               in_progress = any(
                   (c.get("status") or "").upper() in {"IN_PROGRESS", "QUEUED", "PENDING", "WAITING"}
                   for c in checks
               )
 
-              needs_rebase = (
-                  bool(target_pr)
-                  or "auto-rebase" in labels
-                  or mergeable == "CONFLICTING"
-                  or merge_state in {"DIRTY", "BEHIND"}
-                  or has_failure
-              )
-              if not needs_rebase:
-                  continue
               if in_progress and mergeable != "CONFLICTING" and merge_state != "DIRTY" and not target_pr:
                   print(f"Skipping PR #{num}: CI currently in progress")
                   continue
@@ -143,7 +138,7 @@ jobs:
                   print(f"Skipping PR #{num} ({branch}): already up-to-date with origin/main")
                   continue
 
-              print(f"Rebasing PR #{num} ({branch}, mergeable={mergeable}, state={merge_state}, failed={has_failure})...")
+              print(f"Rebasing PR #{num} ({branch}, draft={pr.get('isDraft')}, mergeable={mergeable}, state={merge_state})...")
               run(["git", "checkout", "-B", branch, f"origin/{branch}"])
               rb = run(["git", "rebase", "origin/main"], check=False)
               if rb.returncode == 0:
