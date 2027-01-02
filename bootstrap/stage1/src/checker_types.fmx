@@ -1738,7 +1738,7 @@ fn check_expr_ir_expected_nty(
             return 0;
         }
         let val: i64 = rev.aux;
-        if !int_lit_fits_nty(val, exp_nty) {
+        if exp_nty != NTY_U64 && exp_nty != NTY_USIZE && !int_lit_fits_nty(val, exp_nty) {
             emit_diag(diag_out, src, toks, diag_pos, "E1006", fn_pos, "integer literal out of range for target narrow integer type");
             return 1;
         }
