@@ -1054,7 +1054,9 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
                 emit_struct_decl_native(stream, src, out, da);
             }
         } else if dk == FC2_DECL_ENUM {
-            emit_enum_decl(stream, src, out, da, emit_ctors);
+            if ctx < 0 || ctx_find_generic_struct(ctx, stream, src, fc2_decl_aux_pos(v2, di)) < 0 {
+                emit_enum_decl(stream, src, out, da, emit_ctors);
+            }
         } else if dk == FC2_DECL_IFACE {
             emit_interface_decl(stream, src, out, da);
         } else if dk == FC2_DECL_TYPE {
@@ -1097,7 +1099,9 @@ fn emit_types_pass_v2(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Modu
         let d_loc: i64 = fmx_ast_new();
         let d_cln: i64 = fmx_ast_new();
         let sfc: i64 = make_fn_ctx_2(tp1, ta1, tp2, ta2, -1, -1, d_loc, d_cln);
-        if struct_lbrace_has_defaults(stream, slb) {
+        if sname >= 1 && fc2_tok_eq_cstr(stream, src, sname - 1, "enum") {
+            emit_enum_decl_mono(v2, stream, src, out, sname, ta1, ta2, sfc, emit_ctors);
+        } else if struct_lbrace_has_defaults(stream, slb) {
             fmx_str_push_cstr(out, "typedef struct ");
             emit_mangled_name2(stream, src, out, sname, ta1, ta2);
             fmx_str_push_cstr(out, " {\n");
@@ -1998,6 +2002,177 @@ fn c23_ct_fold_global_const_expr(v2: FcoreV2Module, stream: i64, src: i64, expr_
 }
 
 // Pass 1b: emit consts, extern "C", forward prototypes, impl trampolines, and mono prototypes.
+fn emit_enum_decl_mono(
+    v2: FcoreV2Module,
+    stream: i64, src: i64,
+    out: i64,
+    name_pos: i64,
+    ta1: i64, ta2: i64,
+    sfc: i64,
+    emit_ctors: bool
+) using (FFI) {
+    var edef_idx: i64 = -1;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_ENUM && fc2_decl_aux_pos(v2, di) == name_pos {
+            edef_idx = di;
+            break;
+        }
+        di += 1;
+    }
+    if edef_idx < 0 {
+        return;
+    }
+    var has_payload: bool = false;
+    var n_vars: i64 = 0;
+    var vi: i64 = 0;
+    while vi < v2.n_enum_variants {
+        if fc2_enum_var_def_idx(v2, vi) == edef_idx {
+            n_vars += 1;
+            if fc2_enum_var_is_payload(v2, vi) {
+                has_payload = true;
+            }
+        }
+        vi += 1;
+    }
+    if has_payload {
+        fmx_str_push_cstr(out, "enum ");
+        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+        fmx_str_push_cstr(out, "_Tag {\n");
+    } else {
+        fmx_str_push_cstr(out, "typedef uint32_t ");
+        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+        fmx_str_push_cstr(out, ";\nenum {\n");
+    }
+    var emitted_v: i64 = 0;
+    vi = 0;
+    while vi < v2.n_enum_variants {
+        if fc2_enum_var_def_idx(v2, vi) == edef_idx {
+            let var_pos: i64 = fc2_enum_var_name_pos(v2, vi);
+            let disc_val: i64 = fc2_enum_var_tag_val(v2, vi);
+            if emitted_v > 0 { fmx_str_push_cstr(out, ",\n"); }
+            fmx_str_push_cstr(out, "    ");
+            emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+            fmx_str_push_cstr(out, if has_payload { "_Tag_" } else { "_" });
+            emit_tok_text(stream, src, out, var_pos);
+            fmx_str_push_cstr(out, " = ");
+            fmx_str_push_i64(out, disc_val);
+            emitted_v += 1;
+        }
+        vi += 1;
+    }
+    if n_vars == 0 {
+        fmx_str_push_cstr(out, "    ");
+        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+        fmx_str_push_cstr(out, "_Empty = 0");
+    }
+    if has_payload {
+        fmx_str_push_cstr(out, "\n};\n\ntypedef struct ");
+        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+        fmx_str_push_cstr(out, " {\n    uint32_t tag;\n    union {\n");
+        vi = 0;
+        while vi < v2.n_enum_variants {
+            if fc2_enum_var_def_idx(v2, vi) != edef_idx || !fc2_enum_var_is_payload(v2, vi) {
+                vi += 1;
+                continue;
+            }
+            let vpos: i64 = fc2_enum_var_name_pos(v2, vi);
+            let vp: i64 = vpos + 1;
+            let rp: i64 = fc2_paren_group_end(stream, vp);
+            if rp > vp {
+                fmx_str_push_cstr(out, "        struct { ");
+                var tp: i64 = vp + 1;
+                var fidx: i64 = 0;
+                while tp < rp - 1 {
+                    tp = emit_c_type_subst(stream, src, out, tp, sfc);
+                    fmx_str_push_cstr(out, " f");
+                    fmx_str_push_i64(out, fidx);
+                    fmx_str_push_cstr(out, "; ");
+                    fidx += 1;
+                    tp = fc2_opt_comma_next(stream, tp);
+                }
+                fmx_str_push_cstr(out, "} ");
+                emit_tok_text(stream, src, out, vpos);
+                fmx_str_push_cstr(out, ";\n");
+            }
+            vi += 1;
+        }
+        fmx_str_push_cstr(out, "    } payload;\n} ");
+        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+        fmx_str_push_cstr(out, ";\n");
+        if emit_ctors {
+            vi = 0;
+            while vi < v2.n_enum_variants {
+                if fc2_enum_var_def_idx(v2, vi) != edef_idx {
+                    vi += 1;
+                    continue;
+                }
+                let vpos: i64 = fc2_enum_var_name_pos(v2, vi);
+                let vp: i64 = vpos + 1;
+                if fc2_enum_var_is_payload(v2, vi) {
+                    let rp: i64 = fc2_paren_group_end(stream, vp);
+                    if rp > vp {
+                        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
+                        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                        fmx_str_push_cstr(out, " ");
+                        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                        fmx_str_push_cstr(out, "_");
+                        emit_tok_text(stream, src, out, vpos);
+                        fmx_str_push_cstr(out, "(");
+                        var tp: i64 = vp + 1;
+                        var fidx: i64 = 0;
+                        while tp < rp - 1 {
+                            if fidx > 0 { fmx_str_push_cstr(out, ", "); }
+                            tp = emit_c_type_subst(stream, src, out, tp, sfc);
+                            fmx_str_push_cstr(out, " f");
+                            fmx_str_push_i64(out, fidx);
+                            fidx += 1;
+                            tp = fc2_opt_comma_next(stream, tp);
+                        }
+                        fmx_str_push_cstr(out, ") {\n    return (");
+                        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                        fmx_str_push_cstr(out, "){ .tag = ");
+                        emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                        fmx_str_push_cstr(out, "_Tag_");
+                        emit_tok_text(stream, src, out, vpos);
+                        fmx_str_push_cstr(out, ", .payload.");
+                        emit_tok_text(stream, src, out, vpos);
+                        fmx_str_push_cstr(out, " = { ");
+                        var j: i64 = 0;
+                        while j < fidx {
+                            if j > 0 { fmx_str_push_cstr(out, ", "); }
+                            fmx_str_push_cstr(out, ".f");
+                            fmx_str_push_i64(out, j);
+                            fmx_str_push_cstr(out, " = f");
+                            fmx_str_push_i64(out, j);
+                            j += 1;
+                        }
+                        fmx_str_push_cstr(out, " } };\n}\n");
+                    }
+                } else {
+                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE ");
+                    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                    fmx_str_push_cstr(out, " ");
+                    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                    fmx_str_push_cstr(out, "_");
+                    emit_tok_text(stream, src, out, vpos);
+                    fmx_str_push_cstr(out, "(void) {\n    return (");
+                    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                    fmx_str_push_cstr(out, "){ .tag = ");
+                    emit_mangled_name2(stream, src, out, name_pos, ta1, ta2);
+                    fmx_str_push_cstr(out, "_Tag_");
+                    emit_tok_text(stream, src, out, vpos);
+                    fmx_str_push_cstr(out, " };\n}\n");
+                }
+                vi += 1;
+            }
+        }
+    } else {
+        fmx_str_push_cstr(out, "\n};\n");
+    }
+    fmx_str_push_cstr(out, "\n");
+}
+
 fn emit_global_typed_var(
     v2: FcoreV2Module,
     stream: i64, src: i64,

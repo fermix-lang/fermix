@@ -191,7 +191,7 @@ fn scan_range_for_monos(
                             }
                             gi += 1;
                         }
-                    } else if fc2_is_dot_at(toks, after_rb) && fc2_is_lbrace_at(toks, after_rb + 1) && gs_count > 0 {
+                    } else if ((fc2_is_dot_at(toks, after_rb) && fc2_is_lbrace_at(toks, after_rb + 1)) || fc2_generic_enum_ctor_dot(toks, after_rb)) && gs_count > 0 {
                         let gs_idx: i64 = find_gstruct_in_arr(generic_structs, gs_count, toks, src, p);
                         if gs_idx >= 0 {
                             ms_count = record_mono_struct_entry(mono_structs, ms_count, generic_drops, gd_count, generic_structs, toks, src, gs_idx, ta1, ta2);
@@ -441,6 +441,26 @@ fn prescan_const_decl(
     return skip_extern_decl(toks, p + 1);
 }
 
+fn prescan_record_generic_type_hdr(
+    toks: i64,
+    name_pos: i64,
+    lb: i64,
+    generic_structs: i64,
+    inout gs_count: i64
+) -> bool using (FFI) {
+    if !fc2_is_generic_app_at(toks, name_pos) || !fc2_is_lbrace_at(toks, lb) {
+        return false;
+    }
+    let gtp1: i64 = name_pos + 2;
+    var gtp2: i64 = -1;
+    if fc2_is_comma_at(toks, name_pos + 3) && fc2_is_ident_at(toks, name_pos + 4) {
+        gtp2 = name_pos + 4;
+    }
+    fmx_ast_push(generic_structs, lb, name_pos, gtp1, gtp2);
+    gs_count += 1;
+    return true;
+}
+
 fn prescan_struct_item(
     toks: i64,
     src: i64,
@@ -451,22 +471,9 @@ fn prescan_struct_item(
     inout sd_count: i64
 ) -> i64 using (FFI) {
     let sname_pos: i64 = skip_struct_header(toks, src, p);
-    var is_gstruct: bool = false;
-    var gtp1: i64 = -1;
-    var gtp2: i64 = -1;
-    if fc2_is_generic_app_at(toks, sname_pos) {
-        is_gstruct = true;
-        gtp1 = sname_pos + 2;
-        if fc2_is_comma_at(toks, sname_pos + 3) && fc2_is_ident_at(toks, sname_pos + 4) {
-            gtp2 = sname_pos + 4;
-        }
-    }
     let lb: i64 = skip_to_lbrace(toks, sname_pos);
     if fc2_is_ident_at(toks, sname_pos) && fc2_is_lbrace_at(toks, lb) {
-        if is_gstruct {
-            fmx_ast_push(generic_structs, lb, sname_pos, gtp1, gtp2);
-            gs_count += 1;
-        } else {
+        if !prescan_record_generic_type_hdr(toks, sname_pos, lb, generic_structs, inout gs_count) {
             fmx_ast_push(struct_defs, 1, sname_pos, lb, 0);
             sd_count += 1;
         }
@@ -477,6 +484,8 @@ fn prescan_struct_item(
 fn prescan_enum_item(
     toks: i64,
     p: i64,
+    generic_structs: i64,
+    inout gs_count: i64,
     enum_defs: i64,
     inout ed_count: i64,
     payload_enums: i64,
@@ -485,8 +494,9 @@ fn prescan_enum_item(
     inout epr_count: i64
 ) -> i64 using (FFI) {
     let name_pos: i64 = p + 1;
-    let lb: i64 = p + 2;
+    let lb: i64 = skip_to_lbrace(toks, name_pos);
     if fc2_is_lbrace_at(toks, lb) {
+        let _is_g: bool = prescan_record_generic_type_hdr(toks, name_pos, lb, generic_structs, inout gs_count);
         fmx_ast_push(enum_defs, 1, name_pos, lb, 0);
         ed_count += 1;
         var scan: i64 = lb + 1;
@@ -1371,7 +1381,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
             continue;
         }
         if fc2_tok_eq_cstr(toks, src, p, "enum") {
-            p = prescan_enum_item(toks, p, enum_defs, inout ed_count, payload_enums, inout pe_count, enum_pay_ranges, inout epr_count);
+            p = prescan_enum_item(toks, p, generic_structs, inout gs_count, enum_defs, inout ed_count, payload_enums, inout pe_count, enum_pay_ranges, inout epr_count);
             continue;
         }
         if fc2_tok_eq_cstr(toks, src, p, "interface") {

@@ -10143,6 +10143,18 @@ fn fc2_extern_c_fn_declared(stream: i64, src: i64, name_pos: i64) -> bool using 
     return false;
 }
 
+fn fc2_generic_enum_ctor_dot(stream: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_dot_at(stream, pos) && fc2_is_ident_at(stream, pos + 1);
+}
+
+fn fc2_call_lparen_after(stream: i64, pos: i64) -> bool using (FFI) {
+    return fc2_is_lparen_at(stream, pos);
+}
+
+fn fc2_opt_comma_next(stream: i64, pos: i64) -> i64 using (FFI) {
+    return fc2_skip_opt_comma(stream, pos);
+}
+
 fn fc2_find_expr_end(toks: i64, pos: i64, stop_at_lbrace: bool) -> i64 using (FFI) {
     var p: i64 = pos;
     var par: i64 = 0;
