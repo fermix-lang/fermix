@@ -310,7 +310,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_facts.fmx": 0,
     "bootstrap/stage1/src/ir_intervals.fmx": 2,
     "bootstrap/stage1/src/prescan.fmx": 199,
-    "bootstrap/stage1/src/prescan_bounds.fmx": 40,
+    "bootstrap/stage1/src/prescan_bounds.fmx": 31,
     "bootstrap/stage1/src/prescan_generics.fmx": 149,
     "bootstrap/stage1/src/prescan_types.fmx": 431,
 }
