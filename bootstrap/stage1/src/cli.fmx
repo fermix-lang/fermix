@@ -130,6 +130,39 @@ fn derive_out_path_with_ext(in_path: str, ext: str) -> i64 using (FFI) {
     return out;
 }
 
+// Derive default output binary name from `<in_path>` basename, stripping `.fmx`.
+fn derive_default_bin_name(in_path: str) -> i64 using (FFI) {
+    let in_h: i64 = fmx_str_from_cstr(in_path);
+    let n: i64 = fmx_str_len(in_h);
+    var start: i64 = 0;
+    var i: i64 = n - 1;
+    while i >= 0 {
+        let b: i64 = fmx_str_byte_at(in_h, i);
+        if b == 47 || b == 92 {
+            start = i + 1;
+            break;
+        }
+        i -= 1;
+    }
+    var end: i64 = n;
+    if n - start >= 4 && fmx_str_byte_at(in_h, n - 4) == 46 && fmx_str_byte_at(in_h, n - 3) == 102 && fmx_str_byte_at(in_h, n - 2) == 109 && fmx_str_byte_at(in_h, n - 1) == 120 {
+        end = n - 4;
+    }
+    let out: i64 = fmx_str_new();
+    var j: i64 = start;
+    while j < end {
+        fmx_str_push_byte(out, fmx_str_byte_at(in_h, j));
+        j += 1;
+    }
+    if fmx_str_len(out) == 0 {
+        fmx_str_push_cstr(out, "a.out");
+    } else if cstr_eq(fermix_os_getenv("OS"), "Windows_NT") {
+        fmx_str_push_cstr(out, ".exe");
+    }
+    fmx_str_free(in_h);
+    return out;
+}
+
 fn tok_starts_with_test_(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if pos < 0 {
         return false;
@@ -267,7 +300,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "emit") {
-        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
+        puts("Usage: fermix emit [options] <in.fmx> <out.c>\n       fermix emit [options] <in.fmx> -o <out.c>\n       fermix emit --lib [options] <in.fmx> <out_prefix>\n\nEmit ISO C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proof obligations.\n\nOptions:\n  -o <out.c>                 Output C file path (or library prefix with --lib)\n  --lib                      Emit <out_prefix>.h and <out_prefix>.c library pair (default writes directly to <out.c> without appending .c)\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  --with-provenance          Prepend fermix-provenance metadata comment header\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit-lean") {
@@ -279,7 +312,7 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "build") {
-        puts("Usage: fermix build [options] <in.fmx> -o <out_bin>\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path\n  --emit-c                   Emit C source instead of compiling a binary\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix build [options] <in.fmx> [-o <out_bin>]\n       fermix build --emit-c [options] <in.fmx> [-o <out.c>]\n\nCompile a Fermix program using the ADR-08 cached C23 build pipeline.\n\nOptions:\n  -o <path>                  Output binary or C file path (default: <basename> without .fmx)\n  --emit-c                   Emit C source instead of compiling a binary\n  --keep-c                   Keep intermediate <out_bin>.c source file instead of using a temp directory\n  --std                      Link fermix_std C runtime\n  --static                   Link a static ELF binary (auto-detects musl-gcc or uses gcc -static)\n  --no-cache                 Bypass the ADR-08 build cache\n  --profile=<p>              Compilation profile: hosted|freestanding|audit|verify|library|kernel\n  --freestanding             Shorthand for --profile=freestanding\n  --trap=<mode>              Trap handler mode: hook (zero-stdio weak/registerable)\n  --backend=<name>           Codegen backend: c23|experimental-native|experimental-native-O0 (default: c23)\n  --c-std=<std>              Target C standard: c23|c11|c99|c89 (default: c23)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "run") {
@@ -2232,7 +2265,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     return 0;
 }
 
-fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, profile: i64, c_std: i64, fuel_limit: i64) -> i32 using (FFI) {
+fn build_file_to_bin_with_config_ex(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, keep_c: bool, profile: i64, c_std: i64, fuel_limit: i64) -> i32 using (FFI) {
     let c_buf: i64 = compile_file_to_c_buf_with_fuel(in_path, profile, c_std, fuel_limit);
     if c_buf == -2 {
         return 1;
@@ -2265,7 +2298,7 @@ fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, sta
         cache_bin = cache_entry_bin_path(cache_dir, hex_h);
         fmx_str_free(hex_h);
 
-        if cache_entry_exists(cache_bin) {
+        if !keep_c && cache_entry_exists(cache_bin) {
             let hit_rc: i32 = cache_copy_hit(cache_bin, out_bin);
             fmx_str_free(cache_bin);
             fmx_str_free(cache_dir);
@@ -2275,15 +2308,38 @@ fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, sta
         }
     }
 
+    var tmp_dir: i64 = -1;
     let c_path: i64 = fmx_str_new();
-    fmx_str_push_cstr(c_path, out_bin);
-    fmx_str_push_cstr(c_path, ".c");
+    if keep_c {
+        fmx_str_push_cstr(c_path, out_bin);
+        fmx_str_push_cstr(c_path, ".c");
+    } else {
+        tmp_dir = create_private_tmp_dir("fermix_build_", in_path);
+        if tmp_dir < 0 {
+            fmx_str_free(c_path);
+            fmx_str_free(c_buf);
+            fmx_str_free(flags_h);
+            if cache_bin >= 0 {
+                fmx_str_free(cache_bin);
+            }
+            if cache_dir >= 0 {
+                fmx_str_free(cache_dir);
+            }
+            return 4;
+        }
+        fmx_str_push_handle(c_path, tmp_dir);
+        fmx_str_push_cstr(c_path, "/out.c");
+    }
 
     let wr: i64 = fmx_file_write(fmx_str_as_cstr(c_path), c_buf);
     fmx_str_free(c_buf);
     fmx_str_free(flags_h);
     if wr != 0 {
         fmx_str_free(c_path);
+        if tmp_dir >= 0 {
+            remove_private_tmp_dir(tmp_dir);
+            fmx_str_free(tmp_dir);
+        }
         if cache_bin >= 0 {
             fmx_str_free(cache_bin);
         }
@@ -2314,6 +2370,10 @@ fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, sta
     let rc: i32 = fermix_os_exec(fmx_str_as_cstr(cmd));
     fmx_str_free(cmd);
     fmx_str_free(c_path);
+    if tmp_dir >= 0 {
+        remove_private_tmp_dir(tmp_dir);
+        fmx_str_free(tmp_dir);
+    }
 
     if rc == 0 && !no_cache && cache_dir >= 0 && cache_bin >= 0 {
         cache_store_entry(cache_dir, cache_bin, out_bin);
@@ -2326,6 +2386,10 @@ fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, sta
         fmx_str_free(cache_dir);
     }
     return rc;
+}
+
+fn build_file_to_bin_with_config(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, profile: i64, c_std: i64, fuel_limit: i64) -> i32 using (FFI) {
+    return build_file_to_bin_with_config_ex(in_path, out_bin, link_std, static_link, no_cache, false, profile, c_std, fuel_limit);
 }
 
 fn build_file_to_bin_ex(in_path: str, out_bin: str, link_std: bool, static_link: bool, no_cache: bool, fuel_limit: i64) -> i32 using (FFI) {
@@ -2544,6 +2608,16 @@ fn run_emit_cmd(argc: i64) -> i32 using (FFI) {
             i += 2;
             continue;
         }
+        if cstr_eq(arg, "-o") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "emit");
+                return 2;
+            }
+            out_path = fermix_os_argv(i + 1);
+            has_out = true;
+            i += 2;
+            continue;
+        }
         if cstr_eq(arg, "--lib") {
             lib_mode = true;
             i += 1;
@@ -2750,6 +2824,7 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
     var link_std: bool = false;
     var static_link: bool = false;
     var no_cache: bool = false;
+    var keep_c: bool = false;
     var emit_c: bool = false;
     var profile: i64 = PROFILE_HOSTED;
     var profile_explicit: bool = false;
@@ -2816,6 +2891,11 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
         }
         if cstr_eq(arg, "--no-cache") {
             no_cache = true;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--keep-c") {
+            keep_c = true;
             i += 1;
             continue;
         }
@@ -3041,6 +3121,10 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
             eprint_cli_err("option '--no-cache' is not supported with '--backend=experimental-native'", "", "", "build");
             return 2;
         }
+        if keep_c {
+            eprint_cli_err("option '--keep-c' is not supported with '--backend=experimental-native'", "", "", "build");
+            return 2;
+        }
         if has_profile {
             eprint_cli_err("option '--profile' is not supported with '--backend=experimental-native'", "", "", "build");
             return 2;
@@ -3064,8 +3148,17 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
         return rc;
     }
     if !has_out {
-        eprint_cli_err("missing required option '-o <out_bin>' for 'build'", "", "", "build");
-        return 2;
+        let derived_bin: i64 = derive_default_bin_name(in_path);
+        var brc: i32 = 0;
+        if backend == 1 {
+            brc = build_file_to_native_bin(in_path, fmx_str_as_cstr(derived_bin), true);
+        } else if backend == 2 {
+            brc = build_file_to_native_bin(in_path, fmx_str_as_cstr(derived_bin), false);
+        } else {
+            brc = build_file_to_bin_with_config_ex(in_path, fmx_str_as_cstr(derived_bin), link_std, static_link, no_cache, keep_c, profile, c_std, fuel_limit);
+        }
+        fmx_str_free(derived_bin);
+        return brc;
     }
 
     if backend == 1 {
@@ -3074,7 +3167,7 @@ fn run_build_cmd(argc: i64) -> i32 using (FFI) {
     if backend == 2 {
         return build_file_to_native_bin(in_path, out_bin, false);
     }
-    return build_file_to_bin_with_config(in_path, out_bin, link_std, static_link, no_cache, profile, c_std, fuel_limit);
+    return build_file_to_bin_with_config_ex(in_path, out_bin, link_std, static_link, no_cache, keep_c, profile, c_std, fuel_limit);
     }
     return 0;
 }
