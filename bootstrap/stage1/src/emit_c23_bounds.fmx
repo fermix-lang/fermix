@@ -99,7 +99,7 @@ fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> 
     var eid_raw: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, pos + 1048576, 0, inout eid_raw, 0, 0);
     let e: ExprId = expr_id_new(eid_raw);
-    let is_slit: bool = expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_STRUCT_LIT && fc2_expr_aux(m, e) == pos;
+    let is_slit: bool = np > pos && expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_STRUCT_LIT && fc2_expr_aux(m, e) == pos;
     if !is_slit {
         fc2_module_free(m);
         return false;
