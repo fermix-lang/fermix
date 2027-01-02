@@ -170,7 +170,7 @@ fn submit_read(
 - **Capability Set Aliases (E4):** Reusable capability bundles are declared without new keywords via `type KernelCaps = using(Mem, Asm, FFI);` (and may compose other capability aliases such as `type BareMetal = using(Mem, Asm); type Kernel = using(BareMetal, FFI);`). Expanding aliases inside `using(...)` preserves full `E2007`/`E5002` capability checking and call-graph propagation.
 - **Unused Capability Strict Enforcement (`E2008`):** Every function/subscript that declares `using(...)` must consume each declared capability in its body or transitive call subtree (including expanded capability aliases). Any declared capability that is never used is always rejected at compile time with `E2008` plus a `hint:` naming the redundant capability/capabilities to remove; Fermix provides no global relaxed-mode opt-out.
 - **Escaping `sink fn` Capture Boxing & Contravariant Capabilities (`E2001`):** Escaping `sink fn` closures with captures are heap-boxed only when the enclosing function declares `using(Alloc)` (including `IO`, `FsCap`, and `NetCap` capability tracking); missing `Alloc` is rejected in hosted and freestanding profiles rather than silently dropping captures. Capabilities required by `sink` parameters/local `Drop` values, closure-level `using(...)` clauses, and generic `impl` methods dispatched through `dyn Interface` must be declared by the enclosing function or covered contravariantly by the interface method or `dyn Interface using(...)` clause.
-- **Unified Closures (Non-Escaping Stack & Escaping `sink fn`, E2):** Both stack closures and escaping owned closures share one unified syntax: `fn(params) [-> R] [using(...)] (=> expr | { ... })` for non-escaping stack closures and `sink [captures] fn(params) [-> R] [using(...)] (=> expr | { ... })` for escaping owned closures. Empty parameter lists are written `fn()`, single-expression bodies use `=> expr`, block bodies use `{ ... }`, and omitting `-> R` is equivalent to `-> unit` (`-> ()` accepted as an empty-tuple compatibility spelling). Non-escaping stack closures (including arbitrarily nested closures lowered in post-order through F-Core) capture outer locals and enclosing closure parameters by MVS value snapshot into a stack-allocated environment fat pointer (`FmxClosure`) with zero heap allocation and zero `'a` lifetime annotations; returning a stack closure, storing `fn(...)` in a `struct` field, or capturing `inout`/slice/fixed-array bindings by value is rejected with `E1004`. Malformed closure expressions and unsupported pipe closures (`|x| ...`) are rejected at `check` time with `E1007`.
+- **Unified Closures (Non-Escaping Stack & Escaping `sink fn`, E2):** Both stack closures and escaping owned closures share one unified syntax: `fn(params) [-> R] [! E] [using(...)] (=> expr | { ... })` for non-escaping stack closures and `sink [captures] fn(params) [-> R] [! E] [using(...)] (=> expr | { ... })` for escaping owned closures. Empty parameter lists are written `fn()`, single-expression bodies use `=> expr`, block bodies use `{ ... }`, and omitting `-> R` is equivalent to `-> unit` (`-> ()` accepted as an empty-tuple compatibility spelling). Non-escaping stack closures (including arbitrarily nested closures lowered in post-order through F-Core) capture outer locals and enclosing closure parameters by MVS value snapshot into a stack-allocated environment fat pointer (`FmxClosure`) with zero heap allocation and zero `'a` lifetime annotations; returning a stack closure, storing `fn(...)` in a `struct` field, or capturing `inout`/slice/fixed-array bindings by value is rejected with `E1004`. Malformed closure expressions and unsupported pipe closures (`|x| ...`) are rejected at `check` time with `E1007`.
 
 ### 3.5.1 Method-Call Syntax (`.inout.` / `.sink.`, E2 Option A)
 Fermix supports strictly left-associative postfix method-call syntax on receiver expressions. Method calls bind **exclusively** to methods declared by an `impl` block or an `interface` (including generic `where T: Interface` and `dyn Interface` dispatch); they never fall back to free-function name concatenation (zero C23 backend or ABI overhead):
@@ -185,6 +185,15 @@ Fermix supports strictly left-associative postfix method-call syntax on receiver
 - **Legacy `<type>_<method>` free-function concat sugar is retired (`#833`):** a method call whose receiver has no matching `impl`/interface method is rejected at `check` time with `E1007` (`legacy \`<Type>_<method>\` concatenated free-function method-call sugar is retired`) and a `help:` fix-it hint naming the `impl <Type> { fn <method>(...) }` declaration or direct free-function call. The former `Vec[T]` + `push` -> `vec_push`, `HashMap[K, V]` + `put` -> `hashmap_put`, `StrView` + `len` -> `strview_len` fallback is removed; call the free functions directly (e.g., `vec_push(inout v, x)`, `vec_len(v)`, `hashmap_get(m, k)`) or declare an `impl`/`interface` method.
 - Omitting a required `.inout.` or `.sink.` receiver mode on a mutating/consuming method, or supplying `.inout.` / `.sink.` to a method whose receiver parameter is not `inout` / `sink`, is rejected with a deterministic `E1007` diagnostic.
 - Generic type-parameter receivers bound by an interface (`where T: Interface`) and `dyn Interface` receivers dispatch through interface vtables and are unaffected by the concat retirement.
+
+### 3.5.2 Pure Math Operator Overloading (`E1006`)
+Fermix permits **pure, value-type-only operator overloading** for a fixed set of predefined mathematical, bitwise, and comparison operators—without custom operator tokens, precedence overrides, or hidden side effects:
+- **Supported operators:** binary arithmetic `+` (`add`), `-` (`sub`), `*` (`mul`), `/` (`div`), `%` (`rem`); unary negation `-` (`neg`); binary bitwise `&` (`and`), `|` (`or`), `^` (`xor`); and binary comparisons `==` (`eq`), `!=` (`ne`), `<` (`lt`), `<=` (`le`), `>` (`gt`), `>=` (`ge`). Overloads are declared inside an inherent `impl Type { ... }` or `impl Interface for Type { ... }` block.
+- **Hard purity & value-type invariants (enforced at `check` time with `E1006`):**
+  - Target and operand types must be inline value types; duplicate overloads for the same `(Type, op)` pair are rejected.
+  - All parameters must be passed strictly by value (no `inout` or `sink` modes); binary operators take exactly 2 parameters and unary `neg` takes exactly 1.
+  - Operator implementations must be **strictly pure**: declaring any `using(...)` capability (such as `Alloc`, `IO`, or `Mem`) is rejected with `E1006`.
+  - Arithmetic and bitwise operators must return the declaring value type; comparison operators must return `bool`.
 
 ### 3.6 Register Error Returns (`! ErrorType`)
 Functions that can fail declare `! ErrorType` immediately after the return type (canonically `-> unit ! ErrorType`, or after the parameter list when returning `unit`; `-> () ! ErrorType` is accepted as an empty-tuple compatibility spelling for ABI v1.0.0):
@@ -582,7 +591,7 @@ TypeExpr       = "*" [ "var" ] TypeExpr
                | TypePath ;
 
 OwnedClosureType = "sink" "fn" "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] ")"
-                   [ "->" TypeExpr ] [ UsingClause ] ;
+                   [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ] ;
 
 FnTypeParam    = [ ParamMode ] TypeExpr ;
 TypePath       = Ident { "." Ident } [ "[" TypeArg { "," TypeArg } [ "," ] "]" ] ;
@@ -600,7 +609,7 @@ Stmt           = LetStmt
                | ";" ;
 
 LetStmt        = "let" Pattern [ ":" TypeExpr ] "=" Expr [ "else" Block ] ";" ; (* `else` block must diverge: `return`, `break`, `continue`, or `fail` *)
-VarStmt        = "var" Ident [ ":" TypeExpr ] "=" Expr ";" ;
+VarStmt        = "var" Ident [ ":" TypeExpr ] "=" Expr ";" ; (* intentionally restricted to a single mutable Ident; use `let` for pattern destructuring *)
 DeferStmt      = ( "defer" | "errdefer" ) ( Block | Expr ";" ) ;
 GhostStmt      = "ghost" ( LetStmt | Block | "assert" Expr ";" )
                | "observe" Expr ";" ;
@@ -652,10 +661,10 @@ RawExpr          = "raw" "(" Ident { "," Ident } [ "," ] ")" Block ;
 LoopExpr         = "loop" [ "(" "max" "=" Expr ")" ] Block ;
 ParallelExpr     = "parallel" Block ;
 ClosureExpr      = "fn" "(" [ Param { "," Param } [ "," ] ] ")"
-                   [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
+                   [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 OwnedClosureExpr = "sink" [ "[" Ident { "," Ident } [ "," ] "]" ]
                    "fn" "(" [ Param { "," Param } [ "," ] ] ")"
-                   [ "->" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
+                   [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
 YieldExpr      = "yield" [ "inout" ] Expr ;
 CallArg        = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is removed and hard-rejected pre-1.0; plain `x` is canonical *)
 WithExpr       = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
