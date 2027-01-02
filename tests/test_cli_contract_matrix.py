@@ -116,7 +116,7 @@ class CliContractMatrixTests(unittest.TestCase):
 
         bad = self.work / "bad.fmx"
         bad.write_text(
-            "module bad_cli;\nfn main() -> i32 { let x: i64 = true; return x; }\n",
+            "module bad_cli;\nfn main() -> i32 { let x: i64 = 1; return x; }\n",
             encoding="utf-8",
         )
         bad_json = _run(self.stage1, ["check", "--format=json", str(bad)])
