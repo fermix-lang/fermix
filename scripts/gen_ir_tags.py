@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify 100% parity between schema, source .fmx files, and generated file(s)",
+        help="Verify 100%% parity between schema, source .fmx files, and generated file(s)",
     )
     parser.add_argument(
         "--lean-out",
