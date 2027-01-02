@@ -40,7 +40,7 @@ The following boundaries are permanently sealed for the Fermix 1.x line and MUST
 
 ## 1. Design Principles
 
-1. **Strict Context-Free Grammar (LL(2) Dot-Disambiguation + Pratt Expressions):** Every syntactic form is unambiguous without symbol-table feedback. Type parameters and generic arguments use `[T, U]` in declaration/type positions and `.[T, U]` in expression positions (ADR-11), eliminating `< >` shift/comparison ambiguity and distinguishing `f.[T](x)` from array/slice indexing `f[i]` with 2-token lookahead. Struct literals use `Type.{ ... }` (or contextually typed `.{ ... }`), deliberately disambiguating struct construction from block openers in control flow (`if x { ... }`, `while cond { ... }`, `match val { ... }`) without needing parser state like `allow_struct` or symbol-table feedback.
+1. **Deterministic Context-Free Grammar (LL(2) Core + Bounded LL(3) Fixed Prefixes + Pratt Expressions):** Every syntactic form is unambiguous without symbol-table feedback (save for the documented semantic disambiguation of `TypeArg = TypeExpr | Expr` in Section 4). The core grammar is LL(2), while fixed-prefix declarations such as `extern "C" fn` vs. `extern "C" static` use bounded LL(3) lookahead rather than awkward boilerplate. Type parameters and generic arguments use `[T, U]` in declaration/type positions and `.[T, U]` in expression positions (ADR-11), eliminating `< >` shift/comparison ambiguity and distinguishing `f.[T](x)` from array/slice indexing `f[i]` with 2-token lookahead. Struct literals use `Type.{ ... }` (or contextually typed `.{ ... }`), deliberately disambiguating struct construction from block openers in control flow (`if x { ... }`, `while cond { ... }`, `match val { ... }`) without needing parser state like `allow_struct` or symbol-table feedback.
 2. **No Black-Box Macros:** Fermix has no C preprocessor, token-tree macros, or procedural macros. Metaprogramming is expressed solely through fuel-bounded typed `comptime` functions, `comptime` blocks/control flow, and lexical built-in intrinsics (`@name(...)`).
 3. **Zero Lifetime Annotations (`'a`-free) with Complete Resource Safety:** Memory safety is enforced through **Mutable Value Semantics (MVS)**, non-escaping `inout` projections, non-escaping `subscript`/`yield` borrowed views (ADR-03), explicit `sink` ownership transfer, deterministic LIFO `Drop` + `defer` + `@must_use` (ADR-01), and scoped capability arenas.
 4. **Definition-Site Generic Verification:** Generic functions, structs, and enums are type-checked against their declared `where T: Interface` bounds **before** monomorphization (ADR-02), ensuring library code is independently checkable without instantiation-site template noise.
@@ -62,7 +62,10 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 
 ### 2.2 Keywords
 **Reserved keywords:**
-`abi`, `as`, `async`, `await`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `dyn`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
+`abi`, `as`, `async`, `await`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `dyn`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `orelse`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
+
+**Contextual keywords:**
+`assert`, `max` *(recognized only in fixed syntactic positions: `ghost assert expr;` and `loop(max = expr)`; usable as ordinary identifiers elsewhere)*
 
 > Note: `in` remains a reserved keyword for `for x in iter` loops; its legacy use as a parameter passing-mode modifier is removed and hard-rejected in favor of unified `x: T` (Route A, §3.1).
 
@@ -286,7 +289,7 @@ Fermix enforces spatial, temporal, and concurrency safety across three lines of 
   - Module-level `@global_asm("...")` (or multiline `\\` assembly literal, optionally wrapped in top-level `raw(Asm) { ... }` or `comptime { ... }` and with optional `using (Asm)`) emits file-scope `__asm__("...");` in C source files (omitted from `.h` headers).
   - `@global_asm(...)` accepts a single template argument with no operand clauses (`E1006`), is forbidden inside function bodies (`E1006`), and top-level `raw(...)` wrappers around `@global_asm` must specify `Asm` (`E2007`).
 - **Stage-1 Ergonomic Expressiveness (Tagged Enums, Range/Slice `for`-Loops, Shorthand & Tuples):**
-  - **Tagged `enum` Payloads & Exhaustive `match` Destructuring:** `enum` declarations support mixed unit, tuple (`Key(u32)`, `Pair(i64, i64)`), and struct (`Mouse { x: i32, y: i32 }`) variants lowered to C23 tagged unions (`enum Name_Tag` + `struct Name { enum Name_Tag tag; union { ... } payload; }`), preserving pure unit-enum ABI layout unchanged. Canonical `Enum.Variant` construction (`Event.Key(code)`, `Input.Mouse.{ x, y }`) and `match` destructuring (`Event.Key(code)`, `Input.Mouse { x, y }`, `Input.Scroll { dx: sx, dy: _ }`, `_`) are verified for exhaustiveness (`E3005`); legacy `::` paths and dotless struct/variant construction (`Type { ... }`, `Enum.Variant { ... }`) are rejected under strict LL(2) (`E1005`).
+  - **Tagged `enum` Payloads & Exhaustive `match` Destructuring:** `enum` declarations support mixed unit, tuple (`Key(u32)`, `Pair(i64, i64)`), and struct (`Mouse { x: i32, y: i32 }`) variants lowered to C23 tagged unions (`enum Name_Tag` + `struct Name { enum Name_Tag tag; union { ... } payload; }`), preserving pure unit-enum ABI layout unchanged. Canonical `Enum.Variant` construction (`Event.Key(code)`, `Input.Mouse.{ x, y }`) and `match` destructuring (`Event.Key(code)`, `Input.Mouse { x, y }`, `Input.Scroll { dx: sx, dy: _ }`, `_`) are verified for exhaustiveness (`E3005`); legacy `::` paths and dotless struct/variant construction (`Type { ... }`, `Enum.Variant { ... }`) are rejected under the LL(2) core + bounded LL(3) grammar (`E1005`).
   - **Range & Collection `for`-Loops with BCE Proof Propagation:** `for i in lo..hi` (exclusive), `for i in lo..=hi` (inclusive), `for item in coll`, and `for (i, item) in coll` (over slices `[T]` and fixed arrays `[T; N]`) propagate proven `0 <= i < len` / `0 <= i <= C` index facts into the loop body to eliminate redundant `fmx_idx_check` runtime bounds traps.
   - **Safe Bulk Slice Intrinsics (`@copy_slice`, `@move_slice`, `@fill_slice`):** `@copy_slice(inout dst, dst_off, src, src_off, len)`, `@move_slice(inout dst, dst_off, src, src_off, len)`, and `@fill_slice(inout dst, dst_off, len, val)` perform a single overflow-safe entry bounds check (`off >= 0 && len >= 0 && off <= slice.len && len <= slice.len - off`, trapping with `FMX_TRAP_OOB` on violation) and lower to freestanding-safe `__builtin_memcpy` / `__builtin_memmove` / `__builtin_memset` (or auto-vectorizable scalar fill loop) with zero libc dependency. Checker enforces exact arity (`E1007`) and mutable `inout` destination (`E1007`/`E1008`).
   - **Dominated Interval-Guard BCE:** Enclosing `if` guards (`base + n <= slice.len`, `n + base <= slice.len`, `base <= slice.len && n <= slice.len - base`) and early-exit guards (`if base + n > slice.len { return/fail/break; }`) with non-negative `base` propagate interval bounds into dominated `for i in 0..n` and bounded `while i < n` loops, eliminating `fmx_idx_check` on `slice[base + i]` / `slice[i + base]` whenever `base`, `n`, and `i` are unmutated inside the loop.
@@ -488,6 +491,9 @@ Fermix establishes **Vector Length Agnostic (VLA) SIMD** as its canonical, first
 ## 4. Formal Context-Free Grammar (EBNF)
 
 ```ebnf
+(* Grammar contract: LL(2) core + bounded LL(3) fixed prefixes (e.g., `extern "C" fn` vs.
+   `extern "C" static`), zero symbol-table feedback for parsing, except `TypeArg` which uses
+   syntax-level unified wide parsing with semantic disambiguation (documented below). *)
 SourceFile     = [ ModuleDecl ] { ImportDecl } { Item } EOF ;
 
 ModuleDecl     = [ "export" ] "module" Ident { "." Ident } [ "abi" "(" StringLit ")" ] [ "resilient" ] ";" ;
@@ -503,8 +509,7 @@ AttributeArg   = Ident | IntLit | StringLit | Expr ;
    and dot-qualified vendor extension attributes (@vendor.attr(...), per Section 0.1 and 10.2). *)
 Visibility     = "pub" | "export" [ "abi" "(" StringLit ")" | StringLit ] ;
 
-ItemBody       = ExternFnDecl
-               | ExternStaticDecl
+CoreItemBody   = ExternDecl
                | StaticVarDecl
                | GhostFnDecl
                | FnDecl
@@ -514,12 +519,14 @@ ItemBody       = ExternFnDecl
                | InterfaceDecl
                | ImplDecl
                | TypeAliasDecl
-               | ConstDecl
+               | ConstDecl ;
+ItemBody       = CoreItemBody
                | "comptime" Block ;
+LocalItem      = { Attribute } [ Visibility ] CoreItemBody ;
 
-(* Declarations *)
-ExternFnDecl     = "extern" StringLit FnDecl ;
-ExternStaticDecl = "extern" StringLit "static" [ "var" ] Ident ":" TypeExpr ";" ;
+(* Declarations — `ExternDecl` is left-factored with a bounded LL(3) fixed prefix
+   after `extern StringLit` (`fn` / `async` / `comptime` vs. `static`). *)
+ExternDecl       = "extern" StringLit ( FnDecl | "static" [ "var" ] Ident ":" TypeExpr ";" ) ;
 StaticVarDecl    = "static" "var" Ident ":" TypeExpr [ "=" Expr ] ";" ;
 GhostFnDecl      = "ghost" FnDecl ;
 
@@ -573,7 +580,8 @@ InterfaceDecl  = "interface" Ident [ GenericParams ]
                  [ WhereClause ]
                  "{" { Item } "}" ;
 
-ImplDecl       = "impl" [ GenericParams ] [ TypeExpr "for" ] TypeExpr [ WhereClause ]
+(* Left-factored `ImplDecl`: parses the first `TypeExpr` once and commits to trait impl iff followed by `"for"`. *)
+ImplDecl       = "impl" [ GenericParams ] TypeExpr [ "for" TypeExpr ] [ WhereClause ]
                  "{" { Item } "}" ;
 
 TypeAliasDecl  = [ "comptime" ] "type" Ident [ GenericParams ] [ "=" ( UsingClause | TypeExpr ) ] ";" ;
@@ -586,6 +594,7 @@ TypeExpr       = "*" [ "var" ] TypeExpr
                | OwnedClosureType
                | "fn" "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] ")"
                  [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ]
+               | "dyn" TypePath
                | "Type"
                | "Never"
                | TypePath ;
@@ -595,16 +604,22 @@ OwnedClosureType = "sink" "fn" "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] "
 
 FnTypeParam    = [ ParamMode ] TypeExpr ;
 TypePath       = Ident { "." Ident } [ "[" TypeArg { "," TypeArg } [ "," ] "]" ] ;
+(* Disambiguation contract for `TypeArg`: `[T]`, `(T)`, and `Ident` overlap syntactically
+   between `TypeExpr` and const-generic `Expr`. The grammar specifies a syntax-level unified
+   wide parse; the type checker resolves each argument to a type or compile-time value using
+   the callee/type declaration's `GenericParams` signature (no pure CFG LL(k) claim is made
+   for `TypeArg`). *)
 TypeArg        = TypeExpr | Expr ;
 
-(* Statements *)
+(* Statements — `LocalItem` excludes `"comptime" Block` so block-local `comptime { ... }`
+   parses unambiguously through `ExprStmt`. *)
 Block          = "{" { Stmt } [ Expr ] "}" ;
 Stmt           = LetStmt
                | VarStmt
                | ConstDecl
                | DeferStmt
                | GhostStmt
-               | Item
+               | LocalItem
                | ExprStmt
                | ";" ;
 
@@ -638,11 +653,13 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
                         With, Comptime, Raw, Parallel, ClosureExpr, Continue, @builtin(args)
 *)
 
-(* Struct literals and explicit generic call arguments are strictly LL(2) context-free
+(* Struct literals and explicit generic call arguments use LL(2) dot-disambiguation
    (no `allow_struct` parser state and no symbol-table feedback):
-   `.` before `{` separates `Foo.{ a: 1 }` / `Foo.[T].{ a: 1 }` / `.{ a: 1 }` from block openers
-   (`if x { ... }`), and `.` before `[` separates `fn.[T](x)` from indexing `arr[i]`. *)
-(* Normative single canonical spelling (pre-1.0, LL(2)):
+   after `Path`, `.` factors cleanly across `.` `{` (`StructLit`), `.` `[` (`TypeArgs`,
+   which may itself precede `.` `{` or `(`), and `.` `Ident` (field/variant/method access).
+   This separates `Foo.{ a: 1 }` / `Foo.[T].{ a: 1 }` / `.{ a: 1 }` from block openers
+   (`if x { ... }`), and `fn.[T](x)` from indexing `arr[i]`. *)
+(* Normative single canonical spelling (pre-1.0, LL(2) core + bounded LL(3) fixed prefixes):
    each construct has one canonical spelling; alternate spellings are rejected by the frontend.
    In particular: `orelse` (not `??`), `Point.{ ... }` (not `Point { ... }`),
    plain `x: T` (not retired `in x: T` or `f(in x)`), `var x` (not `let mut x`),
@@ -652,10 +669,27 @@ TypeArgs       = "." "[" TypeArg { "," TypeArg } [ "," ] "]" ;
 StructLit      = [ Path [ TypeArgs ] ] "." "{" [ FieldInit { "," FieldInit } [ "," ] ] "}" ;
 FieldInit      = Ident [ ":" Expr ] ;
 BuiltinCall    = "@" Ident [ TypeArgs ] [ "(" [ CallArg { "," CallArg } [ "," ] ] ")" ] ;
+Literal        = IntLit | FloatLit | CharLit | StringLit | "true" | "false" ;
+PostfixOp      = "." "await"
+               | "." "inout" "." Ident [ TypeArgs ] "(" [ CallArg { "," CallArg } [ "," ] ] ")"
+               | "." "sink" "." Ident [ TypeArgs ] "(" [ CallArg { "," CallArg } [ "," ] ] ")"
+               | "." Ident [ TypeArgs ] [ "(" [ CallArg { "," CallArg } [ "," ] ] ")" ]
+               | TypeArgs
+               | "[" Expr "]"
+               | "(" [ CallArg { "," CallArg } [ "," ] ] ")"
+               | "?" ;
 
+ControlFlowExpr  = "return" [ Expr ]
+                 | "fail" Expr
+                 | "break" [ Expr ]
+                 | "continue" ;
+CatchExpr        = Expr "catch" [ Ident "=>" ] ( Block | Expr ) ;
 IfExpr           = "if" ( "let" Pattern "=" Expr | Expr ) Block
                    [ "else" ( IfExpr | Block ) ] ;
 WhileExpr        = "while" ( "let" Pattern "=" Expr | Expr ) Block ;
+ForExpr          = "for" Pattern "in" Expr Block ;
+MatchExpr        = "match" Expr "{" { MatchArm } "}" ;
+MatchArm         = Pattern [ "if" Expr ] "=>" ( Block | Expr [ "," ] ) ;
 OrelseExpr       = Expr "orelse" ( Expr | Block ) ;
 RawExpr          = "raw" "(" Ident { "," Ident } [ "," ] ")" Block ;
 LoopExpr         = "loop" [ "(" "max" "=" Expr ")" ] Block ;
@@ -665,14 +699,19 @@ ClosureExpr      = "fn" "(" [ Param { "," Param } [ "," ] ] ")"
 OwnedClosureExpr = "sink" [ "[" Ident { "," Ident } [ "," ] "]" ]
                    "fn" "(" [ Param { "," Param } [ "," ] ] ")"
                    [ "->" TypeExpr ] [ "!" TypeExpr ] [ UsingClause ] ( "=>" Expr | Block ) ;
-YieldExpr      = "yield" [ "inout" ] Expr ;
-CallArg        = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is removed and hard-rejected pre-1.0; plain `x` is canonical *)
-WithExpr       = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
-WithBinding    = [ "inout" ] [ Ident "=" ] Expr ;
+YieldExpr        = "yield" [ "inout" ] Expr ;
+CallArg          = [ "inout" | "sink" ] Expr ; (* legacy `in` call-site modifier is removed and hard-rejected pre-1.0; plain `x` is canonical *)
+WithExpr         = "with" "(" WithBinding { "," WithBinding } [ "," ] ")" Block ;
+(* Disambiguation contract for `WithBinding`: inside `with(...)` parentheses, a leading
+   `Ident "="` commits unambiguously (LL(2)) to a named capability binding (`with(c = ctr)`)
+   rather than an assignment expression; moving assignment out of arbitrary `Expr` into `Stmt`
+   is tracked as a post-doc cleanup under #1403 without breaking existing `.fmx` code here. *)
+WithBinding      = [ "inout" ] [ Ident "=" ] Expr ;
 
 (* Patterns *)
 Pattern        = SinglePat { "|" SinglePat } ;
 SinglePat      = "_"
+               | "inout" Ident
                | Literal [ ( ".." | "..=" ) Literal ]
                | "(" [ Pattern { "," Pattern } [ "," ] ] ")"
                | Ident { "." Ident } [ "(" [ Pattern { "," Pattern } [ "," ] ] ")"
