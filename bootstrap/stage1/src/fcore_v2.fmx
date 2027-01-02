@@ -4957,6 +4957,13 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
         si += 1;
     }
 
+    // Intern default scalar TypeIds before the declaration loop so top-level
+    // `const`, `@embed`, and generic-struct expressions never emit `type[-1]`.
+    let a_i64: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_I64, 0, 0);
+    m.default_i64_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_i64, 0);
+    let a_bool: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_BOOL, 0, 0);
+    m.default_bool_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_bool, 0);
+
     // 2. Materialize Table 2 (Function Signatures), Table 4 (Global Data), P6 attrs, and unified decls in declaration order.
     var p: i64 = 0;
     var pending_export: bool = false;
@@ -5442,10 +5449,6 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     }
     fmx_ast_free(pending_attrs);
 
-    let a_i64: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_I64, 0, 0);
-    m.default_i64_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_i64, 0);
-    let a_bool: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_BOOL, 0, 0);
-    m.default_bool_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_bool, 0);
     fc2_scan_tokens(inout m, inout amod, toks, src, ctx);
     free_abi_module(amod);
 

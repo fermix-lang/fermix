@@ -3903,6 +3903,10 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
         return 4;
     }
 
+    let err_log: i64 = fmx_str_new();
+    fmx_str_push_handle(err_log, tmp_bin);
+    fmx_str_push_cstr(err_log, ".err");
+
     let cc: str = resolve_cc_compiler();
     let c_std_flag: str = resolve_c23_std_flag(cc);
     let cmd: i64 = fmx_str_new();
@@ -3919,16 +3923,37 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     }
     fmx_str_push_cstr(cmd, " -o ");
     shell_push_quoted_handle(cmd, tmp_bin);
+    if json_mode {
+        fmx_str_push_cstr(cmd, " >");
+        shell_push_quoted_handle(cmd, err_log);
+        fmx_str_push_cstr(cmd, " 2>&1");
+    }
 
     let comp_rc: i32 = fermix_os_exec(fmx_str_as_cstr(cmd));
     fmx_str_free(cmd);
     if comp_rc != 0 {
+        if json_mode {
+            let err_buf: i64 = fmx_file_read(fmx_str_as_cstr(err_log));
+            let jout: i64 = fmx_str_new();
+            fmx_str_push_cstr(jout, "{\"total\":0,\"passed\":0,\"failed\":0,\"tests\":[],\"error\":\"compile_failed\",\"exit_code\":");
+            fmx_str_push_i64(jout, comp_rc as i64);
+            fmx_str_push_cstr(jout, ",\"stderr\":\"");
+            if err_buf >= 0 {
+                emit_json_escaped_range(err_buf, jout, 0, fmx_str_len(err_buf));
+                fmx_str_free(err_buf);
+            }
+            fmx_str_push_cstr(jout, "\"}");
+            puts(fmx_str_as_cstr(jout));
+            fmx_str_free(jout);
+        }
+        fmx_str_free(err_log);
         remove_private_tmp_dir(tmp_dir);
         fmx_str_free(c_path);
         fmx_str_free(tmp_bin);
         fmx_str_free(tmp_dir);
         return comp_rc;
     }
+    fmx_str_free(err_log);
 
     let run_rc: i32 = exec_quoted_bin(tmp_bin);
 
