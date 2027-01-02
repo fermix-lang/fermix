@@ -507,7 +507,7 @@ pub struct FcoreV2Module {
     // Unified function/method header table (covers top-level, generic, impl, and iface default methods)
     // fn_hdr_a[id]: (name_pos, lparen_pos, after_params, flags)
     // fn_hdr_b[id]: (res_ok, res_err, ret_tuple_pos, body_pos)
-    // fn_hdr_c[id]: (body_end_or_neg1, has_block_body, 0, 0)
+    // fn_hdr_c[id]: (body_end_or_neg1, has_block_body, after_using, 0)
     pub fn_hdr_a: IrTableHandle,
     pub fn_hdr_b: IrTableHandle,
     pub fn_hdr_c: IrTableHandle,
@@ -2636,6 +2636,11 @@ fn fc2_fn_hdr_has_block_body(m: FcoreV2Module, hi: i64) -> bool using (FFI) {
     return fmx_ast_a(m.fn_hdr_c, hi) != 0;
 }
 
+fn fc2_fn_hdr_after_using(m: FcoreV2Module, hi: i64) -> i64 using (FFI) {
+    if hi < 0 || hi >= m.n_fn_hdrs { return -1; }
+    return fmx_ast_b(m.fn_hdr_c, hi);
+}
+
 fn fc2_find_fn_body_blk(m: FcoreV2Module, name_pos: i64) -> i64 using (FFI) {
     var i: i64 = 0;
     while i < m.n_fn_body_blks {
@@ -2792,7 +2797,8 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
         }
     }
     let after_ret: i64 = skip_fn_ret(toks, src, after_params);
-    let bp: i64 = skip_where_clause(toks, src, skip_using_clause(toks, src, after_ret));
+    let after_using: i64 = skip_using_clause(toks, src, after_ret);
+    let bp: i64 = skip_where_clause(toks, src, after_using);
     if tok_is_kw(toks, src, after_ret, "using") {
         flags = flags | FC2_FNHDR_HAS_USING;
     }
@@ -2819,7 +2825,7 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
     let id: i64 = m.n_fn_hdrs;
     fmx_ast_push(m.fn_hdr_a, name_pos, lparen_pos, after_params, flags);
     fmx_ast_push(m.fn_hdr_b, res_ok, res_err, ret_tuple_pos, bp);
-    fmx_ast_push(m.fn_hdr_c, hdr_body_end, has_blk, 0, 0);
+    fmx_ast_push(m.fn_hdr_c, hdr_body_end, has_blk, after_using, 0);
     m.n_fn_hdrs += 1;
     m.fn_tables_sealed = false;
     return id;

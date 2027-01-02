@@ -606,6 +606,7 @@ fn emit_fn_sig_full_2_lib(
     let hdr_id: i64 = fc2_record_fn_hdr(inout v2_sig, stream, src, name_pos);
     let lparen_pos: i64 = if hdr_id >= 0 { fc2_fn_hdr_lparen(v2_sig, hdr_id) } else { name_pos };
     let after_params: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_params(v2_sig, hdr_id) } else { lparen_pos };
+    let after_using: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_using(v2_sig, hdr_id) } else { after_params };
     let ret_is_arrow: bool = hdr_id >= 0 && fc2_fn_hdr_has_ret(v2_sig, hdr_id);
     let ret_is_inout: bool = hdr_id >= 0 && fc2_fn_hdr_is_inout_ret(v2_sig, hdr_id);
     let res_ok: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_ok(v2_sig, hdr_id) } else { -1 };
@@ -616,15 +617,11 @@ fn emit_fn_sig_full_2_lib(
     while true {
     if linkage == LINK_EXTERN && fc2_tok_eq_cstr(stream, src, name_pos, "strlen") {
         fmx_str_push_cstr(out, "extern size_t strlen(const char *s)");
-        var p: i64 = skip_fn_ret(stream, src, after_params);
-        p = skip_using_clause(stream, src, p);
-        return p;
+        return after_using;
     }
     if linkage == LINK_EXTERN && fc2_tok_eq_cstr(stream, src, name_pos, "fmx_thread_spawn_i64") {
         fmx_str_push_cstr(out, "extern int64_t fmx_thread_spawn_i64(void (*fn)(int64_t), int64_t arg)");
-        var p: i64 = skip_fn_ret(stream, src, after_params);
-        p = skip_using_clause(stream, src, p);
-        return p;
+        return after_using;
     }
     let is_weak_fn: bool = name_pos > 0 && decl_has_attr(stream, src, name_pos - 1, "weak");
     if linkage == LINK_EXTERN {
@@ -715,10 +712,8 @@ fn emit_fn_sig_full_2_lib(
         emit_named_using_params(stream, src, out, using_pos_sig, ctx, fc, allow_const_ptr, has_any_param);
     }
     fmx_str_push_cstr(out, ")");
-
-    p = skip_fn_ret(stream, src, p);
-    p = skip_using_clause(stream, src, p);
-    return p;
+    let _after_p: i64 = p;
+    return after_using;
     }
     return name_pos;
 }
@@ -761,6 +756,7 @@ fn emit_unchecked_fn_sig(
     let hdr_id: i64 = fc2_record_fn_hdr(inout v2_sig, stream, src, name_pos);
     let lparen_pos: i64 = if hdr_id >= 0 { fc2_fn_hdr_lparen(v2_sig, hdr_id) } else { name_pos + 1 };
     let after_params: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_params(v2_sig, hdr_id) } else { lparen_pos };
+    let after_using: i64 = if hdr_id >= 0 { fc2_fn_hdr_after_using(v2_sig, hdr_id) } else { after_params };
     let has_ret: bool = hdr_id >= 0 && fc2_fn_hdr_has_ret(v2_sig, hdr_id);
     let res_ok: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_ok(v2_sig, hdr_id) } else { -1 };
     let res_err: i64 = if hdr_id >= 0 { fc2_fn_hdr_res_err(v2_sig, hdr_id) } else { -1 };
@@ -778,11 +774,9 @@ fn emit_unchecked_fn_sig(
     fmx_str_push_cstr(out, " __fmx_unchecked_");
     emit_c_ident(stream, src, out, name_pos);
     fmx_str_push_cstr(out, "(");
-    var p: i64 = emit_fn_params_opt(stream, src, out, lparen_pos, after_params, ctx, fc, true, false);
+    let _after_p: i64 = emit_fn_params_opt(stream, src, out, lparen_pos, after_params, ctx, fc, true, false);
     fmx_str_push_cstr(out, ")");
-    p = skip_fn_ret(stream, src, p);
-    p = skip_using_clause(stream, src, p);
-    return p;
+    return after_using;
 }
 
 fn emit_unchecked_fn_params_common(stream: i64, src: i64, out: i64, lparen_pos: i64, is_forward: bool) using (FFI) {
@@ -848,7 +842,7 @@ fn struct_refs_type_name(stream: i64, src: i64, pos: i64, target_name_pos: i64) 
     while q < rb - 1 {
         let col_q: i64 = c23_scan_balanced_until(stream, q, rb - 1, TOK_COLON);
         if col_q >= rb - 1 { break; }
-        let comma_q: i64 = fc2_scan_balanced_until(stream, col_q + 1, rb - 1, TOK_COMMA);
+        let comma_q: i64 = c23_scan_balanced_until(stream, col_q + 1, rb - 1, TOK_COMMA);
         var tq: i64 = col_q + 1;
         while tq < comma_q && !fc2_is_eof_at(stream, tq) {
             if fc2_is_ident_at(stream, tq) && tok_eq_tok(stream, src, tq, target_name_pos) {
@@ -1920,7 +1914,12 @@ fn c23_ct_fold_global_const_expr(v2: FcoreV2Module, stream: i64, src: i64, expr_
                 let q: i64 = c23_find_decl_eq(stream, cname + 1, expr_s);
                 if q >= 0 {
                     let rs: i64 = q + 1;
-                    let re: i64 = fc2_scan_mod_semi(stream, rs, expr_s);
+                    let g_end: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+                    let re: i64 = if g_end > rs && g_end <= expr_s && fc2_skip_opt_semi(stream, g_end - 1) != g_end - 1 {
+                        g_end - 1
+                    } else {
+                        c23_scan_balanced_until(stream, rs, expr_s, TOK_SEMI)
+                    };
                     let ev: i64 = c23_ct_eval_or(v2, stream, src, rs, re, env, env_head, out_scratch, 0, fuel);
                     if fmx_ast_tag(out_scratch, ev) != 0 && fmx_ast_b(out_scratch, ev) == re {
                         env_head = fmx_ast_push(env, cname, fmx_ast_a(out_scratch, ev), fmx_ast_c(out_scratch, ev), env_head);
