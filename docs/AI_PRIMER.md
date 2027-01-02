@@ -241,16 +241,17 @@ fn main() -> i32 using (Mem) {
 ## 3. Exact CLI Templates
 
 ```sh
-# 1. Semantic & safety check (JSON diagnostics ideal for agents)
-fermix1 check --format=json [--comptime-fuel=1000000] <in.fmx>
+# 1. Semantic & safety check (JSON/SARIF diagnostics and safe --fix ideal for agents)
+fermix1 check [--format=text|json|sarif] [--fix] [--comptime-fuel=1000000] <in.fmx>
 
 # 2. Emit C23/C11/C99/C89 source or library pair (<out>.h + <out>.c)
-fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify] [--c-std=c23|c11|c99|c89] <in.fmx> <out.c>
+fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify|library|kernel] [--c-std=c23|c11|c99|c89] <in.fmx> <-o out.c|out.c>
 
-# 3. Build, run, and test
-fermix1 build [--std] [--static] [--no-cache] [--profile=<p>] <in.fmx> -o <out_bin>
+# 3. Build, run, test, and inspect
+fermix1 build [--std] [--static] [--no-cache] [--keep-c] [--profile=<p>] <in.fmx> [-o <out_bin>]
 fermix1 run   [--std] [--no-cache] <in.fmx>
-fermix1 test  [--std] <in.fmx>
+fermix1 test  [--filter=<substr>] [--format=text|json] [--std] <in.fmx>
+fermix1 inspect [--format=text|json] <in.fmx>
 
 # 4. Inspect ABI boundary and export C / Rust headers
 fermix1 explain-abi  <in.fmx>

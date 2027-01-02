@@ -64,11 +64,13 @@ fermix run hello.fmx
 ## Stage-1 命令行与工具链
 
 ```bash
-# 编译、运行、测试与静态检查
-fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx> | fermix inspect <file.fmx> [--format=json]
+# 编译、运行、测试、静态检查与模块检视
+fermix build <file.fmx> [-o <out>] [--keep-c] | fermix run <file.fmx>
+fermix test <file.fmx> [--filter=<substr>] [--format=text|json]
+fermix check <file.fmx> [--format=text|json|sarif] [--fix] | fermix inspect <file.fmx> [--format=text|json]
 
 # C/Rust 互操作、裸机 C 输出与形式化导出
-fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] <file.fmx> <out_prefix>
+fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library|kernel] [--c-std=c23|c11|c99|c89] <file.fmx> <-o out.c|out_prefix>
 fermix export-h <file.fmx> -o <out.h> | fermix explain-abi <file.fmx> | fermix import-h <header.h>
 fermix bindgen-rust <file.fmx> -o <out.rs> | fermix emit-fmxi <file.fmx> <out.fmxi>
 fermix emit-preamble-abi [--out <path>] | fermix emit-core <file.fmx> <out.fcore> | fermix emit-fcore-v2 <file.fmx> <out.fcore2>
@@ -96,12 +98,12 @@ fermix cache status|gc|clean | fermix capabilities | fermix version | fermix --v
 ## 发布与当前状态
 
 - **发布线**：Fermix 锁定 **ABI 1.0.0（`1.0.0`，`"FMX1"`）**（锚定 `fermix-formal` `v2026.12.29-lean4.36`）；后续版本遵循 `CalVer` / 预发布标签节奏（当前 Stage-1 线：`2026.12.29-abi1`）。
-- **CI 已验证**：三阶段逐字节自举（`<= 8 MiB`）、`LP64`/`ILP32` ABI 黄金与对抗门禁、越界检查消除（BCE）、Lean 4 导出（`fmx-lean-v2`）与翻译验证（`fmx-tv-v3`）。
-- **开放路线图**：C 头文件 / `FMXPKG1` `.fmxlib` 原生链接（`#84`、`#209`、`#211`）、ABI GA（`#144`）、局部推导与 UFCS（`#139`）以及更完整的原生/FPGA 后端（`#121`、`#97`）。
+- **CI 已验证**：三阶段逐字节自举（`<= 8 MiB`）、`LP64`/`ILP32` ABI 黄金与对抗门禁、越界检查消除（BCE）、递归/枚举 `Drop`、严格 pedantic C23/C11/C99 输出一致性、Lean 4 导出（`fmx-lean-v2`）与翻译验证（`fmx-tv-v3`）。
+- **开放路线图**：Phase 2 IR 正交化（`#1227`）、形式化桥接清理（`#552`）、语法/标准库正交化（`#549`）、C23 发射优化（`#640`）、VLA SIMD（`#639`）、能力衰减格（`#209`）以及更完整的原生/FPGA 后端（`#121`、`#97`）。
 
 ## 文档与生态
 
-- **用户文档**：[快速上手](docs/getting-started/quickstart.md) · [C / Rust 互操作](docs/guides/c-rust-interop.md) · [语言规范（`SPEC.md`）](SPEC.md) · [ABI 1.0.0（`docs/abi.md`）](docs/abi.md) · [FPGA 与 HLS](docs/FPGA_HLS.zh-CN.md)（[English](docs/FPGA_HLS.md)）
+- **用户文档**：[快速上手](docs/getting-started/quickstart.md) · [AI 入门卡片](docs/AI_PRIMER.md) · [代理速查卡](docs/AGENT_CHEATSHEET.md) · [C / Rust 互操作](docs/guides/c-rust-interop.md) · [语言规范（`SPEC.md`）](SPEC.md) · [ABI 1.0.0（`docs/abi.md`）](docs/abi.md) · [FPGA 与 HLS](docs/FPGA_HLS.zh-CN.md)（[English](docs/FPGA_HLS.md)）
 - **工具链**：[`fermix-full`](tools/fermix-full/README.md) · [`fermix-fmt`](tools/fermix-fmt/README.md) · [`fermix-lsp`](tools/fermix-lsp/README.md) · [VS Code](editors/vscode-fermix/README.md) · [体积预算](docs/BINARY_SIZE_BUDGET.md)
 - **生态仓库**：[`fermix-formal`](https://github.com/fermix-lang/fermix-formal) · [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)（<!-- SSOT:fermix_wheels_count -->59<!-- /SSOT --> 个纯 Fermix 系统库） · [`fermix-os`](https://github.com/fermix-lang/fermix-os) · [`.github`](https://github.com/fermix-lang/.github)
 - **贡献与治理**：[CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [ADR](docs/DECISIONS.md) · [Stage-0 冻结](docs/STAGE0_FREEZE.zh-CN.md) · [威胁模型](docs/THREAT_MODEL.md) · [文档酒馆归档](docs/governance/doc-tavern/INDEX.md) · [SECURITY.md](SECURITY.md)
