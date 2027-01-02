@@ -303,23 +303,7 @@ fn is_lvalue_call_arg(stream: i64, src: i64, pos: i64) -> bool using (FFI) {
 }
 
 fn is_extern_c_fn(stream: i64, src: i64, name_pos: i64) -> bool using (FFI) {
-    var q: i64 = 0;
-    while true {
-        if fc2_is_eof_at(stream, q) {
-            break;
-        }
-        if fc2_is_lbrace_at(stream, q) {
-            q = fc2_skip_lbrace_group(stream, q);
-            continue;
-        }
-        if fc2_tok_eq_cstr(stream, src, q, "extern") && fc2_is_str_at(stream, q + 1) && fc2_tok_eq_cstr(stream, src, q + 2, "fn") && fc2_is_ident_at(stream, q + 3) {
-            if tok_eq_tok(stream, src, q + 3, name_pos) {
-                return true;
-            }
-        }
-        q += 1;
-    }
-    return false;
+    return fc2_extern_c_fn_declared(stream, src, name_pos);
 }
 
 

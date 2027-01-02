@@ -670,8 +670,14 @@ fn emit_fn_sig_full_2_lib(
     }
 
     fmx_str_push_cstr(out, " ");
+    var is_mono_impl_prefix: bool = false;
     if prefix_pos >= 0 {
-        emit_tok_text(stream, src, out, prefix_pos);
+        if fc >= 0 && suffix_pos < 0 && suffix_pos2 < 0 && fc_subst_from(fc) >= 0 && ctx >= 0 && ctx_find_generic_struct(ctx, stream, src, prefix_pos) >= 0 {
+            emit_mangled_name2(stream, src, out, prefix_pos, fc_subst_to(fc), fc_subst_to2(fc));
+            is_mono_impl_prefix = true;
+        } else {
+            emit_tok_text(stream, src, out, prefix_pos);
+        }
         fmx_str_push_cstr(out, "_");
         let op_k: i64 = operator_method_op(stream, src, name_pos);
         if is_unnamed_sub || op_k == 0 || fc2_is_ident_at(stream, name_pos) {
@@ -681,14 +687,17 @@ fn emit_fn_sig_full_2_lib(
         }
     } else if linkage == LINK_EXTERN || linkage == LINK_EXPORT {
         emit_tok_text(stream, src, out, name_pos);
+    } else if fc2_c_stdlib_fn_collision(stream, src, name_pos) && !is_extern_c_fn(stream, src, name_pos) {
+        fmx_str_push_cstr(out, "fmx_u_");
+        emit_tok_text(stream, src, out, name_pos);
     } else {
         emit_c_ident(stream, src, out, name_pos);
     }
-    if suffix_pos >= 0 {
+    if suffix_pos >= 0 && !is_mono_impl_prefix {
         fmx_str_push_cstr(out, "__");
         emit_mangled_type_tok(stream, src, out, suffix_pos);
     }
-    if suffix_pos2 >= 0 {
+    if suffix_pos2 >= 0 && !is_mono_impl_prefix {
         fmx_str_push_cstr(out, "__");
         emit_mangled_type_tok(stream, src, out, suffix_pos2);
     }
@@ -1350,16 +1359,48 @@ fn c23_emit_iface_init_entry(v2: FcoreV2Module, stream: i64, src: i64, out: i64,
 
 fn emit_impl_protos_and_trampolines(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: i64, impl_decl_idx: i64) using (FFI) {
     let ib: i64 = fc2_find_impl_binding_by_decl(v2, impl_decl_idx);
-    if ib < 0 || (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) != 0 {
+    if ib < 0 {
+        return;
+    }
+    let type_pos: i64 = fc2_impl_type_tok(v2, ib);
+    let first_m: i64 = fc2_impl_first_method(v2, ib);
+    let mcount: i64 = fc2_impl_method_count(v2, ib);
+    if (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) != 0 {
+        if fc2_impl_trait_tok(v2, ib) >= 0 {
+            return;
+        }
+        let gs_idx_i: i64 = ctx_find_generic_struct(ctx, stream, src, type_pos);
+        if gs_idx_i < 0 {
+            return;
+        }
+        let gs_arr_i: i64 = fmx_ast_tag(ctx, CTX_GENERIC_STRUCTS);
+        let ms_arr_i: i64 = fmx_ast_tag(ctx, CTX_MONO_STRUCTS);
+        let ms_n_i: i64 = fmx_ast_a(ctx, CTX_MONO_STRUCTS);
+        let tp1_i: i64 = fmx_ast_b(gs_arr_i, gs_idx_i);
+        let tp2_i: i64 = fmx_ast_c(gs_arr_i, gs_idx_i);
+        var msi_i: i64 = 0;
+        while msi_i < ms_n_i {
+            if fmx_ast_tag(ms_arr_i, msi_i) == gs_idx_i {
+                let ta1_i: i64 = fmx_ast_a(ms_arr_i, msi_i);
+                let ta2_i: i64 = fmx_ast_b(ms_arr_i, msi_i);
+                let mfc_i: i64 = make_fn_ctx_2(tp1_i, ta1_i, tp2_i, ta2_i, -1, -1, -1, -1);
+                var mi_g: i64 = 0;
+                while mi_g < mcount {
+                    let mname_g: i64 = fc2_iface_method_name(v2, first_m + mi_g);
+                    emit_fn_sig_full_2(stream, src, out, ctx, mname_g, LINK_STATIC, type_pos, -1, -1, mfc_i);
+                    fmx_str_push_cstr(out, ";\n");
+                    mi_g += 1;
+                }
+                fmx_ast_free(mfc_i);
+            }
+            msi_i += 1;
+        }
         return;
     }
     let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
-    let type_pos: i64 = fc2_impl_type_tok(v2, ib);
     let lb: i64 = fc2_impl_body_lb(v2, ib);
     let rb: i64 = fc2_impl_body_rb(v2, ib);
     let is_iface: bool = trait_pos >= 0 && ctx_is_interface(ctx, stream, src, trait_pos);
-    let first_m: i64 = fc2_impl_first_method(v2, ib);
-    let mcount: i64 = fc2_impl_method_count(v2, ib);
 
     var mi_p: i64 = 0;
     while mi_p < mcount {
@@ -1992,7 +2033,12 @@ fn emit_global_typed_var(
             emit_tok_text(stream, src, out, name_pos);
             p += 1;
         } else {
-            if is_const { fmx_str_push_cstr(out, "const "); }
+            let cprim_g: i64 = et_classify_prim(stream, src, p);
+            if is_const && !is_extern && ctx_c_std(ctx) == C_STD_C23 && cprim_g >= ET_PRIM_I8 && cprim_g <= ET_PRIM_BOOL {
+                fmx_str_push_cstr(out, "FMX_CONSTEXPR ");
+            } else if is_const {
+                fmx_str_push_cstr(out, "const ");
+            }
             p = emit_c_type(stream, src, out, p);
             fmx_str_push_cstr(out, " ");
             emit_tok_text(stream, src, out, name_pos);

@@ -1535,6 +1535,7 @@ const PRL_M_TRAP_MSG: i64 = 268435456;
 const PRL_M_UNREACHABLE: i64 = 536870912;
 const PRL_M_AUTO: i64 = 1073741824;
 const PRL_M_TYPEOF: i64 = 2147483648;
+const PRL_M_CONSTEXPR: i64 = 4294967296;
 
 const PRL_H_COPY_RAW: i64 = 1;
 const PRL_H_VOLATILE: i64 = 2;
@@ -1660,6 +1661,7 @@ fn scan_c_prelude_refs(buf: i64, inout m: i64, inout h: i64) using (FFI) {
                 else if prl_slice_eq_cstr(buf, s, e, "FMX_UNREACHABLE") { m = m | PRL_M_UNREACHABLE; }
                 else if prl_slice_eq_cstr(buf, s, e, "FMX_AUTO") { m = m | PRL_M_AUTO; }
                 else if (e - s == 10) && prl_slice_starts_cstr(buf, s, e, "FMX_TYPEOF", 10) { m = m | PRL_M_TYPEOF; }
+                else if (e - s == 13) && prl_slice_starts_cstr(buf, s, e, "FMX_CONSTEXPR", 13) { m = m | PRL_M_CONSTEXPR; }
                 else if prl_slice_eq_cstr(buf, s, e, "FMX_MMIO_BARRIER") || prl_slice_eq_cstr(buf, s, e, "FMX_DEFINE_VOLATILE_RW") { h = h | PRL_H_VOLATILE; }
                 else if prl_slice_starts_cstr(buf, s, e, "FMX_POLL_", 9) { h = h | PRL_H_FUTURE; }
                 else if (e - s == 9 || e - s == 12) && prl_slice_starts_cstr(buf, s, e, "FMX_PRINT", 9) { h = h | PRL_H_PRINT; }
@@ -1941,6 +1943,9 @@ fn emit_portable_macros_pruned(out: i64, ctx: i64, m: i64, h: i64, include_std_b
             } else {
                 fmx_str_push_cstr(out, "#ifndef FMX_MAYBE_UNUSED\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_MAYBE_UNUSED [[maybe_unused]]\n#elif defined(__GNUC__) || defined(__clang__)\n#define FMX_MAYBE_UNUSED __attribute__((unused))\n#else\n#define FMX_MAYBE_UNUSED\n#endif\n#endif\n");
             }
+        }
+        if (m & PRL_M_CONSTEXPR) != 0 {
+            fmx_str_push_cstr(out, "#ifndef FMX_CONSTEXPR\n#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)\n#define FMX_CONSTEXPR constexpr\n#else\n#define FMX_CONSTEXPR const\n#endif\n#endif\n");
         }
         if (m & PRL_M_INTERRUPT) != 0 {
             fmx_str_push_cstr(out, "#ifndef FMX_INTERRUPT\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(__x86_64__) && !defined(__i386__)\n#define FMX_INTERRUPT __attribute__((interrupt))\n#else\n#define FMX_INTERRUPT\n#endif\n#endif\n");
@@ -2347,6 +2352,9 @@ fn emit_anf_call_seq(
 
 // Return true if `call_start` is a direct call spanning exactly up to the next `;` / `}`.
 fn anf_call_ends_stmt(stream: i64, src: i64, ctx: i64, call_start: i64) -> bool using (FFI) {
+    if ctx >= 0 && fc2_named_struct_paren_end(stream, call_start) > call_start + 2 && ctx_find_struct_lbrace(ctx, stream, src, call_start) >= 0 {
+        return false;
+    }
     if !anf_call_is_direct_multi_arg_seq(stream, src, ctx, call_start) {
         return false;
     }

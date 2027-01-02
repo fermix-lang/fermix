@@ -1323,7 +1323,35 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
             }
         } else if dk == FC2_DECL_IMPL {
             let ib: i64 = fc2_find_impl_binding_by_decl(v2, di_d);
-            if ib >= 0 && (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) == 0 {
+            if ib >= 0 && (fc2_impl_flags(v2, ib) & FC2_IMPL_FLAG_GENERIC) != 0 {
+                if fc2_impl_trait_tok(v2, ib) < 0 {
+                    let type_pos_g: i64 = fc2_impl_type_tok(v2, ib);
+                    let first_mg: i64 = fc2_impl_first_method(v2, ib);
+                    let mcount_g: i64 = fc2_impl_method_count(v2, ib);
+                    let gs_idx_g: i64 = ctx_find_generic_struct(ctx, stream, src, type_pos_g);
+                    if gs_idx_g >= 0 {
+                        let gs_arr_g: i64 = fmx_ast_tag(ctx, CTX_GENERIC_STRUCTS);
+                        let ms_arr_g: i64 = fmx_ast_tag(ctx, CTX_MONO_STRUCTS);
+                        let ms_n_g: i64 = fmx_ast_a(ctx, CTX_MONO_STRUCTS);
+                        let tp1_g: i64 = fmx_ast_b(gs_arr_g, gs_idx_g);
+                        let tp2_g: i64 = fmx_ast_c(gs_arr_g, gs_idx_g);
+                        var msi_g: i64 = 0;
+                        while msi_g < ms_n_g {
+                            if fmx_ast_tag(ms_arr_g, msi_g) == gs_idx_g {
+                                let ta1_g: i64 = fmx_ast_a(ms_arr_g, msi_g);
+                                let ta2_g: i64 = fmx_ast_b(ms_arr_g, msi_g);
+                                var mi_gb: i64 = 0;
+                                while mi_gb < mcount_g {
+                                    let mname_gb: i64 = fc2_iface_method_name(v2, first_mg + mi_gb);
+                                    emit_single_fn_body_2(v2, stream, src, out, ctx, mname_gb, LINK_STATIC, type_pos_g, -1, -1, tp1_g, ta1_g, tp2_g, ta2_g, false);
+                                    mi_gb += 1;
+                                }
+                            }
+                            msi_g += 1;
+                        }
+                    }
+                }
+            } else if ib >= 0 {
                 let trait_pos: i64 = fc2_impl_trait_tok(v2, ib);
                 let type_pos: i64 = fc2_impl_type_tok(v2, ib);
                 let impl_lb: i64 = fc2_impl_body_lb(v2, ib);

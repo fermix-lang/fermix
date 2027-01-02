@@ -839,11 +839,12 @@ fn infer_term_type(stream: i64, src: i64, start: i64, end: i64, ctx: i64, fc: i6
         if core_struct_lit_lbrace(stream, src, p, -1) >= 0 {
             return p;
         }
-        // Generic struct literal or generic fn call: `Name.[T](...)`
-        if next_is_dot_lbrack && p + 3 < end {
+        // Generic struct literal or generic fn call: `Name.[T](...)` or `Name[T].{...}`
+        let inf_glb: i64 = fc2_generic_struct_lit_lb(stream, p);
+        if inf_glb >= 0 && inf_glb + 1 < end {
             var raw_a1: i64 = -1;
             var raw_a2: i64 = -1;
-            let after_cb: i64 = parse_generic_type_args(stream, p + 2, end, inout raw_a1, inout raw_a2);
+            let after_cb: i64 = parse_generic_type_args(stream, inf_glb, end, inout raw_a1, inout raw_a2);
             if after_cb >= 0 {
                 let ca1: i64 = resolve_type_pos(stream, src, fc, raw_a1);
                 var ca2: i64 = -1;

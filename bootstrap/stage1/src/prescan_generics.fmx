@@ -1003,8 +1003,11 @@ fn find_operator_impl_entry(toks: i64, src: i64, type_pos: i64, op_kind: i64, in
                             let mname: i64 = cur + 1;
                             let lparen: i64 = fc2_skip_lbracket_group(toks, mname + 1);
                             if operator_method_op(toks, src, mname) == op_kind {
-                                lparen_out = lparen;
-                                return itype;
+                                let is_ordinary_mut: bool = trait_pos < 0 && !operator_kind_is_cmp(op_kind) && fc2_fn_sig_returns_unit(toks, src, lparen);
+                                if !is_ordinary_mut {
+                                    lparen_out = lparen;
+                                    return itype;
+                                }
                             }
                             let after_lp: i64 = fc2_skip_lparen_group(toks, lparen);
                             if after_lp > lparen {

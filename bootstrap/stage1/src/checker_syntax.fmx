@@ -1891,6 +1891,15 @@ fn check_operator_overloads(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i6
         }
         let itype: i64 = fc2_impl_type_tok(v2, ib);
         let rb: i64 = fc2_impl_body_rb(v2, ib);
+        // An inherent `impl` method named `add`/`sub`/etc. that returns `unit` (or has no return type)
+        // is an ordinary mutating/helper method, not an arithmetic operator overload.
+        if fc2_impl_trait_tok(v2, ib) < 0 && !operator_kind_is_cmp(op_kind) {
+            let rp_chk: i64 = fc2_fn_hdr_after_params(v2, op_hi);
+            if !fc2_fn_hdr_has_ret(v2, op_hi) || core_is_unit_type_tok(toks, src, rp_chk + 1) {
+                oi += 1;
+                continue;
+            }
+        }
         if check_operator_target_value_type(v2, toks, src, diag_out, itype) == 0 {
             errs += 1;
         }
