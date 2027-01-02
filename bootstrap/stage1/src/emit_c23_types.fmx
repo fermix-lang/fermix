@@ -123,7 +123,8 @@ fn emit_inout_param_self_lib(stream: i64, src: i64, out: i64, pos: i64, ctx: i64
     p = after_colon;
     if is_slice_type(stream, src, p) {
         let elem_pos: i64 = slice_elem_type_pos(stream, src, p);
-        if !is_inout {
+        let is_var_slice: bool = fc2_type_is_var_slice(stream, src, p);
+        if !is_inout && !is_var_slice {
             fmx_str_push_cstr(out, "const ");
         }
         emit_c_type_subst(stream, src, out, elem_pos, fc);
@@ -161,6 +162,20 @@ fn emit_inout_param_self_lib(stream: i64, src: i64, out: i64, pos: i64, ctx: i64
         }
         fmx_str_push_cstr(out, "]");
         return core_skip_fixed_array_type(stream, src, p);
+    }
+    if self_type_pos >= 0 && fc2_tok_eq_cstr(stream, src, p, "Self") {
+        let self_is_const_ptr: bool = is_in || (allow_const_ptr && !is_mut_or_sink && ctx >= 0 && ctx_is_large_struct(ctx, stream, src, self_type_pos));
+        if self_is_const_ptr {
+            fmx_str_push_cstr(out, "const ");
+        }
+        emit_tok_text(stream, src, out, self_type_pos);
+        if is_inout || self_is_const_ptr {
+            fmx_str_push_cstr(out, " * FMX_RESTRICT ");
+        } else {
+            fmx_str_push_cstr(out, " ");
+        }
+        emit_c_ident(stream, src, out, name_pos);
+        return p + 1;
     }
     let chk_tp: i64 = c23_resolve_non_fn_type_pos(ctx, stream, src, fc, p);
     let is_const_ptr: bool = is_in || (allow_const_ptr && !is_mut_or_sink && chk_tp >= 0 && ctx_is_large_struct(ctx, stream, src, chk_tp));

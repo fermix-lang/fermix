@@ -1197,10 +1197,18 @@ fn is_slice_type(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
 
 fn slice_elem_type_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if fc2_is_lbracket_at(toks, pos) {
-        return pos + 1;
+        var ep: i64 = pos + 1;
+        if fc2_tok_eq_cstr(toks, src, ep, "var") {
+            ep += 1;
+        }
+        return ep;
     }
     if fc2_tok_eq_cstr(toks, src, pos, "Slice") && fc2_is_lbracket_at(toks, pos + 1) {
-        return pos + 2;
+        var ep: i64 = pos + 2;
+        if fc2_tok_eq_cstr(toks, src, ep, "var") {
+            ep += 1;
+        }
+        return ep;
     }
     return -1;
 }

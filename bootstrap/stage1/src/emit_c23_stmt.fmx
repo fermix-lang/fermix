@@ -743,6 +743,41 @@ fn emit_catch_diverging_arm(
     return end_p;
 }
 
+fn c23_emit_catch_match_arms(
+    inout bm: FcoreV2Module,
+    stream: i64, src: i64,
+    out: i64,
+    lb_pos: i64,
+    try_id: i64,
+    ctx: i64,
+    fc: i64,
+    locals_head: i64,
+    cur_top: i64,
+    scope_depth: i64,
+    depth: i64,
+    is_return: bool,
+    assign_target: i64
+) -> i64 using (FFI) {
+    let scrut_buf: i64 = fmx_str_new();
+    fmx_str_push_cstr(scrut_buf, "__fmx_try_");
+    fmx_str_push_i64(scrut_buf, try_id);
+    fmx_str_push_cstr(scrut_buf, ".u.err");
+    let end_p: i64 = emit_match_chain_stmt(inout bm, stream, src, out, scrut_buf, lb_pos, false, ctx, fc, locals_head, cur_top, scope_depth, depth, is_return, assign_target);
+    fmx_str_free(scrut_buf);
+    return end_p;
+}
+
+fn c23_blk_names_contains(arr: i64, count: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < count {
+        if str_eq_range(src, fmx_ast_a(arr, i), fmx_ast_b(arr, i), s, e) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn emit_assign_block_body(inout bm: FcoreV2Module, stream: i64, src: i64,
     out: i64,
     pos: i64,
@@ -966,7 +1001,9 @@ fn emit_assign_block_body(inout bm: FcoreV2Module, stream: i64, src: i64,
                         fmx_str_push_cstr(out, ".u.ok;\n");
                     }
                 } else {
-                    if fc2_is_lbrace_at(stream, cp) {
+                    if err_var_pos < 0 && fc2_catch_block_is_match_arms(stream, src, cp) {
+                        cp = c23_emit_catch_match_arms(inout bm, stream, src, out, cp, try_id, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+                    } else if fc2_is_lbrace_at(stream, cp) {
                         cp = emit_assign_block_body(inout bm, stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
                     } else {
                         var _ce_eid: i64 = -1;
@@ -1262,7 +1299,9 @@ fn emit_match_arm_expr(inout bm: FcoreV2Module, stream: i64, src: i64,
                 fmx_str_push_cstr(out, ".u.ok;\n");
             }
         } else {
-            if fc2_is_lbrace_at(stream, cp) {
+            if err_var_pos < 0 && fc2_catch_block_is_match_arms(stream, src, cp) {
+                cp = c23_emit_catch_match_arms(inout bm, stream, src, out, cp, try_id, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
+            } else if fc2_is_lbrace_at(stream, cp) {
                 cp = emit_assign_block_body(inout bm, stream, src, out, cp, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, is_return, assign_target);
             } else {
                 var _me_eid: i64 = -1;
@@ -1581,7 +1620,7 @@ fn emit_match_chain_stmt(inout pm: FcoreV2Module, stream: i64, src: i64,
     if is_return {
         emit_indent(out, depth + 1);
         fmx_str_push_cstr(out, "FMX_UNREACHABLE();\n");
-    } else if !has_unguarded_default {
+    } else if !has_unguarded_default || assign_target != -1 {
         emit_indent(out, depth + 1);
         fmx_str_push_cstr(out, "if (!__fmx_matched) { FMX_UNREACHABLE(); }\n");
     }
@@ -2939,7 +2978,9 @@ fn emit_scalar_eq_init(inout sm: FcoreV2Module, stream: i64, src: i64,
                 fmx_str_push_i64(out, try_id);
                 fmx_str_push_cstr(out, ".u.err;\n");
             }
-            if fc2_is_lbrace_at(stream, p) {
+            if err_var_pos < 0 && fc2_catch_block_is_match_arms(stream, src, p) {
+                p = c23_emit_catch_match_arms(inout sm, stream, src, out, p, try_id, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
+            } else if fc2_is_lbrace_at(stream, p) {
                 p = emit_assign_block_body(inout sm, stream, src, out, p, ctx, fc, locals_head, cur_top, scope_depth + 1, depth + 2, false, name_pos);
             } else {
                 var _sc_eid: i64 = -1;
@@ -6311,6 +6352,20 @@ fn emit_block_body_tv(stream: i64, src: i64,
     scope_depth: i64,
     depth: i64
 ) -> i64 using (FFI) {
+    return emit_block_body_tv_ret(stream, src, out, pos, ctx, fc, parent_locals, parent_top, scope_depth, depth, false);
+}
+
+fn emit_block_body_tv_ret(stream: i64, src: i64,
+    out: i64,
+    pos: i64,
+    ctx: i64,
+    fc: i64,
+    parent_locals: i64,
+    parent_top: i64,
+    scope_depth: i64,
+    depth: i64,
+    is_fn_ret: bool
+) -> i64 using (FFI) {
     var p: i64 = pos;
     let is_blk_bb: bool = fc2_is_lbrace_at(stream, p);
     let blk_rb: i64 = if is_blk_bb { fc2_skip_lbrace_group(stream, p) } else { p + 4096 };
@@ -6324,6 +6379,9 @@ fn emit_block_body_tv(stream: i64, src: i64,
     let c89_hoist: bool = ctx_is_c89(ctx);
     let decl_buf: i64 = fmx_str_new();
     let body_buf: i64 = fmx_str_new();
+    let blk_names: i64 = fmx_ast_new();
+    var blk_names_n: i64 = 0;
+    var shadow_braces: i64 = 0;
     let stmt_out: i64 = out;
     var bm: FcoreV2Module = fc2_module_new();
     let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, p, blk_rb - 1);
@@ -6700,7 +6758,48 @@ fn emit_block_body_tv(stream: i64, src: i64,
             } else if c89_hoist {
                 p = emit_stmt_ir(inout bm, sid, stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
             } else {
-                p = emit_stmt_ir(inout bm, sid, stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+                let is_shadow_dup: bool = c23_blk_names_contains(blk_names, blk_names_n, src, fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos));
+                let is_drop_shadow: bool = is_shadow_dup && ctx >= 0 && (type_pos >= 0 || type_pos <= -100) && (ctx_is_drop_type(ctx, stream, src, type_pos) || is_owned_closure_type(stream, src, type_pos));
+                let can_simple_shadow: bool = is_shadow_dup && !is_drop_shadow;
+                let has_self_ref: bool = can_simple_shadow && has_init && rhs_s_l >= 0 && rhs_e_l > rhs_s_l
+                    && fc2_rhs_ends_with_semi(stream, rhs_e_l)
+                    && fc2_range_contains_ident(stream, src, rhs_s_l, rhs_e_l, name_pos);
+                if has_self_ref {
+                    let sh_id: i64 = fc_next_try_id(fc);
+                    emit_indent(stmt_out, depth);
+                    fmx_str_push_cstr(stmt_out, "{\n");
+                    shadow_braces += 1;
+                    emit_indent(stmt_out, depth);
+                    emit_c_auto_kw(stmt_out, ctx);
+                    fmx_str_push_cstr(stmt_out, "__fmx_sh_");
+                    fmx_str_push_i64(stmt_out, sh_id);
+                    fmx_str_push_cstr(stmt_out, " = (");
+                    p = emit_expr_ctx(stream, src, stmt_out, rhs_s_l, ctx, fc, locals_head, cur_top);
+                    fmx_str_push_cstr(stmt_out, ");\n");
+                    p = consume_opt_semi_tv(stream, p);
+                    emit_indent(stmt_out, depth);
+                    if ttype >= 0 {
+                        let _stp: i64 = emit_c_type_subst(stream, src, stmt_out, ttype, fc);
+                    } else {
+                        emit_c_auto_kw(stmt_out, ctx);
+                    }
+                    fmx_str_push_cstr(stmt_out, " ");
+                    emit_tok_text(stream, src, stmt_out, name_pos);
+                    fmx_str_push_cstr(stmt_out, " = __fmx_sh_");
+                    fmx_str_push_i64(stmt_out, sh_id);
+                    fmx_str_push_cstr(stmt_out, ";\n");
+                } else {
+                    if can_simple_shadow {
+                        emit_indent(stmt_out, depth);
+                        fmx_str_push_cstr(stmt_out, "{\n");
+                        shadow_braces += 1;
+                    }
+                    p = emit_stmt_ir(inout bm, sid, stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
+                }
+                if !is_shadow_dup {
+                    fmx_ast_push(blk_names, 1, fmx_ast_a(stream, name_pos), fmx_ast_b(stream, name_pos), 0);
+                    blk_names_n += 1;
+                }
             }
             if type_pos >= 0 || type_pos <= -100 {
                 if type_pos >= 0 {
@@ -6771,7 +6870,23 @@ fn emit_block_body_tv(stream: i64, src: i64,
         let is_var_reassign: bool = (sk == FC2_STMT_ASSIGN)
             || (sk == FC2_STMT_ASSIGN_OP && st_p1 == stmt_ident + 2 && fc2_body_is_assign_op(st_a1) >= 0);
         var prev_stmt_p: i64 = p;
-        if c89_hoist {
+        var is_tail_ret_match: bool = false;
+        if is_fn_ret && sk == FC2_STMT_MATCH_STMT {
+            var last_ni_m: i64 = bi;
+            while last_ni_m < n_items && fc2_mod_stmt_kind(bm, fc2_mod_block_item(bm, root_blk, last_ni_m)) == FC2_STMT_ERASED {
+                last_ni_m += 1;
+            }
+            if last_ni_m == n_items {
+                is_tail_ret_match = true;
+            }
+        }
+        if is_tail_ret_match {
+            if c89_hoist {
+                p = emit_match_stmt(stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth, true, -1);
+            } else {
+                p = emit_match_stmt(stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth, true, -1);
+            }
+        } else if c89_hoist {
             p = emit_stmt_ir(inout bm, sid, stream, src, body_buf, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
         } else {
             p = emit_stmt_ir(inout bm, sid, stream, src, stmt_out, p, ctx, fc, locals_head, cur_top, scope_depth, depth);
@@ -6843,6 +6958,12 @@ fn emit_block_body_tv(stream: i64, src: i64,
     } else if emit_end_cleanups {
         emit_scope_cleanups(inout bm, stream, src, stmt_out, cleanups, cur_top, scope_depth, ctx, fc, locals_head, depth);
     }
+    while shadow_braces > 0 {
+        emit_indent(stmt_out, depth);
+        fmx_str_push_cstr(stmt_out, "}\n");
+        shadow_braces -= 1;
+    }
+    fmx_ast_free(blk_names);
     fc2_module_free(bm);
     if parent_top >= 0 {
         var cont_cand: i64 = parent_top;
