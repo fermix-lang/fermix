@@ -288,7 +288,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/abi_ir.fmx": 86,
     "bootstrap/stage1/src/checker_caps.fmx": 38,
     "bootstrap/stage1/src/checker_effects.fmx": 35,
-    "bootstrap/stage1/src/checker_lowlevel.fmx": 211,
+    "bootstrap/stage1/src/checker_lowlevel.fmx": 163,
     "bootstrap/stage1/src/checker_syntax.fmx": 200,
     "bootstrap/stage1/src/checker_types.fmx": 124,
     "bootstrap/stage1/src/checker_v2.fmx": 22,
