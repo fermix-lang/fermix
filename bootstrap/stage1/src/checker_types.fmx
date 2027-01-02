@@ -2202,6 +2202,8 @@ fn ct_is_builtin_fn_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
         || cty_is_kw(toks, src, pos, "None")
         || cty_is_kw(toks, src, pos, "Ok")
         || cty_is_kw(toks, src, pos, "Err")
+        || cty_is_kw(toks, src, pos, "ok")
+        || cty_is_kw(toks, src, pos, "err")
         || cty_is_kw(toks, src, pos, "fmx_thread_spawn_i64")
         || cty_is_kw(toks, src, pos, "fn");
 }
