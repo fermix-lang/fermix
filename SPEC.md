@@ -64,7 +64,7 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 **Reserved keywords:**
 `abi`, `as`, `async`, `await`, `break`, `catch`, `comptime`, `const`, `continue`, `defer`, `dyn`, `else`, `ensures`, `enum`, `errdefer`, `export`, `extern`, `fail`, `false`, `fn`, `for`, `frozen`, `ghost`, `if`, `impl`, `import`, `in`, `inout`, `interface`, `invariant`, `let`, `loop`, `match`, `module`, `observe`, `parallel`, `pub`, `raw`, `requires`, `resilient`, `return`, `sink`, `static`, `struct`, `subscript`, `true`, `type`, `using`, `var`, `where`, `while`, `with`, `yield`
 
-> Note: `in` remains a reserved keyword for `for x in iter` loops; its legacy use as a parameter passing-mode modifier is deprecated and being retired pre-1.0 in favor of unified `x: T` (Route A, §3.1).
+> Note: `in` remains a reserved keyword for `for x in iter` loops; its legacy use as a parameter passing-mode modifier is removed and hard-rejected in favor of unified `x: T` (Route A, §3.1).
 
 **Primitive type keywords / predeclared identifiers:**
 `bool`, `char`, `str`, `unit`, `Never`, `Type`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`
@@ -84,7 +84,7 @@ Source files are valid UTF-8. Byte offsets (`Span { start, end }`) are 0-based U
 ## 3. Core Semantics
 
 ### 3.1 Value Semantics & Parameter Passing Modes (Route A)
-Every parameter in a function, method, or `subscript` signature has an explicit or default passing mode. Under **Route A** (locked pre-1.0, `#613`), the legacy `in` parameter passing-mode keyword is deprecated and being retired in favor of unified `x: T`:
+Every parameter in a function, method, or `subscript` signature has an explicit or default passing mode. Under **Route A** (`#613`), the legacy `in` parameter passing-mode keyword is removed and hard-rejected in favor of unified `x: T`:
 
 | Mode | Syntax | Semantics | Call-Site Annotation |
 | :--- | :--- | :--- | :--- |
@@ -93,7 +93,7 @@ Every parameter in a function, method, or `subscript` signature has an explicit 
 | **Ownership transfer** | `sink x: T` | Moves ownership of `x` into callee. Caller's binding becomes uninitialized after the call and is excluded from scope-exit `Drop`. | `f(sink x)` |
 | **Compile-time parameter** | `comptime N: usize` / `comptime T: Type` | Must be known at compile time; specialized/evaluated prior to codegen. | `f(64)` |
 
-> **Deprecation of `in` parameter mode:** `in` remains a reserved keyword for `for x in iter` loops, but `in x: T` parameter syntax and `f(in x)` call-site annotations are deprecated and being removed pre-1.0 in favor of plain `x: T`.
+> **Removal of `in` parameter mode:** `in` remains a reserved keyword for `for x in iter` loops, while `in x: T` parameter syntax, `using(in ...)`, and `f(in x)` call-site annotations are removed and hard-rejected by the checker in favor of plain `x: T`.
 
 **Lowering rules (Internal vs. FFI Boundaries):**
 - **Internal Fermix functions:** The compiler transparently chooses pass-by-value vs. `const T * FMX_RESTRICT` for large read-only aggregates without requiring user-written `in` annotations.
@@ -534,7 +534,7 @@ GenericParam   = [ "comptime" ] Ident [ ":" TypeExpr ] ;
 
 ParamList      = Param { "," Param } [ "," ] ;
 Param          = [ ParamMode ] Ident ":" TypeExpr ;
-ParamMode      = "inout" | "sink" | "comptime" | "in" | "let" ; (* `in` and `let` are retired/deprecated read-only aliases being removed pre-1.0; the checker hard-rejects `in` at declarations and call sites; canonical read-only omits any modifier (Route A: `x: T`) and `fermix-fmt` strips `let` *)
+ParamMode      = "inout" | "sink" | "comptime" | "in" | "let" ; (* `in` parameter mode is retired and hard-rejected at declarations, `using(...)` bindings, and call sites (retained here for `verify-governance.py` / `for x in iter` keyword tracking); `let` is a deprecated read-only alias stripped by `fermix-fmt`; canonical read-only omits any modifier (Route A: `x: T`) *)
 
 UsingClause    = "using" "(" [ CapParam { "," CapParam } [ "," ] ] ")" ;
 CapParam       = [ "inout" ] ( Ident ":" TypeExpr | TypeExpr ) ;
@@ -636,7 +636,7 @@ ExprStmt       = Expr ( ";" | (* block-like expression without trailing semicolo
 (* Normative single canonical spelling (pre-1.0, LL(2)):
    each construct has one canonical spelling; alternate spellings are rejected by the frontend.
    In particular: `orelse` (not `??`), `Point.{ ... }` (not `Point { ... }`),
-   plain `x: T` (not deprecated `in x: T` or `f(in x)`), `var x` (not `let mut x`),
+   plain `x: T` (not retired `in x: T` or `f(in x)`), `var x` (not `let mut x`),
    and `Enum.Variant` (not `Enum::Variant`). *)
 Path           = Ident { "." Ident } ;
 TypeArgs       = "." "[" TypeArg { "," TypeArg } [ "," ] "]" ;
