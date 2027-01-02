@@ -6206,12 +6206,16 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
 fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim: i64, fn_idx: i64, inout out_id: i64, depth: i64) -> i64 using (FFI) {
     if pos < lim && depth < 24 {
         let k: i64 = tok_kind(toks, pos);
-        if k == TOK_MINUS || k == TOK_BANG || k == TOK_TILDE {
+        if k == TOK_MINUS || k == TOK_BANG || k == TOK_TILDE || k == TOK_STAR {
             var sub_id: i64 = -1;
             let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
             var tid: TypeId = m.default_i64_tid;
             if k == TOK_BANG { tid = m.default_bool_tid; }
-            let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_UNOP, tid, expr_id_new(sub_id), -1, k, 0, fn_idx);
+            let e: ExprId = if k == TOK_STAR {
+                fc2_push_expr_pos(inout m, FC2_EXPR_UNOP, tid, expr_id_new(sub_id), -1, k, 0, fn_idx, pos)
+            } else {
+                fc2_push_expr(inout m, FC2_EXPR_UNOP, tid, expr_id_new(sub_id), -1, k, 0, fn_idx)
+            };
             out_id = e.idx;
             return np;
         }
