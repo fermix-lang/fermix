@@ -874,25 +874,9 @@ fn core_fixed_array_len_pos(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
     if end_p <= pos {
         return -1;
     }
-    var p: i64 = pos + 1;
-    while p < end_p - 1 && !fc2_is_eof_at(toks, p) {
-        let nb: i64 = fc2_skip_lbracket_group(toks, p);
-        if nb > p {
-            p = nb;
-            continue;
-        }
-        let np: i64 = fc2_skip_lparen_group(toks, p);
-        if np > p {
-            p = np;
-            continue;
-        }
-        if fc2_is_semi_at(toks, p) {
-            if p + 1 < end_p - 1 {
-                return p + 1;
-            }
-            return -1;
-        }
-        p += 1;
+    let semi_pos: i64 = fc2_scan_balanced_until(toks, pos + 1, end_p - 1, TOK_SEMI);
+    if semi_pos < end_p - 1 && fc2_is_semi_at(toks, semi_pos) && semi_pos + 1 < end_p - 1 {
+        return semi_pos + 1;
     }
     return -1;
 }
