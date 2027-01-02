@@ -64,11 +64,13 @@ fermix run hello.fmx
 ## Stage-1 CLI & Tooling
 
 ```bash
-# Build, run, test, and check
-fermix build <file.fmx> -o <out> | fermix run <file.fmx> | fermix test <file.fmx|dir> | fermix check <file.fmx> | fermix inspect <file.fmx> [--format=json]
+# Build, run, test, check, and inspect
+fermix build <file.fmx> [-o <out>] [--keep-c] | fermix run <file.fmx>
+fermix test <file.fmx> [--filter=<substr>] [--format=text|json]
+fermix check <file.fmx> [--format=text|json|sarif] [--fix] | fermix inspect <file.fmx> [--format=text|json]
 
 # C/Rust interop, freestanding C emission, and formal extraction
-fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library] <file.fmx> <out_prefix>
+fermix emit [--lib] [--profile=hosted|freestanding|audit|verify|library|kernel] [--c-std=c23|c11|c99|c89] <file.fmx> <-o out.c|out_prefix>
 fermix export-h <file.fmx> -o <out.h> | fermix explain-abi <file.fmx> | fermix import-h <header.h>
 fermix bindgen-rust <file.fmx> -o <out.rs> | fermix emit-fmxi <file.fmx> <out.fmxi>
 fermix emit-preamble-abi [--out <path>] | fermix emit-core <file.fmx> <out.fcore> | fermix emit-fcore-v2 <file.fmx> <out.fcore2>
@@ -96,12 +98,12 @@ Standalone sibling tools (`fermix-fmt`, `fermix-lsp`, `fermix-native`) and the u
 ## Releases & Status
 
 - **Release line**: Fermix ships **ABI v1.0.0 (`2026.12.29-abi1`, `"FMX1"`)** anchored to `fermix-formal` `v2026.12.29-lean4.36`; versioned releases follow `CalVer` / pre-release tags on `main` (current Stage-1 line: `2026.12.29-abi1`).
-- **Proven in CI**: byte-for-byte 3-stage self-hosting (`<= 8 MiB`), `LP64`/`ILP32` ABI golden & adversarial gates, bounds-check elimination, Lean 4 extraction (`fmx-lean-v2`), and translation validation (`fmx-tv-v3`).
-- **Open roadmap**: C header/`FMXPKG1` `.fmxlib` native linking (`#84`, `#209`, `#211`), ABI GA (`#144`), local inference/UFCS (`#139`), and broader native/FPGA backends (`#121`, `#97`).
+- **Proven in CI**: byte-for-byte 3-stage self-hosting (`<= 8 MiB`), `LP64`/`ILP32` ABI golden & adversarial gates, bounds-check elimination, recursive/enum `Drop`, strict pedantic C23/C11/C99 emission parity, Lean 4 extraction (`fmx-lean-v2`), and translation validation (`fmx-tv-v3`).
+- **Open roadmap**: Phase 2 IR orthogonality (`#1227`), formal bridge hardening (`#552`), surface/stdlib orthogonality (`#549`), C23 emitter optimizations (`#640`), VLA SIMD (`#639`), capability attenuation (`#209`), and broader native/FPGA backends (`#121`, `#97`).
 
 ## Documentation & Ecosystem
 
-- **User Guides**: [Quickstart](docs/getting-started/quickstart.md) · [C & Rust Interop](docs/guides/c-rust-interop.md) · [Language Spec (`SPEC.md`)](SPEC.md) · [ABI 1.0.0 (`docs/abi.md`)](docs/abi.md) · [FPGA & HLS](docs/FPGA_HLS.md) ([简体中文](docs/FPGA_HLS.zh-CN.md))
+- **User Guides**: [Quickstart](docs/getting-started/quickstart.md) · [AI Primer](docs/AI_PRIMER.md) · [Agent Cheatsheet](docs/AGENT_CHEATSHEET.md) · [C & Rust Interop](docs/guides/c-rust-interop.md) · [Language Spec (`SPEC.md`)](SPEC.md) · [ABI 1.0.0 (`docs/abi.md`)](docs/abi.md) · [FPGA & HLS](docs/FPGA_HLS.md) ([简体中文](docs/FPGA_HLS.zh-CN.md))
 - **Tooling**: [`fermix-full`](tools/fermix-full/README.md) · [`fermix-fmt`](tools/fermix-fmt/README.md) · [`fermix-lsp`](tools/fermix-lsp/README.md) · [VS Code](editors/vscode-fermix/README.md) · [Binary Size Budget](docs/BINARY_SIZE_BUDGET.md)
 - **Ecosystem**: [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) · [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) (<!-- SSOT:fermix_wheels_count -->59<!-- /SSOT --> pure-Fermix libraries) · [`fermix-os`](https://github.com/fermix-lang/fermix-os) · [`.github`](https://github.com/fermix-lang/.github)
 - **Contributing & Governance**: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · [AGENTS.md](AGENTS.md) · [ADR](docs/DECISIONS.en.md) · [Stage-0 Freeze](docs/STAGE0_FREEZE.md) · [Threat Model](docs/THREAT_MODEL.md) · [Doc Tavern Archive](docs/governance/doc-tavern/INDEX.md) · [SECURITY.md](SECURITY.md)

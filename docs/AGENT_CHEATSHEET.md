@@ -1,9 +1,9 @@
 # Fermix Coding-Agent Cheat Sheet / 编码代理速查卡
 
-> **Note / 说明** *(last synced at commit `b3bff7a` / 最后同步基线：`b3bff7a`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
+> **Note / 说明** *(last synced at commit `d5d702e` / 最后同步基线：`d5d702e`)*: The implementation covered by this document is evolving rapidly; the source code in this repository is the source of truth.  
 > 文件涉及的相关代码正在快速演化中，一切以仓库内的实际代码为准。
 
-> Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2027-01-01`).
+> Compact context card for LLMs and coding agents (`fermix-lang/fermix#202`, last verified `2027-01-02`).
 > Authoritative specs: [`SPEC.md`](../SPEC.md), [`docs/specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md`](specs/INTERFACE_ESCAPING_CLOSURES_ASYNC_RFC.md), [`docs/specs/FMXLIB_AND_MANIFEST_RFC.md`](specs/FMXLIB_AND_MANIFEST_RFC.md).
 > 本卡聚焦 Fermix 与 Rust/C/Zig 的常见语法差异、核心片段、诊断码、CLI 工具链与 Android/JNI 嵌入要点。
 
@@ -177,16 +177,17 @@ Verified against `SPEC.md` §5 and `bootstrap/stage1/src/checker.fmx`.
 
 ### Stage-1 Compiler (`fermix` / `fermix1`, `bootstrap/stage1/fermix1.fmx`)
 ```sh
-# Semantic / safety check (JSON ideal for agents)
-fermix1 check --format=json [--comptime-fuel=1000000] <in.fmx> [diag_out.txt]
+# Semantic / safety check (JSON/SARIF and safe --fix ideal for agents)
+fermix1 check [--format=text|json|sarif] [--fix] [--comptime-fuel=1000000] <in.fmx> [diag_out.txt]
 
 # Emit C23/C11/C99/C89 source, library pair (<out>.h + <out>.c), or Lean 4 obligations
-fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify] [--c-std=c23|c11|c99|c89] <in.fmx> <out>
+fermix1 emit [--lib] [--profile=hosted|freestanding|audit|verify|library|kernel] [--c-std=c23|c11|c99|c89] <in.fmx> <-o out.c|out>
 
-# Build / run / test
-fermix1 build [--std] [--static] [--no-cache] [--profile=<p>] <in.fmx> -o <out_bin>
+# Build / run / test / inspect
+fermix1 build [--std] [--static] [--no-cache] [--keep-c] [--profile=<p>] <in.fmx> [-o <out_bin>]
 fermix1 run   [--std] [--no-cache] <in.fmx>
-fermix1 test  [--std] <in.fmx>
+fermix1 test  [--filter=<substr>] [--format=text|json] [--std] <in.fmx>
+fermix1 inspect [--format=text|json] <in.fmx>
 
 # ABI & FFI interop generators
 fermix1 export-h     [--profile=hosted|freestanding] [--c-std=c23|c11|c99|c89] <in.fmx> [-o <out.h>]
@@ -210,6 +211,8 @@ python3 tools/fermix-pkg/fermix_pkg.py verify         <pkg.fmxlib> [--target <t>
 python3 tools/fermix-pkg/fermix_pkg.py extract-obj    <pkg.fmxlib> --target <t> -o <out.o>
 python3 tools/fermix-pkg/fermix_pkg.py check-manifest [fermix.toml]
 python3 tools/fermix-pkg/fermix_pkg.py lock           ...   # generate or verify deterministic fermix.lock
+python3 tools/fermix-pkg/fermix_pkg.py build          [fermix.toml] [-o <out_bin>]
+python3 tools/fermix-pkg/fermix_pkg.py test           [fermix.toml]
 ```
 
 ---
