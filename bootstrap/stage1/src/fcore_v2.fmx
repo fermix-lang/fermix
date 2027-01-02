@@ -5956,7 +5956,32 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
     } else if k == TOK_LPAREN {
         let rp: i64 = skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
         let inner_lim: i64 = rp - 1;
-        let _np: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, inner_lim, fn_idx, inout out_id, 0, depth + 1);
+        var first_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout m, toks, src, p + 1, inner_lim, fn_idx, inout first_id, 0, depth + 1);
+        if np < inner_lim && fc2_is_comma_at(toks, np) {
+            let tmp_args: i64 = fmx_ast_new();
+            fmx_ast_push(tmp_args, first_id, -1, 0, 0);
+            var cnt: i64 = 1;
+            var cur: i64 = np + 1;
+            while cur < inner_lim {
+                var eid: i64 = -1;
+                cur = fc2_parse_expr_bin(inout m, toks, src, cur, inner_lim, fn_idx, inout eid, 0, depth + 1);
+                fmx_ast_push(tmp_args, eid, -1, 0, 0);
+                cnt += 1;
+                if cur < inner_lim && fc2_is_comma_at(toks, cur) { cur += 1; } else { break; }
+            }
+            let arg_start: i64 = m.n_expr_args;
+            var ai: i64 = 0;
+            while ai < cnt {
+                let _ea: i64 = fc2_push_expr_arg(inout m, fmx_ast_tag(tmp_args, ai), -1, 0);
+                ai += 1;
+            }
+            fmx_ast_free(tmp_args);
+            let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_TUPLE, t_i64, expr_id_new(first_id), cnt, p, arg_start + 1, fn_idx);
+            out_id = e.idx;
+        } else {
+            out_id = first_id;
+        }
         p = rp;
     } else if k == TOK_IDENT {
         let id_pos: i64 = p;
@@ -5980,7 +6005,9 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
                     cur += 2;
                 }
                 var fvid: i64 = -1;
-                cur = fc2_parse_expr_bin(inout m, toks, src, cur, sb_end - 1, fn_idx, inout fvid, 0, depth + 1);
+                if !(is_spread == 1 && (cur >= sb_end - 1 || fc2_is_comma_at(toks, cur))) {
+                    cur = fc2_parse_expr_bin(inout m, toks, src, cur, sb_end - 1, fn_idx, inout fvid, 0, depth + 1);
+                }
                 if first_fval < 0 { first_fval = fvid; }
                 fmx_ast_push(tmp_fields, fname_pos, has_colon, fvid, is_spread);
                 fcnt += 1;
@@ -6158,7 +6185,8 @@ fn fc2_parse_expr_primary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64,
             }
             let e: ExprId = fc2_push_expr(inout m, FC2_EXPR_CAST, cast_tid, expr_id_new(out_id), -1, tpos, 0, fn_idx);
             out_id = e.idx;
-            p += 2;
+            let te: i64 = skip_type_simple(toks, tpos);
+            p = if te > tpos && te <= lim { te } else { tpos + 1 };
             continue;
         }
         if tok_is_kw(toks, src, p, "catch") && p + 1 < lim {
