@@ -90,6 +90,61 @@ fn main() -> i32 {
         self.assertNotIn("auto r2;", c_text)
         self.assertNotIn("auto v;", c_text)
 
+    def test_return_bool_as_int_e1006(self) -> None:
+        self._expect_check_error(
+            "ret_bool_as_i64",
+            "module m;\nfn f() -> i64 { return true; }\n",
+            "E1006",
+            "expected integer, got bool",
+        )
+        self._expect_check_error(
+            "ret_int_as_bool",
+            "module m;\nfn f() -> bool { return 1; }\n",
+            "E1006",
+            "expected bool, got integer",
+        )
+        chk_ok = self.check_fmx("ret_ok", "module m;\nfn f() -> i64 { return 42; }\n")
+        self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout + chk_ok.stderr)
+
+    def test_enum_payload_type_mismatch_e1006(self) -> None:
+        self._expect_check_error(
+            "enum_payload_bool_as_i64",
+            "module m;\nenum E { Num(i64), Empty }\nfn f() -> i64 { let _e = E.Num(true); return 0; }\n",
+            "E1006",
+            "expected integer, got bool",
+        )
+        chk_ok = self.check_fmx(
+            "enum_payload_ok",
+            "module m;\nenum E { Num(i64), Empty }\nfn f() -> i64 { let _e = E.Num(7); return 0; }\n",
+        )
+        self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout + chk_ok.stderr)
+
+    def test_undefined_generic_type_and_enum_e1005(self) -> None:
+        self._expect_check_error(
+            "undef_generic_param",
+            "module m;\nfn f(o: Option[i64]) -> i64 { return 0; }\n",
+            "E1005",
+            "undefined generic type `Option`",
+        )
+        self._expect_check_error(
+            "undef_generic_ret",
+            "module m;\nfn f() -> Option[i64] { return Option.Some(1); }\n",
+            "E1005",
+            "undefined generic type `Option`",
+        )
+        self._expect_check_error(
+            "undef_generic_let",
+            "module m;\nfn main() -> i64 { let _o: Option[i64] = Option.Some(1); return 0; }\n",
+            "E1005",
+            "undefined generic type `Option`",
+        )
+        self._expect_check_error(
+            "undef_enum_ctor",
+            "module m;\nfn main() -> i64 { let _o = Option.Some(1); return 0; }\n",
+            "E1005",
+            "undefined type or enum `Option`",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

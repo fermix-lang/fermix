@@ -2206,6 +2206,104 @@ fn ct_is_builtin_fn_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
         || cty_is_kw(toks, src, pos, "fn");
 }
 
+fn ct_find_enum_variant_param_type(
+    ctx: i64,
+    toks: i64,
+    src: i64,
+    enum_pos: i64,
+    var_pos: i64,
+    arg_idx: i64
+) -> i64 using (FFI) {
+    if ctx < 0 || enum_pos < 0 || var_pos < 0 || arg_idx < 0 {
+        return -1;
+    }
+    let ei: i64 = ctx_slot_find_first(ctx, CTX_ENUM_DEFS, toks, src, enum_pos);
+    if ei < 0 {
+        return -1;
+    }
+    let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
+    let lb: i64 = fmx_ast_b(arr, ei);
+    return fc2_enum_variant_arg_type(toks, src, lb, var_pos, arg_idx);
+}
+
+fn ct_v2_has_type_decl(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        let dk: i64 = fc2_decl_kind_at(v2, di);
+        if dk == FC2_DECL_IFACE {
+            let dname: i64 = fc2_decl_aux_pos(v2, di) + 1;
+            if dname >= 0 && tok_eq_tok(toks, src, dname, name_pos) {
+                return true;
+            }
+        } else if dk == FC2_DECL_TYPE {
+            let dname: i64 = fc2_decl_aux_pos(v2, di);
+            if dname >= 0 && tok_eq_tok(toks, src, dname, name_pos) {
+                return true;
+            }
+        }
+        di += 1;
+    }
+    return false;
+}
+
+fn ct_is_builtin_generic_type_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return cty_is_kw(toks, src, pos, "Slice")
+        || cty_is_kw(toks, src, pos, "MutSlice")
+        || cty_is_kw(toks, src, pos, "Array")
+        || cty_is_kw(toks, src, pos, "UninitBuf")
+        || cty_is_kw(toks, src, pos, "Simd")
+        || cty_is_kw(toks, src, pos, "vvec")
+        || cty_is_kw(toks, src, pos, "Vla")
+        || cty_is_kw(toks, src, pos, "BitSet")
+        || cty_is_kw(toks, src, pos, "BitFlags")
+        || is_bitset_type_tok(toks, src, pos);
+}
+
+fn ct_is_known_type_name(v2: FcoreV2Module, ctx: i64, toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    if ct_is_builtin_generic_type_name(toks, src, pos) {
+        return true;
+    }
+    if cty_is_kw(toks, src, pos, "Self") {
+        return true;
+    }
+    if ctx_find_generic_struct(ctx, toks, src, pos) >= 0
+        || ctx_find_struct_lbrace(ctx, toks, src, pos) >= 0
+        || ctx_is_enum(ctx, toks, src, pos) {
+        return true;
+    }
+    return ct_v2_has_type_decl(v2, toks, src, pos);
+}
+
+fn ct_check_type_span_undef_generics(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    fn_pos: i64,
+    start: i64,
+    end: i64
+) -> i64 using (FFI) {
+    var errs: i64 = 0;
+    var p: i64 = start;
+    while p < end {
+        if fc2_type_app_at(toks, p, end) {
+            if !is_non_call_kw(toks, src, p) && fc2_ident_is_pascal_case(toks, src, p) {
+                if !ct_is_known_type_name(v2, ctx, toks, src, p) {
+                    emit_diag_ident_with_hint(
+                        diag_out, src, toks, p, "E1005", fn_pos,
+                        "undefined generic type `", p, "`",
+                        "define this generic type or import the module that declares it"
+                    );
+                    errs += 1;
+                }
+            }
+        }
+        p += 1;
+    }
+    return errs;
+}
+
 fn ct_v2_has_callee_decl(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
@@ -2268,6 +2366,52 @@ fn check_narrow_calls_in_range(
                         p = raw_rb;
                         continue;
                     }
+                }
+            }
+        }
+        if fc2_qualified_ctor_at(toks, p, end) {
+            if !is_non_call_kw(toks, src, p) {
+                if ctx_is_enum(ctx, toks, src, p) {
+                    let ev_lp: i64 = p + 3;
+                    let ev_rp_end: i64 = ct_group_end_paren(toks, ev_lp);
+                    if ev_rp_end > ev_lp {
+                        var eq: i64 = ev_lp + 1;
+                        var earg_idx: i64 = 0;
+                        while eq < ev_rp_end - 1 {
+                            let earg_s: i64 = eq;
+                            let earg_e: i64 = find_arg_end(toks, earg_s, ev_rp_end - 1);
+                            if earg_e > earg_s {
+                                let ev_tp: i64 = ct_find_enum_variant_param_type(ctx, toks, src, p, p + 2, earg_idx);
+                                if ev_tp >= 0 {
+                                    let ev_ty_errs: i64 = check_expr_expected_ty_labeled(
+                                        inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, earg_s, earg_e, ev_tp,
+                                        "argument type mismatch in enum variant constructor"
+                                    );
+                                    if ev_ty_errs > 0 {
+                                        errs += ev_ty_errs;
+                                    } else {
+                                        let ev_nty: i64 = classify_int_type(toks, src, ev_tp);
+                                        if ev_nty != NTY_UNKNOWN {
+                                            errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, earg_s, earg_e, ev_nty);
+                                        }
+                                    }
+                                }
+                            }
+                            earg_idx += 1;
+                            eq = earg_e + 1;
+                        }
+                    }
+                } else if fc2_ident_is_pascal_case(toks, src, p)
+                    && !ct_env_contains(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p))
+                    && !ct_is_known_type_name(v2, ctx, toks, src, p)
+                    && !ct_v2_has_callee_decl(v2, toks, src, p)
+                    && ctx_find_fn_def_name_pos(ctx, toks, src, p) < 0 {
+                    emit_diag_ident_with_hint(
+                        diag_out, src, toks, p, "E1005", fn_pos,
+                        "undefined type or enum `", p, "`",
+                        "define this type/enum or import the module that declares it"
+                    );
+                    errs += 1;
                 }
             }
         }
@@ -2466,6 +2610,7 @@ fn ct_check_narrow_mod_stmt(
     sid: i64,
     block_end: i64,
     fn_pos: i64,
+    ret_tp: i64,
     ret_nty: i64,
     tenv: i64,
     inout thead: i64,
@@ -2483,15 +2628,19 @@ fn ct_check_narrow_mod_stmt(
     let a1: i64 = fc2_mod_stmt_a1(v2, sid);
     let a2: i64 = fc2_mod_stmt_a2(v2, sid);
     if sk == FC2_STMT_BLOCK {
-        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p0, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p0, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_UNSAFE_SCOPED {
         if (a0 & 4) != 0 {
             return 0;
         }
-        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, p1, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, p1, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_LET {
+        if p1 >= 0 {
+            let let_ty_end: i64 = if a1 != 0 && p2 > p1 { p2 } else if a0 > p1 { a0 } else { p1 + 2 };
+            errs += ct_check_type_span_undef_generics(v2, toks, src, diag_out, ctx, fn_pos, p1, let_ty_end);
+        }
         if a1 != 0 && a0 > p2 {
             errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0);
             if p1 >= 0 {
@@ -2518,7 +2667,17 @@ fn ct_check_narrow_mod_stmt(
     if sk == FC2_STMT_RETURN {
         if a0 == 0 && p1 > p0 {
             errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
-            if ret_nty != NTY_UNKNOWN {
+            var ret_ty_errs: i64 = 0;
+            if ret_tp >= 0 {
+                ret_ty_errs = check_expr_expected_ty_labeled(
+                    inout v2,
+                    toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1, ret_tp,
+                    "return type mismatch"
+                );
+            }
+            if ret_ty_errs > 0 {
+                errs += ret_ty_errs;
+            } else if ret_nty != NTY_UNKNOWN {
                 errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1, ret_nty);
             }
         }
@@ -2528,13 +2687,13 @@ fn ct_check_narrow_mod_stmt(
         if p1 > p0 {
             errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
-        errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+        errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
         if a0 >= 0 {
-            errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, a0, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+            errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, a0, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
         }
         if a1 >= 0 {
             var ehead: i64 = thead;
-            errs += ct_check_narrow_mod_stmt(inout v2, toks, src, diag_out, ctx, a1, block_end, fn_pos, ret_nty, tenv, inout ehead, in_pat_scope);
+            errs += ct_check_narrow_mod_stmt(inout v2, toks, src, diag_out, ctx, a1, block_end, fn_pos, ret_tp, ret_nty, tenv, inout ehead, in_pat_scope);
         }
         return errs;
     }
@@ -2542,10 +2701,10 @@ fn ct_check_narrow_mod_stmt(
         if p1 > p0 {
             errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
-        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_LOOP_LABELED {
-        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p0, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
+        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p0, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_FOR_RANGE {
         if a2 == 2 || a2 == 3 {
@@ -2556,7 +2715,7 @@ fn ct_check_narrow_mod_stmt(
         } else if a1 > a0 {
             errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, a0, a1);
         }
-        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, true);
+        return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, true);
     }
     if sk == FC2_STMT_MATCH_STMT {
         if p1 > p0 {
@@ -2565,7 +2724,7 @@ fn ct_check_narrow_mod_stmt(
         var ai: i64 = 0;
         while ai < a0 {
             let ablk: i64 = fc2_match_arm_body(v2, p2 + ai);
-            errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, ablk, block_end, fn_pos, ret_nty, tenv, thead, true);
+            errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, ablk, block_end, fn_pos, ret_tp, ret_nty, tenv, thead, true);
             ai += 1;
         }
         return errs;
@@ -2603,6 +2762,7 @@ fn ct_check_narrow_mod_block(
     blk_id: i64,
     block_end: i64,
     fn_pos: i64,
+    ret_tp: i64,
     ret_nty: i64,
     tenv: i64,
     init_head: i64,
@@ -2617,7 +2777,7 @@ fn ct_check_narrow_mod_block(
     var i: i64 = 0;
     while i < cnt {
         let sid: i64 = fc2_mod_block_item(v2, blk_id, i);
-        errs += ct_check_narrow_mod_stmt(inout v2, toks, src, diag_out, ctx, sid, block_end, fn_pos, ret_nty, tenv, inout thead, in_pat_scope);
+        errs += ct_check_narrow_mod_stmt(inout v2, toks, src, diag_out, ctx, sid, block_end, fn_pos, ret_tp, ret_nty, tenv, inout thead, in_pat_scope);
         i += 1;
     }
     return errs;
@@ -2655,14 +2815,19 @@ fn check_narrow_int_types(inout v2: FcoreV2Module, toks: i64, src: i64, diag_out
             let after_p: i64 = fc2_fn_hdr_after_params(v2, hi);
             let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
             if name_pos >= 0 && lparen_pos >= 0 && after_p >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
+                var ret_tp: i64 = -1;
                 var ret_nty: i64 = NTY_UNKNOWN;
+                let rp_end: i64 = ct_group_end_paren(toks, lparen_pos);
+                errs += ct_check_type_span_undef_generics(v2, toks, src, diag_out, ctx, name_pos, lparen_pos + 1, rp_end - 1);
                 if fc2_fn_hdr_has_ret(v2, hi) {
-                    ret_nty = classify_int_type(toks, src, after_p + 1);
+                    ret_tp = after_p + 1;
+                    ret_nty = classify_int_type(toks, src, ret_tp);
+                    errs += ct_check_type_span_undef_generics(v2, toks, src, diag_out, ctx, name_pos, ret_tp, cur);
                 }
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
                 let phead: i64 = bind_narrow_fn_params(inout v2, toks, src, lparen_pos, base_tenv, base_head);
                 let blk_id: i64 = fc2_lower_mod_block(inout v2, toks, src, cur + 1, body_end - 1);
-                errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, blk_id, body_end, name_pos, ret_nty, base_tenv, phead, false);
+                errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, blk_id, body_end, name_pos, ret_tp, ret_nty, base_tenv, phead, false);
             }
         }
         hi += 1;
