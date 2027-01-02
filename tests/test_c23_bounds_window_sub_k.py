@@ -204,6 +204,11 @@ fn main() -> i32 {
                     0,
                     f"expected 0 fmx_idx_check in {fn_name}:\n{body}",
                 )
+                self.assertNotIn(
+                    "fmx_wrap_sub_",
+                    body,
+                    f"expected proven non-underflowing slice.len - K without fmx_wrap_sub_* in {fn_name}:\n{body}",
+                )
 
             run = self._compile_and_run(c_path, bin_path, opt="-O2")
             self.assertEqual(run.returncode, 0, f"unexpected rc={run.returncode}: {run.stderr}")
