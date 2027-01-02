@@ -106,19 +106,13 @@ fn cap_skip_paren_or_bracket(toks: i64, p: i64, k: i64) -> i64 using (FFI) {
     return p + 1;
 }
 
-fn cap_skip_to_lbrace(toks: i64, pos: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while limit < 0 || p < limit {
-        if fc2_is_eof_at(toks, p) || fc2_is_lbrace_at(toks, p) || (stop_semi && fc2_skip_opt_semi(toks, p) != p) {
-            break;
-        }
-        if fc2_is_lparen_at(toks, p) {
-            p = fc2_skip_lparen_group(toks, p);
-        } else if fc2_is_lbracket_at(toks, p) {
-            p = fc2_skip_lbracket_group(toks, p);
-        } else {
-            p += 1;
-        }
+fn cap_skip_to_lbrace(toks: i64, pos: i64, limit: i64) -> i64 using (FFI) {
+    if limit >= 0 && pos >= limit {
+        return pos;
+    }
+    let p: i64 = core_find_expr_end(toks, pos, true);
+    if limit >= 0 && p > limit {
+        return limit;
     }
     return p;
 }
@@ -423,7 +417,7 @@ fn resolve_cap_ident_flags(toks: i64, src: i64, ident_pos: i64, depth: i64) -> i
             break;
         }
         if fc2_is_lbrace_at(toks, q) {
-            q = fc2_skip_lbrace_group(toks, q);
+            q = core_skip_balanced(toks, q, TOK_LBRACE, TOK_RBRACE);
             continue;
         }
         if fc2_is_ident_at(toks, q) && cap_tok_eq(toks, src, q, "type")
@@ -763,7 +757,7 @@ fn check_loop_span_lbl(
         let is_loop_lbl: bool = cap_is_loop_kw_slice(src, fmx_ast_a(toks, tgt_p), fmx_ast_b(toks, tgt_p) - fmx_ast_a(toks, tgt_p));
         var lp_b: i64 = tgt_p;
         if is_loop_lbl {
-            lp_b = cap_skip_to_lbrace(toks, tgt_p + 1, end_p, false);
+            lp_b = cap_skip_to_lbrace(toks, tgt_p + 1, end_p);
         }
         if lp_b < end_p {
             let sub_end: i64 = core_skip_balanced(toks, lp_b, TOK_LBRACE, TOK_RBRACE);
@@ -775,7 +769,7 @@ fn check_loop_span_lbl(
         }
     }
     if cap_tok_eq(toks, src, start_p, "with") || cap_tok_eq(toks, src, start_p, "raw") || cap_tok_eq(toks, src, start_p, "parallel") {
-        let lb: i64 = cap_skip_to_lbrace(toks, start_p + 1, end_p, false);
+        let lb: i64 = cap_skip_to_lbrace(toks, start_p + 1, end_p);
         if lb < end_p {
             let sub_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
             let sub_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, lb + 1, sub_end - 1);
@@ -1057,7 +1051,7 @@ fn check_scoped_raw(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i6
                             continue;
                         }
                         if fc2_is_lparen_at(toks, q) {
-                            let paren_end: i64 = fc2_skip_lparen_group(toks, q);
+                            let paren_end: i64 = core_skip_balanced(toks, q, TOK_LPAREN, TOK_RPAREN);
                             q += 1;
                             var cap_count: i64 = 0;
                             while q < paren_end - 1 {
@@ -1113,12 +1107,12 @@ fn check_cap_body_range(
         }
         let q_is_ident: bool = fc2_is_ident_at(toks, q);
         if q_is_ident && cap_tok_eq(toks, src, q, "if") && (q == 0 || !prev_is_dot) {
-            let lb: i64 = cap_skip_to_lbrace(toks, q + 1, end_q, false);
+            let lb: i64 = cap_skip_to_lbrace(toks, q + 1, end_q);
             if lb < end_q && fc2_is_lbrace_at(toks, lb) {
                 let dis: i64 = cpu_has_discharged_flags(inout bm, toks, src, q + 1, lb);
                 if dis != 0 {
                     errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, q + 1, lb, flags);
-                    let then_end: i64 = fc2_skip_lbrace_group(toks, lb);
+                    let then_end: i64 = core_skip_balanced(toks, lb, TOK_LBRACE, TOK_RBRACE);
                     errs += check_cap_body_range(inout bm, toks, src, diag_out, ext_env, ext_head, cap_env, cap_head, name_pos, lb + 1, then_end - 1, flags | dis);
                     q = then_end;
                     continue;
@@ -1276,7 +1270,7 @@ fn parse_raw_cap_flags(toks: i64, src: i64, raw_pos: i64) -> i64 using (FFI) {
     if !fc2_is_lparen_at(toks, p) {
         return 0;
     }
-    let end_p: i64 = fc2_skip_lparen_group(toks, p);
+    let end_p: i64 = core_skip_balanced(toks, p, TOK_LPAREN, TOK_RPAREN);
     var flags: i64 = 0;
     p += 1;
     while p < end_p {
@@ -1614,26 +1608,29 @@ fn nu_chk_span_has_top_colon(toks: i64, start: i64, end_pos: i64) -> bool using 
     return p < end_pos && fc2_is_colon_at(toks, p);
 }
 
-fn nu_chk_has_legacy_postfix_inout(toks: i64, src: i64) -> bool using (FFI) {
-    var p: i64 = 0;
-    while true {
-        if fc2_is_eof_at(toks, p) {
-            break;
-        }
-        let rp: i64 = nu_clause_end(toks, src, p);
-        if rp >= 0 {
-            let after_u: i64 = rp + 1;
-            var q: i64 = p + 2;
-            while q + 1 < rp {
-                if fc2_is_colon_at(toks, q) && fc2_tok_eq_cstr(toks, src, q + 1, "inout") {
-                    return true;
+fn nu_chk_has_legacy_postfix_inout(v2: FcoreV2Module, toks: i64, src: i64) -> bool using (FFI) {
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if fc2_fn_hdr_has_using(v2, hi) {
+            let rp: i64 = fc2_fn_hdr_after_params(v2, hi);
+            if rp >= 0 {
+                let u_pos: i64 = skip_fn_ret(toks, src, rp);
+                let u_rp: i64 = nu_clause_end(toks, src, u_pos);
+                if u_rp >= 0 {
+                    var it: i64 = u_pos + 2;
+                    while it < u_rp {
+                        var u_mode: i64 = 0;
+                        var u_name: i64 = -1;
+                        var u_type: i64 = -1;
+                        it = nu_next_item(toks, src, it, u_rp, inout u_mode, inout u_name, inout u_type);
+                        if u_mode == 4 {
+                            return true;
+                        }
+                    }
                 }
-                q += 1;
             }
-            p = after_u;
-            continue;
         }
-        p += 1;
+        hi += 1;
     }
     return false;
 }
@@ -1713,7 +1710,7 @@ fn nu_chk_call_has_inout_arg(toks: i64, src: i64, args_s: i64, args_e: i64, var_
     var p: i64 = args_s;
     while p < args_e {
         let end_p: i64 = hir_find_arg_end(toks, p, args_e);
-        if p + 1 < end_p && fc2_tok_eq_cstr(toks, src, p, "inout") && fc2_is_ident_at(toks, p + 1) {
+        if p + 1 < end_p && fc2_tok_eq_cstr(toks, src, p, "inout") {
             if tok_eq_tok(toks, src, p + 1, var_tok) {
                 return true;
             }
@@ -1723,28 +1720,34 @@ fn nu_chk_call_has_inout_arg(toks: i64, src: i64, args_s: i64, args_e: i64, var_
     return false;
 }
 
-fn nu_chk_type_span_end(toks: i64, start: i64, limit: i64) -> i64 using (FFI) {
+fn nu_chk_type_span_end(toks: i64, src: i64, start: i64, limit: i64) -> i64 using (FFI) {
+    if start < 0 || start >= limit {
+        return start;
+    }
     var p: i64 = start;
-    var dp: i64 = 0;
-    var db: i64 = 0;
-    while p < limit {
-        if fc2_is_eof_at(toks, p) {
-            break;
+    var upos: i64 = -1;
+    if is_dyn_iface_type(toks, src, p) {
+        p = skip_type_simple(toks, p + 1);
+        upos = p;
+    } else {
+        let ofp: i64 = owned_closure_fn_pos(toks, src, p);
+        if ofp >= 0 {
+            upos = nu_fn_type_using_pos(toks, src, ofp);
+        } else if is_extern_c_fn_ptr_type(toks, src, p) {
+            upos = nu_fn_type_using_pos(toks, src, p + 2);
+        } else {
+            upos = nu_fn_type_using_pos(toks, src, p);
         }
-        if fc2_is_lparen_at(toks, p) {
-            dp += 1;
-        } else if fc2_is_rparen_at(toks, p) {
-            if dp == 0 { break; }
-            dp -= 1;
-        } else if fc2_is_lbracket_at(toks, p) {
-            db += 1;
-        } else if fc2_is_rbracket_at(toks, p) {
-            if db == 0 { break; }
-            db -= 1;
-        } else if dp == 0 && db == 0 && (fc2_is_comma_at(toks, p) || fc2_is_eq_at(toks, p) || fc2_is_semi_at(toks, p) || fc2_is_lbrace_at(toks, p) || fc2_is_rbrace_at(toks, p)) {
-            break;
+        p = core_skip_type(toks, src, p);
+    }
+    if upos >= 0 && upos < limit {
+        let rp: i64 = nu_clause_end(toks, src, upos);
+        if rp >= 0 {
+            p = rp + 1;
         }
-        p += 1;
+    }
+    if p > limit {
+        return limit;
     }
     return p;
 }
@@ -1854,7 +1857,7 @@ fn nu_chk_body(
             let p1_is_lparen: bool = fc2_is_lparen_at(toks, p + 1);
             // Scoped `with(...) { ... }` capability provider
             if cap_slice_eq(src, ps, pn, "with") && p1_is_lparen && (p == 0 || !prev_is_dot) {
-                let after_wp: i64 = fc2_skip_lparen_group(toks, p + 1);
+                let after_wp: i64 = core_skip_balanced(toks, p + 1, TOK_LPAREN, TOK_RPAREN);
                 let wp_rp: i64 = after_wp - 1;
                 if !fc2_is_lbrace_at(toks, after_wp) {
                     emit_diag(diag_out, src, toks, p, "E1007", cur_fn_name, "expected `{` block after `with(...)`");
@@ -1946,19 +1949,21 @@ fn nu_chk_body(
 
             // E1004: non-escape check for `with(...)` bindings in `return` statements
             if with_depth > 0 && cap_slice_eq(src, ps, pn, "return") {
-                let r_end: i64 = fc2_scan_mod_semi(toks, p + 1, end_tok);
+                let r_end_raw: i64 = core_find_expr_end(toks, p + 1, false);
+                let r_end: i64 = if r_end_raw > end_tok { end_tok } else { r_end_raw };
                 let r_len: i64 = r_end - (p + 1);
-                if r_len == 1 && fc2_is_ident_at(toks, p + 1) {
-                    if nu_chk_env_has_with_var_or_name(env_pool, env_top, toks, src, p + 1) {
-                        emit_diag_ident(diag_out, src, toks, p + 1, "E1004", cur_fn_name, "`with(...)` capability binding `", p + 1, "` cannot escape its lexical scope");
-                        errs += 1;
-                    }
-                } else if r_len >= 4 && fc2_is_at_at(toks, p + 1) {
+                if r_len == 1 || r_len >= 4 {
                     var reid: i64 = -1;
                     let _rnp: i64 = fc2_parse_expr_bin(inout bm, toks, src, p + 1, r_end, 0, inout reid, 0, 0);
                     if reid >= 0 {
                         let red: ExprId = expr_id_new(reid);
-                        if fc2_expr_op(bm, red) == FC2_EXPR_AT_INTRINSIC && fc2_expr_rhs(bm, red).idx == 1 {
+                        let rop: i64 = fc2_expr_op(bm, red);
+                        if r_len == 1 && rop == FC2_EXPR_IDENT {
+                            if nu_chk_env_has_with_var_or_name(env_pool, env_top, toks, src, p + 1) {
+                                emit_diag_ident(diag_out, src, toks, p + 1, "E1004", cur_fn_name, "`with(...)` capability binding `", p + 1, "` cannot escape its lexical scope");
+                                errs += 1;
+                            }
+                        } else if r_len >= 4 && rop == FC2_EXPR_AT_INTRINSIC && fc2_expr_rhs(bm, red).idx == 1 {
                             let iname: i64 = fc2_expr_aux(bm, red);
                             let a_start: i64 = fc2_expr_arg_start(bm, red);
                             let a0_idx: i64 = fc2_expr_arg_expr_id(bm, a_start);
@@ -1993,7 +1998,7 @@ fn nu_chk_body(
                     if p - 2 >= start_tok && prev_is_dot && prev2_is_ident {
                         let recv_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p - 2);
                         if recv_type >= 0 {
-                            let type_end: i64 = nu_chk_type_span_end(toks, recv_type, end_tok);
+                            let type_end: i64 = nu_chk_type_span_end(toks, src, recv_type, end_tok);
                             nu_chk_mark_type_using_caps_used(
                                 toks, src, recv_type, type_end,
                                 env_pool, env_top, cur_fn_id,
@@ -2007,7 +2012,7 @@ fn nu_chk_body(
                         // Calling a value/parameter whose function type carries named capabilities.
                         let var_type: i64 = nu_chk_find_var_type(vt_pool, vt_head, toks, src, p);
                         if var_type >= 0 {
-                            let type_end: i64 = nu_chk_type_span_end(toks, var_type, end_tok);
+                            let type_end: i64 = nu_chk_type_span_end(toks, src, var_type, end_tok);
                             nu_chk_mark_type_using_caps_used(
                                 toks, src, var_type, type_end,
                                 env_pool, env_top, cur_fn_id,
@@ -2088,7 +2093,7 @@ fn nu_chk_body(
 }
 
 fn check_named_using_and_with(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64) -> i64 using (FFI) {
-    if nu_chk_has_legacy_postfix_inout(toks, src) {
+    if nu_chk_has_legacy_postfix_inout(v2, toks, src) {
         return 0;
     }
     var has_any: bool = v2.n_with_nodes > 0 || v2.n_using_params > 0;
@@ -2340,7 +2345,7 @@ fn drop_flags_for_type(
     src: i64,
     type_pos: i64
 ) -> i64 using (FFI) {
-    if type_pos < 0 || !fc2_is_ident_at(toks, type_pos) {
+    if type_pos < 0 {
         return 0;
     }
     var i: i64 = drop_n - 1;
