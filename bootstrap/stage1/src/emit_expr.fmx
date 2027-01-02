@@ -67,7 +67,10 @@ fn emit_generic_call_or_struct_lit_ctx(
         fmx_str_push_cstr(out, "){ ");
         return emit_struct_lit_fields(stream, src, out, after_gb + 2, ctx, fc, locals_head, cur_top, " }");
     }
-    if fc2_generic_enum_ctor_dot(stream, after_gb) {
+    if fc2_generic_enum_ctor_dot(stream, after_gb)
+        && ctx >= 0
+        && ctx_is_enum(ctx, stream, src, p)
+        && ctx_find_generic_struct(ctx, stream, src, p) >= 0 {
         let var_pos: i64 = after_gb + 1;
         emit_mangled_name2(stream, src, out, p, ga1, ga2);
         fmx_str_push_cstr(out, "_");
