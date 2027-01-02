@@ -723,6 +723,40 @@ class VerifyGovernanceShaPinTests(unittest.TestCase):
                 errors,
             )
 
+    def test_check_spec_consistency_bidirectional_keywords(self) -> None:
+        self.assertEqual(gov.check_spec_consistency(ROOT), [])
+
+        base_spec = (
+            "### 2.2 Keywords\n"
+            "**Reserved keywords:**\n"
+            "`comptime`, `errdefer`, `ghost`, `in`, `inout`, `let`, `observe`, `sink`\n\n"
+            "**Contextual keywords:**\n"
+            "`max` *(only in `loop(max = expr)`)*\n\n"
+            "### 2.3 Literals\n\n"
+            "## 4. Formal Context-Free Grammar (EBNF)\n\n"
+            "```ebnf\n"
+            'ParamMode = "inout" | "sink" | "comptime" | "in" | "let" ;\n'
+            'Other = "errdefer" "ghost" "observe" "max" "_" ;\n'
+            "```\n\n"
+            "## 5. Diagnostic Format\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "SPEC.md").write_text(base_spec, encoding="utf-8")
+            self.assertEqual(gov.check_spec_consistency(root), [])
+
+            # Missing from §4 EBNF
+            missing_ebnf = base_spec.replace('`sink`', '`sink`, `orphan`')
+            (root / "SPEC.md").write_text(missing_ebnf, encoding="utf-8")
+            errs = gov.check_spec_consistency(root)
+            self.assertTrue(any("missing §2.2 keyword `orphan`" in e for e in errs), errs)
+
+            # Missing from §2.2 keywords
+            missing_sec22 = base_spec.replace('"_"', '"drift" "_"')
+            (root / "SPEC.md").write_text(missing_sec22, encoding="utf-8")
+            errs = gov.check_spec_consistency(root)
+            self.assertTrue(any("missing §4 EBNF terminal `drift`" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

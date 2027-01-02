@@ -959,6 +959,29 @@ def check_spec_consistency(root: Path = ROOT) -> list[str]:
         if f'"{kw}"' not in sec4:
             errors.append(f"SPEC.md §4: EBNF grammar is missing `{kw}`")
 
+    # 2b. Bidirectional sync: §2.2 reserved/contextual keywords <-> §4 EBNF quoted lowercase terminals
+    m_res = re.search(r"\*\*Reserved keywords:\*\*\s*([^\n]+)", sec22)
+    if not m_res:
+        errors.append("SPEC.md §2.2: missing `**Reserved keywords:**` list")
+    else:
+        sec22_kws = set(re.findall(r"`([a-z_][a-z0-9_]*)`", m_res.group(1)))
+        m_ctx = re.search(r"\*\*Contextual keywords:\*\*\s*([^\n]+)", sec22)
+        if m_ctx:
+            # Capture only the leading comma-separated backticked list before any explanatory prose
+            ctx_head = m_ctx.group(1).split("*(")[0]
+            sec22_kws.update(re.findall(r"`([a-z_][a-z0-9_]*)`", ctx_head))
+        ebnf_blocks = re.findall(r"```ebnf\s*(.*?)```", sec4, flags=re.DOTALL)
+        ebnf_noc = re.sub(r"\(\*.*?\*\)", "", "\n".join(ebnf_blocks), flags=re.DOTALL)
+        ebnf_kws = {kw for kw in re.findall(r'"([a-z_][a-z0-9_]*)"', ebnf_noc) if kw != "_"}
+        for kw in sorted(sec22_kws - ebnf_kws):
+            errors.append(
+                f"SPEC.md §4: EBNF grammar is missing §2.2 keyword `{kw}`"
+            )
+        for kw in sorted(ebnf_kws - sec22_kws):
+            errors.append(
+                f"SPEC.md §2.2: keyword lists are missing §4 EBNF terminal `{kw}`"
+            )
+
     # 3. Every Stage-1 `E\d{4}` diagnostic code must appear in SPEC.md §5
     stage1_src = root / "bootstrap" / "stage1" / "src"
     if stage1_src.is_dir():
