@@ -695,29 +695,6 @@ fn emit_tuple_destructure_stmt(
                 eidx += 1;
                 ep = ecb_skip_opt_comma(stream, ep, rhs_rp - 1);
             }
-            var bp: i64 = lp + 1;
-            var bidx: i64 = 0;
-            while bp < rp - 1 {
-                var bid_raw: i64 = -1;
-                let bnp: i64 = fc2_parse_expr_primary(inout m, stream, src, bp, bp + 1, 0, inout bid_raw, 0);
-                let is_bind_id: bool = bnp == bp + 1 && bid_raw >= 0 && fc2_expr_op(m, expr_id_new(bid_raw)) == FC2_EXPR_IDENT;
-                if is_bind_id && !ecb_is_kw(stream, src, bp, "_") {
-                    emit_indent(out, depth);
-                    if tok_starts_with_underscore_raw(stream, src, bp) {
-                        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-                    }
-                    emit_c_auto_kw(out, ctx);
-                    emit_tok_text(stream, src, out, bp);
-                    fmx_str_push_cstr(out, " = __fmx_tup_");
-                    fmx_str_push_i64(out, pos);
-                    fmx_str_push_cstr(out, "_");
-                    fmx_str_push_i64(out, bidx);
-                    fmx_str_push_cstr(out, ";\n");
-                }
-                bp += 1;
-                bidx += 1;
-                bp = ecb_skip_opt_comma(stream, bp, rp - 1);
-            }
             p = rhs_rp;
         } else {
             emit_indent(out, depth);
@@ -728,29 +705,33 @@ fn emit_tuple_destructure_stmt(
             fmx_str_push_cstr(out, " = ");
             p = emit_expr_ctx(stream, src, out, rhs_pos, ctx, fc, locals_head, cur_top);
             fmx_str_push_cstr(out, ";\n");
-            var bp: i64 = lp + 1;
-            var bidx: i64 = 0;
-            while bp < rp - 1 {
-                var bid_raw: i64 = -1;
-                let bnp: i64 = fc2_parse_expr_primary(inout m, stream, src, bp, bp + 1, 0, inout bid_raw, 0);
-                let is_bind_id: bool = bnp == bp + 1 && bid_raw >= 0 && fc2_expr_op(m, expr_id_new(bid_raw)) == FC2_EXPR_IDENT;
-                if is_bind_id && !ecb_is_kw(stream, src, bp, "_") {
-                    emit_indent(out, depth);
-                    if tok_starts_with_underscore_raw(stream, src, bp) {
-                        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
-                    }
-                    emit_c_auto_kw(out, ctx);
-                    emit_tok_text(stream, src, out, bp);
-                    fmx_str_push_cstr(out, " = __fmx_tup_");
-                    fmx_str_push_i64(out, pos);
-                    fmx_str_push_cstr(out, ".f");
-                    fmx_str_push_i64(out, bidx);
-                    fmx_str_push_cstr(out, ";\n");
+        }
+        var bp: i64 = lp + 1;
+        var bidx: i64 = 0;
+        while bp < rp - 1 {
+            var bid_raw: i64 = -1;
+            let bnp: i64 = fc2_parse_expr_primary(inout m, stream, src, bp, bp + 1, 0, inout bid_raw, 0);
+            let is_bind_id: bool = bnp == bp + 1 && bid_raw >= 0 && fc2_expr_op(m, expr_id_new(bid_raw)) == FC2_EXPR_IDENT;
+            if is_bind_id && !ecb_is_kw(stream, src, bp, "_") {
+                emit_indent(out, depth);
+                if tok_starts_with_underscore_raw(stream, src, bp) {
+                    fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
                 }
-                bp += 1;
-                bidx += 1;
-                bp = ecb_skip_opt_comma(stream, bp, rp - 1);
+                emit_c_auto_kw(out, ctx);
+                emit_tok_text(stream, src, out, bp);
+                fmx_str_push_cstr(out, " = __fmx_tup_");
+                fmx_str_push_i64(out, pos);
+                if is_direct_lit {
+                    fmx_str_push_cstr(out, "_");
+                } else {
+                    fmx_str_push_cstr(out, ".f");
+                }
+                fmx_str_push_i64(out, bidx);
+                fmx_str_push_cstr(out, ";\n");
             }
+            bp += 1;
+            bidx += 1;
+            bp = ecb_skip_opt_comma(stream, bp, rp - 1);
         }
         fc2_module_free(m);
         return ecb_skip_opt_semi(stream, p);
@@ -1198,15 +1179,8 @@ fn emit_slice_ptr_and_len(
 ) using (FFI) {
     while true {
     if arg_e == arg_s + 1 && fc >= 0 {
-        var m: FcoreV2Module = fc2_module_new();
-        m.default_i64_tid = type_id_new(0);
-        m.default_bool_tid = type_id_new(1);
-        var eid_raw: i64 = -1;
-        let np: i64 = fc2_parse_expr_bin(inout m, stream, src, arg_s, arg_e, 0, inout eid_raw, 0, 0);
-        let is_id: bool = np == arg_e && eid_raw >= 0 && fc2_expr_op(m, expr_id_new(eid_raw)) == FC2_EXPR_IDENT;
-        fc2_module_free(m);
-        if is_id {
-            let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, arg_s), fmx_ast_b(stream, arg_s));
+        let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, arg_s), fmx_ast_b(stream, arg_s));
+        if ltag != -1 {
             if local_tag_kind(ltag) == PARAM_SLICE {
                 emit_tok_text(stream, src, ptr_out, arg_s);
                 emit_tok_text(stream, src, len_out, arg_s);
@@ -1857,17 +1831,10 @@ fn is_local_unsigned_int_raw(stream: i64, src: i64, fc: i64, locals_head: i64, i
     if fc < 0 || ident_pos < 0 {
         return false;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
-    var eid_raw: i64 = -1;
-    let np: i64 = fc2_parse_expr_primary(inout m, stream, src, ident_pos, ident_pos + 1, 0, inout eid_raw, 0);
-    let is_id: bool = np == ident_pos + 1 && eid_raw >= 0 && fc2_expr_op(m, expr_id_new(eid_raw)) == FC2_EXPR_IDENT;
-    fc2_module_free(m);
-    if !is_id {
+    let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, ident_pos), fmx_ast_b(stream, ident_pos));
+    if ltag == -1 {
         return false;
     }
-    let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, fmx_ast_a(stream, ident_pos), fmx_ast_b(stream, ident_pos));
     let tp: i64 = local_tag_type(ltag);
     return is_unsigned_int_type_tok(stream, src, tp);
 }
@@ -1880,19 +1847,12 @@ fn is_proven_nonneg(stream: i64, src: i64, fc: i64, locals_head: i64, start: i64
     if fc < 0 || idx_pos < 0 {
         return false;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
-    var eid_raw: i64 = -1;
-    let np: i64 = fc2_parse_expr_primary(inout m, stream, src, idx_pos, idx_pos + 1, 0, inout eid_raw, 0);
-    let is_id: bool = np == idx_pos + 1 && eid_raw >= 0 && fc2_expr_op(m, expr_id_new(eid_raw)) == FC2_EXPR_IDENT;
-    fc2_module_free(m);
-    if !is_id {
-        return false;
-    }
     let ia: i64 = fmx_ast_a(stream, idx_pos);
     let ib: i64 = fmx_ast_b(stream, idx_pos);
     let ltag: i64 = locals_lookup(fc_locals(fc), src, locals_head, ia, ib);
+    if ltag == -1 {
+        return false;
+    }
     let tp: i64 = local_tag_type(ltag);
     if is_unsigned_int_type_tok(stream, src, tp) {
         return true;
