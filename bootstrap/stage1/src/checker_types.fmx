@@ -2248,7 +2248,9 @@ fn ct_v2_has_type_decl(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) ->
 
 fn ct_is_builtin_generic_type_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     return cty_is_kw(toks, src, pos, "Slice")
+        || cty_is_kw(toks, src, pos, "MutSlice")
         || cty_is_kw(toks, src, pos, "Array")
+        || cty_is_kw(toks, src, pos, "UninitBuf")
         || cty_is_kw(toks, src, pos, "Simd")
         || cty_is_kw(toks, src, pos, "vvec")
         || cty_is_kw(toks, src, pos, "Vla")
