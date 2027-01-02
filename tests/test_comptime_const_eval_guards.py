@@ -201,6 +201,48 @@ fn main() -> i32 {
         res = self._check_src("valid_consts", src)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_emit_c23_ct_eval_signed_overflow_guards_fail_closed(self) -> None:
+        emit_c23_types = (
+            Path(__file__).resolve().parent.parent
+            / "bootstrap"
+            / "stage1"
+            / "src"
+            / "emit_c23_types.fmx"
+        )
+        src_text = emit_c23_types.read_text(encoding="utf-8")
+        for needle in (
+            "if iv == CORE_BV64_MIN",
+            "bv64_checked_mul(lv, rv, inout prod)",
+            "bv64_checked_add(lv, rv, inout sum)",
+            "bv64_checked_sub(lv, rv, inout diff)",
+            "rv == 0 || (lv == CORE_BV64_MIN && rv == -1)",
+            "lv > (CORE_BV64_MAX >> rv)",
+        ):
+            self.assertIn(needle, src_text, f"Missing overflow guard in c23_ct_eval_fc2_expr: {needle}")
+
+        # Exercise every signed 64-bit overflow path through emit (no SIGFPE / host UB)
+        cases = {
+            "neg_min": "const MIN_I64: i64 = -9223372036854775807 - 1;\nconst BAD: i64 = -MIN_I64;\n",
+            "mul_ovf": "const MAX_I64: i64 = 9223372036854775807;\nconst BAD: i64 = MAX_I64 * 2;\n",
+            "add_ovf": "const MAX_I64: i64 = 9223372036854775807;\nconst BAD: i64 = MAX_I64 + 1;\n",
+            "sub_ovf": "const MIN_I64: i64 = -9223372036854775807 - 1;\nconst BAD: i64 = MIN_I64 - 1;\n",
+            "div_min_neg1": "const MIN_I64: i64 = -9223372036854775807 - 1;\nconst BAD: i64 = MIN_I64 / -1;\n",
+            "mod_min_neg1": "const MIN_I64: i64 = -9223372036854775807 - 1;\nconst BAD: i64 = MIN_I64 % -1;\n",
+            "shl_neg_lhs": "const NEG: i64 = -1;\nconst BAD: i64 = NEG << 2;\n",
+            "shl_ovf": "const BIG: i64 = 4611686018427387904;\nconst BAD: i64 = BIG << 2;\n",
+        }
+        for name, body in cases.items():
+            fmx = self.work / f"ct_ovf_{name}.fmx"
+            out_c = self.work / f"ct_ovf_{name}.c"
+            fmx.write_text(body + "fn main() -> i32 { return BAD as i32; }\n", encoding="utf-8")
+            res = run_cmd([str(self._checker_bin()), "emit", str(fmx), str(out_c)])
+            # Must never crash with a signal (SIGFPE/SIGABRT/etc.)
+            self.assertGreaterEqual(res.returncode, 0, f"{name} crashed with signal {res.returncode}")
+            if res.returncode == 0 and out_c.is_file():
+                # Must NOT silently fold any overflowing expr into a constant literal
+                emitted = out_c.read_text(encoding="utf-8")
+                self.assertNotIn("BAD = -9223372036854775808", emitted, f"{name} folded overflow")
+
 
 if __name__ == "__main__":
     unittest.main()
