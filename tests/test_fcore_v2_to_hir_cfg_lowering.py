@@ -20,7 +20,7 @@ class FcoreV2ToHirCfgLoweringTests(Stage1TestCase):
     def test_seam_and_typed_cfg_handles_declared(self) -> None:
         fcore_src = FCORE_V2_FMX.read_text(encoding="utf-8")
         for marker in (
-            "pub fn_spans: i64,",
+            "pub fn_spans: IrTableHandle,",
             "fn fc2_fn_param_name_sym(m: FcoreV2Module, fid: FnId, pi: i64) -> SymId",
             "fn fc2_fn_lparen_pos(m: FcoreV2Module, fid: FnId) -> i64",
             "fn fc2_fn_body_start(m: FcoreV2Module, fid: FnId) -> i64",

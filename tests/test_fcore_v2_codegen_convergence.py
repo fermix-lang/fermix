@@ -49,13 +49,13 @@ class TestFcoreV2CodegenConvergence(unittest.TestCase):
     def test_fcore_v2_module_exposes_convergence_tables(self) -> None:
         src = FCORE_V2.read_text(encoding="utf-8")
         for field in (
-            "pub matches: i64",
-            "pub n_matches: i64",
-            "pub intervals: i64",
-            "pub n_intervals: i64",
-            "pub interval_extras: i64",
-            "pub interval_fns: i64",
-            "pub n_interval_fns: i64",
+            "pub matches: IrTableHandle",
+            "pub n_matches: IrCount",
+            "pub intervals: IrTableHandle",
+            "pub n_intervals: IrCount",
+            "pub interval_extras: IrTableHandle",
+            "pub interval_fns: IrTableHandle",
+            "pub n_interval_fns: IrCount",
         ):
             self.assertIn(field, src)
         self.assertIn("fn fc2_find_fn_idx(", src)

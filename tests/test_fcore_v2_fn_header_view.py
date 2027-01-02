@@ -65,8 +65,8 @@ class TestFcoreV2FnHeaderView(unittest.TestCase):
 
     def test_module_has_sealed_flag_and_dense_sidecars(self) -> None:
         mod_body = _extract_struct_body(self.text, "FcoreV2Module")
-        self.assertIn("pub fn_to_hdr: i64", mod_body)
-        self.assertIn("pub fn_to_body_blk: i64", mod_body)
+        self.assertIn("pub fn_to_hdr: IrTableHandle", mod_body)
+        self.assertIn("pub fn_to_body_blk: IrTableHandle", mod_body)
         self.assertIn("pub fn_tables_sealed: bool", mod_body)
 
         new_body = _extract_fn_body(self.text, "fc2_module_new")
