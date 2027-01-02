@@ -285,7 +285,7 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
 # F-Core IR views (Phases 2B-2D). Unlisted gated files + `hir_cfg.fmx` default to 0.
 FC2_CURSOR_CALL_RE = re.compile(r"\bfc2_(?:is_|skip_|scan_)\w*\s*\(")
 FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
-    "bootstrap/stage1/src/abi_ir.fmx": 108,
+    "bootstrap/stage1/src/abi_ir.fmx": 86,
     "bootstrap/stage1/src/checker_caps.fmx": 67,
     "bootstrap/stage1/src/checker_effects.fmx": 76,
     "bootstrap/stage1/src/checker_lowlevel.fmx": 211,
