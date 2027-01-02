@@ -119,6 +119,7 @@ const BUF_INIT: i64 = 3;
 // ---- Fixed Capacities for Worklist & Packed States ----
 const HIR_MAX_BLOCKS: i64 = 2048;
 const HIR_MAX_MOVE_WORDS: i64 = 32;   // 32 * 30 = 960 symbols per function
+const HIR_MAX_MOVE_SYMS: i64 = HIR_MAX_MOVE_WORDS * 30;
 const HIR_MAX_BUFS: i64 = 32;         // up to 32 UninitBuf locals per function
 
 // ---- Strongly-Typed HIR/CFG Handle Newtypes ----
@@ -343,8 +344,8 @@ fn move_state_zero() -> MoveState {
 }
 
 fn move_state_get(st: MoveState, sym_id: i64) -> i64 {
-    if sym_id < 0 || sym_id >= 960 {
-        return MOVE_OWNED;
+    if sym_id < 0 || sym_id >= HIR_MAX_MOVE_SYMS {
+        return MOVE_MOVED;
     }
     let w: i64 = sym_id / 30;
     let sh: i64 = (sym_id % 30) * 2;
@@ -352,7 +353,7 @@ fn move_state_get(st: MoveState, sym_id: i64) -> i64 {
 }
 
 fn move_state_set(inout st: MoveState, sym_id: i64, val: i64) {
-    if sym_id < 0 || sym_id >= 960 {
+    if sym_id < 0 || sym_id >= HIR_MAX_MOVE_SYMS {
         return;
     }
     let w: i64 = sym_id / 30;
@@ -1923,6 +1924,24 @@ fn hir_sym_is_borrowed_drop_param(g: HirCfg, sym_id: i64) -> bool using (FFI) {
     return (fl & HIR_SYM_DROP) != 0 && (fl & HIR_SYM_PARAM) != 0 && (fl & HIR_SYM_SINK) == 0 && (fl & HIR_SYM_MUT) == 0;
 }
 
+fn hir_move_state_get(inout g: HirCfg, st: MoveState, sym_id: i64, pos: i64) -> i64 using (FFI) {
+    if sym_id < 0 || sym_id >= HIR_MAX_MOVE_SYMS {
+        emit_diag(g.diag_out, g.src, g.toks, pos, "E3003", g.fn_pos, "HIR CFG symbol limit exceeded during move analysis (max 960 per function)");
+        g.errs += 1;
+        return MOVE_MOVED;
+    }
+    return move_state_get(st, sym_id);
+}
+
+fn hir_move_state_set(inout g: HirCfg, inout st: MoveState, sym_id: i64, val: i64, pos: i64) using (FFI) {
+    if sym_id < 0 || sym_id >= HIR_MAX_MOVE_SYMS {
+        emit_diag(g.diag_out, g.src, g.toks, pos, "E3003", g.fn_pos, "HIR CFG symbol limit exceeded during move analysis (max 960 per function)");
+        g.errs += 1;
+        return;
+    }
+    move_state_set(inout st, sym_id, val);
+}
+
 fn hir_transfer_move_expr(
     inout g: HirCfg,
     inout st: MoveState,
@@ -1974,12 +1993,12 @@ fn hir_transfer_move_expr(
                     if fc2_is_ident_at(g.toks, cp) {
                         let csym: i64 = hir_scope_lookup_tok(g, scope_head, cp);
                         if csym >= 0 {
-                            let cmv: i64 = move_state_get(st, csym);
+                            let cmv: i64 = hir_move_state_get(inout g, st, csym, cp);
                             if (cmv & MOVE_MOVED) != 0 && emit_diags {
                                 emit_diag_ident(g.diag_out, g.src, g.toks, cp, "E1002", g.fn_pos, "use of moved value `", cp, "`");
                                 g.errs += 1;
                             } else {
-                                move_state_set(inout st, csym, MOVE_MOVED);
+                                hir_move_state_set(inout g, inout st, csym, MOVE_MOVED, cp);
                             }
                         }
                     }
@@ -2019,7 +2038,7 @@ fn hir_transfer_move_expr(
             let vpos: i64 = q + 1;
             let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, vpos);
             if sym_id >= 0 {
-                let mv: i64 = move_state_get(st, sym_id);
+                let mv: i64 = hir_move_state_get(inout g, st, sym_id, vpos);
                 if (mv & MOVE_MOVED) != 0 {
                     if emit_diags {
                         emit_diag_ident(g.diag_out, g.src, g.toks, vpos, "E1002", g.fn_pos, "use of moved value `", vpos, "`");
@@ -2030,9 +2049,9 @@ fn hir_transfer_move_expr(
                         emit_diag_ident(g.diag_out, g.src, g.toks, vpos, "E1002", g.fn_pos, "cannot move borrowed `Drop` parameter `", vpos, "`; declare `sink` to take ownership");
                         g.errs += 1;
                     }
-                    move_state_set(inout st, sym_id, MOVE_MOVED);
+                    hir_move_state_set(inout g, inout st, sym_id, MOVE_MOVED, vpos);
                 } else {
-                    move_state_set(inout st, sym_id, MOVE_MOVED);
+                    hir_move_state_set(inout g, inout st, sym_id, MOVE_MOVED, vpos);
                 }
             }
             q += 2;
@@ -2042,7 +2061,7 @@ fn hir_transfer_move_expr(
             let vpos: i64 = q + 1;
             let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, vpos);
             if sym_id >= 0 {
-                let mv: i64 = move_state_get(st, sym_id);
+                let mv: i64 = hir_move_state_get(inout g, st, sym_id, vpos);
                 if (mv & MOVE_MOVED) != 0 && emit_diags {
                     emit_diag_ident(g.diag_out, g.src, g.toks, vpos, "E1002", g.fn_pos, "use of moved value `", vpos, "`");
                     g.errs += 1;
@@ -2060,7 +2079,7 @@ fn hir_transfer_move_expr(
             if !prev_is_dot && !prev_is_at && !next_is_lp && !next_is_colon {
                 let sym_id: i64 = hir_scope_lookup_tok(g, scope_head, q);
                 if sym_id >= 0 {
-                    let mv: i64 = move_state_get(st, sym_id);
+                    let mv: i64 = hir_move_state_get(inout g, st, sym_id, q);
                     if (mv & MOVE_MOVED) != 0 {
                         if emit_diags {
                             emit_diag_ident(g.diag_out, g.src, g.toks, q, "E1002", g.fn_pos, "use of moved value `", q, "`");
@@ -2072,7 +2091,7 @@ fn hir_transfer_move_expr(
                                 emit_diag_ident(g.diag_out, g.src, g.toks, q, "E1002", g.fn_pos, "cannot implicitly shallow-copy `Drop` value `", q, "`; use `sink` to transfer ownership");
                                 g.errs += 1;
                             }
-                            move_state_set(inout st, sym_id, MOVE_MOVED);
+                            hir_move_state_set(inout g, inout st, sym_id, MOVE_MOVED, q);
                         } else if cs.depth > 0 && cs.depth <= 32 {
                             let top_i: i64 = cs.depth - 1;
                             // Route A: default `x: DropType` parameters are read-only borrows; only `sink` moves ownership.
@@ -2083,7 +2102,7 @@ fn hir_transfer_move_expr(
                                         g.errs += 1;
                                     }
                                 }
-                                move_state_set(inout st, sym_id, MOVE_MOVED);
+                                hir_move_state_set(inout g, inout st, sym_id, MOVE_MOVED, q);
                             }
                         }
                     }
@@ -2116,12 +2135,14 @@ fn hir_transfer_move_block(
                 hir_transfer_move_expr(inout g, inout st, b, c, e0, true, emit_diags);
             }
             if a >= 0 {
-                move_state_set(inout st, a, MOVE_OWNED);
+                let fn_pos: i64 = g.fn_pos;
+                hir_move_state_set(inout g, inout st, a, MOVE_OWNED, fn_pos);
             }
         } else if sk == HIR_STMT_ASSIGN {
             hir_transfer_move_expr(inout g, inout st, b, c, e0, true, emit_diags);
             if a >= 0 {
-                move_state_set(inout st, a, MOVE_OWNED);
+                let fn_pos: i64 = g.fn_pos;
+                hir_move_state_set(inout g, inout st, a, MOVE_OWNED, fn_pos);
             }
         } else if sk == HIR_STMT_EXPR {
             hir_transfer_move_expr(inout g, inout st, a, b, c, e0 != 0, emit_diags);
@@ -2481,7 +2502,7 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
         g.errs += 1;
         return;
     }
-    if g.n_syms > HIR_MAX_MOVE_WORDS * 30 {
+    if g.n_syms > HIR_MAX_MOVE_SYMS {
         emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG symbol limit exceeded (max 960 per function)");
         g.errs += 1;
         return;
@@ -2537,10 +2558,11 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
     let n_words: i64 = move_state_word_count(g.n_syms);
     var entry_move: MoveState = move_state_zero();
     var entry_buf: BufState = buf_state_zero();
+    let fn_pos: i64 = g.fn_pos;
     var sym_i: i64 = 0;
     while sym_i < g.n_syms {
         if (hir_sym_flags(g, sym_i) & HIR_SYM_PARAM) != 0 {
-            move_state_set(inout entry_move, sym_i, MOVE_OWNED);
+            hir_move_state_set(inout g, inout entry_move, sym_i, MOVE_OWNED, fn_pos);
             let slot: i64 = hir_sym_buf_slot(g, sym_i);
             if slot >= 0 {
                 if hir_sym_buf_len(g, sym_i) == 0 {
@@ -2568,14 +2590,15 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
 
     var wl_head: i64 = 0;
     var wl_tail: i64 = 0;
+    var wl_overflow: bool = false;
     wl[wl_tail] = 0;
     wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
     in_wl[0] = 1;
     bb_reached[0] = 1;
 
     var iter_guard: i64 = 0;
-    let max_iters: i64 = n_bb * 16 + 64;
-    while wl_head != wl_tail && iter_guard < max_iters {
+    let max_iters: i64 = n_bb * 128 + 256;
+    while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
         let bb: i64 = wl[wl_head];
         wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
         in_wl[bb] = 0;
@@ -2603,13 +2626,26 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
                 let succ: i64 = fmx_ast_tag(adj, se);
                 bb_reached[succ] = 1;
                 if in_wl[succ] == 0 {
+                    let next_tail: i64 = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                    if next_tail == wl_head {
+                        wl_overflow = true;
+                        break;
+                    }
                     wl[wl_tail] = succ;
-                    wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                    wl_tail = next_tail;
                     in_wl[succ] = 1;
                 }
                 se = fmx_ast_a(adj, se);
             }
         }
+    }
+
+    if wl_head != wl_tail || wl_overflow {
+        emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG move analysis worklist did not converge or overflowed");
+        g.errs += 1;
+        fmx_ast_free(mpool);
+        fmx_ast_free(adj);
+        return;
     }
 
     // Phase B (Move + Typed Spawn): Single diagnostic pass over all reached blocks
@@ -2648,12 +2684,13 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
 
         wl_head = 0;
         wl_tail = 0;
+        wl_overflow = false;
         wl[wl_tail] = 0;
         wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
         in_wl[0] = 1;
 
         iter_guard = 0;
-        while wl_head != wl_tail && iter_guard < max_iters {
+        while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
             let bb: i64 = wl[wl_head];
             wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
             in_wl[bb] = 0;
@@ -2680,13 +2717,26 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
                 while se >= 0 {
                     let succ: i64 = fmx_ast_tag(adj, se);
                     if in_wl[succ] == 0 {
+                        let next_tail: i64 = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                        if next_tail == wl_head {
+                            wl_overflow = true;
+                            break;
+                        }
                         wl[wl_tail] = succ;
-                        wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                        wl_tail = next_tail;
                         in_wl[succ] = 1;
                     }
                     se = fmx_ast_a(adj, se);
                 }
             }
+        }
+
+        if wl_head != wl_tail || wl_overflow {
+            emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG `UninitBuf` analysis worklist did not converge or overflowed");
+            g.errs += 1;
+            fmx_ast_free(bpool);
+            fmx_ast_free(adj);
+            return;
         }
 
         // Phase B (`UninitBuf`): Single diagnostic pass over all reached blocks
@@ -3632,7 +3682,7 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
         g.errs += 1;
         return;
     }
-    if g.n_syms > HIR_MAX_MOVE_WORDS * 30 {
+    if g.n_syms > HIR_MAX_MOVE_SYMS {
         emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG symbol limit exceeded (max 960 per function)");
         g.errs += 1;
         return;
@@ -3719,14 +3769,15 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
 
     var wl_head: i64 = 0;
     var wl_tail: i64 = 0;
+    var wl_overflow: bool = false;
     wl[wl_tail] = 0;
     wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
     in_wl[0] = 1;
     bb_reached[0] = 1;
 
     var iter_guard: i64 = 0;
-    let max_iters: i64 = n_bb * 16 + 64;
-    while wl_head != wl_tail && iter_guard < max_iters {
+    let max_iters: i64 = n_bb * 128 + 256;
+    while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
         let bb: i64 = wl[wl_head];
         wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
         in_wl[bb] = 0;
@@ -3754,13 +3805,26 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
                 let succ: i64 = fmx_ast_tag(adj, se);
                 bb_reached[succ] = 1;
                 if in_wl[succ] == 0 {
+                    let next_tail: i64 = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                    if next_tail == wl_head {
+                        wl_overflow = true;
+                        break;
+                    }
                     wl[wl_tail] = succ;
-                    wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                    wl_tail = next_tail;
                     in_wl[succ] = 1;
                 }
                 se = fmx_ast_a(adj, se);
             }
         }
+    }
+
+    if wl_head != wl_tail || wl_overflow {
+        emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG move analysis worklist did not converge or overflowed");
+        g.errs += 1;
+        fmx_ast_free(mpool);
+        fmx_ast_free(adj);
+        return;
     }
 
     // Pass B: UninitBuf fixpoint
@@ -3775,12 +3839,13 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
     if g.n_bufs > 0 {
         wl_head = 0;
         wl_tail = 0;
+        wl_overflow = false;
         wl[wl_tail] = 0;
         wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
         in_wl[0] = 1;
 
         iter_guard = 0;
-        while wl_head != wl_tail && iter_guard < max_iters {
+        while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
             let bb: i64 = wl[wl_head];
             wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
             in_wl[bb] = 0;
@@ -3807,13 +3872,27 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
                 while se >= 0 {
                     let succ: i64 = fmx_ast_tag(adj, se);
                     if in_wl[succ] == 0 {
+                        let next_tail: i64 = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                        if next_tail == wl_head {
+                            wl_overflow = true;
+                            break;
+                        }
                         wl[wl_tail] = succ;
-                        wl_tail = (wl_tail + 1) % HIR_MAX_BLOCKS;
+                        wl_tail = next_tail;
                         in_wl[succ] = 1;
                     }
                     se = fmx_ast_a(adj, se);
                 }
             }
+        }
+
+        if wl_head != wl_tail || wl_overflow {
+            emit_diag(g.diag_out, g.src, g.toks, g.fn_pos, "E3003", g.fn_pos, "HIR CFG `UninitBuf` analysis worklist did not converge or overflowed");
+            g.errs += 1;
+            fmx_ast_free(bpool);
+            fmx_ast_free(mpool);
+            fmx_ast_free(adj);
+            return;
         }
     }
 
