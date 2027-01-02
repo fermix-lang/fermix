@@ -304,12 +304,57 @@ fn buf_range_starts_with_cstr(buf: i64, start: i64, end: i64, lit: str) -> bool 
     return true;
 }
 
-fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64) -> str using (FFI) {
-    if buf_range_eq_cstr(buf, code_s, code_e, "E2008") {
-        return "remove_unused_capability";
+fn buf_range_contains_cstr(buf: i64, start: i64, end: i64, lit: str) -> bool using (FFI) {
+    let lh: i64 = fmx_str_from_cstr(lit);
+    let ln: i64 = fmx_str_len(lh);
+    if ln == 0 {
+        fmx_str_free(lh);
+        return true;
     }
-    if buf_range_eq_cstr(buf, code_s, code_e, "E2004") || buf_range_eq_cstr(buf, code_s, code_e, "E2007") || buf_range_eq_cstr(buf, code_s, code_e, "E2001") {
-        return "add_missing_capability";
+    if end - start < ln {
+        fmx_str_free(lh);
+        return false;
+    }
+    var i: i64 = start;
+    let lim: i64 = end - ln;
+    while i <= lim {
+        var j: i64 = 0;
+        var ok: bool = true;
+        while j < ln {
+            if fmx_str_byte_at(buf, i + j) != fmx_str_byte_at(lh, j) {
+                ok = false;
+                break;
+            }
+            j += 1;
+        }
+        if ok {
+            fmx_str_free(lh);
+            return true;
+        }
+        i += 1;
+    }
+    fmx_str_free(lh);
+    return false;
+}
+
+fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64) -> str using (FFI) {
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1001") {
+        return "avoid_ref_in_struct";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1002") {
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "declare `sink`") || buf_range_contains_cstr(buf, msg_s, msg_e, "use `sink`") {
+            return "declare_param_sink";
+        }
+        return "pass_sink_or_clone_before_move";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1003") {
+        return "resolve_inout_aliasing";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1004") {
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "closure") {
+            return "use_sink_fn_closure";
+        }
+        return "avoid_escaping_borrow";
     }
     if buf_range_eq_cstr(buf, code_s, code_e, "E1005") {
         if buf_range_starts_with_cstr(buf, msg_s, msg_e, "`let mut`") {
@@ -324,27 +369,23 @@ fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64)
         if buf_range_starts_with_cstr(buf, msg_s, msg_e, "Rust-style turbofish") {
             return "use_dot_bracket_generics";
         }
-    }
-    if buf_range_eq_cstr(buf, code_s, code_e, "E1007") {
-        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "missing `inout`") {
-            return "add_call_site_inout";
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`::`") {
+            return "use_dot_separator";
         }
-        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "missing `in`") {
-            return "add_call_site_in";
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`*mut") || buf_range_contains_cstr(buf, msg_s, msg_e, "`*const") {
+            return "use_star_var_pointer";
         }
-        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call mutates") {
-            return "add_method_receiver_inout";
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`[]T`") || buf_range_contains_cstr(buf, msg_s, msg_e, "`[]mut T`") || buf_range_contains_cstr(buf, msg_s, msg_e, "`[mut] T`") {
+            return "use_slice_bracket_type";
         }
-        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call consumes") {
-            return "add_method_receiver_sink";
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`void`") {
+            return "replace_void_with_unit";
         }
-    }
-    if buf_range_eq_cstr(buf, code_s, code_e, "E1008") {
-        return "declare_var_for_mutation";
-    }
-    if buf_range_eq_cstr(buf, code_s, code_e, "E2006") {
-        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "`unsafe`") {
-            return "replace_unsafe_with_raw";
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`??`") {
+            return "replace_qq_with_orelse";
+        }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "removed arithmetic alias") || buf_range_contains_cstr(buf, msg_s, msg_e, "@sat_") {
+            return "use_short_arith_intrinsic";
         }
     }
     if buf_range_eq_cstr(buf, code_s, code_e, "E1006") {
@@ -354,6 +395,100 @@ fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64)
         if buf_range_starts_with_cstr(buf, msg_s, msg_e, "`using(...)` clause") {
             return "move_using_after_return_type";
         }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "implicit integer narrowing") {
+            return "add_explicit_as_cast";
+        }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "integer literal out of range") {
+            return "fit_int_literal_to_type";
+        }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "orelse") {
+            return "use_option_or_catch";
+        }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "`else`") {
+            return "add_else_branch";
+        }
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1007") {
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "missing `inout`") {
+            return "add_call_site_inout";
+        }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call mutates") {
+            return "add_method_receiver_inout";
+        }
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "method call consumes") {
+            return "add_method_receiver_sink";
+        }
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1008") {
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "MMIO") || buf_range_contains_cstr(buf, msg_s, msg_e, "`RO`") || buf_range_contains_cstr(buf, msg_s, msg_e, "`WO`") {
+            return "fix_mmio_access_mode";
+        }
+        return "declare_var_for_mutation";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1010") {
+        return "fix_loop_control_target";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E1011") {
+        return "make_interface_dyn_compatible";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2002") {
+        return "handle_fallible_with_try_or_catch";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2003") {
+        return "make_enclosing_fn_fallible";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2005") {
+        return "consume_must_use_value";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2006") {
+        if buf_range_starts_with_cstr(buf, msg_s, msg_e, "`unsafe`") {
+            return "replace_unsafe_with_raw";
+        }
+        if buf_range_contains_cstr(buf, msg_s, msg_e, "unscoped") || buf_range_contains_cstr(buf, msg_s, msg_e, "empty `raw()`") {
+            return "scope_raw_with_capability";
+        }
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2008") {
+        return "remove_unused_capability";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E2004") || buf_range_eq_cstr(buf, code_s, code_e, "E2007") || buf_range_eq_cstr(buf, code_s, code_e, "E2001") {
+        return "add_missing_capability";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E3001") || buf_range_eq_cstr(buf, code_s, code_e, "E3002") {
+        return "init_uninit_buf_before_use";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E3003") {
+        return "fix_const_array_bounds";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E3005") {
+        return "add_missing_match_arms";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E3006") {
+        return "match_interface_method_signature";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E4001") {
+        return "use_frozen_struct_for_c_abi";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E4002") {
+        return "remove_impure_op_in_ghost";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E5001") {
+        return "require_send_across_thread";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E5002") {
+        return "add_spawn_capability";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E5003") || buf_range_eq_cstr(buf, code_s, code_e, "E5005") {
+        return "drop_borrow_before_await";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E5006") {
+        return "mark_fn_async";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E6001") {
+        return "satisfy_flatten_contract";
+    }
+    if buf_range_eq_cstr(buf, code_s, code_e, "E6002") {
+        return "avoid_simd_at_abi_boundary";
     }
     return "none";
 }
