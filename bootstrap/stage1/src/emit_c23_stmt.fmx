@@ -4019,14 +4019,16 @@ fn emit_let_var_stmt_ir(inout bm: FcoreV2Module, sid: i64,
             }
             if inf_tp >= INFER_TY_BASE {
                 if !emit_inferred_c_type(type_buf, inf_tp) {
-                    fmx_str_push_cstr(type_buf, "auto");
+                    if ctx < 0 || ctx_c_std(ctx) == C_STD_C23 { fmx_str_push_cstr(type_buf, "auto"); }
+                    else { fmx_str_push_cstr(type_buf, "FMX_AUTO"); }
                 }
             } else if inf_tp <= -100 && ctx >= 0 {
                 emit_drop_type_name(ctx, stream, src, type_buf, inf_tp, fc);
             } else if inf_tp >= 0 {
                 emit_c_type_subst(stream, src, type_buf, inf_tp, fc);
             } else {
-                fmx_str_push_cstr(type_buf, "auto");
+                if ctx < 0 || ctx_c_std(ctx) == C_STD_C23 { fmx_str_push_cstr(type_buf, "auto"); }
+                else { fmx_str_push_cstr(type_buf, "FMX_AUTO"); }
             }
         }
     }
@@ -4274,14 +4276,14 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
             emit_indent(out, depth);
             if rhs_tp >= INFER_TY_BASE {
                 if !emit_inferred_c_type(out, rhs_tp) {
-                    fmx_str_push_cstr(out, "auto");
+                    fmx_str_push_cstr(out, "int64_t");
                 }
             } else if rhs_tp <= -100 && ctx >= 0 {
                 emit_drop_type_name(ctx, stream, src, out, rhs_tp, fc);
             } else if rhs_tp >= 0 {
                 emit_c_type_subst(stream, src, out, rhs_tp, fc);
             } else {
-                fmx_str_push_cstr(out, "auto");
+                fmx_str_push_cstr(out, "int64_t");
             }
             fmx_str_push_cstr(out, " __fmx_expr_");
             fmx_str_push_i64(out, expr_id);
@@ -6411,7 +6413,7 @@ fn emit_block_body_tv(stream: i64, src: i64,
             let type_buf: i64 = fmx_str_new();
             if rhs_tp >= INFER_TY_BASE {
                 if !emit_inferred_c_type(type_buf, rhs_tp) {
-                    fmx_str_push_cstr(type_buf, "auto");
+                    fmx_str_push_cstr(type_buf, "int64_t");
                 }
             } else if rhs_tp <= -100 && ctx >= 0 {
                 emit_drop_type_name(ctx, stream, src, type_buf, rhs_tp, fc);

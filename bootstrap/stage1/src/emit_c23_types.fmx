@@ -2369,6 +2369,31 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
                     }
                 }
             }
+            if is_const && !is_extern && ctx_c_std(ctx) != C_STD_C23 {
+                let cprim: i64 = et_classify_prim(stream, src, p);
+                if cprim >= ET_PRIM_I8 && cprim <= ET_PRIM_USIZE && c23_find_decl_eq(stream, p + 1, p + 2) == p + 1 {
+                    let rs: i64 = p + 2;
+                    let re: i64 = c23_scan_balanced_until(stream, rs, -1, TOK_SEMI);
+                    let is_neg_lit: bool = (re == rs + 2) && fc2_tok_eq_cstr(stream, src, rs, "-") && ecb_is_nonneg_int_tok(stream, rs + 1);
+                    let is_pos_lit: bool = (re == rs + 1) && ecb_is_nonneg_int_tok(stream, rs);
+                    if is_pos_lit || is_neg_lit {
+                        fmx_str_push_cstr(out, "#define ");
+                        emit_tok_text(stream, src, out, name_pos);
+                        fmx_str_push_cstr(out, " ((");
+                        emit_c_type(stream, src, out, p);
+                        fmx_str_push_cstr(out, ")");
+                        if is_neg_lit {
+                            fmx_str_push_cstr(out, "-");
+                            emit_tok_text(stream, src, out, rs + 1);
+                        } else {
+                            emit_tok_text(stream, src, out, rs);
+                        }
+                        fmx_str_push_cstr(out, ")\n");
+                        di += 1;
+                        continue;
+                    }
+                }
+            }
             if is_extern {
                 fmx_str_push_cstr(out, "extern ");
             } else if is_const || (!is_pub && !is_export && !fc2_decl_has_attr(v2, stream, src, di, "weak")) {
