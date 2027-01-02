@@ -2089,6 +2089,38 @@ fn infer_call_expr_ty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_
     return res;
 }
 
+fn check_expr_expected_ty_labeled(
+    toks: i64,
+    src: i64,
+    diag_out: i64,
+    ctx: i64,
+    tenv: i64,
+    thead: i64,
+    fn_pos: i64,
+    raw_start: i64,
+    raw_end: i64,
+    param_tp: i64,
+    ctx_label: str
+) -> i64 using (FFI) {
+    let exp_cty: i64 = classify_call_type_kind(toks, src, param_tp);
+    if exp_cty == CTY_UNKNOWN {
+        return 0;
+    }
+    let act_cty: i64 = infer_call_expr_ty(toks, src, ctx, tenv, thead, raw_start, raw_end);
+    if act_cty == CTY_UNKNOWN || act_cty == exp_cty {
+        return 0;
+    }
+    let msg: i64 = fmx_str_new();
+    fmx_str_push_cstr(msg, ctx_label);
+    fmx_str_push_cstr(msg, ": expected ");
+    call_type_kind_label(exp_cty, msg);
+    fmx_str_push_cstr(msg, ", got ");
+    call_type_kind_label(act_cty, msg);
+    emit_diag(diag_out, src, toks, raw_start, "E1006", fn_pos, fmx_str_as_cstr(msg));
+    fmx_str_free(msg);
+    return 1;
+}
+
 fn check_expr_expected_call_ty(
     toks: i64,
     src: i64,
@@ -2101,25 +2133,102 @@ fn check_expr_expected_call_ty(
     raw_end: i64,
     param_tp: i64
 ) -> i64 using (FFI) {
-    let exp_cty: i64 = classify_call_type_kind(toks, src, param_tp);
-    if exp_cty == CTY_UNKNOWN {
-        return 0;
+    return check_expr_expected_ty_labeled(
+        toks, src, diag_out, ctx, tenv, thead, fn_pos, raw_start, raw_end, param_tp,
+        "argument type mismatch in function call"
+    );
+}
+
+fn ct_env_contains(env: i64, src: i64, head: i64, start: i64, end: i64) -> bool using (FFI) {
+    var cur: i64 = head;
+    while cur >= 0 {
+        if str_eq_range(src, fmx_ast_a(env, cur), fmx_ast_b(env, cur), start, end) {
+            return true;
+        }
+        cur = fmx_ast_c(env, cur);
     }
-    let act_cty: i64 = infer_call_expr_ty(toks, src, ctx, tenv, thead, raw_start, raw_end);
-    if act_cty == CTY_UNKNOWN || act_cty == exp_cty {
-        return 0;
+    return false;
+}
+
+fn ct_is_builtin_fn_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
+    return cty_is_kw(toks, src, pos, "vsetvl")
+        || cty_is_kw(toks, src, pos, "simd_chunks")
+        || cty_is_kw(toks, src, pos, "reduce_add")
+        || cty_is_kw(toks, src, pos, "simd_reduce_add")
+        || cty_is_kw(toks, src, pos, "buf_fill")
+        || cty_is_kw(toks, src, pos, "buf_write")
+        || cty_is_kw(toks, src, pos, "buf_read")
+        || cty_is_kw(toks, src, pos, "buf_freeze")
+        || cty_is_kw(toks, src, pos, "spawn")
+        || cty_is_kw(toks, src, pos, "join")
+        || cty_is_kw(toks, src, pos, "atomic_load")
+        || cty_is_kw(toks, src, pos, "atomic_store")
+        || cty_is_kw(toks, src, pos, "atomic_fetch_add")
+        || cty_is_kw(toks, src, pos, "atomic_fence")
+        || cty_is_kw(toks, src, pos, "volatile_read")
+        || cty_is_kw(toks, src, pos, "volatile_write")
+        || cty_is_kw(toks, src, pos, "mmio_read")
+        || cty_is_kw(toks, src, pos, "mmio_write")
+        || cty_is_kw(toks, src, pos, "copy_8")
+        || cty_is_kw(toks, src, pos, "copy_16")
+        || cty_is_kw(toks, src, pos, "copy_slice")
+        || cty_is_kw(toks, src, pos, "fill_slice")
+        || cty_is_kw(toks, src, pos, "move_slice")
+        || cty_is_kw(toks, src, pos, "bytes_eq")
+        || cty_is_kw(toks, src, pos, "bytes_hash")
+        || cty_is_kw(toks, src, pos, "heap_alloc")
+        || cty_is_kw(toks, src, pos, "heap_free")
+        || cty_is_kw(toks, src, pos, "heap_realloc")
+        || cty_is_kw(toks, src, pos, "ptr_of")
+        || cty_is_kw(toks, src, pos, "ptr_mut")
+        || cty_is_kw(toks, src, pos, "ptr_to_int")
+        || cty_is_kw(toks, src, pos, "int_to_ptr")
+        || cty_is_kw(toks, src, pos, "null_ptr")
+        || cty_is_kw(toks, src, pos, "offset_of")
+        || cty_is_kw(toks, src, pos, "alignof")
+        || cty_is_kw(toks, src, pos, "sizeof")
+        || cty_is_kw(toks, src, pos, "checked_discriminant")
+        || cty_is_kw(toks, src, pos, "enum_count")
+        || cty_is_kw(toks, src, pos, "cpu_has")
+        || cty_is_kw(toks, src, pos, "load_u16_le")
+        || cty_is_kw(toks, src, pos, "load_u32_le")
+        || cty_is_kw(toks, src, pos, "load_u64_le")
+        || cty_is_kw(toks, src, pos, "panic")
+        || cty_is_kw(toks, src, pos, "drop")
+        || cty_is_kw(toks, src, pos, "zeroed")
+        || cty_is_kw(toks, src, pos, "matches")
+        || cty_is_kw(toks, src, pos, "Some")
+        || cty_is_kw(toks, src, pos, "None")
+        || cty_is_kw(toks, src, pos, "Ok")
+        || cty_is_kw(toks, src, pos, "Err")
+        || cty_is_kw(toks, src, pos, "fmx_thread_spawn_i64")
+        || cty_is_kw(toks, src, pos, "fn");
+}
+
+fn ct_v2_has_callee_decl(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) -> bool using (FFI) {
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        let hname: i64 = fc2_fn_hdr_name(v2, hi);
+        if hname >= 0 && tok_eq_tok(toks, src, hname, name_pos) {
+            return true;
+        }
+        hi += 1;
     }
-    let msg: i64 = fmx_str_new();
-    fmx_str_push_cstr(msg, "argument type mismatch in function call: expected ");
-    call_type_kind_label(exp_cty, msg);
-    fmx_str_push_cstr(msg, ", got ");
-    call_type_kind_label(act_cty, msg);
-    emit_diag(diag_out, src, toks, raw_start, "E1006", fn_pos, fmx_str_as_cstr(msg));
-    fmx_str_free(msg);
-    return 1;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind_at(v2, di) == FC2_DECL_FN {
+            let dname: i64 = fc2_decl_aux_pos(v2, di) + 1;
+            if dname >= 0 && tok_eq_tok(toks, src, dname, name_pos) {
+                return true;
+            }
+        }
+        di += 1;
+    }
+    return false;
 }
 
 fn check_narrow_calls_in_range(
+    v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2141,8 +2250,26 @@ fn check_narrow_calls_in_range(
             let rparen_end: i64 = ct_group_end_paren(toks, lparen);
             if ce_eid >= 0 && fc2_expr_op(em, expr_id_new(ce_eid)) == FC2_EXPR_CALL && rparen_end > lparen {
                 let prev_is_qual: bool = p > 0 && (fc2_is_dot_at(toks, p - 1) || fc2_is_colon_at(toks, p - 1) || fc2_is_at_at(toks, p - 1));
-                let local_tp: i64 = env_lookup(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
-                if !prev_is_qual && local_tp < 0 {
+                let is_local: bool = ct_env_contains(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
+                if !prev_is_qual && !is_local {
+                    let is_known_fn: bool = ctx_find_fn_def_name_pos(ctx, toks, src, p) >= 0
+                        || ctx_find_generic_fn_idx(ctx, toks, src, p) >= 0
+                        || ctx_find_struct_lbrace(ctx, toks, src, p) >= 0
+                        || ctx_is_enum(ctx, toks, src, p)
+                        || ct_is_builtin_fn_name(toks, src, p)
+                        || ct_v2_has_callee_decl(v2, toks, src, p);
+                    if !is_known_fn {
+                        if cty_is_kw(toks, src, p, "print") || cty_is_kw(toks, src, p, "println") || cty_is_kw(toks, src, p, "println_i64") || cty_is_kw(toks, src, p, "print_kv") || cty_is_kw(toks, src, p, "assert") {
+                            emit_diag_ident_with_hint(
+                                diag_out, src, toks, p, "E1005", fn_pos,
+                                "undefined function `", p, "`",
+                                "use `@print(...)`, `@println(...)`, `@print_kv(...)`, or `@assert(...)` (built-in intrinsics require `@`)"
+                            );
+                        } else {
+                            emit_diag_ident(diag_out, src, toks, p, "E1005", fn_pos, "undefined function `", p, "`");
+                        }
+                        errs += 1;
+                    }
                     var q: i64 = lparen + 1;
                     var arg_idx: i64 = 0;
                     while q < rparen_end - 1 {
@@ -2338,11 +2465,19 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_LET {
         if a1 != 0 && a0 > p2 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0);
             if p1 >= 0 {
-                let exp_nty: i64 = classify_int_type(toks, src, p1);
-                if exp_nty != NTY_UNKNOWN {
-                    errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, exp_nty);
+                let let_ty_errs: i64 = check_expr_expected_ty_labeled(
+                    toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, p1,
+                    "type mismatch in variable binding"
+                );
+                if let_ty_errs > 0 {
+                    errs += let_ty_errs;
+                } else {
+                    let exp_nty: i64 = classify_int_type(toks, src, p1);
+                    if exp_nty != NTY_UNKNOWN {
+                        errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, exp_nty);
+                    }
                 }
             } else {
                 errs += check_uninferrable_let_rhs(inout v2, toks, src, diag_out, ctx, tenv, thead, in_pat_scope, p0, p2, a0);
@@ -2353,7 +2488,7 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_RETURN {
         if a0 == 0 && p1 > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
             if ret_nty != NTY_UNKNOWN {
                 errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1, ret_nty);
             }
@@ -2362,7 +2497,7 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_IF {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
         if a0 >= 0 {
@@ -2376,7 +2511,7 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_WHILE {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, ret_nty, tenv, thead, in_pat_scope);
     }
@@ -2387,16 +2522,16 @@ fn ct_check_narrow_mod_stmt(
         if a2 == 2 || a2 == 3 {
             let hi_end: i64 = ct_skip_to_lbrace(toks, a1, block_end);
             if hi_end > p1 {
-                errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, hi_end);
+                errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, hi_end);
             }
         } else if a1 > a0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, a0, a1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, a0, a1);
         }
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, true);
     }
     if sk == FC2_STMT_MATCH_STMT {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         var ai: i64 = 0;
         while ai < a0 {
@@ -2409,10 +2544,10 @@ fn ct_check_narrow_mod_stmt(
     if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
         let pe: i64 = p1 - 1;
         if pe > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, pe);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, pe);
         }
         if p2 > p1 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2);
         }
         let target_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, pe);
         let exp_nty: i64 = classify_int_type(toks, src, target_tp);
@@ -2423,7 +2558,7 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         return errs;
     }

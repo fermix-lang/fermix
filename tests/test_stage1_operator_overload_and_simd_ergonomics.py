@@ -130,6 +130,52 @@ fn main() -> i32 { return 0; }
 """
         self._expect_check_error("op_neg_resilient", resilient_target, "E1006")
 
+        asm_in_body = """
+struct V { x: i64 }
+impl V {
+    fn add(self: V, rhs: V) -> V {
+        @asm("nop");
+        return V.{ x: self.x + rhs.x };
+    }
+}
+fn main() -> i32 { return 0; }
+"""
+        self._expect_check_error("op_neg_asm", asm_in_body, "E1006")
+
+        for_in_body = """
+struct V { x: i64 }
+impl V {
+    fn add(self: V, rhs: V) -> V {
+        for i in 0..1 {
+            raw(Mem) {
+                let p: *i64 = @ptr_of(self.x);
+                let _v: i64 = *p;
+            }
+        }
+        return V.{ x: self.x + rhs.x };
+    }
+}
+fn main() -> i32 { return 0; }
+"""
+        self._expect_check_error("op_neg_for_raw_mem", for_in_body, "E1006")
+
+        errdefer_in_body = """
+struct V { x: i64 }
+impl V {
+    fn add(self: V, rhs: V) -> V {
+        errdefer {
+            raw(Mem) {
+                let p: *i64 = @ptr_of(self.x);
+                let _v: i64 = *p;
+            }
+        }
+        return V.{ x: self.x + rhs.x };
+    }
+}
+fn main() -> i32 { return 0; }
+"""
+        self._expect_check_error("op_neg_errdefer_raw_mem", errdefer_in_body, "E1006")
+
     def test_simd_reduce_add_and_scalar_broadcast_mul(self) -> None:
         src = """
 fn main() -> i32 {

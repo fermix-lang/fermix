@@ -1848,6 +1848,20 @@ fn cs_op_walk_block(bm: FcoreV2Module, inout em: FcoreV2Module, toks: i64, src: 
         } else if kind == FC2_STMT_WHILE {
             errs += cs_op_check_expr_purity(inout em, toks, src, diag_out, itype, fc2_mod_stmt_p0(bm, sid), fc2_mod_stmt_p1(bm, sid));
             errs += cs_op_walk_block(bm, inout em, toks, src, diag_out, itype, fc2_mod_stmt_p2(bm, sid));
+        } else if kind == FC2_STMT_FOR_RANGE {
+            errs += cs_op_walk_block(bm, inout em, toks, src, diag_out, itype, fc2_mod_stmt_p2(bm, sid));
+        } else if kind == FC2_STMT_UNSAFE_SCOPED {
+            emit_diag(diag_out, src, toks, fc2_mod_stmt_p0(bm, sid), "E1006", itype, "operator implementation must be pure (no `raw(...)` side effects)");
+            errs += 1;
+            errs += cs_op_walk_block(bm, inout em, toks, src, diag_out, itype, fc2_mod_stmt_p2(bm, sid));
+        } else if kind == FC2_STMT_MATCH_STMT {
+            let m_start: i64 = fc2_mod_stmt_p2(bm, sid);
+            let m_cnt: i64 = fc2_mod_stmt_a0(bm, sid);
+            var mi: i64 = 0;
+            while mi < m_cnt {
+                errs += cs_op_walk_block(bm, inout em, toks, src, diag_out, itype, fc2_match_arm_body(bm, m_start + mi));
+                mi += 1;
+            }
         }
         i += 1;
     }

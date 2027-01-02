@@ -305,11 +305,13 @@ fn emit_diag_core(
         fmx_str_push_cstr(diag_out, severity);
         fmx_str_push_cstr(diag_out, "[");
         fmx_str_push_cstr(diag_out, code);
-        fmx_str_push_cstr(diag_out, "] in `");
         if fn_pos >= 0 {
+            fmx_str_push_cstr(diag_out, "] in `");
             emit_tok_text(toks, src, diag_out, fn_pos);
+            fmx_str_push_cstr(diag_out, "`: ");
+        } else {
+            fmx_str_push_cstr(diag_out, "]: ");
         }
-        fmx_str_push_cstr(diag_out, "`: ");
         fmx_str_push_cstr(diag_out, prefix);
         if ident_pos >= 0 {
             emit_tok_text(toks, src, diag_out, ident_pos);
