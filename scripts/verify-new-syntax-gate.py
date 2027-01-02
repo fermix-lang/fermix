@@ -302,7 +302,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_expr_infer.fmx": 94,
     "bootstrap/stage1/src/emit_expr_types.fmx": 24,
     "bootstrap/stage1/src/emit_lean.fmx": 37,
-    "bootstrap/stage1/src/emit_tv.fmx": 140,
+    "bootstrap/stage1/src/emit_tv.fmx": 16,
     "bootstrap/stage1/src/flatten_audit.fmx": 54,
     "bootstrap/stage1/src/hir_cfg.fmx": 369,
     "bootstrap/stage1/src/ir_closures.fmx": 20,
@@ -398,7 +398,7 @@ LEGACY_WRAPPER_CALL_LIMITS: dict[str, dict[str, int]] = {
         "lean_slice_eq": 67,
     },
     "bootstrap/stage1/src/emit_tv.fmx": {
-        "tv_find_top_tok": 2,
+        "tv_find_top_tok": 0,
         "tv_find_top_tok_or_neg1": 0,
         "tv_tok_slice_is": 97,
         "prescan_is_lbrace_tok": 4,
