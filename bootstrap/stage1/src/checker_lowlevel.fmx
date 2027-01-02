@@ -66,20 +66,11 @@ fn cl_skip_turbofish_opt(toks: i64, p: i64) -> i64 using (FFI) {
 }
 
 fn cl_skip_item_end(toks: i64, p: i64, limit: i64, stop_semi: bool) -> i64 using (FFI) {
-    var q: i64 = p;
-    while q < limit {
-        if fc2_is_comma_at(toks, q) || (stop_semi && fc2_is_semi_at(toks, q)) || fc2_is_eof_at(toks, q) {
-            return q;
-        }
-        if fc2_is_lparen_at(toks, q) {
-            q = fc2_skip_lparen_group(toks, q);
-        } else if fc2_is_lbracket_at(toks, q) {
-            q = fc2_skip_lbracket_group(toks, q);
-        } else {
-            q += 1;
-        }
+    let comma_pos: i64 = fc2_scan_balanced_until(toks, p, limit, TOK_COMMA);
+    if !stop_semi {
+        return comma_pos;
     }
-    return q;
+    return fc2_scan_balanced_until(toks, p, comma_pos, TOK_SEMI);
 }
 
 fn cl_raw_info(inout bm: FcoreV2Module, toks: i64, src: i64, q: i64, limit: i64, inout rp_end: i64, inout rb_end: i64, inout flags: i64) -> bool using (FFI) {
@@ -912,7 +903,7 @@ fn cl_p32_scan_span(
                 errs += 1;
             }
         }
-        if ptr_env >= 0 && raw_mem_depth == 0 && fc2_is_ident_at(toks, q) && fc2_is_lbracket_at(toks, q + 1) {
+        if ptr_env >= 0 && raw_mem_depth == 0 && fc2_is_generic_app_at(toks, q) {
             if q == 0 || (!fc2_is_dot_at(toks, q - 1) && !fc2_is_at_at(toks, q - 1)) {
                 if env_lookup(ptr_env, src, phead, fmx_ast_a(toks, q), fmx_ast_b(toks, q)) > 0 {
                     emit_diag_ident(diag_out, src, toks, q, "E2007", fn_pos, "raw pointer indexing on `", q, "` requires an enclosing `raw(Mem)` block");

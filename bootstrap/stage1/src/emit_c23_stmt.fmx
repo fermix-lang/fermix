@@ -394,20 +394,8 @@ fn range_has_labeled_break(stream: i64, src: i64, start: i64, end: i64, target_l
 }
 
 fn skip_header_to_brace(stream: i64, pos: i64, limit: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while limit < 0 || p < limit {
-        if fc2_is_lbrace_at(stream, p) || fc2_is_eof_at(stream, p) {
-            break;
-        }
-        if fc2_is_lparen_at(stream, p) {
-            p = fc2_skip_lparen_group(stream, p);
-        } else if fc2_is_lbracket_at(stream, p) {
-            p = fc2_skip_lbracket_group(stream, p);
-        } else {
-            p += 1;
-        }
-    }
-    return p;
+    let lim: i64 = if limit < 0 { 1000000000 } else { limit };
+    return fc2_scan_balanced_until(stream, pos, lim, TOK_LBRACE);
 }
 
 fn skip_header_to_brace_and_body(stream: i64, pos: i64, limit: i64) -> i64 using (FFI) {
@@ -2608,24 +2596,22 @@ fn emit_comptime_for_iter(
     locals_head: i64, cur_top: i64,
     scope_depth: i64, depth: i64
 ) using (FFI) {
+    if body_rb <= body_lb {
+        return;
+    }
     let iter_src: i64 = fmx_str_new();
-    fmx_str_push_handle(iter_src, src);
     let abs_val: i64 = if val < 0 { 0 - val } else { val };
-    let val_start: i64 = fmx_str_len(iter_src);
-    fmx_str_push_i64(iter_src, abs_val);
-    let val_end: i64 = fmx_str_len(iter_src);
-
-    let iter_toks: i64 = fmx_ast_new();
     let var_a: i64 = fmx_ast_a(stream, var_pos);
     let var_b: i64 = fmx_ast_b(stream, var_pos);
     var shadow_depth: i64 = -1;
     var brace_depth: i64 = 0;
+    var src_pos: i64 = fmx_ast_a(stream, body_lb);
+    let src_end: i64 = fmx_ast_b(stream, body_rb - 1);
 
     var q: i64 = body_lb;
     while q < body_rb {
         if fc2_is_lbrace_at(stream, q) {
             brace_depth += 1;
-            fmx_ast_push(iter_toks, TOK_LBRACE, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
             q += 1;
             continue;
         }
@@ -2634,11 +2620,9 @@ fn emit_comptime_for_iter(
                 shadow_depth = -1;
             }
             brace_depth -= 1;
-            fmx_ast_push(iter_toks, TOK_RBRACE, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
             q += 1;
             continue;
         }
-        var should_subst: bool = false;
         if shadow_depth < 0 && fc2_is_ident_at(stream, q) && str_eq_range(src, fmx_ast_a(stream, q), fmx_ast_b(stream, q), var_a, var_b) {
             let is_after_dot: bool = q > body_lb && fc2_is_dot_at(stream, q - 1) && !(q > body_lb + 1 && fc2_is_dot_at(stream, q - 2));
             let is_field_label: bool = q + 1 < body_rb && fc2_is_colon_at(stream, q + 1);
@@ -2654,74 +2638,33 @@ fn emit_comptime_for_iter(
             if is_decl_name {
                 shadow_depth = brace_depth;
             } else if !is_after_dot && !is_field_label {
-                should_subst = true;
+                let tok_a: i64 = fmx_ast_a(stream, q);
+                let tok_b: i64 = fmx_ast_b(stream, q);
+                var ci: i64 = src_pos;
+                while ci < tok_a {
+                    fmx_str_push_byte(iter_src, fmx_str_byte_at(src, ci));
+                    ci += 1;
+                }
+                if val < 0 {
+                    fmx_str_push_cstr(iter_src, "(-");
+                    fmx_str_push_i64(iter_src, abs_val);
+                    fmx_str_push_cstr(iter_src, ")");
+                } else {
+                    fmx_str_push_i64(iter_src, val);
+                }
+                src_pos = tok_b;
             }
-        }
-        if should_subst {
-            if val < 0 {
-                fmx_ast_push(iter_toks, TOK_LPAREN, 0, 0, 0);
-                fmx_ast_push(iter_toks, TOK_MINUS, 0, 0, 0);
-                fmx_ast_push(iter_toks, TOK_INT, val_start, val_end, abs_val);
-                fmx_ast_push(iter_toks, TOK_RPAREN, 0, 0, 0);
-            } else {
-                fmx_ast_push(iter_toks, TOK_INT, val_start, val_end, val);
-            }
-        } else {
-            let qk: i64 = if fc2_is_ident_at(stream, q) { TOK_IDENT }
-                else if fc2_is_int_at(stream, q) { TOK_INT }
-                else if fc2_is_str_at(stream, q) { TOK_STR }
-                else if fc2_is_float_at(stream, q) { TOK_FLOAT }
-                else if fc2_is_ml_str_at(stream, q) { TOK_ML_STR }
-                else if fc2_is_byte_str_at(stream, q) { TOK_BYTE_STR }
-                else if fc2_is_lparen_at(stream, q) { TOK_LPAREN }
-                else if fc2_is_rparen_at(stream, q) { TOK_RPAREN }
-                else if fc2_is_lbracket_at(stream, q) { TOK_LBRACKET }
-                else if fc2_is_rbracket_at(stream, q) { TOK_RBRACKET }
-                else if fc2_is_comma_at(stream, q) { TOK_COMMA }
-                else if fc2_is_colon_at(stream, q) { TOK_COLON }
-                else if fc2_is_semi_at(stream, q) { TOK_SEMI }
-                else if fc2_is_arrow_at(stream, q) { TOK_ARROW }
-                else if fc2_is_eq_at(stream, q) { TOK_EQ }
-                else if fc2_is_plus_eq_at(stream, q) { TOK_PLUS_EQ }
-                else if fc2_is_minus_eq_at(stream, q) { TOK_MINUS_EQ }
-                else if fc2_is_eqeq_at(stream, q) { TOK_EQEQ }
-                else if fc2_is_ne_at(stream, q) { TOK_NE }
-                else if fc2_is_lt_at(stream, q) { TOK_LT }
-                else if fc2_is_le_at(stream, q) { TOK_LE }
-                else if fc2_is_gt_at(stream, q) { TOK_GT }
-                else if fc2_is_ge_at(stream, q) { TOK_GE }
-                else if fc2_is_andand_at(stream, q) { TOK_ANDAND }
-                else if fc2_is_oror_at(stream, q) { TOK_OROR }
-                else if fc2_is_plus_at(stream, q) { TOK_PLUS }
-                else if fc2_is_minus_at(stream, q) { TOK_MINUS }
-                else if fc2_is_star_at(stream, q) { TOK_STAR }
-                else if fc2_is_slash_at(stream, q) { TOK_SLASH }
-                else if fc2_is_percent_at(stream, q) { TOK_PERCENT }
-                else if fc2_is_bang_at(stream, q) { TOK_BANG }
-                else if fc2_is_dot_at(stream, q) { TOK_DOT }
-                else if fc2_is_at_at(stream, q) { TOK_AT }
-                else if fc2_is_question_at(stream, q) { TOK_QUESTION }
-                else if fc2_is_pipe_at(stream, q) { TOK_PIPE }
-                else if fc2_is_amp_at(stream, q) { TOK_AMP }
-                else if fc2_is_caret_at(stream, q) { TOK_CARET }
-                else if fc2_is_shl_at(stream, q) { TOK_SHL }
-                else if fc2_is_shr_at(stream, q) { TOK_SHR }
-                else if fc2_is_amp_eq_at(stream, q) { TOK_AMP_EQ }
-                else if fc2_is_pipe_eq_at(stream, q) { TOK_PIPE_EQ }
-                else if fc2_is_caret_eq_at(stream, q) { TOK_CARET_EQ }
-                else if fc2_is_shl_eq_at(stream, q) { TOK_SHL_EQ }
-                else if fc2_is_shr_eq_at(stream, q) { TOK_SHR_EQ }
-                else if fc2_is_tilde_at(stream, q) { TOK_TILDE }
-                else if fc2_is_star_eq_at(stream, q) { TOK_STAR_EQ }
-                else if fc2_is_slash_eq_at(stream, q) { TOK_SLASH_EQ }
-                else if fc2_is_percent_eq_at(stream, q) { TOK_PERCENT_EQ }
-                else if fc2_is_bad_lit_at(stream, q) { TOK_BAD_LIT }
-                else { TOK_EOF };
-            fmx_ast_push(iter_toks, qk, fmx_ast_a(stream, q), fmx_ast_b(stream, q), fmx_ast_c(stream, q));
         }
         q += 1;
     }
-    fmx_ast_push(iter_toks, TOK_EOF, 0, 0, 0);
+    var ci: i64 = src_pos;
+    while ci < src_end {
+        fmx_str_push_byte(iter_src, fmx_str_byte_at(src, ci));
+        ci += 1;
+    }
+
+    let iter_toks: i64 = fmx_ast_new();
+    let _ntoks: i64 = lex_source(iter_src, iter_toks);
 
     emit_indent(out, depth);
     fmx_str_push_cstr(out, "{\n");
@@ -2766,14 +2709,7 @@ fn emit_comptime_for_stmt(
         let scr: i64 = fmx_ast_new();
         var ep: i64 = iter_s + 1;
         while ep < rb_end - 1 && !fc2_is_eof_at(stream, ep) {
-            var ee: i64 = ep;
-            while ee < rb_end - 1 {
-                if fc2_is_eof_at(stream, ee) || fc2_is_comma_at(stream, ee) { break; }
-                if fc2_is_lparen_at(stream, ee) { ee = fc2_skip_lparen_group(stream, ee); continue; }
-                if fc2_is_lbracket_at(stream, ee) { ee = fc2_skip_lbracket_group(stream, ee); continue; }
-                if fc2_is_lbrace_at(stream, ee) { ee = fc2_skip_lbrace_group(stream, ee); continue; }
-                ee += 1;
-            }
+            let ee: i64 = fc2_scan_balanced_until(stream, ep, rb_end - 1, TOK_COMMA);
             if ee > ep {
                 let ev: i64 = core_eval_module_const_int(stream, src, ep, ee, -1, scr);
                 if fmx_ast_tag(scr, ev) == 0 {
@@ -3536,7 +3472,7 @@ fn emit_slice_rhs_assign(
         fmx_str_push_cstr(out, ";\n");
         return rhs_pos + 1;
     }
-    if fc2_is_ident_at(stream, rhs_pos) && fc2_is_lbracket_at(stream, rhs_pos + 1) {
+    if fc2_is_generic_app_at(stream, rhs_pos) {
         let rb: i64 = fc2_skip_lbracket_group(stream, rhs_pos + 1);
         let dd: i64 = find_subslice_dotdot(stream, rhs_pos + 1, rb);
         let at_tail: bool = fc2_is_rbrace_at(stream, rb)
@@ -4278,7 +4214,7 @@ fn emit_assign_or_expr_stmt(stream: i64, src: i64,
         else if fc2_is_shl_eq_at(stream, lhs_end_pos) { TOK_SHL_EQ }
         else if fc2_is_shr_eq_at(stream, lhs_end_pos) { TOK_SHR_EQ }
         else { -1 };
-    if is_assign_op && fc2_is_ident_at(stream, lhs_start_pos) && fc2_is_lbracket_at(stream, lhs_start_pos + 1) {
+    if is_assign_op && fc2_is_generic_app_at(stream, lhs_start_pos) {
         var mut_sub_ret_tp: i64 = -1;
         let mut_lhs_buf: i64 = fmx_str_new();
         let mut_sub_end: i64 = try_emit_subscript_index_expr(stream, src, mut_lhs_buf, lhs_start_pos, lhs_start_pos + 1, ctx, fc, locals_head, cur_top, 1, false, inout mut_sub_ret_tp);
@@ -5402,7 +5338,7 @@ fn emit_ternary_store_lhs_buf(
         fmx_str_free(lhs_buf);
         return -1;
     }
-    if fc2_is_ident_at(stream, then_lhs_s) && fc2_is_lbracket_at(stream, then_lhs_s + 1) {
+    if fc2_is_generic_app_at(stream, then_lhs_s) {
         var mut_sub_ret_tp: i64 = -1;
         let mut_lhs_buf: i64 = fmx_str_new();
         let mut_sub_end: i64 = try_emit_subscript_index_expr(stream, src, mut_lhs_buf, then_lhs_s, then_lhs_s + 1, ctx, fc, locals_head, cur_top, 1, false, inout mut_sub_ret_tp);
@@ -6751,10 +6687,7 @@ fn emit_block_body_tv(stream: i64, src: i64,
                     if is_at_zeroed {
                         p = rhs_np;
                     } else {
-                        p = rhs_s_l + 1;
-                        if fc2_is_lparen_at(stream, p) {
-                            p = fc2_skip_lparen_group(stream, p);
-                        }
+                        p = fc2_skip_lparen_group(stream, rhs_s_l + 1);
                     }
                     p = consume_opt_semi_tv(stream, p);
                 } else if has_init && fc2_tok_eq_cstr(stream, src, rhs_s_l, "raw") {
