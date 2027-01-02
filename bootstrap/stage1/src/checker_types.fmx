@@ -703,7 +703,7 @@ fn check_asm_mut_targets(
         let cl_rp: i64 = ct_group_end_paren(toks, cs + 1);
         if (cty_is_kw(toks, src, cs, "out") || cty_is_kw(toks, src, cs, "inout")) && cl_rp > cs + 1 {
             let c0_e: i64 = find_expr_arg_end(toks, cs + 2, cl_rp - 1);
-            if fc2_is_comma_at(toks, c0_e) {
+            if c0_e < cl_rp - 1 {
                 let tgt: i64 = c0_e + 1;
                 var tgt_eid: i64 = -1;
                 let _tgt_ep: i64 = fc2_parse_expr_primary(inout bm, toks, src, tgt, cl_rp - 1, -1, inout tgt_eid, 0);
@@ -2535,22 +2535,6 @@ fn check_narrow_int_types(inout v2: FcoreV2Module, toks: i64, src: i64, diag_out
 }
 
 // ---- Pass 8: Compile-time exhaustive match checking (E3005) ----
-
-fn ctx_find_enum_lbrace(ctx: i64, toks: i64, src: i64, name_pos: i64) -> i64 using (FFI) {
-    if ctx < 0 || name_pos < 0 || !fc2_is_ident_at(toks, name_pos) {
-        return -1;
-    }
-    let arr: i64 = fmx_ast_tag(ctx, CTX_ENUM_DEFS);
-    let n: i64 = fmx_ast_a(ctx, CTX_ENUM_DEFS);
-    var i: i64 = 0;
-    while i < n {
-        if tok_eq_tok(toks, src, fmx_ast_a(arr, i), name_pos) {
-            return fmx_ast_b(arr, i);
-        }
-        i += 1;
-    }
-    return -1;
-}
 
 fn resolve_match_scrutinee_tp(
     inout v2: FcoreV2Module,
@@ -4624,18 +4608,33 @@ fn check_single_struct_lit(
     let fdefs: i64 = fmx_ast_new();
     let fcount: i64 = struct_lbrace_collect_fields(toks, src, slb, fields, fdefs);
 
-    let item_s: i64 = fmx_ast_new();
-    var n_items: i64 = 0;
+    let provided: i64 = fmx_ast_new();
+    var prov_n: i64 = 0;
     var has_update: bool = false;
     var bad_update_pos: bool = false;
-    var fp: i64 = lb + 1;
-    while fp < rb - 1 {
-        let fe: i64 = ct_skip_to_comma_any(toks, fp, rb - 1);
-        if fe > fp {
-            if fc2_is_dot_at(toks, fp) && fp + 1 < fe && fc2_is_dot_at(toks, fp + 1) {
-                if fp + 2 == fe {
+    var sl_m: FcoreV2Module = fc2_module_new();
+    var sl_root: i64 = -1;
+    if lb == name_tok + 2 {
+        let _sl_ep: i64 = fc2_parse_expr_primary(inout sl_m, toks, src, name_tok, rb, -1, inout sl_root, 0);
+    }
+    if sl_root >= 0 && fc2_expr_op(sl_m, expr_id_new(sl_root)) == FC2_EXPR_STRUCT_LIT {
+        let sl_eid: ExprId = expr_id_new(sl_root);
+        let f_start: i64 = fc2_struct_lit_field_start(sl_m, sl_eid);
+        let f_cnt: i64 = fc2_struct_lit_field_count(sl_m, sl_eid);
+        var n_items: i64 = 0;
+        var ii: i64 = 0;
+        while ii < f_cnt {
+            let sfi: i64 = f_start + ii;
+            let is_spread: bool = fc2_struct_lit_field_is_spread(sl_m, sfi);
+            let fp_name: i64 = fc2_struct_lit_field_name_pos(sl_m, sfi);
+            if is_spread {
+                // Bare `..` sits immediately before `}` (`fp_name >= rb - 1`);
+                // `fc2_parse_expr_primary` emits a dummy const when `pos >= lim`,
+                // so do not rely on `expr_id_is_valid(fval_eid)` here.
+                if fp_name >= rb - 1 {
                     // Bare `..` is a struct rest pattern, not a struct update.
-                    fmx_ast_free(item_s);
+                    fc2_module_free(sl_m);
+                    fmx_ast_free(provided);
                     fmx_ast_free(fdefs);
                     fmx_ast_free(fields);
                     return 0;
@@ -4646,44 +4645,29 @@ fn check_single_struct_lit(
                     has_update = true;
                 }
             } else {
-                fmx_ast_push(item_s, 1, fp, fe, 0);
                 n_items += 1;
+                var fi: i64 = 0;
+                while fi < fcount {
+                    if tok_eq_tok(toks, src, fp_name, fmx_ast_a(fields, fi)) {
+                        fmx_ast_push(provided, 1, fi, 0, 0);
+                        prov_n += 1;
+                    }
+                    fi += 1;
+                }
             }
+            ii += 1;
         }
-        fp = fe + 1;
     }
+    fc2_module_free(sl_m);
 
     if bad_update_pos {
         emit_diag_ident(diag_out, src, toks, name_tok, "E1005", fn_pos, "struct update `..base` must appear first inside `", name_tok, ".{ ... }`");
         errs += 1;
-        fmx_ast_free(item_s);
+        fmx_ast_free(provided);
         fmx_ast_free(fdefs);
         fmx_ast_free(fields);
         return errs;
     }
-
-    let provided: i64 = fmx_ast_new();
-    var prov_n: i64 = 0;
-    var sl_m: FcoreV2Module = fc2_module_new();
-    var ii: i64 = 0;
-    while ii < n_items {
-        let is_p: i64 = fmx_ast_a(item_s, ii);
-        let is_e: i64 = fmx_ast_b(item_s, ii);
-        var fp_eid: i64 = -1;
-        let _fp_ep: i64 = fc2_parse_expr_primary(inout sl_m, toks, src, is_p, is_e, -1, inout fp_eid, 0);
-        if fp_eid >= 0 && fc2_expr_op(sl_m, expr_id_new(fp_eid)) == FC2_EXPR_IDENT {
-            var fi: i64 = 0;
-            while fi < fcount {
-                if tok_eq_tok(toks, src, is_p, fmx_ast_a(fields, fi)) {
-                    fmx_ast_push(provided, 1, fi, 0, 0);
-                    prov_n += 1;
-                }
-                fi += 1;
-            }
-        }
-        ii += 1;
-    }
-    fc2_module_free(sl_m);
 
     if !has_update && !is_generic {
         var fi: i64 = 0;
@@ -4738,7 +4722,6 @@ fn check_single_struct_lit(
     }
 
     fmx_ast_free(provided);
-    fmx_ast_free(item_s);
     fmx_ast_free(fdefs);
     fmx_ast_free(fields);
     return errs;
