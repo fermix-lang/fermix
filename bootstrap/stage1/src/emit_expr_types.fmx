@@ -2446,3 +2446,75 @@ fn emit_nu_c_args_fwd(
     }
 }
 
+// ============================================================================
+// Statement-level hoist queue (stored via tagged entries in `fc`).
+// Supports ISO C23 temp hoisting for postfix `?`, `orelse`, `@matches`,
+// and short-circuit `&&` / `||` without GNU statement expressions `({ ... })`.
+// ============================================================================
+const FC_HOIST_Q_TAG: i64 = 780000010;
+
+const HOIST_KIND_TRY: i64 = 1;
+const HOIST_KIND_RAW: i64 = 2;
+const HOIST_KIND_ORELSE: i64 = 3;
+const HOIST_KIND_ORELSE_RHS: i64 = 4;
+const HOIST_KIND_SC_AND: i64 = 5;
+const HOIST_KIND_SC_OR: i64 = 6;
+const HOIST_KIND_SC_RHS: i64 = 7;
+
+fn fc_push_hoist_q(fc: i64, q: i64) using (FFI) {
+    if fc < 0 {
+        return;
+    }
+    fmx_ast_push(fc, FC_HOIST_Q_TAG, q, 0, 0);
+}
+
+fn fc_active_hoist_q(fc: i64) -> i64 using (FFI) {
+    if fc < 0 {
+        return -1;
+    }
+    var i: i64 = fmx_ast_len(fc) - 1;
+    while i >= 3 {
+        if fmx_ast_tag(fc, i) == FC_HOIST_Q_TAG {
+            return fmx_ast_a(fc, i);
+        }
+        i -= 1;
+    }
+    return -1;
+}
+
+fn fc_hoist_try(fc: i64, try_id: i64, expr_buf: i64) using (FFI) {
+    let q: i64 = fc_active_hoist_q(fc);
+    if q < 0 {
+        return;
+    }
+    fmx_ast_push(q, HOIST_KIND_TRY, try_id, expr_buf, 0);
+}
+
+fn fc_hoist_raw(fc: i64, raw_buf: i64) using (FFI) {
+    let q: i64 = fc_active_hoist_q(fc);
+    if q < 0 {
+        return;
+    }
+    fmx_ast_push(q, HOIST_KIND_RAW, raw_buf, 0, 0);
+}
+
+fn fc_hoist_orelse(fc: i64, try_id: i64, opt_buf: i64, opt_tp: i64, rhs_buf: i64, rhs_q: i64) using (FFI) {
+    let q: i64 = fc_active_hoist_q(fc);
+    if q < 0 {
+        return;
+    }
+    fmx_ast_push(q, HOIST_KIND_ORELSE, try_id, opt_buf, opt_tp);
+    fmx_ast_push(q, HOIST_KIND_ORELSE_RHS, rhs_buf, rhs_q, 0);
+}
+
+fn fc_hoist_sc(fc: i64, is_or: bool, sc_id: i64, lhs_buf: i64, rhs_q: i64, rhs_buf: i64) using (FFI) {
+    let q: i64 = fc_active_hoist_q(fc);
+    if q < 0 {
+        return;
+    }
+    let kind: i64 = if is_or { HOIST_KIND_SC_OR } else { HOIST_KIND_SC_AND };
+    fmx_ast_push(q, kind, sc_id, lhs_buf, rhs_q);
+    fmx_ast_push(q, HOIST_KIND_SC_RHS, rhs_buf, 0, 0);
+}
+
+

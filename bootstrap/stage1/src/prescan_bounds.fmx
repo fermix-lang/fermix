@@ -140,7 +140,17 @@ fn fc_next_try_id(fc: i64) -> i64 using (FFI) {
     if fc < 0 {
         return 0;
     }
-    return fmx_ast_push(fc, 0, 0, 0, 0) - 3;
+    var id: i64 = 0;
+    let n: i64 = fmx_ast_len(fc);
+    var i: i64 = 3;
+    while i < n {
+        if fmx_ast_tag(fc, i) == 0 {
+            id += 1;
+        }
+        i += 1;
+    }
+    fmx_ast_push(fc, 0, 0, 0, 0);
+    return id;
 }
 
 fn resolve_type_pos(toks: i64, src: i64, fc: i64, type_pos: i64) -> i64 using (FFI) {
