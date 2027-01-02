@@ -482,6 +482,7 @@ ANTI_SKINNING_EXEMPT_IR_BUILDERS: frozenset[str] = frozenset(
     {
         "bootstrap/stage1/src/fcore_v2.fmx",
         "bootstrap/stage1/src/fcore_v2_stmt.fmx",
+        "bootstrap/stage1/src/frontend_cursors.fmx",
         "bootstrap/stage1/src/hir_cfg.fmx",
         "bootstrap/stage1/src/lexer.fmx",
     }

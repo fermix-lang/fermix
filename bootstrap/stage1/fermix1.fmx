@@ -33,6 +33,7 @@ module fermix1;
 
 import src.runtime;
 import src.lexer;
+import src.frontend_cursors;
 import src.cache;
 import src.cli;
 import src.hir_cfg;
