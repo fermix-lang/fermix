@@ -821,8 +821,8 @@ fn c23_ir_try_emit_expr_at(
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
-    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, pos, pos + 256, 0, inout root_id, 0, 0);
-    if np <= pos || root_id < 0 || !fc2_is_expr_delim_at(stream, np) {
+    let np: i64 = fc2_parse_expr_bin_delim(inout m, stream, src, pos, pos + 256, 0, inout root_id, 0, 0);
+    if np <= pos || root_id < 0 {
         fc2_module_free(m);
         return -1;
     }

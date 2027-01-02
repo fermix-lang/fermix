@@ -2821,7 +2821,7 @@ fn fc2_record_fn_hdr(inout m: FcoreV2Module, toks: i64, src: i64, name_pos: i64)
     }
     flags = flags | (expr_kind << FC2_FNHDR_EXPR_SHIFT);
     let has_blk: i64 = if bp >= 0 && fc2_is_lbrace_at(toks, bp) { 1 } else { 0 };
-    let hdr_body_end: i64 = if has_blk != 0 { skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE) } else { -1 };
+    let hdr_body_end: i64 = if has_blk != 0 { skip_balanced(toks, bp, TOK_LBRACE, TOK_RBRACE) } else if expr_kind != 0 { fc2_scan_mod_semi(toks, bp + 2, bp + 258) } else { -1 };
     let id: i64 = m.n_fn_hdrs;
     fmx_ast_push(m.fn_hdr_a, name_pos, lparen_pos, after_params, flags);
     fmx_ast_push(m.fn_hdr_b, res_ok, res_err, ret_tuple_pos, bp);
@@ -3277,7 +3277,8 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
             if is_while_kw {
                 return fc2_push_mod_stmt(inout m, FC2_STMT_WHILE, sp + 1, lb, bblk, rb, 0, 0);
             }
-            return fc2_push_mod_stmt(inout m, FC2_STMT_LOOP_LABELED, bblk, sp + 1, lb, has_bound, 0, 0);
+            let has_max_eq: i64 = if has_bound != 0 && lb == sp + 6 && fc2_is_eq_at(toks, sp + 3) { 1 } else { 0 };
+            return fc2_push_mod_stmt(inout m, FC2_STMT_LOOP_LABELED, bblk, sp + 1, lb, has_bound, has_max_eq, 0);
         }
     }
     if tok_is_kw(toks, src, sp, "match") {
@@ -3450,9 +3451,10 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
     let ss: i64 = sp;
     let se: i64 = fc2_scan_mod_semi_ext(toks, src, ss, end);
     sp = se;
-    if fc2_is_semi_at(toks, sp) { sp += 1; }
+    let has_semi: i64 = if fc2_is_semi_at(toks, sp) { 1 } else { 0 };
+    if has_semi != 0 { sp += 1; }
     next_sp = sp;
-    return fc2_push_mod_stmt(inout m, FC2_STMT_EXPR, ss, se, 0, 0, 0, 0);
+    return fc2_push_mod_stmt(inout m, FC2_STMT_EXPR, ss, se, has_semi, 0, 0, 0);
 }
 
 fn fc2_lower_mod_block(inout m: FcoreV2Module, toks: i64, src: i64, start: i64, end: i64) -> i64 using (FFI) {
@@ -6295,6 +6297,48 @@ fn fc2_parse_expr_bin(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim
         out_id = e.idx;
     }
     return p;
+}
+
+fn fc2_parse_expr_bin_delim(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, lim: i64, fn_idx: i64, inout out_id: i64, min_prec: i64, depth: i64) -> i64 using (FFI) {
+    let np: i64 = fc2_parse_expr_bin(inout m, toks, src, pos, lim, fn_idx, inout out_id, min_prec, depth);
+    if np <= pos || out_id < 0 || !fc2_is_expr_delim_at(toks, np) {
+        return -1;
+    }
+    return np;
+}
+
+fn fc2_lower_fn_param_names(inout m: FcoreV2Module, toks: i64, src: i64, fn_name_pos: i64, inout out_pstart: i64) -> i64 using (FFI) {
+    out_pstart = m.n_fn_params;
+    let lparen_pos: i64 = fn_name_pos + 1;
+    if !fc2_is_lparen_at(toks, lparen_pos) {
+        return 0;
+    }
+    let after_lp: i64 = fc2_skip_lparen_group(toks, lparen_pos);
+    let param_end: i64 = after_lp - 1;
+    var p: i64 = lparen_pos + 1;
+    var pcount: i64 = 0;
+    while p < param_end && !fc2_is_eof_at(toks, p) {
+        if fc2_tok_eq_cstr(toks, src, p, "in") || fc2_tok_eq_cstr(toks, src, p, "let") {
+            p += 1;
+        }
+        if fc2_is_ident_at(toks, p) && fc2_is_colon_at(toks, p + 1) {
+            fmx_ast_push(m.fn_params, -1, FC2_PM_LET, p, 0);
+            m.n_fn_params += 1;
+            m.fn_tables_sealed = false;
+            pcount += 1;
+            p = p + 2;
+            while p < param_end && !fc2_is_eof_at(toks, p) {
+                if fc2_is_lparen_at(toks, p) { p = fc2_skip_lparen_group(toks, p); continue; }
+                if fc2_is_lbracket_at(toks, p) { p = fc2_skip_lbracket_group(toks, p); continue; }
+                if fc2_is_lbrace_at(toks, p) { p = fc2_skip_lbrace_group(toks, p); continue; }
+                if fc2_is_comma_at(toks, p) { p += 1; break; }
+                p += 1;
+            }
+        } else {
+            return 0;
+        }
+    }
+    return pcount;
 }
 
 // ---- Table 3 Pure-Scalar Classifier & Direct C23 Shadow Emitter ----
