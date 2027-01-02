@@ -1598,6 +1598,7 @@ fn c23_ct_eval_fc2_expr(
         let iv: i64 = fmx_ast_a(scratch, inner);
         let ib: i64 = fmx_ast_c(scratch, inner);
         if aux == TOK_MINUS {
+            if iv == CORE_BV64_MIN { return fmx_ast_push(scratch, 0, 0, 0, 0); }
             return fmx_ast_push(scratch, 1, 0 - iv, 0, ib);
         }
         if aux == TOK_BANG {
@@ -1616,19 +1617,32 @@ fn c23_ct_eval_fc2_expr(
         let lv: i64 = fmx_ast_a(scratch, lr);
         let rv: i64 = fmx_ast_a(scratch, rr);
         let lb: i64 = fmx_ast_c(scratch, lr);
-        if aux == TOK_STAR { return fmx_ast_push(scratch, 1, lv * rv, 0, lb); }
+        if aux == TOK_STAR {
+            var prod: i64 = 0;
+            if !bv64_checked_mul(lv, rv, inout prod) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, prod, 0, lb);
+        }
         if aux == TOK_SLASH {
-            if rv == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            if rv == 0 || (lv == CORE_BV64_MIN && rv == -1) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
             return fmx_ast_push(scratch, 1, lv / rv, 0, lb);
         }
         if aux == TOK_PERCENT {
-            if rv == 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            if rv == 0 || (lv == CORE_BV64_MIN && rv == -1) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
             return fmx_ast_push(scratch, 1, lv % rv, 0, lb);
         }
-        if aux == TOK_PLUS { return fmx_ast_push(scratch, 1, lv + rv, 0, lb); }
-        if aux == TOK_MINUS { return fmx_ast_push(scratch, 1, lv - rv, 0, lb); }
+        if aux == TOK_PLUS {
+            var sum: i64 = 0;
+            if !bv64_checked_add(lv, rv, inout sum) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, sum, 0, lb);
+        }
+        if aux == TOK_MINUS {
+            var diff: i64 = 0;
+            if !bv64_checked_sub(lv, rv, inout diff) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            return fmx_ast_push(scratch, 1, diff, 0, lb);
+        }
         if aux == TOK_SHL {
-            if rv < 0 || rv >= 63 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            if rv < 0 || rv >= 63 || lv < 0 { return fmx_ast_push(scratch, 0, 0, 0, 0); }
+            if rv > 0 && lv > (CORE_BV64_MAX >> rv) { return fmx_ast_push(scratch, 0, 0, 0, 0); }
             return fmx_ast_push(scratch, 1, lv << rv, 0, lb);
         }
         if aux == TOK_SHR {
