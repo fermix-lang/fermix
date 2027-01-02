@@ -971,29 +971,7 @@ fn hir_infer_expr_type(
         return HirTypeInfo.{ kind: HIR_TY_UNKNOWN, tok: -1, flags: 0, buf_len: -1 };
     }
 
-    // 1. Top-level cast `expr as TargetType` (`fcore_v2` currently advances only
-    //    2 tokens on `as`, leaving multi-token targets like `*u8` / `*const T` / `[T]`).
-    var scan: i64 = ep;
-    var last_as: i64 = -1;
-    while scan < end_p {
-        if fc2_is_lparen_at(g.toks, scan) {
-            scan = fc2_skip_lparen_group(g.toks, scan);
-        } else if fc2_is_lbracket_at(g.toks, scan) {
-            scan = fc2_skip_lbracket_group(g.toks, scan);
-        } else if fc2_is_lbrace_at(g.toks, scan) {
-            scan = fc2_skip_lbrace_group(g.toks, scan);
-        } else {
-            if fc2_tok_eq_cstr(g.toks, g.src, scan, "as") {
-                last_as = scan;
-            }
-            scan += 1;
-        }
-    }
-    if last_as >= ep && last_as + 1 < end_p {
-        return hir_classify_type_pos(g.toks, g.src, g.ctx, g.ns_arr, g.ns_count, last_as + 1);
-    }
-
-    // 2. `raw(...) { expr }`
+    // 1. `raw(...) { expr }` (multi-token `as` casts are now handled directly by `fcore_v2.fmx`)
     if fc2_tok_eq_cstr(g.toks, g.src, ep, "raw") {
         var rp: i64 = ep + 1;
         if rp < end_p && fc2_is_lparen_at(g.toks, rp) {
@@ -1271,16 +1249,7 @@ fn hir_lower_match(
     loop_hdr: i64,
     loop_exit: i64
 ) -> i64 using (FFI) {
-    var lb: i64 = match_pos + 1;
-    while lb < limit && !fc2_is_lbrace_at(g.toks, lb) && !fc2_is_eof_at(g.toks, lb) {
-        if fc2_is_lparen_at(g.toks, lb) {
-            lb = fc2_skip_lparen_group(g.toks, lb);
-        } else if fc2_is_lbracket_at(g.toks, lb) {
-            lb = fc2_skip_lbracket_group(g.toks, lb);
-        } else {
-            lb += 1;
-        }
-    }
+    let lb: i64 = fc2_scan_balanced_until(g.toks, match_pos + 1, limit, TOK_LBRACE);
     if lb >= limit || !fc2_is_lbrace_at(g.toks, lb) {
         return lb;
     }
@@ -1296,11 +1265,11 @@ fn hir_lower_match(
     var p: i64 = lb + 1;
 
     while p < m_end - 1 && !fc2_is_eof_at(g.toks, p) {
-        // Scan pattern up to `=>` (`TOK_EQ` `TOK_GT`)
+        // Scan pattern up to `=>`
         let pat_start: i64 = p;
         var arrow: i64 = -1;
         while p < m_end - 1 && !fc2_is_eof_at(g.toks, p) {
-            if fc2_is_eq_at(g.toks, p) && p + 1 < m_end - 1 && fc2_is_gt_at(g.toks, p + 1) {
+            if p + 1 < m_end - 1 && fc2_is_fat_arrow_at(g.toks, p) {
                 arrow = p;
                 break;
             }
@@ -1377,18 +1346,7 @@ fn hir_lower_match(
             }
         } else {
             // Expression arm up to `,` or `}`
-            var ae: i64 = body_p;
-            while ae < m_end - 1 && !fc2_is_comma_at(g.toks, ae) && !fc2_is_eof_at(g.toks, ae) {
-                if fc2_is_lparen_at(g.toks, ae) {
-                    ae = fc2_skip_lparen_group(g.toks, ae);
-                } else if fc2_is_lbracket_at(g.toks, ae) {
-                    ae = fc2_skip_lbracket_group(g.toks, ae);
-                } else if fc2_is_lbrace_at(g.toks, ae) {
-                    ae = fc2_skip_lbrace_group(g.toks, ae);
-                } else {
-                    ae += 1;
-                }
-            }
+            let ae: i64 = fc2_scan_balanced_until(g.toks, body_p, m_end - 1, TOK_COMMA);
             if body_p < ae {
                 if fc2_tok_eq_cstr(g.toks, g.src, body_p, "return") || fc2_tok_eq_cstr(g.toks, g.src, body_p, "fail") {
                     hir_cfg_push_stmt(inout g, HIR_STMT_RETURN, body_p + 1, ae, arm_scope, body_p, 0, 0, 0);
