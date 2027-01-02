@@ -85,7 +85,7 @@ extern "C" fn fmxpkg_toc_lookup(
     inout out_size: u64,
 ) -> i64;
 
-const MAX_BUF: usize = 262144;
+const MAX_BUF: usize = 1048576;
 const MAX_ENTRIES: i64 = 64;
 const MAX_CAPS: i64 = 32;
 const ALG_ID_EXT_ED25519_LOCAL: u16 = 32769; // 0x8001
@@ -547,7 +547,7 @@ fn pack_sorted_caps_into_buf(inout caps_buf: [u8], inout out_n: usize, inout has
 // ---------------------------------------------------------------------------
 
 fn pack_current_entries_to_handle() -> i64 using (FFI, Mem) {
-    var tmp_buf: [u8; 262144] = @zeroed();
+    var tmp_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         sort_entries();
         var i: i64 = 1;
@@ -746,7 +746,7 @@ fn push_json_str_handle(out: i64, h: i64) using (FFI) {
 }
 
 fn build_canonical_manifest_json(name_s: str, ver_s: str, abi_s: str) -> i64 using (FFI, Mem) {
-    var tmp_buf: [u8; 262144] = @zeroed();
+    var tmp_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         sort_entries();
         sort_and_dedup_targets();
@@ -1303,7 +1303,7 @@ fn load_unsigned_entries_from_in_buf(in_buf: [u8], data_n: usize) -> bool using 
 }
 
 fn compute_unsigned_payload_digest(in_buf: [u8], data_n: usize, inout out_digest: [u8]) -> bool using (FFI, Mem) {
-    var out_buf: [u8; 262144] = @zeroed();
+    var out_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         if !load_unsigned_entries_from_in_buf(in_buf, data_n) {
             return false;
@@ -1369,7 +1369,7 @@ fn read_archive_file_to_in_buf(path: str, inout in_buf: [u8]) -> i64 using (FFI,
 // ---------------------------------------------------------------------------
 
 fn cmd_pack(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         reset_tables();
         var pkg_name: str = "";
@@ -1551,7 +1551,7 @@ fn cmd_pack(argc: i64) -> i32 using (FFI, Mem) {
 }
 
 fn cmd_inspect(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         if argc < 3 {
             print_cstr("error: inspect requires <archive.fmxlib>\n");
@@ -1599,7 +1599,7 @@ fn cmd_inspect(argc: i64) -> i32 using (FFI, Mem) {
 }
 
 fn cmd_verify(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         reset_tables();
         if argc < 3 {
@@ -1645,7 +1645,7 @@ fn cmd_verify(argc: i64) -> i32 using (FFI, Mem) {
 }
 
 fn cmd_extract_obj(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     raw(Mem) {
         reset_tables();
         if argc < 3 {
@@ -1768,7 +1768,7 @@ fn cmd_keygen(argc: i64) -> i32 using (FFI) {
 }
 
 fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     var caps_buf: [u8; 4096] = @zeroed();
     raw(Mem) {
         reset_tables();
@@ -1969,7 +1969,7 @@ fn cmd_sign(argc: i64) -> i32 using (FFI, Mem) {
 }
 
 fn cmd_verify_sig(argc: i64) -> i32 using (FFI, Mem) {
-    var in_buf: [u8; 262144] = @zeroed();
+    var in_buf: [u8; 1048576] = @zeroed();
     var caps_buf: [u8; 4096] = @zeroed();
     raw(Mem) {
         reset_tables();
