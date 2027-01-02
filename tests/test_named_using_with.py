@@ -333,6 +333,65 @@ fn main() -> i32 {
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("E2008", proc.stderr + proc.stdout)
 
+    def test_cross_module_named_using_with(self) -> None:
+        self.write_file(
+            "cap_mod.fmx",
+            """module cap_mod;
+
+pub struct Counter {
+    pub val: i64,
+}
+
+pub fn bump(delta: i64) -> i64 using(inout c: Counter) {
+    c.val = c.val + delta;
+    return c.val;
+}
+""",
+        )
+        main_src = """module xmod_main;
+
+import cap_mod;
+
+fn main() -> i32 {
+    var ctr: Counter = Counter.{ val: 10 };
+    var out: i64 = 0;
+    with(c = inout ctr) {
+        out = bump(7);
+    }
+    if out != 17 || ctr.val != 17 { return 1; }
+    return 0;
+}
+"""
+        c_src, run_res = self._compile_emit_run("xmod_main", main_src)
+        self.assertEqual(run_res.returncode, 0, run_res.stderr)
+        self.assertIn("Counter * FMX_RESTRICT c", c_src)
+
+    def test_stack_closure_named_using_with(self) -> None:
+        src = """module cl_using_test;
+
+struct Config {
+    mul: i64,
+}
+
+fn apply(x: i64, f: fn(i64) -> i64 using(cfg: Config)) -> i64 using(cfg: Config) {
+    return f(x);
+}
+
+fn main() -> i32 {
+    let k: i64 = 3;
+    let c: Config = Config.{ mul: 10 };
+    var out: i64 = 0;
+    with(cfg = c) {
+        out = apply(4, fn(v: i64) -> i64 using(cfg: Config) => v * cfg.mul + k);
+    }
+    if out != 43 { return 1; }
+    return 0;
+}
+"""
+        c_src, run_res = self._compile_emit_run("stack_cl_named_using", src)
+        self.assertEqual(run_res.returncode, 0, run_res.stderr)
+        self.assertIn("Config cfg", c_src)
+
     def test_e1004_with_binding_escape_rejected(self) -> None:
         src = """struct FakeClock {
     now: i64,
