@@ -126,7 +126,7 @@ fn is_non_call_kw(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
     if cty_is_kw(toks, src, pos, "for") || cty_is_kw(toks, src, pos, "return") {
         return true;
     }
-    if cty_is_kw(toks, src, pos, "raw") || cty_is_kw(toks, src, pos, "using") || cty_is_kw(toks, src, pos, "invariant") {
+    if cty_is_kw(toks, src, pos, "raw") || cty_is_kw(toks, src, pos, "using") || cty_is_kw(toks, src, pos, "invariant") || cty_is_kw(toks, src, pos, "with") {
         return true;
     }
     return false;
@@ -2196,6 +2196,7 @@ fn ct_is_builtin_fn_name(toks: i64, src: i64, pos: i64) -> bool using (FFI) {
         || cty_is_kw(toks, src, pos, "panic")
         || cty_is_kw(toks, src, pos, "drop")
         || cty_is_kw(toks, src, pos, "zeroed")
+        || cty_is_kw(toks, src, pos, "uninit_buf")
         || cty_is_kw(toks, src, pos, "matches")
         || cty_is_kw(toks, src, pos, "Some")
         || cty_is_kw(toks, src, pos, "None")
@@ -2243,6 +2244,13 @@ fn check_narrow_calls_in_range(
     var em: FcoreV2Module = fc2_module_new();
     var p: i64 = start;
     while p < end {
+        if p > 0 && cty_ident_eq(toks, src, p - 1, "@") && cty_is_kw(toks, src, p, "asm") && p + 1 < end && cty_ident_eq(toks, src, p + 1, "(") {
+            let asm_end: i64 = ct_group_end_paren(toks, p + 1);
+            if asm_end > p + 1 {
+                p = asm_end;
+                continue;
+            }
+        }
         if p + 1 < end && !is_non_call_kw(toks, src, p) {
             var ce_eid: i64 = -1;
             let _ce_ep: i64 = fc2_parse_expr_primary(inout em, toks, src, p, end, -1, inout ce_eid, 0);
