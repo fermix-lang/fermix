@@ -29,27 +29,27 @@ pub enum AbiTypeKind {
 }
 
 pub struct AbiModule {
-    pub types: i64,
-    pub n_types: i64,
-    pub enums: i64,
-    pub n_enums: i64,
-    @sealed pub variants: i64,
-    pub n_variants: i64,
-    pub structs: i64,
-    pub n_structs: i64,
-    pub fields: i64,
-    pub n_fields: i64,
-    @sealed pub fns: i64,
-    pub n_fns: i64,
-    @sealed pub fn_rets: i64,
-    @sealed pub params: i64,
-    pub n_params: i64,
+    pub types: IrTableHandle,
+    pub n_types: IrCount,
+    pub enums: IrTableHandle,
+    pub n_enums: IrCount,
+    @sealed pub variants: IrTableHandle,
+    pub n_variants: IrCount,
+    pub structs: IrTableHandle,
+    pub n_structs: IrCount,
+    pub fields: IrTableHandle,
+    pub n_fields: IrCount,
+    @sealed pub fns: IrTableHandle,
+    pub n_fns: IrCount,
+    @sealed pub fn_rets: IrTableHandle,
+    @sealed pub params: IrTableHandle,
+    pub n_params: IrCount,
 }
 
 // ---- Layered Read-Only Table-View Structs (bounds-checked, fail-closed) ----
 pub struct AbiDeclView {
     pub valid: bool,
-    pub idx: i64,
+    pub idx: Fc2DeclId,
     pub kind: i64,
     pub a: i64,
     pub b: i64,
@@ -58,42 +58,42 @@ pub struct AbiDeclView {
 
 pub struct AbiFnView {
     pub valid: bool,
-    pub idx: i64,
-    pub flags: i64,
-    pub name_pos: i64,
-    pub first_param: i64,
-    pub param_count: i64,
+    pub idx: AbiFnId,
+    pub flags: IrBitmask,
+    pub name_pos: TokIdx,
+    pub first_param: AbiParamId,
+    pub param_count: IrCount,
     pub has_ret: i64,
-    pub ret_tid: i64,
-    pub ret_ok_pos: i64,
-    pub ret_err_pos: i64,
+    pub ret_tid: AbiTypeId,
+    pub ret_ok_pos: TokIdx,
+    pub ret_err_pos: TokIdx,
 }
 
 pub struct AbiParamView {
     pub valid: bool,
-    pub idx: i64,
+    pub idx: AbiParamId,
     pub is_inout: i64,
-    pub name_pos: i64,
-    pub tid: i64,
+    pub name_pos: TokIdx,
+    pub tid: AbiTypeId,
     pub mode: i64,
 }
 
 pub struct AbiStructView {
     pub valid: bool,
-    pub idx: i64,
-    pub flags: i64,
-    pub name_pos: i64,
-    pub first_field: i64,
-    pub field_count: i64,
+    pub idx: AbiStructId,
+    pub flags: IrBitmask,
+    pub name_pos: TokIdx,
+    pub first_field: AbiFieldId,
+    pub field_count: IrCount,
 }
 
 pub struct AbiEnumView {
     pub valid: bool,
-    pub idx: i64,
-    pub flags: i64,
-    pub name_pos: i64,
-    pub first_variant: i64,
-    pub variant_count: i64,
+    pub idx: AbiEnumId,
+    pub flags: IrBitmask,
+    pub name_pos: TokIdx,
+    pub first_variant: AbiVariantId,
+    pub variant_count: IrCount,
 }
 
 fn abi_decl_view(m: FcoreV2Module, idx: i64) -> AbiDeclView using (FFI) {

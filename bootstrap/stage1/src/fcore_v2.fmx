@@ -333,141 +333,141 @@ pub struct SymId {
 
 @sealed_fields
 pub struct Fc2Body {
-    pub nodes: i64,
-    pub n_nodes: i64,
-    pub links: i64,
-    pub n_links: i64,
-    pub extras: i64,
-    pub n_extras: i64,
-    pub fns: i64,
-    pub n_fns: i64,
-    pub folded_consts: i64,
-    pub eliminated_asserts: i64,
+    pub nodes: IrTableHandle,
+    pub n_nodes: IrCount,
+    pub links: IrTableHandle,
+    pub n_links: IrCount,
+    pub extras: IrTableHandle,
+    pub n_extras: IrCount,
+    pub fns: IrTableHandle,
+    pub n_fns: IrCount,
+    pub folded_consts: IrCount,
+    pub eliminated_asserts: IrCount,
     pub abi_mode: i64,
-    pub next_loop_id: i64,
-    pub enum_vals: i64,
-    pub n_enum_vals: i64,
-    pub pay_vars: i64,
-    pub n_pay_vars: i64,
-    pub next_for_id: i64,
-    pub next_match_id: i64,
+    pub next_loop_id: Fc2NodeId,
+    pub enum_vals: IrTableHandle,
+    pub n_enum_vals: IrCount,
+    pub pay_vars: IrTableHandle,
+    pub n_pay_vars: IrCount,
+    pub next_for_id: Fc2NodeId,
+    pub next_match_id: Fc2NodeId,
 }
 
 pub struct FcoreV2Module {
     // types[id]: (kind, elem_or_name_pos, count_or_lanes, layout_id)
     // type_flags[id]: (flags, aux_a, aux_b, 0)
-    @sealed pub types: i64,
-    @sealed pub type_flags: i64,
-    pub n_types: i64,
+    @sealed pub types: IrTableHandle,
+    @sealed pub type_flags: IrTableHandle,
+    pub n_types: IrCount,
     // layouts[id]: (size_bytes, align_bytes, stride_bytes, layout_op)
     //   concrete: layout_op = 0; opaque resilient: (-1, -1, -1, -1)
-    @sealed pub layouts: i64,
-    pub n_layouts: i64,
+    @sealed pub layouts: IrTableHandle,
+    pub n_layouts: IrCount,
     // field_layouts[id]: (struct_type_id, fname_pos, field_type_id, offset_bytes)
-    @sealed pub field_layouts: i64,
-    pub n_field_layouts: i64,
+    @sealed pub field_layouts: IrTableHandle,
+    pub n_field_layouts: IrCount,
     // fn_sigs[id]: (name_pos, ret_type_id, param_start, param_count)
     // fn_sig_aux[id]: (err_type_id, eff_mask, abi_flags, 0)
-    pub fn_sigs: i64,
-    pub fn_sig_aux: i64,
-    pub n_fn_sigs: i64,
+    pub fn_sigs: IrTableHandle,
+    pub fn_sig_aux: IrTableHandle,
+    pub n_fn_sigs: IrCount,
     // fn_params[id]: (type_id, param_mode, name_pos, 0)
-    @sealed pub fn_params: i64,
-    pub n_fn_params: i64,
+    @sealed pub fn_params: IrTableHandle,
+    pub n_fn_params: IrCount,
     // fn_spans[id]: (lparen_pos, body_lb, body_end, flags)
-    @sealed pub fn_spans: i64,
+    @sealed pub fn_spans: IrTableHandle,
     // globals[id]: (name_pos, type_id, init_kind, flags)
     // global_aux[id]: (init_val_or_offset, init_len, linkage, init_expr_id_or_neg1)
-    pub globals: i64,
-    pub global_aux: i64,
-    pub n_globals: i64,
-    pub data_blob: i64,
+    pub globals: IrTableHandle,
+    pub global_aux: IrTableHandle,
+    pub n_globals: IrCount,
+    pub data_blob: IrByteArena,
     // Table 3: exprs[id]=(op, type_id, lhs_id, rhs_id), expr_aux[id]=(aux, flags, fn_idx, 0)
-    @sealed pub exprs: i64,
-    @sealed pub expr_aux: i64,
-    pub n_exprs: i64,
+    @sealed pub exprs: IrTableHandle,
+    @sealed pub expr_aux: IrTableHandle,
+    pub n_exprs: IrCount,
     // loads[id]=(base_id, offset_expr_id, type_id, proof_id), load_aux[id]=(flags, fn_idx, field_pos, 0)
-    @sealed pub loads: i64,
-    @sealed pub load_aux: i64,
-    pub n_loads: i64,
+    @sealed pub loads: IrTableHandle,
+    @sealed pub load_aux: IrTableHandle,
+    pub n_loads: IrCount,
     // stores[id]=(base_id, offset_expr_id, value_id, type_id), store_aux[id]=(proof_id, flags, fn_idx, 0)
-    @sealed pub stores: i64,
-    @sealed pub store_aux: i64,
-    pub n_stores: i64,
+    @sealed pub stores: IrTableHandle,
+    @sealed pub store_aux: IrTableHandle,
+    pub n_stores: IrCount,
     pub default_i64_tid: TypeId,
     pub default_bool_tid: TypeId,
-    pub scan_flags: i64,
-    pub decls: i64,
-    pub n_decls: i64,
+    pub scan_flags: IrBitmask,
+    pub decls: IrTableHandle,
+    pub n_decls: IrCount,
     // Codegen convergence tables (populated directly without v1 node/link lowering)
-    pub matches: i64,
-    pub n_matches: i64,
-    pub intervals: i64,
-    pub n_intervals: i64,
-    pub interval_extras: i64,
-    pub interval_fns: i64,
-    pub n_interval_fns: i64,
-    pub contracts: i64,
-    pub n_contracts: i64,
+    pub matches: IrTableHandle,
+    pub n_matches: IrCount,
+    pub intervals: IrTableHandle,
+    pub n_intervals: IrCount,
+    pub interval_extras: IrTableHandle,
+    pub interval_fns: IrTableHandle,
+    pub n_interval_fns: IrCount,
+    pub contracts: IrTableHandle,
+    pub n_contracts: IrCount,
     // Where / contract clause table (unblocks lowering.fmx zero-scan)
     // where_clauses[id]: (fn_idx, kind, is_static, has_outer_parens)
     // where_aux[id]:     (cond_expr_id, cond_pos, cond_end, clause_end)
     // fn_where_spans[fn_idx]: (where_start, where_end, first_clause_idx, clause_count)
-    pub where_clauses: i64,
-    pub where_aux: i64,
-    pub n_where_clauses: i64,
-    pub fn_where_spans: i64,
+    pub where_clauses: IrTableHandle,
+    pub where_aux: IrTableHandle,
+    pub n_where_clauses: IrCount,
+    pub fn_where_spans: IrTableHandle,
     // Per-function expression-body classifier (0=block/none, 1=expr, 2=if, 3=match)
-    pub fn_body_expr_kind: i64,
+    pub fn_body_expr_kind: IrTableHandle,
     // Enum variants & checked discriminant call metadata (unblocks emit_c23.fmx zero-scan)
     // enum_variants[id]:         (enum_def_idx, var_name_pos, tag_val, is_payload)
     // checked_discriminants[id]: (call_pos, target_enum_name_pos, 0, 0)
-    pub enum_variants: i64,
-    pub n_enum_variants: i64,
-    pub checked_discriminants: i64,
-    pub n_checked_discriminants: i64,
+    pub enum_variants: IrTableHandle,
+    pub n_enum_variants: IrCount,
+    pub checked_discriminants: IrTableHandle,
+    pub n_checked_discriminants: IrCount,
     // P2: Expression arg/lit side tables (do not alter FC2_EXPR_CALL rhs=argc contract)
     // expr_args[id]: (arg_expr_id, name_tok_or_neg1, flags, 0)
     // expr_lits[id]: (lit_kind, tok_pos, val_a, val_b)
-    pub expr_args: i64,
-    pub n_expr_args: i64,
-    pub expr_lits: i64,
-    pub n_expr_lits: i64,
+    pub expr_args: IrTableHandle,
+    pub n_expr_args: IrCount,
+    pub expr_lits: IrTableHandle,
+    pub n_expr_lits: IrCount,
     // P3: Structured pattern & match-arm arena (`Fc2PatternArena` flat tables)
     // match_arms[id]: (pat_id, guard_expr_or_neg1, body_id, flags)
     // patterns[id]:   (pat_kind, sym_or_tok, sub_start, sub_count)
     // pat_aux[id]:    (type_or_end_tok, flags, val_a, val_b)
     // pat_fields[id]: (field_name_tok, sub_pat_id, flags, 0)
-    pub match_arms: i64,
-    pub n_match_arms: i64,
-    pub patterns: i64,
-    pub pat_aux: i64,
-    pub n_patterns: i64,
-    pub pat_fields: i64,
-    pub n_pat_fields: i64,
+    pub match_arms: IrTableHandle,
+    pub n_match_arms: IrCount,
+    pub patterns: IrTableHandle,
+    pub pat_aux: IrTableHandle,
+    pub n_patterns: IrCount,
+    pub pat_fields: IrTableHandle,
+    pub n_pat_fields: IrCount,
     // P4: Type expression arena (`Fc2TypeExprArena`)
-    pub type_exprs: i64,
-    pub n_type_exprs: i64,
-    pub type_args: i64,
-    pub n_type_args: i64,
-    pub gen_params: i64,
-    pub n_gen_params: i64,
-    pub where_bounds: i64,
-    pub n_where_bounds: i64,
+    pub type_exprs: IrTableHandle,
+    pub n_type_exprs: IrCount,
+    pub type_args: IrTableHandle,
+    pub n_type_args: IrCount,
+    pub gen_params: IrTableHandle,
+    pub n_gen_params: IrCount,
+    pub where_bounds: IrTableHandle,
+    pub n_where_bounds: IrCount,
     // P5: Declaration extension tables (`Fc2DeclExtTable`)
-    pub iface_methods: i64,
-    pub n_iface_methods: i64,
-    pub impl_bindings: i64,
-    pub impl_aux: i64,
-    pub n_impl_bindings: i64,
-    pub op_overloads: i64,
-    pub n_op_overloads: i64,
+    pub iface_methods: IrTableHandle,
+    pub n_iface_methods: IrCount,
+    pub impl_bindings: IrTableHandle,
+    pub impl_aux: IrTableHandle,
+    pub n_impl_bindings: IrCount,
+    pub op_overloads: IrTableHandle,
+    pub n_op_overloads: IrCount,
     // P6: Structured attribute table (`Fc2AttrTable`)
-    pub attrs: i64,
-    pub attr_aux: i64,
-    pub n_attrs: i64,
-    pub attr_args: i64,
-    pub n_attr_args: i64,
+    pub attrs: IrTableHandle,
+    pub attr_aux: IrTableHandle,
+    pub n_attrs: IrCount,
+    pub attr_args: IrTableHandle,
+    pub n_attr_args: IrCount,
     // P7: Effect, capability, closure & fallible-site tables (`Fc2EffectContractTable`)
     // using_clauses[id]: (fn_idx, eff_mask, cap_start, cap_count)
     // cap_uses[id]:      (owner_fn_idx, cap_tok, provider_tok_or_neg1, flags)
@@ -475,72 +475,72 @@ pub struct FcoreV2Module {
     // closure_aux[id]:   (param_count, cap_count, ret_tok_or_neg1, flags)
     // closure_caps[id]:  (closure_id, name_tok, type_tok_or_neg1, flags)
     // fallible_sites[id]:(fn_idx, site_kind, tok_pos, err_type_or_neg1)
-    pub using_clauses: i64,
-    pub n_using_clauses: i64,
-    pub cap_uses: i64,
-    pub n_cap_uses: i64,
-    pub closures: i64,
-    pub closure_aux: i64,
-    pub n_closures: i64,
-    pub closure_caps: i64,
-    pub n_closure_caps: i64,
-    pub fallible_sites: i64,
-    pub n_fallible_sites: i64,
+    pub using_clauses: IrTableHandle,
+    pub n_using_clauses: IrCount,
+    pub cap_uses: IrTableHandle,
+    pub n_cap_uses: IrCount,
+    pub closures: IrTableHandle,
+    pub closure_aux: IrTableHandle,
+    pub n_closures: IrCount,
+    pub closure_caps: IrTableHandle,
+    pub n_closure_caps: IrCount,
+    pub fallible_sites: IrTableHandle,
+    pub n_fallible_sites: IrCount,
     // P8: First-class named `using(...)` params & `with(...)` scope nodes
     // using_params[id]:  (fn_idx, cap_tok, type_id, mode)
     // with_nodes[id]:    (fn_idx, with_tok, lparen_tok, body_lb)
     // with_node_aux[id]: (body_end, bind_start, bind_count, parent_node_or_neg1)
     // with_bindings[id]: (node_id, cap_tok_or_neg1, target_tok, mode)
-    pub using_params: i64,
-    pub n_using_params: i64,
-    pub with_nodes: i64,
-    pub with_node_aux: i64,
-    pub n_with_nodes: i64,
-    pub with_bindings: i64,
-    pub n_with_bindings: i64,
+    pub using_params: IrTableHandle,
+    pub n_using_params: IrCount,
+    pub with_nodes: IrTableHandle,
+    pub with_node_aux: IrTableHandle,
+    pub n_with_nodes: IrCount,
+    pub with_bindings: IrTableHandle,
+    pub n_with_bindings: IrCount,
     // Unified function/method header table (covers top-level, generic, impl, and iface default methods)
     // fn_hdr_a[id]: (name_pos, lparen_pos, after_params, flags)
     // fn_hdr_b[id]: (res_ok, res_err, ret_tuple_pos, body_pos)
     // fn_hdr_c[id]: (body_end_or_neg1, has_block_body, 0, 0)
-    pub fn_hdr_a: i64,
-    pub fn_hdr_b: i64,
-    pub fn_hdr_c: i64,
-    pub n_fn_hdrs: i64,
+    pub fn_hdr_a: IrTableHandle,
+    pub fn_hdr_b: IrTableHandle,
+    pub fn_hdr_c: IrTableHandle,
+    pub n_fn_hdrs: IrCount,
     // Token-span structured statement arena (populated for async fn bodies; uses FC2_STMT_* & P3 match_arms)
     // mod_stmts[id]:       (kind, p0, p1, p2)
     // mod_stmt_aux[id]:    (p3, p4, p5, flags)
     // mod_blocks[id]:      (first_item, count, 0, 0)
     // mod_block_items[id]: (stmt_idx, 0, 0, 0)
     // fn_body_blks[id]:    (name_pos, root_blk_id, 0, 0)
-    pub mod_stmts: i64,
-    pub mod_stmt_aux: i64,
-    pub n_mod_stmts: i64,
-    pub mod_blocks: i64,
-    pub n_mod_blocks: i64,
-    pub mod_block_items: i64,
-    pub n_mod_block_items: i64,
-    pub fn_body_blks: i64,
-    pub n_fn_body_blks: i64,
+    pub mod_stmts: IrTableHandle,
+    pub mod_stmt_aux: IrTableHandle,
+    pub n_mod_stmts: IrCount,
+    pub mod_blocks: IrTableHandle,
+    pub n_mod_blocks: IrCount,
+    pub mod_block_items: IrTableHandle,
+    pub n_mod_block_items: IrCount,
+    pub fn_body_blks: IrTableHandle,
+    pub n_fn_body_blks: IrCount,
     // Dense O(1) FnId-indexed sidecars populated once at end of fcore_v2_build (-1 if absent)
-    pub fn_to_hdr: i64,
-    pub fn_to_body_blk: i64,
+    pub fn_to_hdr: IrTableHandle,
+    pub fn_to_body_blk: IrTableHandle,
     pub fn_tables_sealed: bool,
-    pub n_top_ghosts: i64,
+    pub n_top_ghosts: IrCount,
     // Structured ghost/observe items (populated during fcore_v2_build)
     // ghost_items[id]:    (fn_name_pos, kind, kw_tok, span_s)
     // ghost_item_aux[id]: (span_e, name_tok_or_neg1, rhs_s, rhs_e)
-    pub ghost_items: i64,
-    pub ghost_item_aux: i64,
-    pub n_ghost_items: i64,
+    pub ghost_items: IrTableHandle,
+    pub ghost_item_aux: IrTableHandle,
+    pub n_ghost_items: IrCount,
     // Zero-new-token IR query & recording arenas
     // struct_fields[id]:     (owner_decl_idx, name_pos, type_pos, has_default)
     // decl_spans[decl_idx]:  (body_lbrace, end_pos, 0, 0)
     // struct_lit_fields[id]: (name_pos, has_colon, val_expr_id, is_spread)
-    @sealed pub struct_fields: i64,
-    pub n_struct_fields: i64,
-    pub decl_spans: i64,
-    pub struct_lit_fields: i64,
-    pub n_struct_lit_fields: i64,
+    @sealed pub struct_fields: IrTableHandle,
+    pub n_struct_fields: IrCount,
+    pub decl_spans: IrTableHandle,
+    pub struct_lit_fields: IrTableHandle,
+    pub n_struct_lit_fields: IrCount,
     // Unified sub-containers (lazily initialized on demand)
     pub has_body: bool,
     @sealed pub body: Fc2Body,
@@ -605,9 +605,9 @@ pub struct Fc2TypeView {
     pub id: TypeId,
     pub kind: i64,
     pub elem: TypeId,
-    pub count_or_lanes: i64,
+    pub count_or_lanes: IrCount,
     pub layout: LayoutId,
-    pub flags: i64,
+    pub flags: IrBitmask,
 }
 
 pub struct Fc2FnView {
@@ -615,11 +615,11 @@ pub struct Fc2FnView {
     pub id: FnId,
     pub name_sym: SymId,
     pub ret_type: TypeId,
-    pub param_start: i64,
-    pub param_count: i64,
+    pub param_start: Fc2SpanIdx,
+    pub param_count: IrCount,
     pub err_type: TypeId,
-    pub eff_mask: i64,
-    pub abi_flags: i64,
+    pub eff_mask: IrBitmask,
+    pub abi_flags: IrBitmask,
 }
 
 pub struct Fc2ExprView {
@@ -630,33 +630,33 @@ pub struct Fc2ExprView {
     pub lhs: ExprId,
     pub rhs: ExprId,
     pub aux: i64,
-    pub flags: i64,
-    pub fn_idx: i64,
+    pub flags: IrBitmask,
+    pub fn_idx: Fc2NodeId,
 }
 
 // Tiny O(1) fail-closed sub-view over fn_spans (replaces fat 28-field Fc2FnHeaderView).
 pub struct Fc2FnSpanView {
     pub valid: bool,
-    pub lparen_pos: i64,
-    pub body_lb: i64,
-    pub body_end: i64,
+    pub lparen_pos: TokIdx,
+    pub body_lb: TokIdx,
+    pub body_end: TokIdx,
 }
 
 // Tiny O(1) fail-closed sub-view over fn_sig_aux (replaces fat 28-field Fc2FnHeaderView).
 pub struct Fc2FnSigAuxView {
     pub valid: bool,
     pub err_type: TypeId,
-    pub eff_mask: i64,
-    pub abi_flags: i64,
+    pub eff_mask: IrBitmask,
+    pub abi_flags: IrBitmask,
 }
 
 pub struct Fc2FnParamView {
     pub valid: bool,
-    pub idx: i64,
+    pub idx: Fc2SpanIdx,
     pub ty: TypeId,
     pub mode: i64,
-    pub name_pos: i64,
-    pub flags: i64,
+    pub name_pos: TokIdx,
+    pub flags: IrBitmask,
 }
 
 pub struct Fc2LayoutView {
