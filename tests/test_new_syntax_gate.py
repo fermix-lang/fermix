@@ -726,6 +726,35 @@ class TestNewSyntaxGate(unittest.TestCase):
             errs,
         )
 
+    def test_fc2_cursor_call_limits_and_ratchet(self) -> None:
+        self.assertEqual(gate.check_fc2_cursor_limits(ROOT), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "bootstrap" / "stage1" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "emit_c23_ir.fmx").write_text(
+                "fn f(t: i64, p: i64) -> bool { return fc2_is_dot_at(t, p) && fc2_is_semi_at(t, p); }\n",
+                encoding="utf-8",
+            )
+            errs = gate.check_fc2_cursor_limits(
+                root=root,
+                cursor_limits={"bootstrap/stage1/src/emit_c23_ir.fmx": 1},
+            )
+            self.assertTrue(
+                any("emit_c23_ir.fmx" in e and "exceeds frozen limit 1" in e for e in errs),
+                errs,
+            )
+
+        base_source = SCRIPT_PATH.read_text(encoding="utf-8")
+        raised = dict(gate.FC2_CURSOR_CALL_LIMITS)
+        raised["bootstrap/stage1/src/hir_cfg.fmx"] += 1
+        with mock.patch.object(gate, "FC2_CURSOR_CALL_LIMITS", raised):
+            ratchet_errs = gate.check_anti_laundering_ratchet(base_source)
+        self.assertTrue(
+            any("FC2_CURSOR_CALL_LIMITS" in e and "hir_cfg.fmx" in e for e in ratchet_errs),
+            ratchet_errs,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
