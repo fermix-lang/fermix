@@ -19,20 +19,10 @@ typedef unsigned char fmx_bool;
 #define FMX_STD_IS_FREESTANDING 0
 #endif
 
-/* Portable C11/C17/C23 and MSVC shims for C23-only syntax. */
-#if defined(_MSC_VER)
+/* Portable C99/C11/C17/C23 and MSVC shims for C11/C23-only syntax. */
+#define FERMIX_STATIC_ASSERT_CAT2_(a, b) a##b
+#define FERMIX_STATIC_ASSERT_CAT_(a, b) FERMIX_STATIC_ASSERT_CAT2_(a, b)
 #if defined(__cplusplus)
-#define FERMIX_NORETURN [[noreturn]]
-#define FERMIX_CONSTEXPR constexpr
-#define FERMIX_NULLPTR nullptr
-#define FERMIX_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#define FERMIX_NORETURN __declspec(noreturn)
-#define FERMIX_CONSTEXPR const
-#define FERMIX_NULLPTR NULL
-#define FERMIX_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
-#endif
-#elif defined(__cplusplus)
 #define FERMIX_NORETURN [[noreturn]]
 #define FERMIX_CONSTEXPR constexpr
 #define FERMIX_NULLPTR nullptr
@@ -52,16 +42,24 @@ typedef unsigned char fmx_bool;
 #define FERMIX_CONSTEXPR const
 #define FERMIX_NULLPTR NULL
 #define FERMIX_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#elif defined(_MSC_VER)
+#define FERMIX_NORETURN __declspec(noreturn)
+#define FERMIX_CONSTEXPR const
+#define FERMIX_NULLPTR NULL
+#define FERMIX_STATIC_ASSERT(cond, msg) \
+    typedef char FERMIX_STATIC_ASSERT_CAT_(fermix_static_assert_, __LINE__)[(cond) ? 1 : -1]
 #elif defined(__GNUC__) || defined(__clang__)
 #define FERMIX_NORETURN __attribute__((noreturn))
 #define FERMIX_CONSTEXPR const
 #define FERMIX_NULLPTR NULL
-#define FERMIX_STATIC_ASSERT(cond, msg) typedef char fermix_static_assert_t[(cond) ? 1 : -1]
+#define FERMIX_STATIC_ASSERT(cond, msg) \
+    typedef char FERMIX_STATIC_ASSERT_CAT_(fermix_static_assert_, __LINE__)[(cond) ? 1 : -1]
 #else
 #define FERMIX_NORETURN
 #define FERMIX_CONSTEXPR const
 #define FERMIX_NULLPTR NULL
-#define FERMIX_STATIC_ASSERT(cond, msg) typedef char fermix_static_assert_t[(cond) ? 1 : -1]
+#define FERMIX_STATIC_ASSERT(cond, msg) \
+    typedef char FERMIX_STATIC_ASSERT_CAT_(fermix_static_assert_, __LINE__)[(cond) ? 1 : -1]
 #endif
 
 #ifndef FMX_NORETURN
@@ -206,10 +204,17 @@ typedef struct FermixHandle {
 
 /* gen == 0 is invalid; odd gen = occupied/active, even gen (>= 2) = free. */
 typedef struct FermixArenaSlot {
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L) || defined(__cplusplus)
     union {
         int64_t value;
         uint32_t next_free;
     };
+#else
+    union {
+        int64_t value;
+        uint32_t next_free;
+    } fmx_data;
+#endif
     uint32_t gen;
 } FermixArenaSlot;
 

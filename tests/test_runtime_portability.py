@@ -1,4 +1,4 @@
-"""C11/C17/C23 portability and handle-free regression tests for runtime/fermix_std.{h,c}."""
+"""C99/C11/C17/C23 portability and handle-free regression tests for runtime/fermix_std.{h,c}."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def _compiler_candidates() -> list[str]:
     return candidates
 
 
-def _compile_and_run(std: str, work: Path) -> tuple[bool, str]:
+def _compile_and_run(std: str, work: Path, extra_flags: list[str] | None = None) -> tuple[bool, str]:
     harness_c = work / f"harness_{std}.c"
     harness_c.write_text(HARNESS, encoding="utf-8")
     exe = work / f"harness_{std}{'.exe' if os.name == 'nt' else ''}"
@@ -111,6 +111,7 @@ def _compile_and_run(std: str, work: Path) -> tuple[bool, str]:
         cmd = [
             cc,
             f"-std={std}",
+            *(extra_flags or []),
             "-Wall",
             "-Wextra",
             "-Werror",
@@ -143,12 +144,15 @@ class RuntimePortabilityTests(unittest.TestCase):
         self.assertNotIn("CLOCK_MONOTONIC", source)
         self.assertIn("CLOCK_REALTIME", source)
 
-    def _assert_standard(self, std: str) -> None:
+    def _assert_standard(self, std: str, extra_flags: list[str] | None = None) -> None:
         with tempfile.TemporaryDirectory(prefix=f"fmx_runtime_{std}_") as td:
-            ok, detail = _compile_and_run(std, Path(td))
+            ok, detail = _compile_and_run(std, Path(td), extra_flags=extra_flags)
             if detail == "SKIP":
                 self.skipTest(f"no available C compiler accepts -std={std}")
             self.assertTrue(ok, f"-std={std} compile/run failed:\n{detail}")
+
+    def test_runtime_compiles_and_runs_under_c99_pedantic(self) -> None:
+        self._assert_standard("c99", extra_flags=["-pedantic-errors"])
 
     def test_runtime_compiles_and_runs_under_c11(self) -> None:
         self._assert_standard("c11")
