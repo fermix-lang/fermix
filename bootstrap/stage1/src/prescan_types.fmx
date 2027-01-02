@@ -146,23 +146,9 @@ fn nu_classify_item(toks: i64, src: i64, pos: i64, end_pos: i64) -> i64 using (F
 }
 
 fn nu_skip_item_to_comma(toks: i64, pos: i64, end_pos: i64) -> i64 using (FFI) {
-    var p: i64 = pos;
-    while p < end_pos {
-        if fc2_is_eof_at(toks, p) {
-            return p;
-        }
-        if fc2_is_comma_at(toks, p) {
-            return p + 1;
-        }
-        if fc2_is_lparen_at(toks, p) {
-            p = fc2_skip_lparen_group(toks, p);
-        } else if fc2_is_lbracket_at(toks, p) {
-            p = fc2_skip_lbracket_group(toks, p);
-        } else if fc2_is_lbrace_at(toks, p) {
-            p = fc2_skip_lbrace_group(toks, p);
-        } else {
-            p += 1;
-        }
+    let p: i64 = fc2_scan_balanced_until(toks, pos, end_pos, TOK_COMMA);
+    if p < end_pos {
+        return fc2_skip_opt_comma(toks, p);
     }
     return p;
 }
@@ -1471,20 +1457,11 @@ fn struct_lit_has_update(toks: i64, slit_lb: i64) -> bool using (FFI) {
     let rb: i64 = fc2_skip_lbrace_group(toks, slit_lb) - 1;
     var fp: i64 = slit_lb + 1;
     while fp < rb && !fc2_is_eof_at(toks, fp) {
-        var fe: i64 = fp;
-        while fe < rb && !fc2_is_comma_at(toks, fe) && !fc2_is_eof_at(toks, fe) {
-            if fc2_is_lparen_at(toks, fe) { fe = fc2_skip_lparen_group(toks, fe); }
-            else if fc2_is_lbracket_at(toks, fe) { fe = fc2_skip_lbracket_group(toks, fe); }
-            else if fc2_is_lbrace_at(toks, fe) { fe = fc2_skip_lbrace_group(toks, fe); }
-            else { fe += 1; }
-        }
-        if fe > fp && fc2_is_dot_at(toks, fp) && fp + 1 < fe && fc2_is_dot_at(toks, fp + 1) && fp + 2 < fe {
+        let fe: i64 = fc2_scan_balanced_until(toks, fp, rb, TOK_COMMA);
+        if fe > fp + 2 && fc2_is_range_at(toks, fp) {
             return true;
         }
-        fp = fe;
-        if fp < rb && fc2_is_comma_at(toks, fp) {
-            fp += 1;
-        }
+        fp = if fe < rb { fc2_skip_opt_comma(toks, fe) } else { fe };
     }
     return false;
 }
@@ -1889,18 +1866,9 @@ fn skip_export_prefix(toks: i64, src: i64, pos: i64) -> i64 using (FFI) {
 }
 
 fn skip_param_to_comma(toks: i64, pos: i64, end_par: i64) -> i64 using (FFI) {
-    var pp: i64 = pos;
-    while pp < end_par - 1 && !fc2_is_comma_at(toks, pp) && !fc2_is_eof_at(toks, pp) {
-        if fc2_is_lbracket_at(toks, pp) {
-            pp = fc2_skip_lbracket_group(toks, pp);
-        } else if fc2_is_lparen_at(toks, pp) {
-            pp = fc2_skip_lparen_group(toks, pp);
-        } else {
-            pp += 1;
-        }
-    }
-    if fc2_is_comma_at(toks, pp) {
-        pp += 1;
+    let pp: i64 = fc2_scan_balanced_until(toks, pos, end_par - 1, TOK_COMMA);
+    if pp < end_par - 1 {
+        return fc2_skip_opt_comma(toks, pp);
     }
     return pp;
 }
@@ -2113,11 +2081,11 @@ fn find_subscript_decl_for_type(
                     let rb: i64 = fc2_skip_lbrace_group(toks, lb);
                     var cur: i64 = lb + 1;
                     while cur < rb - 1 && !fc2_is_eof_at(toks, cur) {
-                        if fc2_tok_eq_cstr(toks, src, cur, "subscript")
-                            && (fc2_is_lparen_at(toks, cur + 1)
-                                || (fc2_is_ident_at(toks, cur + 1) && fc2_is_lparen_at(toks, cur + 2))) {
+                        if fc2_tok_eq_cstr(toks, src, cur, "subscript") {
+                            let is_anon_sub: bool = fc2_is_lparen_at(toks, cur + 1);
+                            if is_anon_sub || (fc2_is_ident_at(toks, cur + 1) && fc2_is_lparen_at(toks, cur + 2)) {
                             let sname: i64 = cur + 1;
-                            let lp: i64 = if fc2_is_lparen_at(toks, cur + 1) { cur + 1 } else { cur + 2 };
+                            let lp: i64 = if is_anon_sub { cur + 1 } else { cur + 2 };
                             let after_p: i64 = fc2_skip_lparen_group(toks, lp);
                             if fc2_is_arrow_at(toks, after_p) {
                                 let sub_is_mut: bool = fc2_tok_eq_cstr(toks, src, after_p + 1, "inout");
@@ -2136,6 +2104,7 @@ fn find_subscript_decl_for_type(
                                         return sname;
                                     }
                                 }
+                            }
                             }
                         }
                         if fc2_is_lbrace_at(toks, cur) {
@@ -2664,13 +2633,7 @@ fn pt_collect_oob_in_body(
             }
             if q < body_end - 1 && fc2_is_eq_at(toks, q) {
                 let init_s: i64 = q + 1;
-                var init_e: i64 = init_s;
-                while init_e < body_end - 1 && !fc2_is_semi_at(toks, init_e) && !fc2_is_eof_at(toks, init_e) {
-                    if fc2_is_lparen_at(toks, init_e) { init_e = fc2_skip_lparen_group(toks, init_e); }
-                    else if fc2_is_lbracket_at(toks, init_e) { init_e = fc2_skip_lbracket_group(toks, init_e); }
-                    else if fc2_is_lbrace_at(toks, init_e) { init_e = fc2_skip_lbrace_group(toks, init_e); }
-                    else { init_e += 1; }
-                }
+                let init_e: i64 = fc2_scan_balanced_until(toks, init_s, body_end - 1, TOK_SEMI);
                 if arr_len < 0 && init_s < init_e && fc2_is_lbracket_at(toks, init_s) {
                     let lit_rb: i64 = fc2_skip_lbracket_group(toks, init_s);
                     if lit_rb == init_e {
@@ -2756,13 +2719,7 @@ fn pt_collect_const_array_oob(toks: i64, src: i64, hits: i64) -> i64 using (FFI)
             }
             if fc2_is_eq_at(toks, q) {
                 let is_s: i64 = q + 1;
-                var is_e: i64 = is_s;
-                while !fc2_is_semi_at(toks, is_e) && !fc2_is_eof_at(toks, is_e) {
-                    if fc2_is_lparen_at(toks, is_e) { is_e = fc2_skip_lparen_group(toks, is_e); }
-                    else if fc2_is_lbracket_at(toks, is_e) { is_e = fc2_skip_lbracket_group(toks, is_e); }
-                    else if fc2_is_lbrace_at(toks, is_e) { is_e = fc2_skip_lbrace_group(toks, is_e); }
-                    else { is_e += 1; }
-                }
+                let is_e: i64 = fc2_scan_balanced_until(toks, is_s, 1000000000, TOK_SEMI);
                 var cval: i64 = 0;
                 if pt_eval_const_idx(toks, src, is_s, is_e, mod_consts, n_mod_consts, inout cval) {
                     fmx_ast_push(mod_consts, 1, cname, cval, 0);
@@ -2830,12 +2787,7 @@ fn pt_collect_const_array_oob(toks: i64, src: i64, hits: i64) -> i64 using (FFI)
                             }
                         }
                     }
-                    while pp < rp_after - 1 && !fc2_is_comma_at(toks, pp) {
-                        if fc2_is_lparen_at(toks, pp) { pp = fc2_skip_lparen_group(toks, pp); }
-                        else if fc2_is_lbracket_at(toks, pp) { pp = fc2_skip_lbracket_group(toks, pp); }
-                        else { pp += 1; }
-                    }
-                    if fc2_is_comma_at(toks, pp) { pp += 1; }
+                    pp = skip_param_to_comma(toks, pp, rp_after);
                 }
                 var cur: i64 = skip_fn_ret(toks, src, rp_after);
                 cur = skip_using_clause(toks, src, cur);
