@@ -677,6 +677,51 @@ def _is_comment_or_blank(line: str, path: str) -> bool:
     return False
 
 
+def _strip_c_style_comments(
+    line: str,
+    in_block_comment: bool,
+) -> tuple[str, bool]:
+    """Strip C/Fermix ``//`` and ``/* ... */`` comments while preserving literals."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    in_quote: str | None = None
+    while i < n:
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            break
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), in_block_comment
+
+
 def _extract_declaration_tokens(line: str, *, include_types: bool) -> list[str]:
     stripped = line.strip()
     if not stripped or _PROVENANCE_SINGLE_LINE_RE.match(stripped):
@@ -758,19 +803,39 @@ def analyze_abi_surface(file_diffs: list[FileDiff]) -> AbiSurfaceSummary:
         meaningful_added = 0
         meaningful_removed = 0
 
+        in_block_comment = False
         for line in fd.added_lines:
-            if not _is_comment_or_blank(line, fd.path):
+            if fd.path.endswith((".fmx", ".fmxi", ".c", ".h", ".rs")):
+                code_line, in_block_comment = _strip_c_style_comments(line, in_block_comment)
+                if _is_comment_or_blank(code_line, fd.path):
+                    continue
                 meaningful_added += 1
-            file_added_tokens.extend(
-                _extract_declaration_tokens(line, include_types=dedicated)
-            )
+                file_added_tokens.extend(
+                    _extract_declaration_tokens(code_line, include_types=dedicated)
+                )
+            else:
+                if not _is_comment_or_blank(line, fd.path):
+                    meaningful_added += 1
+                file_added_tokens.extend(
+                    _extract_declaration_tokens(line, include_types=dedicated)
+                )
 
+        in_block_comment = False
         for line in fd.removed_lines:
-            if not _is_comment_or_blank(line, fd.path):
+            if fd.path.endswith((".fmx", ".fmxi", ".c", ".h", ".rs")):
+                code_line, in_block_comment = _strip_c_style_comments(line, in_block_comment)
+                if _is_comment_or_blank(code_line, fd.path):
+                    continue
                 meaningful_removed += 1
-            file_removed_tokens.extend(
-                _extract_declaration_tokens(line, include_types=dedicated)
-            )
+                file_removed_tokens.extend(
+                    _extract_declaration_tokens(code_line, include_types=dedicated)
+                )
+            else:
+                if not _is_comment_or_blank(line, fd.path):
+                    meaningful_removed += 1
+                file_removed_tokens.extend(
+                    _extract_declaration_tokens(line, include_types=dedicated)
+                )
 
         added_set = set(file_added_tokens)
         removed_set = set(file_removed_tokens)

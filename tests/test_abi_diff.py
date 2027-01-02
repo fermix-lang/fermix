@@ -1243,5 +1243,54 @@ pwt fmx_pwt_demo_Drawable abi_minor=0 slots=1 hash=0xaaaa0000bbbb1111cccc2222ddd
             res.breaking_reasons,
         )
 
+    def test_analyze_abi_surface_skips_line_and_block_comments(self) -> None:
+        comment_only_diff = """\
+diff --git a/bootstrap/stage1/src/sample.fmx b/bootstrap/stage1/src/sample.fmx
+--- a/bootstrap/stage1/src/sample.fmx
++++ b/bootstrap/stage1/src/sample.fmx
+@@ -1,3 +1,11 @@
++// export fn fake_line_comment(a: i32) -> i32;
++/* export fn fake_single_block(a: i32) -> i32; */
++/*
++ * export fn fake_multiline_block(a: i32) -> i32;
++ */
++fn internal_helper() -> i32 {
++    return 1;
++}
+"""
+        report = abi_diff.analyze_pr_diff(comment_only_diff)
+        self.assertEqual(report.abi.added_declarations, ())
+        self.assertEqual(report.abi.removed_declarations, ())
+        self.assertEqual(report.abi.modified_declarations, ())
+        self.assertEqual(report.abi.touched_files, ())
+        self.assertEqual(report.abi.classification, abi_diff.ABI_CLASS_NONE)
+
+        mixed_diff = """\
+diff --git a/runtime/demo.h b/runtime/demo.h
+--- a/runtime/demo.h
++++ b/runtime/demo.h
+@@ -1,2 +1,4 @@
++export fn real_exported(a: i32) -> i32; // export fn fake_trailing(a: i32) -> i32;
++const char *note = "http://not-a-comment /* still-string */";
++/*
++ * export fn fake_in_header_block(void);
++ */
+"""
+        mixed_report = abi_diff.analyze_pr_diff(mixed_diff)
+        self.assertIn("export fn `real_exported` (runtime/demo.h)", mixed_report.abi.added_declarations)
+        self.assertFalse(
+            any("fake_" in d for d in mixed_report.abi.added_declarations),
+            mixed_report.abi.added_declarations,
+        )
+
+        # String literal containing comment markers must not corrupt subsequent block comment stripping
+        stripped, in_blk = abi_diff._strip_c_style_comments(
+            'const char *u = "https://example.com /* x */"; // export fn fake();',
+            False,
+        )
+        self.assertFalse(in_blk)
+        self.assertEqual(stripped.strip(), 'const char *u = "https://example.com /* x */";')
+
+
 if __name__ == "__main__":
     unittest.main()
