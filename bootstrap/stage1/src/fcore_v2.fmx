@@ -3149,14 +3149,17 @@ fn fc2_lower_mod_one_stmt(inout m: FcoreV2Module, toks: i64, src: i64, start: i6
     if is_ghost || tok_is_kw(toks, src, sp, "observe") {
         let es: i64 = sp + 1;
         var nsp: i64 = es;
+        var semi_pos: i64 = es;
         if is_ghost && nsp < end && fc2_is_lbrace_at(toks, nsp) {
             nsp = skip_balanced(toks, nsp, TOK_LBRACE, TOK_RBRACE);
+            semi_pos = nsp;
         } else {
             nsp = fc2_scan_mod_semi_ext(toks, src, es, end);
+            semi_pos = nsp;
             if nsp < end && fc2_is_semi_at(toks, nsp) { nsp += 1; }
         }
         next_sp = nsp;
-        return fc2_push_mod_stmt(inout m, FC2_STMT_ERASED, if is_ghost { 1 } else { 0 }, es, nsp, 0, 0, 0);
+        return fc2_push_mod_stmt(inout m, FC2_STMT_ERASED, if is_ghost { 1 } else { 0 }, es, nsp, semi_pos, 0, 0);
     }
     let is_errdefer: bool = tok_is_kw(toks, src, sp, "errdefer");
     if is_errdefer || tok_is_kw(toks, src, sp, "defer") {
@@ -5451,7 +5454,7 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     // Populate match-kind and BCE interval tables via lightweight header-only pass
     // (no v1 node/link/contract/ghost lowering).
     var itab: IrIntervalTables = ir_interval_tables_new();
-    ir_collect_fn_headers_and_intervals(inout itab, toks, src);
+    ir_collect_fn_headers_and_intervals(m, inout itab, toks, src);
     fmx_ast_free(m.matches);
     fmx_ast_free(m.intervals);
     fmx_ast_free(m.interval_extras);

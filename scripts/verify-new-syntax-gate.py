@@ -277,7 +277,7 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_lean.fmx": 1,
     "bootstrap/stage1/src/emit_tv.fmx": 1,
     "bootstrap/stage1/src/ir_const.fmx": 6,
-    "bootstrap/stage1/src/ir_intervals.fmx": 47,
+    "bootstrap/stage1/src/ir_intervals.fmx": 1,
 }
 
 # Frozen per-file `fc2_(is_|skip_|scan_)*` lexical cursor call baselines (#1227 Phase 2A).
