@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _find_fermix1() -> str:
     candidates = [
+        os.environ.get("FERMIX1_BIN"),
+        os.environ.get("FERMIX_STAGE1_BIN"),
         os.environ.get("FERMIX1"),
         shutil.which("fermix1"),
         str(Path.home() / "tools" / "bin" / "fermix1"),
