@@ -824,7 +824,11 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
         if fc2_is_eof_at(toks, p) { break; }
         let prev_is_ident: bool = p > 0 && fc2_is_ident_at(toks, p - 1);
         let prev_is_lparen_or_comma: bool = p > 0 && (fc2_is_lparen_at(toks, p - 1) || fc2_is_comma_at(toks, p - 1));
-        if fc2_is_ident_at(toks, p + 1) && fc2_is_lt_at(toks, p + 2) {
+        let cur_is_ident: bool = fc2_is_ident_at(toks, p);
+        let next_is_ident: bool = fc2_is_ident_at(toks, p + 1);
+        let cur_is_question: bool = fc2_is_question_at(toks, p);
+        let cur_is_pipe: bool = fc2_is_pipe_at(toks, p);
+        if next_is_ident && fc2_is_lt_at(toks, p + 2) {
             let is_fn_g: bool = fc2_tok_eq_cstr(toks, src, p, "fn");
             let is_struct_g: bool = fc2_tok_eq_cstr(toks, src, p, "struct");
             let is_enum_g: bool = fc2_tok_eq_cstr(toks, src, p, "enum");
@@ -871,7 +875,7 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             p += 1;
             continue;
         }
-        if fc2_is_at_at(toks, p) && fc2_is_ident_at(toks, p + 1)
+        if fc2_is_at_at(toks, p) && next_is_ident
             && fmx_str_slice_eq_cstr(src, fmx_ast_a(toks, p + 1), fmx_ast_b(toks, p + 1) - fmx_ast_a(toks, p + 1), "enum_count") != 0 {
             if !fc2_is_lparen_at(toks, p + 2) {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1006", -1, "`@enum_count` requires a parenthesized enum type argument", "use `@enum_count(MyEnum)`");
@@ -939,12 +943,12 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
                 continue;
             }
         }
-        if fc2_is_ident_at(toks, p) && prev_is_lparen_or_comma
+        if cur_is_ident && prev_is_lparen_or_comma
             && tok_is_ident_named(toks, src, p, "in") {
-            let is_in_self: bool = fc2_is_ident_at(toks, p + 1)
+            let is_in_self: bool = next_is_ident
                 && tok_is_ident_named(toks, src, p + 1, "self")
                 && (fc2_is_comma_at(toks, p + 2) || fc2_is_rparen_at(toks, p + 2) || fc2_is_colon_at(toks, p + 2));
-            if (fc2_is_ident_at(toks, p + 1) && fc2_is_colon_at(toks, p + 2)) || is_in_self {
+            if (next_is_ident && fc2_is_colon_at(toks, p + 2)) || is_in_self {
                 emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "the deprecated `in` parameter mode has been removed", "help: remove `in`; write `x: Type` for the default read-only parameter (use `inout x: Type` or `sink x: Type`)");
                 errs += 1;
                 p += 1;
@@ -957,36 +961,36 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
                 continue;
             }
         }
-        if fc2_is_ident_at(toks, p) && prev_is_lparen_or_comma
+        if cur_is_ident && prev_is_lparen_or_comma
             && fc2_tok_eq_cstr(toks, src, p, "let")
-            && fc2_is_ident_at(toks, p + 1) && fc2_is_colon_at(toks, p + 2) {
+            && next_is_ident && fc2_is_colon_at(toks, p + 2) {
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "parameter modifier `let` is not canonical; use plain `x: T`", "help: remove `let`; write `x: T` for read-only parameters, or `inout x: T` / `sink x: T`");
             errs += 1;
             p += 1;
             continue;
         }
-        if fc2_is_ident_at(toks, p) && fc2_tok_eq_cstr(toks, src, p, "catch")
+        if cur_is_ident && fc2_tok_eq_cstr(toks, src, p, "catch")
             && fc2_is_pipe_at(toks, p + 1) && fc2_is_ident_at(toks, p + 2) && fc2_is_pipe_at(toks, p + 3) {
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "legacy `catch |e|` syntax is forbidden; use `catch e =>` (ADR-11)", "help: replace `catch |e| ...` with `catch e => ...`");
             errs += 1;
             p += 4;
             continue;
         }
-        if fc2_is_question_at(toks, p) && fc2_is_question_at(toks, p + 1)
+        if cur_is_question && fc2_is_question_at(toks, p + 1)
             && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1) {
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "null-coalescing operator `??` is not supported in Fermix; use `orelse`", "help: replace `a ?? b` with `a orelse b`");
             errs += 1;
             p += 2;
             continue;
         }
-        if fc2_is_pipe_at(toks, p) && fc2_is_gt_at(toks, p + 1)
+        if cur_is_pipe && fc2_is_gt_at(toks, p + 1)
             && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1) {
             emit_diag_with_hint(diag_out, src, toks, p, "E1005", -1, "pipe operator `|>` is not supported in Fermix; use direct or method calls", "help: replace `x |> f` with `f(x)` or `x.f()`");
             errs += 1;
             p += 2;
             continue;
         }
-        if fc2_is_question_at(toks, p) && fc2_is_dot_at(toks, p + 1)
+        if cur_is_question && fc2_is_dot_at(toks, p + 1)
             && fmx_ast_b(toks, p) == fmx_ast_a(toks, p + 1)
             && fc2_is_ident_at(toks, p + 2)
             && !(p > 0 && (fc2_is_rparen_at(toks, p - 1) || fc2_is_rbracket_at(toks, p - 1))) {
@@ -995,7 +999,7 @@ fn check_strict_ll2_and_legacy_syntax(toks: i64, src: i64, diag_out: i64, ctx: i
             p += 2;
             continue;
         }
-        if fc2_is_ident_at(toks, p) && fc2_is_lbrace_at(toks, p + 1) && core_is_bare_struct_lit_brace(toks, src, p + 1, -1) {
+        if cur_is_ident && fc2_is_lbrace_at(toks, p + 1) && core_is_bare_struct_lit_brace(toks, src, p + 1, -1) {
             var prev_is_decl_kw: bool = false;
             if prev_is_ident {
                 let pa: i64 = fmx_ast_a(toks, p - 1);
