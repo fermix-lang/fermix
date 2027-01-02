@@ -1780,13 +1780,21 @@ fn emit_match_chain_stmt(inout pm: FcoreV2Module, stream: i64, src: i64,
             } else if pk_ir == FC2_PAT_VARIANT || pk_ir == FC2_PAT_PAYLOAD || (pk_ir == FC2_PAT_STRUCT && p_vb == 1) {
                 if is_payload {
                     fmx_str_push_cstr(cond_buf, "(__fmx_match.tag == ");
-                    emit_tok_text(stream, src, cond_buf, p_sym);
+                    if ctx >= 0 && fc >= 0 && fc_subst_from(fc) >= 0 && ctx_find_generic_struct(ctx, stream, src, p_sym) >= 0 {
+                        emit_mangled_name2(stream, src, cond_buf, p_sym, fc_subst_to(fc), fc_subst_to2(fc));
+                    } else {
+                        emit_tok_text(stream, src, cond_buf, p_sym);
+                    }
                     fmx_str_push_cstr(cond_buf, "_Tag_");
                     emit_tok_text(stream, src, cond_buf, p_va);
                     fmx_str_push_cstr(cond_buf, ")");
                 } else {
                     fmx_str_push_cstr(cond_buf, "(__fmx_match == ");
-                    emit_tok_text(stream, src, cond_buf, p_sym);
+                    if ctx >= 0 && fc >= 0 && fc_subst_from(fc) >= 0 && ctx_find_generic_struct(ctx, stream, src, p_sym) >= 0 {
+                        emit_mangled_name2(stream, src, cond_buf, p_sym, fc_subst_to(fc), fc_subst_to2(fc));
+                    } else {
+                        emit_tok_text(stream, src, cond_buf, p_sym);
+                    }
                     fmx_str_push_cstr(cond_buf, "_");
                     emit_tok_text(stream, src, cond_buf, p_va);
                     fmx_str_push_cstr(cond_buf, ")");
@@ -2022,7 +2030,11 @@ fn emit_match_body_with_scrut(inout pm: FcoreV2Module, stream: i64, src: i64,
                 p = p_end;
             } else if pk_ir == FC2_PAT_VARIANT || pk_ir == FC2_PAT_PAYLOAD || (pk_ir == FC2_PAT_STRUCT && p_vb == 1) {
                 fmx_str_push_cstr(out, "case ");
-                emit_tok_text(stream, src, out, p_sym);
+                if ctx >= 0 && fc >= 0 && fc_subst_from(fc) >= 0 && ctx_find_generic_struct(ctx, stream, src, p_sym) >= 0 {
+                    emit_mangled_name2(stream, src, out, p_sym, fc_subst_to(fc), fc_subst_to2(fc));
+                } else {
+                    emit_tok_text(stream, src, out, p_sym);
+                }
                 if is_payload {
                     fmx_str_push_cstr(out, "_Tag_");
                 } else {
