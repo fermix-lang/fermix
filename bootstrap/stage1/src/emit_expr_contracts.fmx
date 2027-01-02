@@ -201,8 +201,8 @@ fn contract_prove_cmp_exprs(
 ) -> i64 using (FFI) {
     var lval: i64 = 0;
     var rval: i64 = 0;
-    let l_const: bool = contract_fc2_eval_const_int(em, lhs_eid, inout lval);
-    let r_const: bool = contract_fc2_eval_const_int(em, rhs_eid, inout rval);
+    let l_const: bool = contract_fc2_eval_const_int(em, stream, src, lhs_eid, inout lval);
+    let r_const: bool = contract_fc2_eval_const_int(em, stream, src, rhs_eid, inout rval);
     if l_const && r_const {
         var holds: bool = false;
         if op == TOK_EQEQ { holds = lval == rval; }
@@ -490,14 +490,14 @@ fn contract_resolve_subst_expr(
     }
     // Pure constant expression without parameter references
     var cv: i64 = 0;
-    if contract_fc2_eval_const_int(em, eid, inout cv) {
+    if contract_fc2_eval_const_int(em, stream, src, eid, inout cv) {
         out_eid = eid;
         return true;
     }
     return false;
 }
 
-fn contract_fc2_eval_const_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64) -> bool using (FFI) {
+fn contract_fc2_eval_const_int(m: FcoreV2Module, stream: i64, src: i64, eid: ExprId, inout out_val: i64) -> bool using (FFI) {
     if !expr_id_is_valid(eid) {
         return false;
     }
@@ -506,9 +506,13 @@ fn contract_fc2_eval_const_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64
         out_val = fc2_expr_aux(m, eid);
         return true;
     }
+    if op == FC2_EXPR_IDENT {
+        let id_tok: i64 = fc2_expr_aux(m, eid);
+        return contract_eval_const_int(stream, src, id_tok, id_tok + 1, inout out_val);
+    }
     if op == FC2_EXPR_UNOP && fc2_expr_aux(m, eid) == TOK_MINUS {
         var sv: i64 = 0;
-        if contract_fc2_eval_const_int(m, fc2_expr_lhs(m, eid), inout sv) {
+        if contract_fc2_eval_const_int(m, stream, src, fc2_expr_lhs(m, eid), inout sv) {
             out_val = 0 - sv;
             return true;
         }
@@ -518,8 +522,8 @@ fn contract_fc2_eval_const_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64
         let bop: i64 = fc2_expr_aux(m, eid);
         var lv: i64 = 0;
         var rv: i64 = 0;
-        if contract_fc2_eval_const_int(m, fc2_expr_lhs(m, eid), inout lv)
-            && contract_fc2_eval_const_int(m, fc2_expr_rhs(m, eid), inout rv) {
+        if contract_fc2_eval_const_int(m, stream, src, fc2_expr_lhs(m, eid), inout lv)
+            && contract_fc2_eval_const_int(m, stream, src, fc2_expr_rhs(m, eid), inout rv) {
             if bop == TOK_PLUS { out_val = lv + rv; return true; }
             if bop == TOK_MINUS { out_val = lv - rv; return true; }
             if bop == TOK_STAR { out_val = lv * rv; return true; }
@@ -528,7 +532,7 @@ fn contract_fc2_eval_const_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64
     return false;
 }
 
-fn contract_fc2_var_plus_const(m: FcoreV2Module, eid: ExprId, inout out_var: i64, inout out_k: i64) -> bool using (FFI) {
+fn contract_fc2_var_plus_const(m: FcoreV2Module, stream: i64, src: i64, eid: ExprId, inout out_var: i64, inout out_k: i64) -> bool using (FFI) {
     if !expr_id_is_valid(eid) {
         return false;
     }
@@ -544,17 +548,17 @@ fn contract_fc2_var_plus_const(m: FcoreV2Module, eid: ExprId, inout out_var: i64
         var lv: i64 = -1;
         var lk: i64 = 0;
         var rk: i64 = 0;
-        if contract_fc2_eval_const_int(m, rhs, inout rk) && rk >= 0 {
-            if contract_fc2_var_plus_const(m, lhs, inout lv, inout lk) && lk >= 0 && lk <= 1073741824 && rk <= 1073741824 {
+        if contract_fc2_eval_const_int(m, stream, src, rhs, inout rk) && rk >= 0 {
+            if contract_fc2_var_plus_const(m, stream, src, lhs, inout lv, inout lk) && lk >= 0 && lk <= 1073741824 && rk <= 1073741824 {
                 out_var = lv;
                 out_k = lk + rk;
                 return true;
             }
         }
-        if contract_fc2_eval_const_int(m, lhs, inout lk) && lk >= 0 {
+        if contract_fc2_eval_const_int(m, stream, src, lhs, inout lk) && lk >= 0 {
             var rv: i64 = -1;
             var rk2: i64 = 0;
-            if contract_fc2_var_plus_const(m, rhs, inout rv, inout rk2) && rk2 >= 0 && lk <= 1073741824 && rk2 <= 1073741824 {
+            if contract_fc2_var_plus_const(m, stream, src, rhs, inout rv, inout rk2) && rk2 >= 0 && lk <= 1073741824 && rk2 <= 1073741824 {
                 out_var = rv;
                 out_k = lk + rk2;
                 return true;
@@ -580,7 +584,7 @@ fn contract_parse_var_plus_const(
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, raw_s, raw_e, 0, inout root_id, 0, 0);
     var ok: bool = false;
     if np == raw_e && root_id >= 0 {
-        ok = contract_fc2_var_plus_const(m, expr_id_new(root_id), inout out_var, inout out_k);
+        ok = contract_fc2_var_plus_const(m, stream, src, expr_id_new(root_id), inout out_var, inout out_k);
     }
     fc2_module_free(m);
     return ok;
@@ -615,7 +619,7 @@ fn contract_prove_window_subst_expr(
 
     var callee_off_tok: i64 = -1;
     var c_off: i64 = 0;
-    if !contract_fc2_var_plus_const(em, off_eid, inout callee_off_tok, inout c_off) {
+    if !contract_fc2_var_plus_const(em, stream, src, off_eid, inout callee_off_tok, inout c_off) {
         return false;
     }
     let c_need: i64 = if is_strict_lt { c_off + 1 } else { c_off };
@@ -632,7 +636,7 @@ fn contract_prove_window_subst_expr(
     }
     let locals: i64 = fc_locals(fc);
     var c_arg_val: i64 = 0;
-    if contract_fc2_eval_const_int(em, off_arg_eid, inout c_arg_val) {
+    if contract_fc2_eval_const_int(em, stream, src, off_arg_eid, inout c_arg_val) {
         if c_arg_val >= 0 && c_arg_val <= 1073741824 {
             let min_l: i64 = bounds_lookup_min_len(locals, src, locals_head, sl_a, sl_b);
             if min_l >= c_arg_val + c_need {
@@ -643,7 +647,7 @@ fn contract_prove_window_subst_expr(
     }
     var caller_var_tok: i64 = -1;
     var c_arg: i64 = 0;
-    if contract_fc2_var_plus_const(em, off_arg_eid, inout caller_var_tok, inout c_arg) {
+    if contract_fc2_var_plus_const(em, stream, src, off_arg_eid, inout caller_var_tok, inout c_arg) {
         if c_arg >= 0 && c_arg <= 1073741824 {
             let total_need: i64 = c_arg + c_need;
             if total_need > 0 {
@@ -730,7 +734,7 @@ fn contract_prove_subst_node(
         let sl_s: i64 = fmx_ast_a(stream, ls);
         let sl_e: i64 = fmx_ast_b(stream, ls);
         var rv: i64 = 0;
-        if contract_fc2_eval_const_int(em, sub_r, inout rv) {
+        if contract_fc2_eval_const_int(em, stream, src, sub_r, inout rv) {
             let min_l: i64 = bounds_lookup_min_len(locals, src, locals_head, sl_s, sl_e);
             if op_tk == TOK_GE && (rv <= 0 || min_l >= rv) { return true; }
             if op_tk == TOK_GT && (rv < 0 || min_l > rv) { return true; }
@@ -802,8 +806,15 @@ fn can_call_unchecked_fastpath(
     em.default_i64_tid = type_id_new(0);
     em.default_bool_tid = type_id_new(1);
     var call_eid_i: i64 = -1;
-    let _cnp: i64 = fc2_parse_expr_bin(inout em, stream, src, ident_pos, call_lparen + 1024, 0, inout call_eid_i, 0, 0);
-    let call_eid: ExprId = expr_id_new(call_eid_i);
+    if call_lparen < 0 {
+        fc2_module_free(em);
+        return false;
+    }
+    let _cnp: i64 = fc2_parse_expr_primary(inout em, stream, src, ident_pos, fmx_ast_len(stream), 0, inout call_eid_i, 0);
+    var call_eid: ExprId = expr_id_new(call_eid_i);
+    while expr_id_is_valid(call_eid) && (fc2_expr_op(em, call_eid) == FC2_EXPR_CAST || fc2_expr_op(em, call_eid) == FC2_EXPR_FIELD || fc2_expr_op(em, call_eid) == FC2_EXPR_INDEX) {
+        call_eid = fc2_expr_lhs(em, call_eid);
+    }
     if !expr_id_is_valid(call_eid) || fc2_expr_op(em, call_eid) != FC2_EXPR_CALL {
         fc2_module_free(em);
         return false;
@@ -1061,7 +1072,7 @@ fn is_slice_range_proven_safe(
         } else {
             var vtok: i64 = -1;
             var c: i64 = 0;
-            if contract_fc2_var_plus_const(m, root, inout vtok, inout c) && vtok >= 0 && c >= 0 {
+            if contract_fc2_var_plus_const(m, stream, src, root, inout vtok, inout c) && vtok >= 0 && c >= 0 {
                 let win_n: i64 = bounds_lookup_window(locals, stream, src, locals_head, vtok, sl_a, sl_b);
                 if c + width_n <= win_n {
                     safe = true;
