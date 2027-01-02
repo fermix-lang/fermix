@@ -209,121 +209,198 @@ fn core_find_fn_param_type(v2: FcoreV2Module, toks: i64, src: i64, callee_pos: i
     return -1;
 }
 
+fn core_find_closure_expected_sig_in_exprs(
+    v2: FcoreV2Module,
+    bm: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    e_start: i64,
+    e_end: i64,
+    cl_pos: i64
+) -> i64 using (FFI) {
+    var ei: i64 = e_start;
+    while ei < e_end {
+        let eid: ExprId = expr_id_new(ei);
+        let ev: Fc2ExprView = fc2_expr_view(bm, eid);
+        if ev.valid && (ev.op == FC2_EXPR_CALL || ev.op == FC2_EXPR_METHOD_CALL) {
+            let arg_start: i64 = fc2_expr_arg_start(bm, eid);
+            let argc: i64 = ev.rhs.idx;
+            if arg_start >= 0 && argc > 0 {
+                var ai: i64 = 0;
+                while ai < argc {
+                    let arg_eid: ExprId = expr_id_new(fc2_expr_arg_expr_id(bm, arg_start + ai));
+                    if expr_id_is_valid(arg_eid) && fc2_expr_op(bm, arg_eid) == FC2_EXPR_CLOSURE
+                        && fc2_expr_aux(bm, arg_eid) == cl_pos {
+                        let callee_pos: i64 = ev.aux;
+                        let pty: i64 = core_find_fn_param_type(v2, toks, src, callee_pos, ai);
+                        if pty >= 0 && is_extern_c_fn_ptr_type(toks, src, pty) {
+                            return pty + 2;
+                        }
+                        if pty >= 0 && prescan_dot_enum_closure_fn_pos(toks, src, pty, pty + 2) == pty {
+                            return pty;
+                        }
+                        return -1;
+                    }
+                    ai += 1;
+                }
+            }
+        }
+        ei += 1;
+    }
+    return -1;
+}
+
+fn core_infer_closure_sig_in_expr_span(
+    v2: FcoreV2Module,
+    inout scratch: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    es: i64,
+    ee: i64,
+    cl_pos: i64,
+    let_ty_pos: i64
+) -> i64 using (FFI) {
+    if cl_pos < es || cl_pos >= ee {
+        return -1;
+    }
+    if cl_pos == es && let_ty_pos >= 0
+        && prescan_dot_enum_closure_fn_pos(toks, src, let_ty_pos, let_ty_pos + 2) == let_ty_pos {
+        return let_ty_pos;
+    }
+    var scan: i64 = es;
+    while scan < ee {
+        let e_start: i64 = scratch.n_exprs;
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout scratch, toks, src, scan, ee, -1, inout root_id, 0, 0);
+        let found: i64 = core_find_closure_expected_sig_in_exprs(v2, scratch, toks, src, e_start, scratch.n_exprs, cl_pos);
+        if found >= 0 {
+            return found;
+        }
+        if np > scan {
+            scan = np;
+        } else {
+            scan += 1;
+        }
+    }
+    return -1;
+}
+
+fn core_find_closure_expected_sig_in_block(
+    v2: FcoreV2Module,
+    ir_m: FcoreV2Module,
+    bid: i64,
+    inout scratch: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    cl_pos: i64
+) -> i64 using (FFI) {
+    let count: i64 = fc2_mod_block_count(ir_m, bid);
+    var i: i64 = 0;
+    while i < count {
+        let sid: i64 = fc2_mod_block_item(ir_m, bid, i);
+        let sk: i64 = fc2_mod_stmt_kind(ir_m, sid);
+        let p0: i64 = fc2_mod_stmt_p0(ir_m, sid);
+        let p1: i64 = fc2_mod_stmt_p1(ir_m, sid);
+        let p2: i64 = fc2_mod_stmt_p2(ir_m, sid);
+        let a0: i64 = fc2_mod_stmt_a0(ir_m, sid);
+        let a1: i64 = fc2_mod_stmt_a1(ir_m, sid);
+        var found: i64 = -1;
+        if sk == FC2_STMT_LET {
+            if a1 != 0 && p2 >= 0 && a0 > p2 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p2, a0, cl_pos, p1);
+            }
+        } else if sk == FC2_STMT_LET_TUPLE || sk == FC2_STMT_INOUT_BIND {
+            if (sk == FC2_STMT_INOUT_BIND || a1 != 0) && p2 >= 0 && a0 > p2 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p2, a0, cl_pos, -1);
+            }
+        } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
+            if p1 >= 0 && p2 > p1 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p1, p2, cl_pos, -1);
+            }
+        } else if sk == FC2_STMT_EXPR || sk == FC2_STMT_RETURN || sk == FC2_STMT_DEFER {
+            if p0 >= 0 && p1 > p0 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p0, p1, cl_pos, -1);
+            }
+        } else if sk == FC2_STMT_BREAK {
+            if p1 >= 0 && p2 > p1 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p1, p2, cl_pos, -1);
+            }
+        } else if sk == FC2_STMT_BLOCK || sk == FC2_STMT_LOOP_LABELED {
+            found = core_find_closure_expected_sig_in_block(v2, ir_m, p0, inout scratch, toks, src, cl_pos);
+        } else if sk == FC2_STMT_UNSAFE_SCOPED || sk == FC2_STMT_FOR_RANGE {
+            found = core_find_closure_expected_sig_in_block(v2, ir_m, p2, inout scratch, toks, src, cl_pos);
+        } else if sk == FC2_STMT_WHILE {
+            if p0 >= 0 && p1 > p0 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p0, p1, cl_pos, -1);
+            }
+            if found < 0 {
+                found = core_find_closure_expected_sig_in_block(v2, ir_m, p2, inout scratch, toks, src, cl_pos);
+            }
+        } else if sk == FC2_STMT_IF {
+            var cur_if: i64 = sid;
+            while cur_if >= 0 && found < 0 {
+                let cs: i64 = fc2_mod_stmt_p0(ir_m, cur_if);
+                let lb: i64 = fc2_mod_stmt_p1(ir_m, cur_if);
+                let then_blk: i64 = fc2_mod_stmt_p2(ir_m, cur_if);
+                let else_blk: i64 = fc2_mod_stmt_a0(ir_m, cur_if);
+                let next_if: i64 = fc2_mod_stmt_a1(ir_m, cur_if);
+                if cs >= 0 && lb > cs {
+                    found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, cs, lb, cl_pos, -1);
+                }
+                if found < 0 {
+                    found = core_find_closure_expected_sig_in_block(v2, ir_m, then_blk, inout scratch, toks, src, cl_pos);
+                }
+                if found < 0 && else_blk >= 0 {
+                    found = core_find_closure_expected_sig_in_block(v2, ir_m, else_blk, inout scratch, toks, src, cl_pos);
+                }
+                cur_if = next_if;
+            }
+        } else if sk == FC2_STMT_MATCH_STMT {
+            if p0 >= 0 && p1 > p0 {
+                found = core_infer_closure_sig_in_expr_span(v2, inout scratch, toks, src, p0, p1, cl_pos, -1);
+            }
+            var ai: i64 = 0;
+            while ai < a0 && found < 0 {
+                let arm_body: i64 = fc2_match_arm_body(ir_m, p2 + ai);
+                found = core_find_closure_expected_sig_in_block(v2, ir_m, arm_body, inout scratch, toks, src, cl_pos);
+                ai += 1;
+            }
+        }
+        if found >= 0 {
+            return found;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
 fn core_infer_closure_expected_sig(v2: FcoreV2Module, toks: i64, src: i64, cl_pos: i64) -> i64 using (FFI) {
-    while true {
     if cl_pos <= 0 {
         return -1;
     }
-    // Case 1: `let f: fn(T...) -> R = fn(v) => ...`
-    if fc2_is_eq_at(toks, cl_pos - 1) {
-        var q: i64 = cl_pos - 2;
-        var pd: i64 = 0;
-        var bd: i64 = 0;
-        while q >= 0 {
-            if fc2_is_rparen_at(toks, q) {
-                pd += 1;
-            } else if fc2_is_lparen_at(toks, q) {
-                if pd == 0 {
-                    break;
+    var hi: i64 = 0;
+    while hi < v2.n_fn_hdrs {
+        if fc2_fn_hdr_has_block_body(v2, hi) && !fc2_fn_hdr_is_subscript(v2, hi) && !fc2_fn_hdr_is_unnamed_sub(v2, hi) {
+            let bp: i64 = fc2_fn_hdr_body_pos(v2, hi);
+            let brb: i64 = fc2_fn_hdr_body_end(v2, hi);
+            if cl_pos >= bp && cl_pos < brb {
+                let fn_name_pos: i64 = fc2_fn_hdr_name(v2, hi);
+                var scratch: FcoreV2Module = fc2_module_new();
+                let existing_blk: i64 = fc2_find_fn_body_blk(v2, fn_name_pos);
+                var found: i64 = -1;
+                if existing_blk >= 0 {
+                    found = core_find_closure_expected_sig_in_block(v2, v2, existing_blk, inout scratch, toks, src, cl_pos);
+                } else {
+                    var bm: FcoreV2Module = fc2_module_new();
+                    let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, bp + 1, brb - 1);
+                    found = core_find_closure_expected_sig_in_block(v2, bm, root_blk, inout scratch, toks, src, cl_pos);
+                    fc2_module_free(bm);
                 }
-                pd -= 1;
-            } else if fc2_is_rbracket_at(toks, q) {
-                bd += 1;
-            } else if fc2_is_lbracket_at(toks, q) {
-                if bd == 0 {
-                    break;
-                }
-                bd -= 1;
-            } else if pd == 0 && bd == 0 {
-                if fc2_is_colon_at(toks, q) {
-                    if prescan_dot_enum_closure_fn_pos(toks, src, q + 1, q + 3) == q + 1 {
-                        return q + 1;
-                    }
-                    break;
-                }
-                if fc2_is_semi_at(toks, q) || fc2_is_lbrace_at(toks, q) || fc2_is_rbrace_at(toks, q) {
-                    break;
-                }
-            }
-            q -= 1;
-        }
-        return -1;
-    }
-    // Case 2: Call argument `callee(..., fn(v) => ...)`
-    var q: i64 = cl_pos - 1;
-    var pd: i64 = 0;
-    var bd: i64 = 0;
-    var brd: i64 = 0;
-    var arg_idx: i64 = 0;
-    var call_lp: i64 = -1;
-    while q >= 0 {
-        if fc2_is_rparen_at(toks, q) {
-            pd += 1;
-        } else if fc2_is_lparen_at(toks, q) {
-            if pd == 0 {
-                call_lp = q;
-                break;
-            }
-            pd -= 1;
-        } else if fc2_is_rbracket_at(toks, q) {
-            bd += 1;
-        } else if fc2_is_lbracket_at(toks, q) {
-            if bd == 0 {
-                break;
-            }
-            bd -= 1;
-        } else if fc2_is_rbrace_at(toks, q) {
-            brd += 1;
-        } else if fc2_is_lbrace_at(toks, q) {
-            if brd == 0 {
-                break;
-            }
-            brd -= 1;
-        } else if pd == 0 && bd == 0 && brd == 0 {
-            if fc2_is_comma_at(toks, q) {
-                arg_idx += 1;
-            } else if fc2_is_semi_at(toks, q) {
-                break;
+                fc2_module_free(scratch);
+                return found;
             }
         }
-        q -= 1;
-    }
-    if call_lp <= 0 {
-        return -1;
-    }
-    var callee_pos: i64 = -1;
-    if fc2_is_ident_at(toks, call_lp - 1) {
-        callee_pos = call_lp - 1;
-    } else if fc2_is_rbracket_at(toks, call_lp - 1) {
-        var bq: i64 = call_lp - 2;
-        var bdepth: i64 = 1;
-        while bq >= 0 && bdepth > 0 {
-            if fc2_is_rbracket_at(toks, bq) {
-                bdepth += 1;
-            } else if fc2_is_lbracket_at(toks, bq) {
-                bdepth -= 1;
-                if bdepth == 0 {
-                    break;
-                }
-            }
-            bq -= 1;
-        }
-        if bq >= 2 && fc2_is_member_base_at(toks, bq) && fc2_is_ident_at(toks, bq - 2) {
-            callee_pos = bq - 2;
-        }
-    }
-    if callee_pos < 0 {
-        return -1;
-    }
-    let pty: i64 = core_find_fn_param_type(v2, toks, src, callee_pos, arg_idx);
-    if pty >= 0 && is_extern_c_fn_ptr_type(toks, src, pty) {
-        return pty + 2;
-    }
-    if pty >= 0 && prescan_dot_enum_closure_fn_pos(toks, src, pty, pty + 2) == pty {
-        return pty;
-    }
-    return -1;
-    break;
+        hi += 1;
     }
     return -1;
 }
@@ -506,55 +583,72 @@ fn core_collect_closures_in_expr(
                             }
                         }
                     }
-                    var t: i64 = body_s;
-                    var prev_is_dot: bool = false;
-                    while t < body_e {
-                        if fc2_is_ident_at(toks, t) && !prev_is_dot {
-                            var is_cl_p: bool = false;
-                            var ci: i64 = 0;
-                            while ci < lp_n {
-                                let pv_l: IrLocalEntryView = ir_local_entry_view(local_params, lp_n, ci);
-                                if pv_l.valid && tok_eq_tok(toks, src, pv_l.name_pos, t) {
-                                    is_cl_p = true;
-                                    break;
-                                }
-                                ci += 1;
-                            }
-                            if !is_cl_p {
-                                var ki: i64 = cur_n - 1;
-                                while ki >= 0 {
-                                    let lv: IrLocalEntryView = ir_local_entry_view(cur_locals, cur_n, ki);
-                                    if lv.valid && tok_eq_tok(toks, src, lv.name_pos, t) {
-                                        if lv.flag != 0 {
-                                            if cl_errs_out >= 0 {
-                                                fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, t, fn_name_pos, 0);
-                                                err_cnt += 1;
-                                            }
-                                        } else {
-                                            var already: bool = false;
-                                            var dj: i64 = 0;
-                                            while dj < lc_n {
-                                                let cv: IrLocalEntryView = ir_local_entry_view(local_caps, lc_n, dj);
-                                                if cv.valid && tok_eq_tok(toks, src, cv.name_pos, lv.name_pos) {
-                                                    already = true;
-                                                    break;
-                                                }
-                                                dj += 1;
-                                            }
-                                            if !already {
-                                                fmx_ast_push(local_caps, 1, lv.name_pos, lv.type_pos, 0);
-                                                lc_n += 1;
-                                            }
+                    var cap_bm: FcoreV2Module = fc2_module_new();
+                    var cap_scan: i64 = if is_block != 0 && body_e > body_s + 1 { body_s + 1 } else { body_s };
+                    let cap_end: i64 = if is_block != 0 && body_e > body_s + 1 { body_e - 1 } else { body_e };
+                    while cap_scan < cap_end {
+                        let ce_s: i64 = cap_bm.n_exprs;
+                        var croot: i64 = -1;
+                        let cap_np: i64 = fc2_parse_expr_bin(inout cap_bm, toks, src, cap_scan, cap_end, 0, inout croot, 0, 0);
+                        var cei: i64 = ce_s;
+                        while cei < cap_bm.n_exprs {
+                            let ceid: ExprId = expr_id_new(cei);
+                            let cop: i64 = fc2_expr_op(cap_bm, ceid);
+                            if cop == FC2_EXPR_IDENT || cop == FC2_EXPR_CALL {
+                                let t: i64 = fc2_expr_aux(cap_bm, ceid);
+                                if t >= cap_scan && t < cap_end {
+                                    var is_cl_p: bool = false;
+                                    var ci: i64 = 0;
+                                    while ci < lp_n {
+                                        let pv_l: IrLocalEntryView = ir_local_entry_view(local_params, lp_n, ci);
+                                        if pv_l.valid && tok_eq_tok(toks, src, pv_l.name_pos, t) {
+                                            is_cl_p = true;
+                                            break;
                                         }
-                                        break;
+                                        ci += 1;
                                     }
-                                    ki -= 1;
+                                    if !is_cl_p {
+                                        var ki: i64 = cur_n - 1;
+                                        while ki >= 0 {
+                                            let lv: IrLocalEntryView = ir_local_entry_view(cur_locals, cur_n, ki);
+                                            if lv.valid && tok_eq_tok(toks, src, lv.name_pos, t) {
+                                                if lv.flag != 0 {
+                                                    if cl_errs_out >= 0 {
+                                                        fmx_ast_push(cl_errs_out, CORE_ERR_UNSUPPORTED_CAPTURE, t, fn_name_pos, 0);
+                                                        err_cnt += 1;
+                                                    }
+                                                } else {
+                                                    var already: bool = false;
+                                                    var dj: i64 = 0;
+                                                    while dj < lc_n {
+                                                        let cv: IrLocalEntryView = ir_local_entry_view(local_caps, lc_n, dj);
+                                                        if cv.valid && tok_eq_tok(toks, src, cv.name_pos, lv.name_pos) {
+                                                            already = true;
+                                                            break;
+                                                        }
+                                                        dj += 1;
+                                                    }
+                                                    if !already {
+                                                        fmx_ast_push(local_caps, 1, lv.name_pos, lv.type_pos, 0);
+                                                        lc_n += 1;
+                                                    }
+                                                }
+                                                break;
+                                            }
+                                            ki -= 1;
+                                        }
+                                    }
                                 }
                             }
+                            cei += 1;
                         }
-                        prev_is_dot = fc2_is_dot_at(toks, t);
-                        t += 1;
+                        if cap_np > cap_scan {
+                            cap_scan = cap_np;
+                        } else {
+                            cap_scan += 1;
+                        }
                     }
+                    fc2_module_free(cap_bm);
 
                     // Build child_locals = cur_locals + local_params and recursively lower inner closures FIRST (post-order!)
                     let child_locals: i64 = fmx_ast_new();
@@ -1063,68 +1157,94 @@ fn core_validate_expr_span(
     errs_out: i64,
     inout err_cnt: i64
 ) using (FFI) {
+    var em: FcoreV2Module = fc2_module_new();
+    var scan: i64 = es;
+    while scan < ee {
+        let e_start: i64 = em.n_exprs;
+        var root_id: i64 = -1;
+        let np: i64 = fc2_parse_expr_bin(inout em, toks, src, scan, ee, -1, inout root_id, 0, 0);
+        var ei: i64 = e_start;
+        while ei < em.n_exprs {
+            let eid: ExprId = expr_id_new(ei);
+            let op: i64 = fc2_expr_op(em, eid);
+            if op == FC2_EXPR_CLOSURE {
+                let cpos: i64 = fc2_expr_aux(em, eid);
+                if cpos >= es && cpos < ee {
+                    if prescan_dot_enum_closure_fn_pos(toks, src, cpos, cpos + 2) != cpos {
+                        // 1. Rust-style pipe closure `|x| ...` in expression position
+                        fmx_ast_push(errs_out, CORE_ERR_PIPE_CLOSURE, cpos, fn_name_pos, 0);
+                        err_cnt += 1;
+                    } else {
+                        // 2. Validate `fn(...)` closure in expression position
+                        let cl_lp: i64 = cpos + 1;
+                        let cl_rp: i64 = core_skip_balanced(toks, cl_lp, TOK_LPAREN, TOK_RPAREN);
+                        let ret_end: i64 = skip_fn_ret(toks, src, cl_rp);
+                        let after_cl: i64 = prescan_dot_enum_closure_body_start(toks, src, ret_end);
+                        let has_body: bool = core_skip_closure_end(toks, src, cpos) > after_cl;
+                        var exp_sig: i64 = core_find_closure_expected_sig_in_exprs(v2, em, toks, src, e_start, em.n_exprs, cpos);
+                        if exp_sig < 0 {
+                            exp_sig = core_infer_closure_expected_sig(v2, toks, src, cpos);
+                        }
+                        var params_ok: bool = true;
+                        let cl_params_ir: i64 = fmx_ast_new();
+                        let cp_count: i64 = core_parse_param_list_ir(toks, src, cl_lp, cl_rp, cl_params_ir, false);
+                        var cp_idx: i64 = 0;
+                        while cp_idx < cp_count {
+                            let cpv: IrParamEntryView = ir_param_entry_view(cl_params_ir, cp_count, cp_idx);
+                            if !cpv.valid {
+                                params_ok = false;
+                                break;
+                            }
+                            let cf: i64 = cpv.flags;
+                            if (cf & 2) != 0 {
+                                cp_idx += 1;
+                                continue;
+                            }
+                            if (cf & 4) != 0 && (cf & 8) != 0 && exp_sig >= 0 && core_fn_type_param_at(toks, src, exp_sig, cp_idx) >= 0 {
+                                cp_idx += 1;
+                                continue;
+                            }
+                            params_ok = false;
+                            break;
+                        }
+                        fmx_ast_free(cl_params_ir);
+                        if !has_body || !params_ok {
+                            fmx_ast_push(errs_out, CORE_ERR_MALFORMED_CLOSURE, cpos, fn_name_pos, 0);
+                            err_cnt += 1;
+                        }
+                    }
+                }
+            } else if op == FC2_EXPR_STRUCT_LIT {
+                // 3. Validate dot struct literals `Type.{ ... }` via FcoreV2 struct_lit_fields
+                let f_start: i64 = fc2_struct_lit_field_start(em, eid);
+                let f_cnt: i64 = fc2_struct_lit_field_count(em, eid);
+                var fi: i64 = 0;
+                while fi < f_cnt {
+                    let idx: i64 = f_start + fi;
+                    if !fc2_struct_lit_field_is_spread(em, idx) && !fc2_struct_lit_field_has_colon(em, idx) {
+                        let veid: ExprId = fc2_struct_lit_field_val_expr(em, idx);
+                        if !expr_id_is_valid(veid) || fc2_expr_op(em, veid) != FC2_EXPR_IDENT {
+                            fmx_ast_push(errs_out, CORE_ERR_MALFORMED_STRUCT_LIT, fc2_struct_lit_field_name_pos(em, idx), fn_name_pos, 0);
+                            err_cnt += 1;
+                            break;
+                        }
+                    }
+                    fi += 1;
+                }
+            }
+            ei += 1;
+        }
+        if np > scan {
+            scan = np;
+        } else {
+            scan += 1;
+        }
+    }
+    fc2_module_free(em);
+    // 4. Validate bare struct literals in expression-start position `= Type { ... }` / `return Type { ... }`
     var bp: i64 = es;
     while bp < ee {
-        if fc2_is_eof_at(toks, bp) {
-            break;
-        }
         let at_ret_start: bool = is_ret_start && bp == es;
-        // 1. Detect Rust-style pipe closures `|x| ...` at expression-start positions
-        if fc2_is_pipe_at(toks, bp) && (at_ret_start || (bp > es && (fc2_is_eq_at(toks, bp - 1) || fc2_is_lparen_at(toks, bp - 1) || fc2_is_comma_at(toks, bp - 1)))) {
-            fmx_ast_push(errs_out, CORE_ERR_PIPE_CLOSURE, bp, fn_name_pos, 0);
-            err_cnt += 1;
-        }
-        // 2. Validate `fn(...)` in expression position (skip type annotations after `:` / `->`)
-        if prescan_dot_enum_closure_fn_pos(toks, src, bp, bp + 2) == bp {
-            let in_owned_ty_pos: bool = bp >= 2 && is_owned_closure_type(toks, src, bp - 1) && bp >= es + 2 && (fc2_is_colon_at(toks, bp - 2) || fc2_is_arrow_at(toks, bp - 2) || fc2_is_comma_at(toks, bp - 2) || fc2_is_lparen_at(toks, bp - 2));
-            let in_extern_cfn_pos: bool = bp >= 2 && is_extern_c_fn_ptr_type(toks, src, bp - 2);
-            let in_type_pos: bool = (bp > es && (fc2_is_colon_at(toks, bp - 1) || fc2_is_arrow_at(toks, bp - 1))) || in_owned_ty_pos || in_extern_cfn_pos;
-            if !in_type_pos {
-                let cl_lp: i64 = bp + 1;
-                let cl_rp: i64 = core_skip_balanced(toks, cl_lp, TOK_LPAREN, TOK_RPAREN);
-                let ret_end: i64 = skip_fn_ret(toks, src, cl_rp);
-                let after_cl: i64 = prescan_dot_enum_closure_body_start(toks, src, ret_end);
-                let has_body: bool = core_skip_closure_end(toks, src, bp) > after_cl;
-                let exp_sig: i64 = core_infer_closure_expected_sig(v2, toks, src, bp);
-                var params_ok: bool = true;
-                let cl_params_ir: i64 = fmx_ast_new();
-                let cp_count: i64 = core_parse_param_list_ir(toks, src, cl_lp, cl_rp, cl_params_ir, false);
-                var cp_idx: i64 = 0;
-                while cp_idx < cp_count {
-                    let cpv: IrParamEntryView = ir_param_entry_view(cl_params_ir, cp_count, cp_idx);
-                    if !cpv.valid {
-                        params_ok = false;
-                        break;
-                    }
-                    let cf: i64 = cpv.flags;
-                    if (cf & 2) != 0 {
-                        cp_idx += 1;
-                        continue;
-                    }
-                    if (cf & 4) != 0 && (cf & 8) != 0 && exp_sig >= 0 && core_fn_type_param_at(toks, src, exp_sig, cp_idx) >= 0 {
-                        cp_idx += 1;
-                        continue;
-                    }
-                    params_ok = false;
-                    break;
-                }
-                fmx_ast_free(cl_params_ir);
-                if !has_body || !params_ok {
-                    fmx_ast_push(errs_out, CORE_ERR_MALFORMED_CLOSURE, bp, fn_name_pos, 0);
-                    err_cnt += 1;
-                }
-            }
-        }
-        // 3. Validate dot struct literals `Type.{ ... }` have well-formed `field: expr` entries
-        let dot_sl_lb: i64 = fc2_struct_lit_lbrace(toks, src, bp, ee);
-        if dot_sl_lb >= 0 {
-            let bad_f: i64 = core_validate_struct_lit_fields(toks, dot_sl_lb);
-            if bad_f >= 0 {
-                fmx_ast_push(errs_out, CORE_ERR_MALFORMED_STRUCT_LIT, bad_f, fn_name_pos, 0);
-                err_cnt += 1;
-            }
-        }
-        // 4. Validate bare struct literals in expression-start position `= Type { ... }` / `return Type { ... }`
         if fc2_is_ident_at(toks, bp) && core_v2_is_declared_struct(v2, toks, src, bp) && fc2_is_lbrace_at(toks, bp + 1) {
             let is_range_eq: bool = bp >= es + 3 && fc2_is_eq_at(toks, bp - 1) && fc2_is_dot_at(toks, bp - 2) && fc2_is_dot_at(toks, bp - 3);
             if (!is_range_eq && !is_cond && bp > es && fc2_is_eq_at(toks, bp - 1)) || (bp > es && (fc2_is_lparen_at(toks, bp - 1) || fc2_is_comma_at(toks, bp - 1))) || at_ret_start {
