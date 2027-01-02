@@ -2597,7 +2597,7 @@ fn hir_cfg_solve_and_check(inout g: HirCfg) using (FFI) {
     bb_reached[0] = 1;
 
     var iter_guard: i64 = 0;
-    let max_iters: i64 = n_bb * 16 + 64;
+    let max_iters: i64 = n_bb * 128 + 256;
     while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
         let bb: i64 = wl[wl_head];
         wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
@@ -3776,7 +3776,7 @@ fn hir_cfg_solve_and_emit_tv(inout g: HirCfg, out: i64) using (FFI) {
     bb_reached[0] = 1;
 
     var iter_guard: i64 = 0;
-    let max_iters: i64 = n_bb * 16 + 64;
+    let max_iters: i64 = n_bb * 128 + 256;
     while wl_head != wl_tail && iter_guard < max_iters && !wl_overflow {
         let bb: i64 = wl[wl_head];
         wl_head = (wl_head + 1) % HIR_MAX_BLOCKS;
