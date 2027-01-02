@@ -2983,7 +2983,7 @@ fn abi_project_rust_type(amod: AbiModule, toks: i64, src: i64, out: i64, tid: i6
     abi_project_rust_type_ex(amod, toks, src, out, tid, is_pointee, false);
 }
 
-fn abi_type_has_float(amod: AbiModule, tid: i64) -> bool using (FFI) {
+fn abi_type_has_float_rec(amod: AbiModule, toks: i64, src: i64, tid: i64, visited: i64, inout n_vis: i64) -> bool using (FFI) {
     let kind: AbiTypeKind = abi_type_kind_from_id(fmx_ast_tag(amod.types, tid));
     let a: i64 = fmx_ast_a(amod.types, tid);
     var res: bool = false;
@@ -2994,22 +2994,62 @@ fn abi_type_has_float(amod: AbiModule, tid: i64) -> bool using (FFI) {
             }
         }
         AbiTypeKind.FixedArray => {
-            res = abi_type_has_float(amod, a);
+            res = abi_type_has_float_rec(amod, toks, src, a, visited, inout n_vis);
         }
         AbiTypeKind.Slice => {
-            res = abi_type_has_float(amod, a);
+            res = abi_type_has_float_rec(amod, toks, src, a, visited, inout n_vis);
         }
         AbiTypeKind.Inout => {
-            res = abi_type_has_float(amod, a);
+            res = abi_type_has_float_rec(amod, toks, src, a, visited, inout n_vis);
         }
         AbiTypeKind.Enum => {}
-        AbiTypeKind.Struct => {}
+        AbiTypeKind.Struct => {
+            var si: i64 = 0;
+            while si < amod.n_structs {
+                let sname_pos: i64 = fmx_ast_a(amod.structs, si);
+                if sname_pos == a || tok_eq_tok(toks, src, sname_pos, a) {
+                    var seen: bool = false;
+                    var vi: i64 = 0;
+                    while vi < n_vis {
+                        if fmx_ast_a(visited, vi) == si {
+                            seen = true;
+                            break;
+                        }
+                        vi += 1;
+                    }
+                    if !seen {
+                        fmx_ast_push(visited, 0, si, 0, 0);
+                        n_vis += 1;
+                        let first_f: i64 = fmx_ast_b(amod.structs, si);
+                        let fcount: i64 = fmx_ast_c(amod.structs, si);
+                        var fi: i64 = 0;
+                        while fi < fcount {
+                            if abi_type_has_float_rec(amod, toks, src, fmx_ast_b(amod.fields, first_f + fi), visited, inout n_vis) {
+                                res = true;
+                                break;
+                            }
+                            fi += 1;
+                        }
+                    }
+                    break;
+                }
+                si += 1;
+            }
+        }
         AbiTypeKind.Ptr => {}
         AbiTypeKind.Vector => {
-            res = abi_type_has_float(amod, a);
+            res = abi_type_has_float_rec(amod, toks, src, a, visited, inout n_vis);
         }
         AbiTypeKind.BitSet => {}
     }
+    return res;
+}
+
+fn abi_type_has_float(amod: AbiModule, toks: i64, src: i64, tid: i64) -> bool using (FFI) {
+    let visited: i64 = fmx_ast_new();
+    var n_vis: i64 = 0;
+    let res: bool = abi_type_has_float_rec(amod, toks, src, tid, visited, inout n_vis);
+    fmx_ast_free(visited);
     return res;
 }
 
@@ -3449,7 +3489,7 @@ fn abi_emit_rust_bindings(amod: AbiModule, toks: i64, src: i64, ctx: i64, rs_out
                 var has_float: bool = false;
                 var fi: i64 = 0;
                 while fi < fcount {
-                    if abi_type_has_float(amod, fmx_ast_b(amod.fields, first_f + fi)) {
+                    if abi_type_has_float(amod, toks, src, fmx_ast_b(amod.fields, first_f + fi)) {
                         has_float = true;
                     }
                     fi += 1;

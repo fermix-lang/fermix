@@ -5446,6 +5446,32 @@ fn fcore_v2_build(toks: i64, src: i64, ctx: i64) -> FcoreV2Module using (FFI) {
     m.default_i64_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_i64, 0);
     let a_bool: i64 = abi_push_type(inout amod, AbiTypeKind.Prim, ABI_PRIM_BOOL, 0, 0);
     m.default_bool_tid = fc2_lower_abi_type(inout m, inout amod, toks, src, ctx, a_bool, 0);
+    // Backfill Table 2 expressions emitted before default scalar TypeIds were interned,
+    // preserving Table 1 numbering for capability-free modules (`main() -> type[1]`).
+    var has_neg_etid: bool = false;
+    var chk_e: i64 = 0;
+    while chk_e < m.n_exprs {
+        if fmx_ast_a(m.exprs, chk_e) < 0 {
+            has_neg_etid = true;
+            break;
+        }
+        chk_e += 1;
+    }
+    if has_neg_etid {
+        let fixed_exprs: i64 = fmx_ast_new();
+        var fei: i64 = 0;
+        while fei < m.n_exprs {
+            let eop: i64 = fmx_ast_tag(m.exprs, fei);
+            var etid: i64 = fmx_ast_a(m.exprs, fei);
+            if etid < 0 {
+                etid = if eop == FC2_EXPR_CONST_BOOL { m.default_bool_tid.idx } else { m.default_i64_tid.idx };
+            }
+            fmx_ast_push(fixed_exprs, eop, etid, fmx_ast_b(m.exprs, fei), fmx_ast_c(m.exprs, fei));
+            fei += 1;
+        }
+        fmx_ast_free(m.exprs);
+        m.exprs = fixed_exprs;
+    }
     fc2_scan_tokens(inout m, inout amod, toks, src, ctx);
     free_abi_module(amod);
 
