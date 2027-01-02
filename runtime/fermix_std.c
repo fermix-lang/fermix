@@ -18,7 +18,12 @@ FERMIX_NORETURN void fermix_trap(const char *msg) {
 #else
 
 #include <inttypes.h>
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
+#define FMX_HAVE_C11_ATOMICS 1
 #include <stdatomic.h>
+#else
+#define FMX_HAVE_C11_ATOMICS 0
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +70,7 @@ static size_t fermix_checked_mul(size_t a, size_t b, const char *msg) {
  * profile builds (`--profile=library`) MUST NOT define `FMX_SINGLE_THREADED`:
  * a C/Rust host may create threads directly without going through Fermix spawn
  * primitives, so library builds always take the lock. */
+#if FMX_HAVE_C11_ATOMICS
 static _Atomic bool g_fmx_multithreaded = false;
 
 static void fmx_mark_multithreaded(void) {
@@ -78,6 +84,45 @@ static int fmx_pool_locking_enabled(void) {
     return 1;
 #endif
 }
+#elif defined(__GNUC__) || defined(__clang__)
+static bool g_fmx_multithreaded = false;
+
+static void fmx_mark_multithreaded(void) {
+    __atomic_store_n(&g_fmx_multithreaded, true, __ATOMIC_RELEASE);
+}
+
+static int fmx_pool_locking_enabled(void) {
+#if defined(FMX_SINGLE_THREADED)
+    return __atomic_load_n(&g_fmx_multithreaded, __ATOMIC_ACQUIRE) ? 1 : 0;
+#else
+    return 1;
+#endif
+}
+#elif defined(_MSC_VER)
+static volatile long g_fmx_multithreaded = 0;
+
+static void fmx_mark_multithreaded(void) {
+    InterlockedExchange(&g_fmx_multithreaded, 1L);
+}
+
+static int fmx_pool_locking_enabled(void) {
+#if defined(FMX_SINGLE_THREADED)
+    return InterlockedCompareExchange(&g_fmx_multithreaded, 0L, 0L) != 0L ? 1 : 0;
+#else
+    return 1;
+#endif
+}
+#else
+static volatile int g_fmx_multithreaded = 0;
+
+static void fmx_mark_multithreaded(void) {
+    g_fmx_multithreaded = 1;
+}
+
+static int fmx_pool_locking_enabled(void) {
+    return 1;
+}
+#endif
 
 #if defined(_WIN32)
 static SRWLOCK g_fmx_pool_lock = SRWLOCK_INIT;
@@ -758,6 +803,16 @@ FermixArena fermix_arena_new(void) {
     };
 }
 
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L) || defined(__cplusplus)
+#define FMX_SLOT_VAL(s) ((s).value)
+#define FMX_SLOT_NEXT_FREE(s) ((s).next_free)
+#define FMX_SLOT_INIT_VAL(v, g) ((FermixArenaSlot){ .value = (v), .gen = (g) })
+#else
+#define FMX_SLOT_VAL(s) ((s).fmx_data.value)
+#define FMX_SLOT_NEXT_FREE(s) ((s).fmx_data.next_free)
+#define FMX_SLOT_INIT_VAL(v, g) ((FermixArenaSlot){ .fmx_data = { .value = (v) }, .gen = (g) })
+#endif
+
 FermixHandle fermix_arena_alloc(FermixArena *a, int64_t value) {
     if (a == FERMIX_NULLPTR) {
         fermix_trap("null FermixArena pointer");
@@ -765,14 +820,14 @@ FermixHandle fermix_arena_alloc(FermixArena *a, int64_t value) {
     if (a->free_head != FERMIX_FREE_NONE) {
         uint32_t idx = a->free_head;
         FermixArenaSlot *slot = &a->slots[idx];
-        a->free_head = slot->next_free;
+        a->free_head = FMX_SLOT_NEXT_FREE(*slot);
         uint32_t gen = (slot->gen == 0U || (slot->gen & 1U) != 0U)
             ? 1U
             : (slot->gen + 1U);
         if (gen > a->max_gen) {
             a->max_gen = gen;
         }
-        slot->value = value;
+        FMX_SLOT_VAL(*slot) = value;
         slot->gen = gen;
         a->live_count++;
         return (FermixHandle){ .index = idx, .gen = gen };
@@ -792,10 +847,7 @@ FermixHandle fermix_arena_alloc(FermixArena *a, int64_t value) {
     a->len++;
     uint32_t gen = (a->max_gen | 1U);
     a->max_gen = gen;
-    a->slots[idx] = (FermixArenaSlot){
-        .value = value,
-        .gen = gen,
-    };
+    a->slots[idx] = FMX_SLOT_INIT_VAL(value, gen);
     a->live_count++;
     return (FermixHandle){ .index = idx, .gen = gen };
 }
@@ -809,7 +861,7 @@ bool fermix_arena_get(const FermixArena *a, FermixHandle h, int64_t *out_value) 
         return false;
     }
     if (out_value != FERMIX_NULLPTR) {
-        *out_value = slot->value;
+        *out_value = FMX_SLOT_VAL(*slot);
     }
     return true;
 }
@@ -822,7 +874,7 @@ bool fermix_arena_set(FermixArena *a, FermixHandle h, int64_t value) {
     if (!fermix_slot_occupied(slot) || slot->gen != h.gen) {
         return false;
     }
-    slot->value = value;
+    FMX_SLOT_VAL(*slot) = value;
     return true;
 }
 
@@ -835,7 +887,7 @@ bool fermix_arena_remove(FermixArena *a, FermixHandle h) {
         return false;
     }
     slot->gen = fermix_next_free_gen(slot->gen);
-    slot->next_free = a->free_head;
+    FMX_SLOT_NEXT_FREE(*slot) = a->free_head;
     a->free_head = h.index;
     a->live_count--;
     return true;
@@ -889,10 +941,7 @@ FermixArenaCompaction fermix_arena_compact(FermixArena *a) {
         }
         FermixHandle old_h = { .index = (uint32_t)i, .gen = a->slots[i].gen };
         FermixHandle new_h = { .index = (uint32_t)dst, .gen = compact_gen };
-        new_slots[dst] = (FermixArenaSlot){
-            .value = a->slots[i].value,
-            .gen = compact_gen,
-        };
+        new_slots[dst] = FMX_SLOT_INIT_VAL(FMX_SLOT_VAL(a->slots[i]), compact_gen);
         remaps[dst] = (FermixHandleRemap){
             .old_handle = old_h,
             .new_handle = new_h,
@@ -2289,6 +2338,7 @@ static void *fmx_conc_take_closing(int64_t h, FmxConcHandleKind kind) {
 
 /* --- AtomicI64 --- */
 
+#if FMX_HAVE_C11_ATOMICS
 typedef struct FmxAtomicI64 {
     _Atomic int64_t value;
 } FmxAtomicI64;
@@ -2347,6 +2397,69 @@ int64_t fmx_atomic_cas(int64_t h, int64_t expected, int64_t desired) {
     fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
     return swapped ? 1 : 0;
 }
+#elif defined(__GNUC__) || defined(__clang__)
+typedef struct FmxAtomicI64 {
+    int64_t value;
+} FmxAtomicI64;
+
+static FmxAtomicI64 *fmx_atomic_acquire(int64_t h) {
+    return (FmxAtomicI64 *)fmx_conc_acquire(
+        h,
+        FMX_HANDLE_ATOMIC,
+        "invalid or freed AtomicI64 handle"
+    );
+}
+
+int64_t fmx_atomic_new(int64_t init) {
+    FmxAtomicI64 *a = (FmxAtomicI64 *)fermix_xmalloc(sizeof(FmxAtomicI64));
+    __atomic_store_n(&a->value, init, __ATOMIC_RELAXED);
+    return fmx_conc_register(a, FMX_HANDLE_ATOMIC);
+}
+
+int64_t fmx_atomic_load(int64_t h) {
+    FmxAtomicI64 *a = fmx_atomic_acquire(h);
+    int64_t result = __atomic_load_n(&a->value, __ATOMIC_SEQ_CST);
+    fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
+    return result;
+}
+
+void fmx_atomic_store(int64_t h, int64_t val) {
+    FmxAtomicI64 *a = fmx_atomic_acquire(h);
+    __atomic_store_n(&a->value, val, __ATOMIC_SEQ_CST);
+    fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
+}
+
+int64_t fmx_atomic_fetch_add(int64_t h, int64_t delta) {
+    FmxAtomicI64 *a = fmx_atomic_acquire(h);
+    int64_t result = __atomic_fetch_add(&a->value, delta, __ATOMIC_SEQ_CST);
+    fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
+    return result;
+}
+
+int64_t fmx_atomic_fetch_sub(int64_t h, int64_t delta) {
+    FmxAtomicI64 *a = fmx_atomic_acquire(h);
+    int64_t result = __atomic_fetch_sub(&a->value, delta, __ATOMIC_SEQ_CST);
+    fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
+    return result;
+}
+
+int64_t fmx_atomic_cas(int64_t h, int64_t expected, int64_t desired) {
+    FmxAtomicI64 *a = fmx_atomic_acquire(h);
+    int64_t exp = expected;
+    bool swapped = __atomic_compare_exchange_n(
+        &a->value,
+        &exp,
+        desired,
+        false,
+        __ATOMIC_SEQ_CST,
+        __ATOMIC_SEQ_CST
+    );
+    fmx_conc_release_borrow(h, FMX_HANDLE_ATOMIC);
+    return swapped ? 1 : 0;
+}
+#else
+#error "FmxAtomicI64 requires C11 atomics or GCC/Clang __atomic builtins"
+#endif
 
 void fmx_atomic_free(int64_t h) {
     fmx_conc_free_handle(
@@ -2903,11 +3016,28 @@ int64_t fmx_thread_spawn_owned(FmxOwnedClosure closure, int64_t arg) {
     return fmx_conc_register(th, FMX_HANDLE_THREAD);
 }
 
+#if !FMX_HAVE_C11_ATOMICS
+typedef struct FmxI64AlignProbe_ {
+    char c;
+    int64_t v;
+} FmxI64AlignProbe_;
+#endif
+
 int64_t fmx_arc_ref_add(int64_t ref_addr, int64_t delta) {
+#if FMX_HAVE_C11_ATOMICS
     if (ref_addr == 0 || ((uintptr_t)ref_addr % _Alignof(_Atomic int64_t)) != 0) {
         fermix_trap("invalid Arc refcount address");
     }
     _Atomic int64_t *refs = (_Atomic int64_t *)(uintptr_t)ref_addr;
     return atomic_fetch_add_explicit(refs, delta, memory_order_acq_rel);
+#elif defined(__GNUC__) || defined(__clang__)
+    if (ref_addr == 0 || ((uintptr_t)ref_addr % offsetof(FmxI64AlignProbe_, v)) != 0) {
+        fermix_trap("invalid Arc refcount address");
+    }
+    int64_t *refs = (int64_t *)(uintptr_t)ref_addr;
+    return __atomic_fetch_add(refs, delta, __ATOMIC_ACQ_REL);
+#else
+#error "fmx_arc_ref_add requires C11 atomics or GCC/Clang __atomic builtins"
+#endif
 }
 #endif /* !FMX_STD_IS_FREESTANDING */
