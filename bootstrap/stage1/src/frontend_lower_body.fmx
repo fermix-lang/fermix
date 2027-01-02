@@ -102,10 +102,6 @@ fn fc2_body_lower_val(inout b: Fc2Body, toks: i64, src: i64, raw_s: i64, raw_e: 
     return fc2_body_push_node(inout b, CORE_VALUE, CORE_VAL_EXPR, s, e);
 }
 
-const FC2_VAL_SYNTH_GUARD: i64 = 100;
-const FC2_VAL_SYNTH_INC: i64 = 102;
-const FC2_VAL_SYNTH_MATCH_CMP: i64 = 103;
-const FC2_VAL_SYNTH_PAYLOAD_BIND: i64 = 104;
 
 fn fc2_synth_flag_id(lid: i64, is_cnt: bool) -> i64 {
     var odd: i64 = 0;

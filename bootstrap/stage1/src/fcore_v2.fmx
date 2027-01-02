@@ -21,6 +21,11 @@ import fcore_v2_stmt;
 // ============================================================================
 
 // ---- Table 1: Type Kinds & Flags ----
+const FC2_VAL_SYNTH_GUARD: i64 = 100;
+const FC2_VAL_SYNTH_INC: i64 = 102;
+const FC2_VAL_SYNTH_MATCH_CMP: i64 = 103;
+const FC2_VAL_SYNTH_PAYLOAD_BIND: i64 = 104;
+
 const FC2_TY_PRIM: i64 = 0;
 const FC2_TY_ARRAY: i64 = 1;
 const FC2_TY_SLICE: i64 = 2;
