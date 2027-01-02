@@ -230,14 +230,15 @@ fn emit_async_fc2_expr(
     }
 }
 
-fn emit_async_expr_range(
+fn emit_async_expr_range_sep(
     stream: i64, src: i64,
     out: i64,
     ctx: i64,
     start: i64,
     end: i64,
     fields: i64,
-    n_fields: i64
+    n_fields: i64,
+    comma_sep: bool
 ) using (FFI) {
     if start >= end {
         return;
@@ -255,7 +256,11 @@ fn emit_async_expr_range(
             continue;
         }
         if stmt_idx > 0 {
-            fmx_str_push_cstr(out, "; ");
+            if comma_sep {
+                fmx_str_push_cstr(out, ", ");
+            } else {
+                fmx_str_push_cstr(out, "; ");
+            }
         }
         emit_async_fc2_expr(m, stream, src, out, ctx, expr_id_new(root_id), fields, n_fields, 0, false);
         stmt_idx += 1;
@@ -265,6 +270,18 @@ fn emit_async_expr_range(
         }
     }
     fc2_module_free(m);
+}
+
+fn emit_async_expr_range(
+    stream: i64, src: i64,
+    out: i64,
+    ctx: i64,
+    start: i64,
+    end: i64,
+    fields: i64,
+    n_fields: i64
+) using (FFI) {
+    emit_async_expr_range_sep(stream, src, out, ctx, start, end, fields, n_fields, false);
 }
 
 fn async_find_field(stream: i64, src: i64, fields: i64, n_fields: i64, ident_pos: i64) -> i64 using (FFI) {
@@ -499,7 +516,7 @@ fn async_emit_await_action(
         emit_tok_text(stream, src, out, cname);
         fmx_str_push_cstr(out, "_init(");
         if arg_rp > arg_lp + 1 {
-            emit_async_expr_range(stream, src, out, ctx, arg_lp + 1, arg_rp, fields, n_fields);
+            emit_async_expr_range_sep(stream, src, out, ctx, arg_lp + 1, arg_rp, fields, n_fields, true);
         }
         fmx_str_push_cstr(out, ");\n        self->_active_sub = ");
         fmx_str_push_i64(out, sub_idx + 1);
