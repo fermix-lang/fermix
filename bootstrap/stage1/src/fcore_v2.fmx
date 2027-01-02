@@ -6250,7 +6250,9 @@ fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, l
             out_id = e.idx;
             return np;
         }
-        if fc2_tok_eq_cstr(toks, src, pos, "sink") {
+        if fc2_tok_eq_cstr(toks, src, pos, "sink")
+            && !fc2_is_lbracket_at(toks, pos + 1)
+            && !fc2_tok_eq_cstr(toks, src, pos + 1, "fn") {
             var sub_id: i64 = -1;
             let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
             out_id = sub_id;
