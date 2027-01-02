@@ -17,6 +17,7 @@ pub enum IoErr {
     FlushFailed,
     CloseFailed,
     AlreadyClosed,
+    ReadFailed,
 }
 
 frozen struct FermixFile {
@@ -35,7 +36,10 @@ extern "C" fn fermix_io_write_stderr(data: str, len: usize) -> bool using (IO);
 extern "C" fn fermix_io_flush_stderr() -> bool using (IO);
 extern "C" fn fermix_io_append_file(path: str, data: str, len: usize) -> i32 using (IO);
 extern "C" fn fermix_io_file_open_write(path: str, append: bool, inout out_err: i32) -> FermixFile using (IO);
+extern "C" fn fermix_io_file_open_read(path: str, inout out_err: i32) -> FermixFile using (IO);
 extern "C" fn fermix_io_file_write(inout f: FermixFile, data: str, len: usize) -> i32 using (IO);
+extern "C" fn fermix_io_file_read_line(inout f: FermixFile, inout out_err: i32, inout out_eof: bool) -> FermixStr using (IO);
+extern "C" fn fermix_io_read_stdin_line(inout out_eof: bool) -> FermixStr using (IO);
 extern "C" fn fermix_io_file_flush(inout f: FermixFile) -> i32 using (IO);
 extern "C" fn fermix_io_file_close(inout f: FermixFile) -> i32 using (IO);
 
@@ -63,6 +67,9 @@ fn io_err_from_code(code: i32) -> IoErr {
     }
     if code == 5 {
         return IoErr.CloseFailed;
+    }
+    if code == 7 {
+        return IoErr.ReadFailed;
     }
     return IoErr.AlreadyClosed;
 }
@@ -868,4 +875,122 @@ pub fn println_cstr(s: str) -> usize ! IoErr using (IO, FFI) {
     fmt_nl(inout b);
     let n: usize = fmt_flush_stdout(inout b)?;
     return n;
+}
+
+// =========================================================================
+// Fallible File Read/Write Helpers & RAII FileReader (`! IoErr`)
+// =========================================================================
+
+pub fn read_file_res(path: str) -> SafeString ! IoErr using (IO, FFI) {
+    var ok: bool = false;
+    let raw_s: FermixStr = raw(FFI) { fermix_io_read_file(path, inout ok) };
+    if !ok {
+        var tmp: FermixStr = raw_s;
+        raw(FFI) {
+            fermix_str_free(inout tmp);
+        }
+        fail IoErr.OpenFailed;
+    }
+    return string_from_raw(raw_s);
+}
+
+pub fn write_file_res(path: str, inout content: SafeString) -> usize ! IoErr using (IO, FFI) {
+    return write_file_checked(path, inout content)?;
+}
+
+pub fn write_file_cstr_res(path: str, data: str, len: usize) -> usize ! IoErr using (IO, FFI) {
+    var w: FileWriter = file_writer_create(path)?;
+    var f: FermixFile = FermixFile.{ handle: w.handle };
+    let werr: i32 = raw(FFI) { fermix_io_file_write(inout f, data, len) };
+    if werr != 0 {
+        let _closed: bool = file_close(inout w)?;
+        fail io_err_from_code(werr);
+    }
+    let _closed: bool = file_close(inout w)?;
+    return len;
+}
+
+pub fn read_stdin_line(inout eof: bool) -> SafeString using (IO, FFI) {
+    let raw_s: FermixStr = raw(FFI) { fermix_io_read_stdin_line(inout eof) };
+    return string_from_raw(raw_s);
+}
+
+pub struct FileReader {
+    handle: *var u8,
+    closed: bool,
+    eof: bool,
+}
+
+impl Drop for FileReader {
+    fn drop(sink self: FileReader) using (IO, FFI) {
+        if !self.closed {
+            var f: FermixFile = FermixFile.{ handle: self.handle };
+            let _cl: i32 = raw(FFI) { fermix_io_file_close(inout f) };
+        }
+    }
+}
+
+pub fn file_reader_open(path: str) -> FileReader ! IoErr using (IO, FFI) {
+    var err: i32 = 0;
+    let f: FermixFile = raw(FFI) { fermix_io_file_open_read(path, inout err) };
+    if err != 0 {
+        fail io_err_from_code(err);
+    }
+    return FileReader.{
+        handle: f.handle,
+        closed: false,
+        eof: false,
+    };
+}
+
+pub fn file_reader_read_line(inout r: FileReader, inout eof: bool) -> SafeString ! IoErr using (IO, FFI) {
+    if r.closed {
+        fail IoErr.AlreadyClosed;
+    }
+    var f: FermixFile = FermixFile.{ handle: r.handle };
+    var err: i32 = 0;
+    var at_eof: bool = false;
+    let raw_s: FermixStr = raw(FFI) { fermix_io_file_read_line(inout f, inout err, inout at_eof) };
+    eof = at_eof;
+    r.eof = at_eof;
+    if err != 0 {
+        var tmp: FermixStr = raw_s;
+        raw(FFI) {
+            fermix_str_free(inout tmp);
+        }
+        fail io_err_from_code(err);
+    }
+    return string_from_raw(raw_s);
+}
+
+pub fn file_reader_is_eof(inout r: FileReader) -> bool using (IO) {
+    return r.eof;
+}
+
+pub fn file_reader_close(inout r: FileReader) -> bool ! IoErr using (IO, FFI) {
+    if r.closed {
+        fail IoErr.AlreadyClosed;
+    }
+    var f: FermixFile = FermixFile.{ handle: r.handle };
+    let cerr: i32 = raw(FFI) { fermix_io_file_close(inout f) };
+    r.handle = f.handle;
+    r.closed = true;
+    if cerr != 0 {
+        fail io_err_from_code(cerr);
+    }
+    return true;
+}
+
+impl FileReader {
+    fn read_line(inout self: FileReader, inout eof: bool) -> SafeString ! IoErr using (IO, FFI) {
+        return file_reader_read_line(inout self, inout eof)?;
+    }
+
+    fn is_eof(inout self: FileReader) -> bool using (IO) {
+        return file_reader_is_eof(inout self);
+    }
+
+    fn close(inout self: FileReader) -> bool ! IoErr using (IO, FFI) {
+        return file_reader_close(inout self)?;
+    }
 }
