@@ -1235,12 +1235,202 @@ FermixStr fermix_os_env_get(const char *name, bool *out_found) {
 }
 
 /* =========================================================================
- * CLI Args & Subprocess Execution (Stage-1 Self-Hosting)
+ * FileReader, Stdin & Extended OS Primitives (Stage-1 Stdlib)
  * ========================================================================= */
 
 #if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+#include <errno.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
+
+static FermixStr fermix_read_line_from_fp(FILE *fp, int32_t *out_err, bool *out_eof) {
+    if (out_err != FERMIX_NULLPTR) {
+        *out_err = 0;
+    }
+    if (out_eof != FERMIX_NULLPTR) {
+        *out_eof = false;
+    }
+    FermixStr out = fermix_str_new();
+    if (fp == FERMIX_NULLPTR) {
+        if (out_err != FERMIX_NULLPTR) {
+            *out_err = 6; /* AlreadyClosed */
+        }
+        return out;
+    }
+    int ch = 0;
+    bool got_any = false;
+    while ((ch = fgetc(fp)) != EOF) {
+        got_any = true;
+        if (ch == '\n') {
+            break;
+        }
+        fermix_str_push_char(&out, (uint8_t)ch);
+    }
+    if (ferror(fp) != 0) {
+        fermix_str_free(&out);
+        if (out_err != FERMIX_NULLPTR) {
+            *out_err = 7; /* ReadFailed */
+        }
+        return fermix_str_new();
+    }
+    if (!got_any && feof(fp) != 0) {
+        if (out_eof != FERMIX_NULLPTR) {
+            *out_eof = true;
+        }
+        return out;
+    }
+    /* Ensure NUL-terminated buffer even for empty lines. */
+    if (out.data == FERMIX_NULLPTR) {
+        fermix_str_reserve(&out, 0);
+        out.data[0] = '\0';
+    }
+    return out;
+}
+
+FermixFile fermix_io_file_open_read(const char *path, int32_t *out_err) {
+    FermixFile out = { .handle = FERMIX_NULLPTR };
+    if (out_err != FERMIX_NULLPTR) {
+        *out_err = 0;
+    }
+    if (path == FERMIX_NULLPTR || path[0] == '\0') {
+        if (out_err != FERMIX_NULLPTR) {
+            *out_err = 1; /* InvalidPath */
+        }
+        return out;
+    }
+    FILE *fp = fopen(path, "rb");
+    if (fp == FERMIX_NULLPTR) {
+        if (out_err != FERMIX_NULLPTR) {
+            *out_err = 2; /* OpenFailed */
+        }
+        return out;
+    }
+    out.handle = (void *)fp;
+    return out;
+}
+
+FermixStr fermix_io_file_read_line(FermixFile *f, int32_t *out_err, bool *out_eof) {
+    if (f == FERMIX_NULLPTR || f->handle == FERMIX_NULLPTR) {
+        if (out_err != FERMIX_NULLPTR) {
+            *out_err = 6; /* AlreadyClosed */
+        }
+        if (out_eof != FERMIX_NULLPTR) {
+            *out_eof = false;
+        }
+        return fermix_str_new();
+    }
+    return fermix_read_line_from_fp((FILE *)f->handle, out_err, out_eof);
+}
+
+FermixStr fermix_io_read_stdin_line(bool *out_eof) {
+    int32_t err = 0;
+    return fermix_read_line_from_fp(stdin, &err, out_eof);
+}
+
+FERMIX_NORETURN void fermix_os_exit(int32_t code) {
+    exit((int)code);
+}
+
+bool fermix_os_file_exists(const char *path) {
+    if (path == FERMIX_NULLPTR || path[0] == '\0') {
+        return false;
+    }
+#if defined(_WIN32)
+    DWORD attrs = GetFileAttributesA(path);
+    return attrs != INVALID_FILE_ATTRIBUTES;
+#elif defined(__unix__) || defined(__APPLE__)
+    struct stat st;
+    return stat(path, &st) == 0;
+#else
+    FILE *fp = fopen(path, "rb");
+    if (fp == FERMIX_NULLPTR) {
+        return false;
+    }
+    (void)fclose(fp);
+    return true;
+#endif
+}
+
+bool fermix_os_remove_file(const char *path) {
+    if (path == FERMIX_NULLPTR || path[0] == '\0') {
+        return false;
+    }
+    return remove(path) == 0;
+}
+
+bool fermix_os_mkdir(const char *path) {
+    if (path == FERMIX_NULLPTR || path[0] == '\0') {
+        return false;
+    }
+#if defined(_WIN32)
+    return CreateDirectoryA(path, FERMIX_NULLPTR) != 0;
+#elif defined(__unix__) || defined(__APPLE__)
+    return mkdir(path, 0755) == 0;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+FermixStr fermix_os_cwd(bool *out_ok) {
+    if (out_ok != FERMIX_NULLPTR) {
+        *out_ok = false;
+    }
+#if defined(_WIN32)
+    char buf[4096];
+    DWORD n = GetCurrentDirectoryA((DWORD)sizeof(buf), buf);
+    if (n == 0 || n >= (DWORD)sizeof(buf)) {
+        return fermix_str_new();
+    }
+    if (out_ok != FERMIX_NULLPTR) {
+        *out_ok = true;
+    }
+    return fermix_str_from_cstr(buf);
+#elif defined(__unix__) || defined(__APPLE__)
+    size_t cap = 512;
+    for (;;) {
+        char *buf = (char *)fermix_xmalloc(cap);
+        if (getcwd(buf, cap) != FERMIX_NULLPTR) {
+            FermixStr out = fermix_str_from_cstr(buf);
+            free(buf);
+            if (out_ok != FERMIX_NULLPTR) {
+                *out_ok = true;
+            }
+            return out;
+        }
+        int err = errno;
+        free(buf);
+        if (err != ERANGE || cap >= (1U << 20)) {
+            return fermix_str_new();
+        }
+        cap *= 2;
+    }
+#else
+    return fermix_str_new();
+#endif
+}
+
+void fermix_os_sleep_ms(uint64_t ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)(ms > UINT32_MAX ? UINT32_MAX : ms));
+#elif defined(__unix__) || defined(__APPLE__)
+    struct timespec req;
+    struct timespec rem;
+    req.tv_sec = (time_t)(ms / 1000ULL);
+    req.tv_nsec = (long)((ms % 1000ULL) * 1000000ULL);
+    while (nanosleep(&req, &rem) == -1 && errno == EINTR) {
+        req = rem;
+    }
+#else
+    (void)ms;
+#endif
+}
+
+/* =========================================================================
+ * CLI Args & Subprocess Execution (Stage-1 Self-Hosting)
+ * ========================================================================= */
 
 static int g_fermix_argc = 0;
 static char **g_fermix_argv = FERMIX_NULLPTR;

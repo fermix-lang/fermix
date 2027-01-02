@@ -286,12 +286,21 @@ typedef struct FermixFile {
 } FermixFile;
 
 FermixFile fermix_io_file_open_write(const char *path, bool append, int32_t *out_err);
+FermixFile fermix_io_file_open_read(const char *path, int32_t *out_err);
 int32_t fermix_io_file_write(FermixFile *f, const char *data, size_t len);
+FermixStr fermix_io_file_read_line(FermixFile *f, int32_t *out_err, bool *out_eof);
+FermixStr fermix_io_read_stdin_line(bool *out_eof);
 int32_t fermix_io_file_flush(FermixFile *f);
 int32_t fermix_io_file_close(FermixFile *f);
 
 uint64_t fermix_os_time_ns(void);
 FermixStr fermix_os_env_get(const char *name, bool *out_found);
+FERMIX_NORETURN void fermix_os_exit(int32_t code);
+bool fermix_os_file_exists(const char *path);
+bool fermix_os_remove_file(const char *path);
+bool fermix_os_mkdir(const char *path);
+FermixStr fermix_os_cwd(bool *out_ok);
+void fermix_os_sleep_ms(uint64_t ms);
 
 /* =========================================================================
  * CLI Args & Subprocess Execution (Stage-1 Self-Hosting)

@@ -11,6 +11,16 @@ import "./collections.fmx";
 
 extern "C" fn fermix_os_time_ns() -> u64 using (IO);
 extern "C" fn fermix_os_env_get(name: str, inout out_found: bool) -> FermixStr using (IO);
+extern "C" fn fermix_os_argc() -> i64 using (IO);
+extern "C" fn fermix_os_argv(idx: i64) -> str using (IO);
+extern "C" fn fermix_os_exec(cmd: str) -> i32 using (IO);
+extern "C" fn fermix_os_getenv(name: str) -> str using (IO);
+extern "C" fn fermix_os_exit(code: i32) using (IO);
+extern "C" fn fermix_os_file_exists(path: str) -> bool using (IO);
+extern "C" fn fermix_os_remove_file(path: str) -> bool using (IO);
+extern "C" fn fermix_os_mkdir(path: str) -> bool using (IO);
+extern "C" fn fermix_os_cwd(inout out_ok: bool) -> FermixStr using (IO);
+extern "C" fn fermix_os_sleep_ms(ms: u64) using (IO);
 
 pub fn time_ns() -> u64 using (IO, FFI) {
     let t: u64 = raw(FFI) { fermix_os_time_ns() };
@@ -20,4 +30,56 @@ pub fn time_ns() -> u64 using (IO, FFI) {
 pub fn env_get(name: str, inout found: bool) -> SafeString using (IO, FFI) {
     let raw_s: FermixStr = raw(FFI) { fermix_os_env_get(name, inout found) };
     return string_from_raw(raw_s);
+}
+
+pub fn argc() -> i64 using (IO, FFI) {
+    let n: i64 = raw(FFI) { fermix_os_argc() };
+    return n;
+}
+
+pub fn argv(idx: i64) -> str using (IO, FFI) {
+    let s: str = raw(FFI) { fermix_os_argv(idx) };
+    return s;
+}
+
+pub fn exec_cmd(cmd: str) -> i32 using (IO, FFI) {
+    let rc: i32 = raw(FFI) { fermix_os_exec(cmd) };
+    return rc;
+}
+
+pub fn getenv_cstr(name: str) -> str using (IO, FFI) {
+    let s: str = raw(FFI) { fermix_os_getenv(name) };
+    return s;
+}
+
+pub fn exit_process(code: i32) using (IO, FFI) {
+    raw(FFI) {
+        fermix_os_exit(code);
+    }
+}
+
+pub fn file_exists(path: str) -> bool using (IO, FFI) {
+    let ok: bool = raw(FFI) { fermix_os_file_exists(path) };
+    return ok;
+}
+
+pub fn remove_file(path: str) -> bool using (IO, FFI) {
+    let ok: bool = raw(FFI) { fermix_os_remove_file(path) };
+    return ok;
+}
+
+pub fn mkdir_dir(path: str) -> bool using (IO, FFI) {
+    let ok: bool = raw(FFI) { fermix_os_mkdir(path) };
+    return ok;
+}
+
+pub fn cwd(inout ok: bool) -> SafeString using (IO, FFI) {
+    let raw_s: FermixStr = raw(FFI) { fermix_os_cwd(inout ok) };
+    return string_from_raw(raw_s);
+}
+
+pub fn sleep_ms(ms: u64) using (IO, FFI) {
+    raw(FFI) {
+        fermix_os_sleep_ms(ms);
+    }
 }
