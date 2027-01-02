@@ -304,9 +304,9 @@ fn abi_type_a(m: AbiModule, idx: i64) -> i64 using (FFI) {
 }
 
 fn abi_push_type(inout amod: AbiModule, kind: AbiTypeKind, a: i64, b: i64, c: i64) -> i64 using (FFI) {
-    let idx: i64 = amod.n_types;
+    let idx: i64 = fmx_ast_len(amod.types);
     fmx_ast_push(amod.types, abi_type_kind_to_id(kind), a, b, c);
-    amod.n_types += 1;
+    amod.n_types = idx + 1;
     return idx;
 }
 
@@ -1269,6 +1269,8 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
             return true;
         }
         var m: AbiModule = amod;
+        m.types = fmx_ast_new();
+        m.n_types = 0;
         let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
         var di: i64 = 0;
         while di < v2.n_decls {
@@ -1282,6 +1284,7 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
                     let _end_r: i64 = abi_parse_type(inout m, toks, src, -1, rhs_pos, inout rtid);
                     if rtid >= 0 && fmx_ast_tag(m.types, rtid) == 0 && fmx_ast_a(m.types, rtid) == ABI_PRIM_CLOSURE {
                         fc2_module_free(v2);
+                        fmx_ast_free(m.types);
                         return true;
                     }
                 }
@@ -1289,6 +1292,7 @@ fn abi_header_needs_closure(amod: AbiModule, toks: i64, src: i64, ctx: i64, incl
             di += 1;
         }
         fc2_module_free(v2);
+        fmx_ast_free(m.types);
     }
     return false;
 }
@@ -2367,6 +2371,8 @@ fn abi_emit_structs_topo(
 
 fn abi_emit_selected_aliases(amod: AbiModule, toks: i64, src: i64, out: i64, cl: AbiHeaderClosure, emit_reachable: bool, after_structs: bool) using (FFI) {
     var m: AbiModule = amod;
+    m.types = fmx_ast_new();
+    m.n_types = 0;
     var ai: i64 = 0;
     while ai < cl.n_aliases {
         let is_reach: bool = abi_idx_in_list(cl.a_reach, cl.n_a_reach, ai);
@@ -2414,6 +2420,7 @@ fn abi_emit_selected_aliases(amod: AbiModule, toks: i64, src: i64, out: i64, cl:
         }
         ai += 1;
     }
+    fmx_ast_free(m.types);
 }
 
 fn abi_emit_res_typedef(toks: i64, src: i64, ctx: i64, out: i64, ok_p: i64, err_p: i64) using (FFI) {
