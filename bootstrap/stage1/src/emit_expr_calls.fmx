@@ -2454,6 +2454,15 @@ fn emit_at_matches_intrinsic(
         return rp_end;
     }
 
+    var scrut_is_pure_simple: bool = false;
+    if scrut_eid >= 0 {
+        let scrut_op: i64 = fc2_expr_op(pm, expr_id_new(scrut_eid));
+        scrut_is_pure_simple = scrut_op == FC2_EXPR_IDENT
+            || scrut_op == FC2_EXPR_CONST_INT
+            || scrut_op == FC2_EXPR_CONST_BOOL
+            || scrut_op == FC2_EXPR_CONST_CHAR;
+    }
+
     let tmp_name: i64 = fmx_str_new();
     fmx_str_push_cstr(tmp_name, "__fmx_mt_");
     fmx_str_push_i64(tmp_name, p);
@@ -2464,9 +2473,13 @@ fn emit_at_matches_intrinsic(
     let scrut_buf: i64 = fmx_str_new();
     let _se: i64 = emit_expr_ctx(stream, src, scrut_buf, lp + 1, ctx, fc, locals_head, cur_top);
 
+    let use_inline_name: bool = scrut_is_pure_simple;
+    let cond_tmp: i64 = if use_inline_name { scrut_buf } else { tmp_name };
+
     let cond_buf: i64 = fmx_str_new();
     let bind_buf: i64 = fmx_str_new();
     var first_alt: bool = true;
+    var alt_count: i64 = 0;
     var has_guard: bool = false;
     var guard_start: i64 = -1;
     let pat_end: i64 = rp_end - 1;
@@ -2482,6 +2495,7 @@ fn emit_at_matches_intrinsic(
             fmx_str_push_cstr(cond_buf, " || ");
         }
         first_alt = false;
+        alt_count += 1;
 
         let pid: i64 = fc2_parse_pattern(inout pm, stream, src, pp, pat_end, false);
         if pid < 0 {
@@ -2500,12 +2514,12 @@ fn emit_at_matches_intrinsic(
         } else if pk_ir == FC2_PAT_RANGE {
             let inclusive: bool = (p_fl & FC2_PAT_FLAG_RANGE_INCLUSIVE) != 0;
             fmx_str_push_cstr(cond_buf, "((");
-            fmx_str_push_handle(cond_buf, tmp_name);
+            fmx_str_push_handle(cond_buf, cond_tmp);
             fmx_str_push_cstr(cond_buf, " >= ");
             if (p_fl & 4) != 0 { fmx_str_push_cstr(cond_buf, "-"); }
             fmx_str_push_i64(cond_buf, p_va);
             fmx_str_push_cstr(cond_buf, ") && (");
-            fmx_str_push_handle(cond_buf, tmp_name);
+            fmx_str_push_handle(cond_buf, cond_tmp);
             if inclusive {
                 fmx_str_push_cstr(cond_buf, " <= ");
             } else {
@@ -2515,30 +2529,30 @@ fn emit_at_matches_intrinsic(
             fmx_str_push_i64(cond_buf, p_vb);
             fmx_str_push_cstr(cond_buf, "))");
         } else if pk_ir == FC2_PAT_LIT && p_vb == 1 {
-            fmx_str_push_handle(cond_buf, tmp_name);
+            fmx_str_push_handle(cond_buf, cond_tmp);
             fmx_str_push_cstr(cond_buf, " == ");
             if (p_fl & 1) != 0 { fmx_str_push_cstr(cond_buf, "-"); }
             fmx_str_push_i64(cond_buf, p_va);
         } else if pk_ir == FC2_PAT_LIT && p_vb == 2 {
-            fmx_str_push_handle(cond_buf, tmp_name);
+            fmx_str_push_handle(cond_buf, cond_tmp);
             fmx_str_push_cstr(cond_buf, " == ");
             emit_tok_text(stream, src, cond_buf, p_sym);
         } else if pk_ir == FC2_PAT_STRUCT && p_vb == 2 {
             fmx_str_push_cstr(cond_buf, "(true");
-            emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, tmp_name, p_va, p_end, ctx);
+            emit_matches_struct_pat(stream, src, inout pm, cond_buf, bind_buf, cond_tmp, p_va, p_end, ctx);
             fmx_str_push_cstr(cond_buf, ")");
         } else if pk_ir == FC2_PAT_VARIANT || pk_ir == FC2_PAT_PAYLOAD || (pk_ir == FC2_PAT_STRUCT && p_vb == 1) {
             let enum_pos: i64 = p_sym;
             let var_pos: i64 = p_va;
             let is_payload: bool = ctx >= 0 && ctx_is_payload_enum(ctx, stream, src, enum_pos);
             if is_payload {
-                fmx_str_push_handle(cond_buf, tmp_name);
+                fmx_str_push_handle(cond_buf, cond_tmp);
                 fmx_str_push_cstr(cond_buf, ".tag == ");
                 emit_tok_text(stream, src, cond_buf, enum_pos);
                 fmx_str_push_cstr(cond_buf, "_Tag_");
                 emit_tok_text(stream, src, cond_buf, var_pos);
             } else {
-                fmx_str_push_handle(cond_buf, tmp_name);
+                fmx_str_push_handle(cond_buf, cond_tmp);
                 fmx_str_push_cstr(cond_buf, " == ");
                 emit_tok_text(stream, src, cond_buf, enum_pos);
                 fmx_str_push_cstr(cond_buf, "_");
@@ -2557,7 +2571,7 @@ fn emit_at_matches_intrinsic(
                         emit_c_auto_kw(bind_buf, ctx);
                         emit_tok_text(stream, src, bind_buf, bp);
                         fmx_str_push_cstr(bind_buf, " = ");
-                        fmx_str_push_handle(bind_buf, tmp_name);
+                        fmx_str_push_handle(bind_buf, cond_tmp);
                         fmx_str_push_cstr(bind_buf, ".payload.");
                         emit_tok_text(stream, src, bind_buf, var_pos);
                         fmx_str_push_cstr(bind_buf, ".f");
@@ -2565,7 +2579,7 @@ fn emit_at_matches_intrinsic(
                         fmx_str_push_cstr(bind_buf, "; ");
                     } else if bfl == 2 || bfl == 3 || bfl == 4 {
                         fmx_str_push_cstr(cond_buf, " && (");
-                        fmx_str_push_handle(cond_buf, tmp_name);
+                        fmx_str_push_handle(cond_buf, cond_tmp);
                         fmx_str_push_cstr(cond_buf, ".payload.");
                         emit_tok_text(stream, src, cond_buf, var_pos);
                         fmx_str_push_cstr(cond_buf, ".f");
@@ -2579,7 +2593,7 @@ fn emit_at_matches_intrinsic(
                 }
             } else if pk_ir == FC2_PAT_STRUCT && is_payload {
                 let base_buf: i64 = fmx_str_new();
-                fmx_str_push_handle(base_buf, tmp_name);
+                fmx_str_push_handle(base_buf, cond_tmp);
                 fmx_str_push_cstr(base_buf, ".payload.");
                 emit_tok_text(stream, src, base_buf, var_pos);
                 let lb_off: i64 = if (p_fl & 2) != 0 { var_pos + 2 } else { var_pos + 1 };
@@ -2587,7 +2601,7 @@ fn emit_at_matches_intrinsic(
                 fmx_str_free(base_buf);
             }
         } else {
-            fmx_str_push_handle(cond_buf, tmp_name);
+            fmx_str_push_handle(cond_buf, cond_tmp);
             fmx_str_push_cstr(cond_buf, " == ");
             emit_tok_text(stream, src, cond_buf, p_sym);
         }
@@ -2603,29 +2617,53 @@ fn emit_at_matches_intrinsic(
         fmx_str_push_cstr(cond_buf, "false");
     }
 
-    fmx_str_push_cstr(out, "({ FMX_MAYBE_UNUSED ");
-    emit_c_auto_kw(out, ctx);
-    fmx_str_push_handle(out, tmp_name);
-    fmx_str_push_cstr(out, " = (");
-    fmx_str_push_handle(out, scrut_buf);
-    fmx_str_push_cstr(out, "); bool ");
-    fmx_str_push_handle(out, res_name);
-    fmx_str_push_cstr(out, " = false; if (");
-    fmx_str_push_handle(out, cond_buf);
-    fmx_str_push_cstr(out, ") { ");
-    fmx_str_push_handle(out, bind_buf);
-    if has_guard && guard_start >= 0 && guard_start < pat_end {
+    let can_inline_pure: bool = scrut_is_pure_simple && !has_guard && fmx_str_len(bind_buf) == 0;
+    let hq: i64 = fc_active_hoist_q(fc);
+    if can_inline_pure {
+        if alt_count > 1 {
+            fmx_str_push_cstr(out, "(");
+            fmx_str_push_handle(out, cond_buf);
+            fmx_str_push_cstr(out, ")");
+        } else {
+            fmx_str_push_handle(out, cond_buf);
+        }
+    } else if hq >= 0 {
+        let raw_buf: i64 = fmx_str_new();
+        if !use_inline_name {
+            fmx_str_push_cstr(raw_buf, "FMX_MAYBE_UNUSED ");
+            emit_c_auto_kw(raw_buf, ctx);
+            fmx_str_push_handle(raw_buf, tmp_name);
+            fmx_str_push_cstr(raw_buf, " = (");
+            fmx_str_push_handle(raw_buf, scrut_buf);
+            fmx_str_push_cstr(raw_buf, "); ");
+        }
+        fmx_str_push_cstr(raw_buf, "bool ");
+        fmx_str_push_handle(raw_buf, res_name);
+        fmx_str_push_cstr(raw_buf, " = false; if (");
+        fmx_str_push_handle(raw_buf, cond_buf);
+        fmx_str_push_cstr(raw_buf, ") { ");
+        fmx_str_push_handle(raw_buf, bind_buf);
+        if has_guard && guard_start >= 0 && guard_start < pat_end {
+            let prev_hq: i64 = hq;
+            fc_push_hoist_q(fc, -1);
+            fmx_str_push_handle(raw_buf, res_name);
+            fmx_str_push_cstr(raw_buf, " = (");
+            let _ge: i64 = emit_expr_ctx(stream, src, raw_buf, guard_start, ctx, fc, locals_head, cur_top);
+            fmx_str_push_cstr(raw_buf, "); ");
+            fc_push_hoist_q(fc, prev_hq);
+        } else {
+            fmx_str_push_handle(raw_buf, res_name);
+            fmx_str_push_cstr(raw_buf, " = true; ");
+        }
+        fmx_str_push_cstr(raw_buf, "}");
+        fc_hoist_raw(fc, raw_buf);
         fmx_str_push_handle(out, res_name);
-        fmx_str_push_cstr(out, " = (");
-        let _ge: i64 = emit_expr_ctx(stream, src, out, guard_start, ctx, fc, locals_head, cur_top);
-        fmx_str_push_cstr(out, "); ");
     } else {
-        fmx_str_push_handle(out, res_name);
-        fmx_str_push_cstr(out, " = true; ");
+        // Fallback when no statement hoist queue is active (should not occur in normal statement lowering).
+        fmx_str_push_cstr(out, "(");
+        fmx_str_push_handle(out, cond_buf);
+        fmx_str_push_cstr(out, ")");
     }
-    fmx_str_push_cstr(out, "} ");
-    fmx_str_push_handle(out, res_name);
-    fmx_str_push_cstr(out, "; })");
 
     fmx_str_free(tmp_name);
     fmx_str_free(res_name);

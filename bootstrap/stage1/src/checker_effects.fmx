@@ -2659,6 +2659,15 @@ fn ce_check_fallible_expr(
     let lhs: ExprId = fc2_expr_lhs(em, eid);
     let rhs: ExprId = fc2_expr_rhs(em, eid);
     let aux: i64 = fc2_expr_aux(em, eid);
+    if op == FC2_EXPR_IDENT && aux >= 0 && fc2_tok_eq_cstr(toks, src, aux, "try")
+        && fc2_token_is_expr_start(toks, src, aux + 1) {
+        emit_diag_with_hint(
+            diag_out, src, toks, aux, "E1005", fn_pos,
+            "prefix `try` is not valid Fermix syntax",
+            "use postfix `?` to propagate errors or `catch` to handle them inline"
+        );
+        return 1;
+    }
     if op == FC2_EXPR_TRY {
         return ce_check_fallible_expr(v2, em, toks, src, diag_out, ctx, fn_pos, lhs, true, depth + 1);
     }
@@ -2745,6 +2754,17 @@ fn ce_check_fallible_span(v2: FcoreV2Module, inout em: FcoreV2Module, toks: i64,
     var errs: i64 = 0;
     var p: i64 = start;
     while p < end {
+        if fc2_tok_eq_cstr(toks, src, p, "try") && p + 1 < end
+            && fc2_token_is_expr_start(toks, src, p + 1) {
+            emit_diag_with_hint(
+                diag_out, src, toks, p, "E1005", fn_pos,
+                "prefix `try` is not valid Fermix syntax",
+                "use postfix `?` to propagate errors or `catch` to handle them inline"
+            );
+            errs += 1;
+            p += 1;
+            continue;
+        }
         var root_id: i64 = -1;
         let np: i64 = fc2_parse_expr_bin(inout em, toks, src, p, end, 0, inout root_id, 0, 0);
         if root_id >= 0 {

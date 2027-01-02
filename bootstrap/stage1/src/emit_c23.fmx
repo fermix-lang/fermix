@@ -1260,6 +1260,11 @@ fn emit_single_fn_body_2_lib(
                 } else {
                     p = emit_fn_body_or_expr_tv(stream, src, out, p, ctx, fc, locals_head, init_top, 1, 1, expr_fn_ret, expr_body_kind);
                 }
+                if res_ok >= 0 && res_err >= 0 && core_is_unit_type_tok(stream, src, res_ok) {
+                    fmx_str_push_cstr(out, "    return (");
+                    emit_res_type_name_subst(stream, src, out, res_ok, res_err, fc);
+                    fmx_str_push_cstr(out, "){ .is_ok = 1, .u = { ._unit = 0 } };\n");
+                }
             }
             fmx_str_push_cstr(out, "}\n\n");
         }
