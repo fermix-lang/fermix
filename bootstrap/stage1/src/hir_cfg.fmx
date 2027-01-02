@@ -1374,8 +1374,9 @@ fn hir_lower_block(
             }
             let name_pos: i64 = p + 1;
             let stmt_end: i64 = hir_find_stmt_end(g.toks, p, end_p);
+            let name_is_lp: bool = fc2_is_lparen_at(g.toks, name_pos);
             var eq_p: i64 = p + 2;
-            if fc2_is_lparen_at(g.toks, name_pos) {
+            if name_is_lp {
                 eq_p = fc2_skip_lparen_group(g.toks, name_pos);
             }
             var has_annot: bool = false;
@@ -1384,15 +1385,8 @@ fn hir_lower_block(
                 has_annot = true;
                 annot_tp = name_pos + 2;
             }
-            while eq_p < stmt_end && !fc2_is_eq_at(g.toks, eq_p) && !fc2_is_semi_at(g.toks, eq_p) {
-                if fc2_is_lbracket_at(g.toks, eq_p) {
-                    eq_p = fc2_skip_lbracket_group(g.toks, eq_p);
-                } else if fc2_is_lparen_at(g.toks, eq_p) {
-                    eq_p = fc2_skip_lparen_group(g.toks, eq_p);
-                } else {
-                    eq_p += 1;
-                }
-            }
+            let eq_lim: i64 = fc2_scan_balanced_until(g.toks, eq_p, stmt_end, TOK_SEMI);
+            eq_p = fc2_scan_balanced_until(g.toks, eq_p, eq_lim, TOK_EQ);
             var rhs_start: i64 = -1;
             var rhs_end: i64 = -1;
             if eq_p < stmt_end && fc2_is_eq_at(g.toks, eq_p) {
@@ -1401,7 +1395,7 @@ fn hir_lower_block(
             }
             let rhs_scope: i64 = cur_scope;
 
-            if fc2_is_lparen_at(g.toks, name_pos) {
+            if name_is_lp {
                 if rhs_start >= 0 {
                     hir_cfg_push_stmt(inout g, HIR_STMT_EXPR, rhs_start, rhs_end, rhs_scope, 1, 0, 0, 0);
                 }

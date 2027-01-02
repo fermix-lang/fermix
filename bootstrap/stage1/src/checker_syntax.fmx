@@ -300,7 +300,7 @@ fn cs_ie_is_expr_preceder(toks: i64, src: i64, prev_pos: i64) -> bool using (FFI
     if fc2_is_eq_at(toks, prev_pos) || fc2_is_plus_eq_at(toks, prev_pos) || fc2_is_minus_eq_at(toks, prev_pos) || fc2_is_star_eq_at(toks, prev_pos) || fc2_is_slash_eq_at(toks, prev_pos) || fc2_is_percent_eq_at(toks, prev_pos) || fc2_is_lparen_at(toks, prev_pos) || fc2_is_comma_at(toks, prev_pos) || fc2_is_lbracket_at(toks, prev_pos) {
         return true;
     }
-    if fc2_is_plus_at(toks, prev_pos) || fc2_is_minus_at(toks, prev_pos) || fc2_is_star_at(toks, prev_pos) || fc2_is_slash_at(toks, prev_pos) || fc2_is_percent_at(toks, prev_pos) {
+    if fc2_binop_prec_at(toks, prev_pos) >= 9 {
         return true;
     }
     if fc2_tok_eq_cstr(toks, src, prev_pos, "return") {
@@ -2117,12 +2117,7 @@ fn check_missing_syntax_tokens(v2: FcoreV2Module, toks: i64, src: i64, diag_out:
                 }
                 if nd == 0 && fc2_is_ident_at(toks, q) && e0101_span_has_newline(src, fmx_ast_b(toks, q - 1), fmx_ast_a(toks, q)) {
                     let prev_continues: bool = fc2_is_assign_op_at(toks, prev_p)
-                        || fc2_is_plus_at(toks, prev_p) || fc2_is_minus_at(toks, prev_p)
-                        || fc2_is_star_at(toks, prev_p) || fc2_is_slash_at(toks, prev_p)
-                        || fc2_is_percent_at(toks, prev_p) || fc2_is_amp_at(toks, prev_p)
-                        || fc2_is_pipe_at(toks, prev_p) || fc2_is_caret_at(toks, prev_p)
-                        || fc2_is_shl_at(toks, prev_p) || fc2_is_shr_at(toks, prev_p)
-                        || fc2_is_bool_binop_at(toks, prev_p)
+                        || fc2_binop_prec_at(toks, prev_p) > 0
                         || fc2_is_dot_at(toks, prev_p) || fc2_is_comma_at(toks, prev_p)
                         || fc2_is_colon_at(toks, prev_p) || fc2_is_arrow_at(toks, prev_p);
                     if !prev_continues {

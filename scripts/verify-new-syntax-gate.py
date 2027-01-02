@@ -285,16 +285,16 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
 # F-Core IR views (Phases 2B-2D). Unlisted gated files + `hir_cfg.fmx` default to 0.
 FC2_CURSOR_CALL_RE = re.compile(r"\bfc2_(?:is_|skip_|scan_)\w*\s*\(")
 FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
-    "bootstrap/stage1/src/abi_ir.fmx": 86,
+    "bootstrap/stage1/src/abi_ir.fmx": 85,
     "bootstrap/stage1/src/checker_caps.fmx": 38,
     "bootstrap/stage1/src/checker_effects.fmx": 35,
     "bootstrap/stage1/src/checker_lowlevel.fmx": 157,
-    "bootstrap/stage1/src/checker_syntax.fmx": 171,
+    "bootstrap/stage1/src/checker_syntax.fmx": 155,
     "bootstrap/stage1/src/checker_types.fmx": 113,
     "bootstrap/stage1/src/checker_v2.fmx": 4,
     "bootstrap/stage1/src/emit_c23_bounds.fmx": 2,
     "bootstrap/stage1/src/emit_c23_ir.fmx": 0,
-    "bootstrap/stage1/src/emit_c23_stmt.fmx": 221,
+    "bootstrap/stage1/src/emit_c23_stmt.fmx": 215,
     "bootstrap/stage1/src/emit_c23_types.fmx": 21,
     "bootstrap/stage1/src/emit_expr.fmx": 143,
     "bootstrap/stage1/src/emit_expr_calls.fmx": 89,
@@ -304,7 +304,7 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/emit_lean.fmx": 4,
     "bootstrap/stage1/src/emit_tv.fmx": 13,
     "bootstrap/stage1/src/flatten_audit.fmx": 49,
-    "bootstrap/stage1/src/hir_cfg.fmx": 237,
+    "bootstrap/stage1/src/hir_cfg.fmx": 232,
     "bootstrap/stage1/src/ir_closures.fmx": 18,
     "bootstrap/stage1/src/ir_const.fmx": 59,
     "bootstrap/stage1/src/ir_facts.fmx": 0,

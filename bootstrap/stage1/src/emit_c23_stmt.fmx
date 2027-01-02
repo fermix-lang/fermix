@@ -3804,27 +3804,12 @@ fn try_emit_extended_slice_binding(
         // Element list literal `let/var s: [T] = [e1, e2, ...];`
         var elem_count: i64 = 0;
         var cp: i64 = rhs_pos + 1;
-        var nest: i64 = 0;
-        var saw_tok: bool = false;
         while cp < rb - 1 && !fc2_is_eof_at(stream, cp) {
-            if fc2_is_lparen_at(stream, cp) || fc2_is_lbracket_at(stream, cp) || fc2_is_lbrace_at(stream, cp) {
-                nest += 1;
-                saw_tok = true;
-            } else if fc2_is_rparen_at(stream, cp) || fc2_is_rbracket_at(stream, cp) || fc2_is_rbrace_at(stream, cp) {
-                nest -= 1;
-                saw_tok = true;
-            } else if nest == 0 && fc2_is_comma_at(stream, cp) {
-                if saw_tok {
-                    elem_count += 1;
-                    saw_tok = false;
-                }
-            } else {
-                saw_tok = true;
+            let ce: i64 = fc2_scan_balanced_until(stream, cp, rb - 1, TOK_COMMA);
+            if ce > cp {
+                elem_count += 1;
             }
-            cp += 1;
-        }
-        if saw_tok {
-            elem_count += 1;
+            cp = ce + 1;
         }
         emit_indent(out, depth);
         if is_let_binding { fmx_str_push_cstr(out, "const "); }
