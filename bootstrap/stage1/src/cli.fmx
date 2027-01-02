@@ -442,10 +442,10 @@ fn parse_comptime_fuel_eq(arg: str) -> i64 using (FFI) {
     return -1;
 }
 
-fn enforce_all_checker_passes_or_stderr(toks: i64, src: i64, base_path: str, fuel_limit: i64, profile: i64, c_std: i64) -> bool using (FFI) {
+fn enforce_all_checker_passes_with_mods_or_stderr(toks: i64, src: i64, base_path: str, fuel_limit: i64, profile: i64, c_std: i64, mod_spans: i64) -> bool using (FFI) {
     while true {
         let diag: i64 = fmx_str_new();
-        let errs: i64 = check_module_with_profile_and_fuel(toks, src, base_path, diag, fuel_limit, profile, c_std);
+        let errs: i64 = check_module_with_profile_and_fuel_and_mods(toks, src, base_path, diag, fuel_limit, profile, c_std, mod_spans);
         if fmx_str_len(diag) > 0 {
             eprint_str_handle(diag);
         }
@@ -455,11 +455,17 @@ fn enforce_all_checker_passes_or_stderr(toks: i64, src: i64, base_path: str, fue
     return true;
 }
 
+fn enforce_all_checker_passes_or_stderr(toks: i64, src: i64, base_path: str, fuel_limit: i64, profile: i64, c_std: i64) -> bool using (FFI) {
+    return enforce_all_checker_passes_with_mods_or_stderr(toks, src, base_path, fuel_limit, profile, c_std, -1);
+}
+
 fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_limit: i64) -> i64 using (FFI) {
     while true {
     let entry_mod_h: i64 = fmx_str_new();
-    var src: i64 = load_source_with_entry_mod(in_path, entry_mod_h);
+    let mod_spans: i64 = fmx_ast_new();
+    var src: i64 = load_source_with_entry_mod_and_mods(in_path, entry_mod_h, mod_spans);
     if src < 0 {
+        fmx_ast_free(mod_spans);
         fmx_str_free(entry_mod_h);
         return -1;
     }
@@ -491,14 +497,18 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
             free_ctx(ctx);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_ast_free(mod_spans);
             fmx_str_free(entry_mod_h);
             return -2;
         }
         fmx_str_free(mdiag);
-        if !enforce_all_checker_passes_or_stderr(toks, src, in_path, fuel_limit, profile, c_std) {
+        var chk_mods: i64 = mod_spans;
+        if rw_src != src { chk_mods = -1; }
+        if !enforce_all_checker_passes_with_mods_or_stderr(toks, src, in_path, fuel_limit, profile, c_std, chk_mods) {
             free_ctx(ctx);
             fmx_ast_free(toks);
             fmx_str_free(src);
+            fmx_ast_free(mod_spans);
             fmx_str_free(entry_mod_h);
             return -2;
         }
@@ -511,6 +521,7 @@ fn compile_file_to_c_buf_with_fuel(in_path: str, profile: i64, c_std: i64, fuel_
 
     fmx_ast_free(toks);
     fmx_str_free(src);
+    fmx_ast_free(mod_spans);
     fmx_str_free(entry_mod_h);
     return out;
     }
@@ -2156,8 +2167,10 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
         return 2;
     }
 
-    let src: i64 = load_source_with_imports(in_path);
+    let mod_spans: i64 = fmx_ast_new();
+    let src: i64 = load_source_with_imports_and_mods(in_path, mod_spans);
     if src < 0 {
+        fmx_ast_free(mod_spans);
         return 3;
     }
 
@@ -2178,6 +2191,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
                     fmx_str_free(diag_out);
                     fmx_ast_free(toks);
                     fmx_str_free(src);
+                    fmx_ast_free(mod_spans);
                     eprintln_cstr("error: failed to convert diagnostic JSON to SARIF 2.1.0");
                     return 1;
                 }
@@ -2185,7 +2199,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
                 diag_out = sarif_out;
             }
         } else {
-            errs = check_module_with_path_and_fuel(toks, src, in_path, diag_out, fuel_limit);
+            errs = check_module_with_path_and_fuel_and_mods(toks, src, in_path, diag_out, fuel_limit, mod_spans);
         }
         if deny_unknown_attr {
             errs += enforce_unknown_vendor_attrs_or_stderr(toks, src, json_mode || json_contracts_mode || sarif_mode, diag_out);
@@ -2205,6 +2219,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     fmx_str_free(diag_out);
     fmx_ast_free(toks);
     fmx_str_free(src);
+    fmx_ast_free(mod_spans);
 
     if wr != 0 {
         return 4;

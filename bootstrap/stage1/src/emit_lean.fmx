@@ -2954,8 +2954,9 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                 if has_lean_sig {
                     let rtid: TypeId = fc2_fn_ret_type(v2mod, lean_fid);
                     if fc2_type_is_valid(v2mod, rtid) {
-                        let rtk: i64 = fmx_ast_tag(v2mod.types, rtid.idx);
-                        let rta: i64 = fmx_ast_a(v2mod.types, rtid.idx);
+                        let rtv: Fc2TypeView = fc2_type_view(v2mod, rtid);
+                        let rtk: i64 = rtv.kind;
+                        let rta: i64 = rtv.elem.idx;
                         if rtk == FC2_TY_PRIM {
                             let ric: i64 = lean_int_code_from_abi_prim(rta);
                             if ric > 0 {
@@ -3027,8 +3028,9 @@ fn abi_emit_lean_verify(amod: AbiModule, stream: i64, src: i64, ctx: i64, out: i
                     }
                     var p_recognized: bool = false;
                     if fc2_type_is_valid(v2mod, ptid) {
-                        let ptk: i64 = fmx_ast_tag(v2mod.types, ptid.idx);
-                        let pta: i64 = fmx_ast_a(v2mod.types, ptid.idx);
+                        let ptv: Fc2TypeView = fc2_type_view(v2mod, ptid);
+                        let ptk: i64 = ptv.kind;
+                        let pta: i64 = ptv.elem.idx;
                         if ptk == FC2_TY_SLICE {
                             all_params_pure = false;
                             fmx_ast_push(ptab, 3, pname, 0, 0);
