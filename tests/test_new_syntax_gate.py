@@ -728,6 +728,10 @@ class TestNewSyntaxGate(unittest.TestCase):
 
     def test_fc2_cursor_call_limits_and_ratchet(self) -> None:
         self.assertEqual(gate.check_fc2_cursor_limits(ROOT), [])
+        self.assertEqual(gate.check_fc2_reparse_limits(ROOT), [])
+        for rel_path in gate.FC2_CURSOR_CALL_LIMITS:
+            self.assertFalse(Path(rel_path).name.startswith("prescan"), rel_path)
+        self.assertEqual(len(gate.PRESCAN_CURSOR_CALL_LIMITS), 4)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             src_dir = root / "bootstrap" / "stage1" / "src"
@@ -744,6 +748,16 @@ class TestNewSyntaxGate(unittest.TestCase):
                 any("emit_c23_ir.fmx" in e and "exceeds frozen limit 1" in e for e in errs),
                 errs,
             )
+            (src_dir / "emit_c23_ir.fmx").write_text(
+                "fn g(t: i64, s: i64) { var m = fc2_module_new(); fc2_parse_expr_bin(m, t, s); }\n",
+                encoding="utf-8",
+            )
+            reparse_errs = gate.check_fc2_reparse_limits(
+                root=root,
+                reparse_limits={"bootstrap/stage1/src/emit_c23_ir.fmx": (0, 0)},
+            )
+            self.assertTrue(any("fc2_module_new" in e for e in reparse_errs), reparse_errs)
+            self.assertTrue(any("fc2_parse_expr_*" in e for e in reparse_errs), reparse_errs)
 
         base_source = SCRIPT_PATH.read_text(encoding="utf-8")
         raised = dict(gate.FC2_CURSOR_CALL_LIMITS)
@@ -753,6 +767,16 @@ class TestNewSyntaxGate(unittest.TestCase):
         self.assertTrue(
             any("FC2_CURSOR_CALL_LIMITS" in e and "hir_cfg.fmx" in e for e in ratchet_errs),
             ratchet_errs,
+        )
+
+        raised_reparse = dict(gate.FC2_REPARSE_LIMITS)
+        n_old, p_old = raised_reparse["bootstrap/stage1/src/hir_cfg.fmx"]
+        raised_reparse["bootstrap/stage1/src/hir_cfg.fmx"] = (n_old + 1, p_old)
+        with mock.patch.object(gate, "FC2_REPARSE_LIMITS", raised_reparse):
+            rp_ratchet_errs = gate.check_anti_laundering_ratchet(base_source)
+        self.assertTrue(
+            any("FC2_REPARSE_LIMITS[module_new]" in e and "hir_cfg.fmx" in e for e in rp_ratchet_errs),
+            rp_ratchet_errs,
         )
 
 

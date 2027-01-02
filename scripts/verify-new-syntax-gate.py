@@ -280,9 +280,9 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_intervals.fmx": 47,
 }
 
-# Frozen per-file `fc2_(is_|skip_|scan_)*` lexical cursor call baselines (#1227 Phase 2A).
-# Middle/backend passes may only decrease these counts as they migrate onto typed
-# F-Core IR views (Phases 2B-2D). Unlisted gated files + `hir_cfg.fmx` default to 0.
+# Passive anti-regression ceilings for non-prescan `fc2_(is_|skip_|scan_)*` cursor calls.
+# `prescan*.fmx` are tracked separately in `PRESCAN_CURSOR_CALL_LIMITS` because lexical
+# scanning is their primary job. Unlisted gated files default to 0.
 FC2_CURSOR_CALL_RE = re.compile(r"\bfc2_(?:is_|skip_|scan_)\w*\s*\(")
 FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/abi_ir.fmx": 85,
@@ -309,10 +309,48 @@ FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_const.fmx": 59,
     "bootstrap/stage1/src/ir_facts.fmx": 0,
     "bootstrap/stage1/src/ir_intervals.fmx": 2,
+}
+
+# Separate passive ceiling for frontend `prescan*.fmx` scanner modules.
+PRESCAN_CURSOR_CALL_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/prescan.fmx": 199,
     "bootstrap/stage1/src/prescan_bounds.fmx": 31,
     "bootstrap/stage1/src/prescan_generics.fmx": 149,
     "bootstrap/stage1/src/prescan_types.fmx": 431,
+}
+
+# Lightweight anti-regression caps on temporary re-parsing outside `fcore_v2.fmx`:
+# `(fc2_module_new, fc2_parse_expr_*)`. Prevents shifting cursor counts into hidden reparses.
+FC2_MODULE_NEW_RE = re.compile(r"\bfc2_module_new\s*\(")
+FC2_PARSE_EXPR_RE = re.compile(r"\bfc2_parse_expr_\w*\s*\(")
+FC2_REPARSE_LIMITS: dict[str, tuple[int, int]] = {
+    "bootstrap/stage1/src/abi_ir.fmx": (4, 1),
+    "bootstrap/stage1/src/checker.fmx": (5, 4),
+    "bootstrap/stage1/src/checker_caps.fmx": (4, 5),
+    "bootstrap/stage1/src/checker_effects.fmx": (12, 21),
+    "bootstrap/stage1/src/checker_lowlevel.fmx": (11, 12),
+    "bootstrap/stage1/src/checker_syntax.fmx": (13, 6),
+    "bootstrap/stage1/src/checker_types.fmx": (21, 33),
+    "bootstrap/stage1/src/checker_v2.fmx": (6, 11),
+    "bootstrap/stage1/src/emit_async.fmx": (2, 2),
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": (24, 21),
+    "bootstrap/stage1/src/emit_c23_ir.fmx": (1, 1),
+    "bootstrap/stage1/src/emit_c23_stmt.fmx": (32, 30),
+    "bootstrap/stage1/src/emit_c23_types.fmx": (9, 3),
+    "bootstrap/stage1/src/emit_expr.fmx": (17, 17),
+    "bootstrap/stage1/src/emit_expr_calls.fmx": (7, 8),
+    "bootstrap/stage1/src/emit_expr_contracts.fmx": (4, 7),
+    "bootstrap/stage1/src/emit_expr_infer.fmx": (10, 4),
+    "bootstrap/stage1/src/emit_expr_types.fmx": (13, 9),
+    "bootstrap/stage1/src/emit_lean.fmx": (1, 13),
+    "bootstrap/stage1/src/emit_tv.fmx": (16, 24),
+    "bootstrap/stage1/src/flatten_audit.fmx": (20, 29),
+    "bootstrap/stage1/src/hir_cfg.fmx": (1, 1),
+    "bootstrap/stage1/src/ir_closures.fmx": (6, 5),
+    "bootstrap/stage1/src/ir_const.fmx": (7, 4),
+    "bootstrap/stage1/src/ir_facts.fmx": (4, 4),
+    "bootstrap/stage1/src/ir_intervals.fmx": (2, 8),
+    "bootstrap/stage1/src/lowering.fmx": (1, 1),
 }
 
 # Frozen anti-laundering call-site limits for legacy token-scan wrapper helpers.
@@ -981,6 +1019,7 @@ def check_new_syntax_gate(
     errors.extend(check_anti_skinning_all_stage1(root))
     if limits is None:
         errors.extend(check_fc2_cursor_limits(root))
+        errors.extend(check_fc2_reparse_limits(root))
 
     return errors, measured
 
@@ -990,12 +1029,26 @@ def count_fc2_cursor_calls(source_text: str) -> int:
     return len(FC2_CURSOR_CALL_RE.findall(strip_comments_and_strings(source_text)))
 
 
+def count_fc2_reparse_calls(source_text: str) -> tuple[int, int]:
+    """Count `(fc2_module_new, fc2_parse_expr_*)` calls outside comments and strings."""
+    cleaned = strip_comments_and_strings(source_text)
+    return (
+        len(FC2_MODULE_NEW_RE.findall(cleaned)),
+        len(FC2_PARSE_EXPR_RE.findall(cleaned)),
+    )
+
+
 def check_fc2_cursor_limits(
     root: Path = ROOT,
     cursor_limits: dict[str, int] | None = None,
+    prescan_limits: dict[str, int] | None = None,
 ) -> list[str]:
-    """Enforce non-increasing downstream `fc2_(is_|skip_|scan_)*` cursor call ceilings (#1227)."""
-    active = FC2_CURSOR_CALL_LIMITS if cursor_limits is None else cursor_limits
+    """Enforce passive anti-regression ceilings on `fc2_(is_|skip_|scan_)*` calls."""
+    active = (
+        {**FC2_CURSOR_CALL_LIMITS, **(PRESCAN_CURSOR_CALL_LIMITS if prescan_limits is None else prescan_limits)}
+        if cursor_limits is None
+        else cursor_limits
+    )
     targets = set(discover_gated_files(root))
     hir_cfg = root / "bootstrap/stage1/src/hir_cfg.fmx"
     if hir_cfg.is_file():
@@ -1014,6 +1067,41 @@ def check_fc2_cursor_limits(
                 f"{rel_path}: `fc2_(is_|skip_|scan_)*` cursor call count {actual} exceeds "
                 f"frozen limit {max_allowed} (+{delta}). Consume typed F-Core IR views "
                 "instead of adding downstream lexical cursor calls (#1227)."
+            )
+    return errors
+
+
+def check_fc2_reparse_limits(
+    root: Path = ROOT,
+    reparse_limits: dict[str, tuple[int, int]] | None = None,
+) -> list[str]:
+    """Enforce passive anti-regression ceilings on `fc2_module_new` / `fc2_parse_expr_*` outside `fcore_v2.fmx`."""
+    active = FC2_REPARSE_LIMITS if reparse_limits is None else reparse_limits
+    src_dir = root / "bootstrap" / "stage1" / "src"
+    targets: set[str] = set(active.keys())
+    if src_dir.is_dir():
+        for path in sorted(src_dir.glob("*.fmx")):
+            if path.name == "fcore_v2.fmx":
+                continue
+            targets.add(path.relative_to(root).as_posix())
+    errors: list[str] = []
+    for rel_path in sorted(targets):
+        if rel_path == "bootstrap/stage1/src/fcore_v2.fmx":
+            continue
+        full_path = root / rel_path
+        if not full_path.is_file():
+            continue
+        actual_new, actual_parse = count_fc2_reparse_calls(full_path.read_text(encoding="utf-8"))
+        max_new, max_parse = active.get(rel_path, (0, 0))
+        if actual_new > max_new:
+            errors.append(
+                f"{rel_path}: `fc2_module_new` count {actual_new} exceeds "
+                f"FC2_REPARSE_LIMITS ceiling {max_new} (+{actual_new - max_new})."
+            )
+        if actual_parse > max_parse:
+            errors.append(
+                f"{rel_path}: `fc2_parse_expr_*` count {actual_parse} exceeds "
+                f"FC2_REPARSE_LIMITS ceiling {max_parse} (+{actual_parse - max_parse})."
             )
     return errors
 
@@ -1265,10 +1353,39 @@ def check_anti_laundering_ratchet(
                     f"from {base_val} to {head_val} (+{head_val - base_val})."
                 )
         for rel_path, base_val in sorted(base_cursors.items()):
-            if rel_path not in FC2_CURSOR_CALL_LIMITS and int(base_val) > 0:
+            if (
+                rel_path not in FC2_CURSOR_CALL_LIMITS
+                and rel_path not in PRESCAN_CURSOR_CALL_LIMITS
+                and int(base_val) > 0
+            ):
                 errors.append(
                     f"RATCHET VIOLATION: {rel_path} was removed from FC2_CURSOR_CALL_LIMITS "
                     f"while holding non-zero limit {base_val}."
+                )
+
+    base_prescan = _extract_dict_literal(base_source, "PRESCAN_CURSOR_CALL_LIMITS")
+    if base_prescan is not None:
+        for rel_path, head_val in sorted(PRESCAN_CURSOR_CALL_LIMITS.items()):
+            base_val = int(base_prescan.get(rel_path, 0))
+            if head_val > base_val:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised PRESCAN_CURSOR_CALL_LIMITS "
+                    f"from {base_val} to {head_val} (+{head_val - base_val})."
+                )
+
+    base_reparse = _extract_dict_literal(base_source, "FC2_REPARSE_LIMITS")
+    if base_reparse is not None:
+        for rel_path, (head_new, head_parse) in sorted(FC2_REPARSE_LIMITS.items()):
+            base_new, base_parse = base_reparse.get(rel_path, (0, 0))
+            if int(head_new) > int(base_new):
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised FC2_REPARSE_LIMITS[module_new] "
+                    f"from {base_new} to {head_new} (+{int(head_new) - int(base_new)})."
+                )
+            if int(head_parse) > int(base_parse):
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised FC2_REPARSE_LIMITS[parse_expr] "
+                    f"from {base_parse} to {head_parse} (+{int(head_parse) - int(base_parse)})."
                 )
 
     base_legacy = _extract_dict_literal(base_source, "LEGACY_WRAPPER_CALL_LIMITS")

@@ -718,14 +718,14 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | :--- | :--- | :--- |
 | `E00xx` | Lexer (`fermix-syntax`) | Invalid character, unterminated string/comment, or malformed numeric/escape literal |
 | `E01xx` | Parser (`fermix-syntax`) | Syntax error, unexpected token, missing delimiter/semicolon, or malformed declaration/clause |
-| `E0101` | Parser (`fermix-syntax`) | Expected token / syntax error (e.g. missing `;` after statement) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
+| `E0101` | Parser (`fermix-syntax`) | Expected token / syntax error (e.g. missing `;` after statement) *(Stage-1 partial; full Stage-0 parity tracked before 1.0 freeze)* |
 | `E04xx` | Comptime (`fermix-comptime`) | Compile-time evaluation error (fuel/recursion limit exceeded, invalid comptime operation, or monomorphization failure) |
 | `E0401` | Comptime (`fermix-comptime` / Stage-1) | Compile-time evaluation fuel budget exhausted (configurable via `--comptime-fuel=<N>`) |
 | `E0402` | Comptime (`fermix-comptime` / `fermix-check`) | Invalid `@fields[T]` compile-time field-introspection target (unknown, non-`struct`, generic, or opaque `resilient struct` type) or `@fields`/descriptor used outside a `comptime for` field-introspection loop |
 
 ### Static Checker Codes (`fermix-check`)
 
-> **Stage-1 Parity Note:** Diagnostics `E0101`, `E2003`, `E3006`, `E3007`, and `E3008` are currently emitted by Stage-0 only and are tracked for Stage-1 parity prior to the 1.0 GA freeze.
+> **Stage-1 Parity Note:** Diagnostics `E0101`, `E2003`, `E3006`, `E3007`, and `E3008` are currently **Stage-1 partial** (emitted in Stage-1 for core cases, with full coverage tracked prior to the 1.0 GA freeze).
 
 | Code | Category | Meaning |
 | :--- | :--- | :--- |
@@ -744,7 +744,7 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E1016` | Edition | Unsupported `--edition` or `[package].edition` value (supported set defined in `ssot/manifest.json`) |
 | `E2001` | Effects | Missing required `using(...)` capability (including escaping `sink fn` capture boxing `Alloc` and contravariant `Drop`/closure/`dyn Interface` checks) |
 | `E2002` | Errors | Unhandled fallible value (`! E`) discarded |
-| `E2003` | Errors | Invalid `?` error propagation in non-fallible or incompatible function *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
+| `E2003` | Errors | Invalid `?` error propagation in non-fallible or incompatible function *(Stage-1 partial; full Stage-0 parity tracked before 1.0 freeze)* |
 | `E2004` | Effects | Calling `extern "C"` without `using(FFI)` capability |
 | `E2005` | Resource Safety | Discarded `@must_use` return value |
 | `E2006` | Effects | Unscoped `raw { ... }` block or unknown raw capability in `raw(...)` (ADR-09, ADR-11) |
@@ -756,9 +756,9 @@ All Fermix frontend tools emit diagnostics in both human-readable form and deter
 | `E3003` | Bounds | Invalid buffer operation, static out-of-bounds index, invalid bitfield range/constant, or non-positive `loop(max = N)` bound |
 | `E3004` | Contracts | `where` contract statically proven `Violated` or `@no_recursion` call-graph cycle detected |
 | `E3005` | Exhaustiveness | Non-exhaustive `match` on enum or `bool` |
-| `E3006` | Interfaces | `impl Interface for Type` missing required method or mismatched signature *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
-| `E3007` | Contracts | `where static requires` / `static ensures` could not be statically proven (`Unknown`) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
-| `E3008` | Generics | Definition-site generic bound violation (method/interface not guaranteed by `where T: ...`) *(Stage-0 only; tracked for Stage-1 parity before 1.0 freeze)* |
+| `E3006` | Interfaces | `impl Interface for Type` missing required method or mismatched signature *(Stage-1 partial; full Stage-0 parity tracked before 1.0 freeze)* |
+| `E3007` | Contracts | `where static requires` / `static ensures` could not be statically proven (`Unknown`) *(Stage-1 partial; full Stage-0 parity tracked before 1.0 freeze)* |
+| `E3008` | Generics | Definition-site generic bound violation (method/interface not guaranteed by `where T: ...`) *(Stage-1 partial; full Stage-0 parity tracked before 1.0 freeze)* |
 | `E4001` | ABI Boundary | Passing or returning a `resilient struct` or non-`frozen` `struct` by value across C ABI |
 | `E4002` | Verification / Purity | Ghost / observe purity violation (`ghost` or `observe` code mutated runtime state, used `raw(...)`, or called a non-pure/FFI function) |
 | `E5001` | Concurrency | Non-Send value transferred across thread boundary (ADR-12) |
