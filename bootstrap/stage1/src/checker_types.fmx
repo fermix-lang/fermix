@@ -348,6 +348,7 @@ fn mvs_has_special_param_mode(mode_arr: i64, n_mode: i64, toks: i64, src: i64, c
 
 fn check_call_inout_args(
     v2: FcoreV2Module,
+    inout em: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -363,7 +364,6 @@ fn check_call_inout_args(
     let rparen_end: i64 = ct_group_end_paren(toks, lparen_pos);
     let inout_list: i64 = fmx_ast_new();
     let read_list: i64 = fmx_ast_new();
-    var em: FcoreV2Module = fc2_module_new();
     var errs: i64 = 0;
     var inout_head: i64 = -1;
     var read_head: i64 = -1;
@@ -577,7 +577,7 @@ fn check_call_inout_args(
                             if sub_lp + 1 < arg_end && ct_group_end_paren(toks, sub_lp) <= sub_lp {
                                 sub_lp = ct_group_end_bracket(toks, sub_lp + 1);
                             }
-                            errs += check_call_inout_args(v2, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
+                            errs += check_call_inout_args(v2, inout em, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
                             sq = sub_end;
                             continue;
                         }
@@ -599,7 +599,7 @@ fn check_call_inout_args(
                         if sub_lp + 1 < arg_end && ct_group_end_paren(toks, sub_lp) <= sub_lp {
                             sub_lp = ct_group_end_bracket(toks, sub_lp + 1);
                         }
-                        errs += check_call_inout_args(v2, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
+                        errs += check_call_inout_args(v2, inout em, toks, src, diag_out, sq, sub_lp, fn_pos, ctx, env, var_head, mode_arr, n_mode);
                         // Continue scanning inside nested call's arguments for reads that may alias outer `inout` args
                         sq = sub_lp + 1;
                         continue;
@@ -648,7 +648,6 @@ fn check_call_inout_args(
         io_cur = fmx_ast_c(inout_list, io_cur);
     }
 
-    fc2_module_free(em);
     fmx_ast_free(read_list);
     fmx_ast_free(inout_list);
     return errs;
@@ -882,7 +881,7 @@ fn check_mvs_expr_span(
             }
             let call_end: i64 = ct_group_end_paren(toks, call_lp);
             if call_lp < end_p && call_end > call_lp {
-                errs += check_call_inout_args(v2, toks, src, diag_out, p, call_lp, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
+                errs += check_call_inout_args(v2, inout bm, toks, src, diag_out, p, call_lp, fn_pos, ctx, env, cur_head, mode_arr, n_mode);
                 p = call_end;
                 continue;
             }
@@ -1079,6 +1078,7 @@ fn check_mvs_immutability_and_aliasing(v2: FcoreV2Module, toks: i64, src: i64, d
     var errs: i64 = 0;
     let mode_arr: i64 = fmx_ast_new();
     let n_mode: i64 = mvs_build_special_param_modes(v2, ctx, toks, src, mode_arr);
+    var bm: FcoreV2Module = fc2_module_new();
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
         let name_pos: i64 = fc2_fn_hdr_name(v2, hi);
@@ -1089,17 +1089,16 @@ fn check_mvs_immutability_and_aliasing(v2: FcoreV2Module, toks: i64, src: i64, d
             if body_end > p + 1 {
                 let env: i64 = fmx_ast_new();
                 let param_head: i64 = bind_fn_params(toks, src, lparen_pos, env);
-                var bm: FcoreV2Module = fc2_module_new();
                 let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, p + 1, body_end - 1);
                 errs += check_mvs_mod_block(v2, inout bm, root_blk, toks, src, diag_out, name_pos, ctx, env, param_head, mode_arr, n_mode);
-                fc2_module_free(bm);
                 fmx_ast_free(env);
             }
         }
         hi += 1;
     }
     fmx_ast_free(mode_arr);
-    errs += check_subscript_borrow_safety(v2, toks, src, diag_out, ctx);
+    errs += check_subscript_borrow_safety(v2, inout bm, toks, src, diag_out, ctx);
+    fc2_module_free(bm);
     return errs;
 }
 
@@ -1385,7 +1384,7 @@ fn check_subscript_borrow_mod_block(
     return errs;
 }
 
-fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
+fn check_subscript_borrow_safety(v2: FcoreV2Module, inout bm: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     if ctx < 0 {
         return 0;
     }
@@ -1405,10 +1404,8 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                     let ty_env: i64 = fmx_ast_new();
                     let mut_env: i64 = fmx_ast_new();
                     let param_head: i64 = sub_bind_fn_params(toks, src, lparen_pos, -1, ty_env, mut_env);
-                    var bm: FcoreV2Module = fc2_module_new();
                     let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, bp + 1, body_end - 1);
                     errs += check_subscript_borrow_mod_block(inout bm, root_blk, toks, src, diag_out, name_pos, ctx, ty_env, mut_env, param_head);
-                    fc2_module_free(bm);
                     fmx_ast_free(ty_env);
                     fmx_ast_free(mut_env);
                 }
@@ -1431,10 +1428,8 @@ fn check_subscript_borrow_safety(v2: FcoreV2Module, toks: i64, src: i64, diag_ou
                             let ty_env: i64 = fmx_ast_new();
                             let mut_env: i64 = fmx_ast_new();
                             let param_head: i64 = sub_bind_fn_params(toks, src, lparen_pos, cur_impl_tp, ty_env, mut_env);
-                            var bm: FcoreV2Module = fc2_module_new();
                             let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, bp + 1, body_end - 1);
                             errs += check_subscript_borrow_mod_block(inout bm, root_blk, toks, src, diag_out, mname, ctx, ty_env, mut_env, param_head);
-                            fc2_module_free(bm);
                             fmx_ast_free(ty_env);
                             fmx_ast_free(mut_env);
                         }
@@ -1558,11 +1553,10 @@ fn resolve_place_type_ir(
     return -1;
 }
 
-fn resolve_place_type_pos(ctx: i64, toks: i64, src: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
+fn resolve_place_type_pos(inout m: FcoreV2Module, ctx: i64, toks: i64, src: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
     if start >= end {
         return -1;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
@@ -1571,7 +1565,6 @@ fn resolve_place_type_pos(ctx: i64, toks: i64, src: i64, tenv: i64, thead: i64, 
     if np == end && root_id >= 0 {
         res = resolve_place_type_ir(m, ctx, toks, src, tenv, thead, expr_id_new(root_id), 0);
     }
-    fc2_module_free(m);
     return res;
 }
 
@@ -1753,6 +1746,7 @@ fn check_expr_ir_expected_nty(
 }
 
 fn check_expr_expected_nty(
+    inout m: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -1772,7 +1766,6 @@ fn check_expr_expected_nty(
     if start >= end {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
@@ -1781,19 +1774,18 @@ fn check_expr_expected_nty(
     if np == end && root_id >= 0 {
         errs = check_expr_ir_expected_nty(m, toks, src, diag_out, ctx, tenv, thead, fn_pos, start, expr_id_new(root_id), end, exp_nty);
     }
-    fc2_module_free(m);
     return errs;
 }
 
 // Validate that every `lhs orelse rhs` expression has an Option-shaped enum LHS
 // (exactly two variants: unit `None` and single-field tuple `Some(T)`).
 fn co_check_orelse_span(
+    inout em: FcoreV2Module,
     toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64,
     tenv: i64, thead: i64,
     start: i64, end: i64
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var em: FcoreV2Module = fc2_module_new();
     em.default_i64_tid = type_id_new(0);
     em.default_bool_tid = type_id_new(1);
     var p: i64 = start;
@@ -1853,12 +1845,11 @@ fn co_check_orelse_span(
         }
         p += 1;
     }
-    fc2_module_free(em);
     return errs;
 }
 
 fn co_check_orelse_stmt(
-    st: FcoreV2Module,
+    inout st: FcoreV2Module,
     sid: i64,
     toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64,
     tenv: i64, inout thead: i64
@@ -1876,40 +1867,41 @@ fn co_check_orelse_stmt(
             thead = fmx_ast_push(tenv, p0, p1, 0, thead);
         }
         if a1 != 0 && p2 >= 0 && a0 > p2 {
-            errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p2, a0);
+            errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p2, a0);
         }
     } else if sk == FC2_STMT_IF {
-        errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
-        errs += co_check_orelse_block(st, p2, toks, src, diag_out, ctx, fn_pos, tenv, thead);
+        errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
+        errs += co_check_orelse_block(inout st, p2, toks, src, diag_out, ctx, fn_pos, tenv, thead);
         if a0 >= 0 {
-            errs += co_check_orelse_block(st, a0, toks, src, diag_out, ctx, fn_pos, tenv, thead);
+            errs += co_check_orelse_block(inout st, a0, toks, src, diag_out, ctx, fn_pos, tenv, thead);
         }
         if a1 >= 0 {
             var ehead: i64 = thead;
-            errs += co_check_orelse_stmt(st, a1, toks, src, diag_out, ctx, fn_pos, tenv, inout ehead);
+            errs += co_check_orelse_stmt(inout st, a1, toks, src, diag_out, ctx, fn_pos, tenv, inout ehead);
         }
     } else if sk == FC2_STMT_WHILE {
-        errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
-        errs += co_check_orelse_block(st, p2, toks, src, diag_out, ctx, fn_pos, tenv, thead);
+        errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
+        errs += co_check_orelse_block(inout st, p2, toks, src, diag_out, ctx, fn_pos, tenv, thead);
     } else if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
-        errs += co_check_orelse_block(st, p0, toks, src, diag_out, ctx, fn_pos, tenv, thead);
+        errs += co_check_orelse_block(inout st, p0, toks, src, diag_out, ctx, fn_pos, tenv, thead);
     } else if sk == FC2_STMT_MATCH_STMT {
-        errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
+        errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
         var ai: i64 = 0;
         while ai < a0 {
-            errs += co_check_orelse_block(st, fc2_match_arm_body(st, p2 + ai), toks, src, diag_out, ctx, fn_pos, tenv, thead);
+            let arm_body: i64 = fc2_match_arm_body(st, p2 + ai);
+            errs += co_check_orelse_block(inout st, arm_body, toks, src, diag_out, ctx, fn_pos, tenv, thead);
             ai += 1;
         }
     } else if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
-        errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p1, p2);
+        errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p1, p2);
     } else if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
-        errs += co_check_orelse_span(toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
+        errs += co_check_orelse_span(inout st, toks, src, diag_out, ctx, fn_pos, tenv, thead, p0, p1);
     }
     return errs;
 }
 
 fn co_check_orelse_block(
-    st: FcoreV2Module,
+    inout st: FcoreV2Module,
     blk_id: i64,
     toks: i64, src: i64, diag_out: i64, ctx: i64, fn_pos: i64,
     tenv: i64, init_thead: i64
@@ -1920,7 +1912,8 @@ fn co_check_orelse_block(
     let cnt: i64 = fc2_mod_block_count(st, blk_id);
     var bi: i64 = 0;
     while bi < cnt {
-        errs += co_check_orelse_stmt(st, fc2_mod_block_item(st, blk_id, bi), toks, src, diag_out, ctx, fn_pos, tenv, inout thead);
+        let item_sid: i64 = fc2_mod_block_item(st, blk_id, bi);
+        errs += co_check_orelse_stmt(inout st, item_sid, toks, src, diag_out, ctx, fn_pos, tenv, inout thead);
         bi += 1;
     }
     return errs;
@@ -1928,6 +1921,9 @@ fn co_check_orelse_block(
 
 fn check_orelse_option_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
+    var st: FcoreV2Module = fc2_module_new();
+    st.default_i64_tid = type_id_new(0);
+    st.default_bool_tid = type_id_new(1);
     let tenv: i64 = fmx_ast_new();
     var hi: i64 = 0;
     while hi < v2.n_fn_hdrs {
@@ -1936,7 +1932,6 @@ fn check_orelse_option_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
         let body_lb: i64 = fc2_fn_hdr_body_pos(v2, hi);
         if fn_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
             let body_rb: i64 = fc2_fn_hdr_body_end(v2, hi);
-            var st: FcoreV2Module = fc2_module_new();
             var thead: i64 = -1;
             if lp >= 0 {
                 let prp: i64 = ct_group_end_paren(toks, lp);
@@ -1957,11 +1952,11 @@ fn check_orelse_option_types(v2: FcoreV2Module, toks: i64, src: i64, diag_out: i
                 }
             }
             let root_blk: i64 = fc2_lower_mod_block(inout st, toks, src, body_lb + 1, body_rb - 1);
-            errs += co_check_orelse_block(st, root_blk, toks, src, diag_out, ctx, fn_pos, tenv, thead);
-            fc2_module_free(st);
+            errs += co_check_orelse_block(inout st, root_blk, toks, src, diag_out, ctx, fn_pos, tenv, thead);
         }
         hi += 1;
     }
+    fc2_module_free(st);
     fmx_ast_free(tenv);
     return errs;
 }
@@ -2006,7 +2001,7 @@ fn call_type_kind_label(cty: i64, out: i64) using (FFI) {
 }
 
 fn cty_infer_call_expr_ir(
-    m: FcoreV2Module,
+    inout m: FcoreV2Module,
     toks: i64, src: i64, ctx: i64,
     tenv: i64, thead: i64,
     eid: ExprId,
@@ -2028,15 +2023,18 @@ fn cty_infer_call_expr_ir(
     if op == FC2_EXPR_UNOP {
         if aux == TOK_BANG { return CTY_BOOL; }
         if aux == TOK_MINUS || aux == TOK_TILDE {
-            return cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), raw_start, raw_end, depth + 1);
+            let lhs_eid: ExprId = fc2_expr_lhs(m, eid);
+            return cty_infer_call_expr_ir(inout m, toks, src, ctx, tenv, thead, lhs_eid, raw_start, raw_end, depth + 1);
         }
         return CTY_UNKNOWN;
     }
     if op == FC2_EXPR_BINOP {
         if is_cmp_or_logic_binop(aux) { return CTY_BOOL; }
         if is_arith_or_bit_binop(aux) {
-            let lty: i64 = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_lhs(m, eid), raw_start, raw_end, depth + 1);
-            let rty: i64 = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, fc2_expr_rhs(m, eid), raw_start, raw_end, depth + 1);
+            let lhs_eid: ExprId = fc2_expr_lhs(m, eid);
+            let rhs_eid: ExprId = fc2_expr_rhs(m, eid);
+            let lty: i64 = cty_infer_call_expr_ir(inout m, toks, src, ctx, tenv, thead, lhs_eid, raw_start, raw_end, depth + 1);
+            let rty: i64 = cty_infer_call_expr_ir(inout m, toks, src, ctx, tenv, thead, rhs_eid, raw_start, raw_end, depth + 1);
             if lty == CTY_FLOAT || rty == CTY_FLOAT { return CTY_FLOAT; }
             if lty == CTY_INT && (rty == CTY_INT || rty == CTY_UNKNOWN) { return CTY_INT; }
             if rty == CTY_INT && lty == CTY_UNKNOWN { return CTY_INT; }
@@ -2052,7 +2050,7 @@ fn cty_infer_call_expr_ir(
     }
     if op == FC2_EXPR_IDENT || op == FC2_EXPR_LOAD_REF {
         if depth == 0 && parse_place_end(toks, raw_start, raw_end) == raw_end {
-            let tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, raw_start, raw_end);
+            let tp: i64 = resolve_place_type_pos(inout m, ctx, toks, src, tenv, thead, raw_start, raw_end);
             if tp >= 0 {
                 return classify_call_type_kind(toks, src, tp);
             }
@@ -2067,7 +2065,7 @@ fn cty_infer_call_expr_ir(
     return CTY_UNKNOWN;
 }
 
-fn infer_call_expr_ty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_start: i64, raw_end: i64) -> i64 using (FFI) {
+fn infer_call_expr_ty(inout m: FcoreV2Module, toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_start: i64, raw_end: i64) -> i64 using (FFI) {
     let start: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
     let end: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
     if start >= end {
@@ -2076,20 +2074,19 @@ fn infer_call_expr_ty(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, raw_
     if cty_is_kw(toks, src, start, "if") || cty_is_kw(toks, src, start, "match") || cty_is_kw(toks, src, start, "loop") || cty_is_kw(toks, src, start, "while") || cty_is_kw(toks, src, start, "for") {
         return CTY_UNKNOWN;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, toks, src, start, end, 0, inout root_id, 0, 0);
     var res: i64 = CTY_UNKNOWN;
     if np == end && root_id >= 0 {
-        res = cty_infer_call_expr_ir(m, toks, src, ctx, tenv, thead, expr_id_new(root_id), start, end, 0);
+        res = cty_infer_call_expr_ir(inout m, toks, src, ctx, tenv, thead, expr_id_new(root_id), start, end, 0);
     }
-    fc2_module_free(m);
     return res;
 }
 
 fn check_expr_expected_ty_labeled(
+    inout v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2106,7 +2103,7 @@ fn check_expr_expected_ty_labeled(
     if exp_cty == CTY_UNKNOWN {
         return 0;
     }
-    let act_cty: i64 = infer_call_expr_ty(toks, src, ctx, tenv, thead, raw_start, raw_end);
+    let act_cty: i64 = infer_call_expr_ty(inout v2, toks, src, ctx, tenv, thead, raw_start, raw_end);
     if act_cty == CTY_UNKNOWN || act_cty == exp_cty {
         return 0;
     }
@@ -2122,6 +2119,7 @@ fn check_expr_expected_ty_labeled(
 }
 
 fn check_expr_expected_call_ty(
+    inout v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2134,7 +2132,7 @@ fn check_expr_expected_call_ty(
     param_tp: i64
 ) -> i64 using (FFI) {
     return check_expr_expected_ty_labeled(
-        toks, src, diag_out, ctx, tenv, thead, fn_pos, raw_start, raw_end, param_tp,
+        inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, raw_start, raw_end, param_tp,
         "argument type mismatch in function call"
     );
 }
@@ -2231,7 +2229,7 @@ fn ct_v2_has_callee_decl(v2: FcoreV2Module, toks: i64, src: i64, name_pos: i64) 
 }
 
 fn check_narrow_calls_in_range(
-    v2: FcoreV2Module,
+    inout v2: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2243,7 +2241,6 @@ fn check_narrow_calls_in_range(
     end: i64
 ) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var em: FcoreV2Module = fc2_module_new();
     var p: i64 = start;
     while p < end {
         if p > 0 && cty_ident_eq(toks, src, p - 1, "@") && cty_is_kw(toks, src, p, "asm") && p + 1 < end && cty_ident_eq(toks, src, p + 1, "(") {
@@ -2276,10 +2273,10 @@ fn check_narrow_calls_in_range(
         }
         if p + 1 < end && !is_non_call_kw(toks, src, p) {
             var ce_eid: i64 = -1;
-            let _ce_ep: i64 = fc2_parse_expr_primary(inout em, toks, src, p, end, -1, inout ce_eid, 0);
+            let _ce_ep: i64 = fc2_parse_expr_primary(inout v2, toks, src, p, end, -1, inout ce_eid, 0);
             let lparen: i64 = p + 1;
             let rparen_end: i64 = ct_group_end_paren(toks, lparen);
-            if ce_eid >= 0 && fc2_expr_op(em, expr_id_new(ce_eid)) == FC2_EXPR_CALL && rparen_end > lparen {
+            if ce_eid >= 0 && fc2_expr_op(v2, expr_id_new(ce_eid)) == FC2_EXPR_CALL && rparen_end > lparen {
                 let prev_is_qual: bool = p > 0 && (fc2_is_dot_at(toks, p - 1) || fc2_is_colon_at(toks, p - 1) || fc2_is_at_at(toks, p - 1));
                 let is_local: bool = ct_env_contains(tenv, src, thead, fmx_ast_a(toks, p), fmx_ast_b(toks, p));
                 if !prev_is_qual && !is_local {
@@ -2312,13 +2309,13 @@ fn check_narrow_calls_in_range(
                                 expr_start += 1;
                             }
                             let param_tp: i64 = ctx_find_fn_param_type(ctx, toks, src, p, arg_idx);
-                            let call_ty_errs: i64 = check_expr_expected_call_ty(toks, src, diag_out, ctx, tenv, thead, fn_pos, expr_start, arg_end, param_tp);
+                            let call_ty_errs: i64 = check_expr_expected_call_ty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, expr_start, arg_end, param_tp);
                             if call_ty_errs > 0 {
                                 errs += call_ty_errs;
                             } else {
                                 let exp_nty: i64 = classify_int_type(toks, src, param_tp);
                                 if exp_nty != NTY_UNKNOWN {
-                                    errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, expr_start, arg_end, exp_nty);
+                                    errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, expr_start, arg_end, exp_nty);
                                 }
                             }
                         }
@@ -2326,22 +2323,22 @@ fn check_narrow_calls_in_range(
                         q = arg_end + 1;
                     }
                 }
-            } else if ce_eid >= 0 && fc2_expr_op(em, expr_id_new(ce_eid)) == FC2_EXPR_STRUCT_LIT {
+            } else if ce_eid >= 0 && fc2_expr_op(v2, expr_id_new(ce_eid)) == FC2_EXPR_STRUCT_LIT {
                 let sl_eid: ExprId = expr_id_new(ce_eid);
-                let struct_tok: i64 = fc2_expr_aux(em, sl_eid);
-                let f_start: i64 = fc2_struct_lit_field_start(em, sl_eid);
-                let f_cnt: i64 = fc2_struct_lit_field_count(em, sl_eid);
+                let struct_tok: i64 = fc2_expr_aux(v2, sl_eid);
+                let f_start: i64 = fc2_struct_lit_field_start(v2, sl_eid);
+                let f_cnt: i64 = fc2_struct_lit_field_count(v2, sl_eid);
                 if f_start >= 0 && f_cnt > 0 {
                     var fi: i64 = 0;
                     while fi < f_cnt {
                         let fidx: i64 = f_start + fi;
-                        if !fc2_struct_lit_field_is_spread(em, fidx) {
-                            let fname_pos: i64 = fc2_struct_lit_field_name_pos(em, fidx);
-                            let fval_eid: ExprId = fc2_struct_lit_field_val_expr(em, fidx);
+                        if !fc2_struct_lit_field_is_spread(v2, fidx) {
+                            let fname_pos: i64 = fc2_struct_lit_field_name_pos(v2, fidx);
+                            let fval_eid: ExprId = fc2_struct_lit_field_val_expr(v2, fidx);
                             let f_tp: i64 = find_struct_field_type_pos(ctx, toks, src, struct_tok, fname_pos);
                             let f_nty: i64 = classify_int_type(toks, src, f_tp);
                             if f_nty != NTY_UNKNOWN && expr_id_is_valid(fval_eid) {
-                                errs += check_expr_ir_expected_nty(em, toks, src, diag_out, ctx, tenv, thead, fn_pos, fname_pos, fval_eid, end, f_nty);
+                                errs += check_expr_ir_expected_nty(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, fname_pos, fval_eid, end, f_nty);
                             }
                         }
                         fi += 1;
@@ -2351,13 +2348,11 @@ fn check_narrow_calls_in_range(
         }
         p += 1;
     }
-    fc2_module_free(em);
     return errs;
 }
 
-fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_head: i64) -> i64 using (FFI) {
+fn bind_narrow_fn_params(inout pm: FcoreV2Module, toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_head: i64) -> i64 using (FFI) {
     let rparen_end: i64 = ct_group_end_paren(toks, lparen_pos);
-    var pm: FcoreV2Module = fc2_module_new();
     var head: i64 = base_head;
     var p: i64 = lparen_pos + 1;
     while p < rparen_end - 1 {
@@ -2379,7 +2374,6 @@ fn bind_narrow_fn_params(toks: i64, src: i64, lparen_pos: i64, tenv: i64, base_h
         }
         p = ct_skip_to_comma_pb(toks, p, rparen_end - 1) + 1;
     }
-    fc2_module_free(pm);
     return head;
 }
 
@@ -2499,9 +2493,10 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_LET {
         if a1 != 0 && a0 > p2 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0);
             if p1 >= 0 {
                 let let_ty_errs: i64 = check_expr_expected_ty_labeled(
+                    inout v2,
                     toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, p1,
                     "type mismatch in variable binding"
                 );
@@ -2510,7 +2505,7 @@ fn ct_check_narrow_mod_stmt(
                 } else {
                     let exp_nty: i64 = classify_int_type(toks, src, p1);
                     if exp_nty != NTY_UNKNOWN {
-                        errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, exp_nty);
+                        errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p2, a0, exp_nty);
                     }
                 }
             } else {
@@ -2522,16 +2517,16 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_RETURN {
         if a0 == 0 && p1 > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
             if ret_nty != NTY_UNKNOWN {
-                errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1, ret_nty);
+                errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1, ret_nty);
             }
         }
         return errs;
     }
     if sk == FC2_STMT_IF {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
         if a0 >= 0 {
@@ -2545,7 +2540,7 @@ fn ct_check_narrow_mod_stmt(
     }
     if sk == FC2_STMT_WHILE {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, ret_nty, tenv, thead, in_pat_scope);
     }
@@ -2556,16 +2551,16 @@ fn ct_check_narrow_mod_stmt(
         if a2 == 2 || a2 == 3 {
             let hi_end: i64 = ct_skip_to_lbrace(toks, a1, block_end);
             if hi_end > p1 {
-                errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, hi_end);
+                errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, hi_end);
             }
         } else if a1 > a0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, a0, a1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, a0, a1);
         }
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, ret_nty, tenv, thead, true);
     }
     if sk == FC2_STMT_MATCH_STMT {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         var ai: i64 = 0;
         while ai < a0 {
@@ -2578,21 +2573,21 @@ fn ct_check_narrow_mod_stmt(
     if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
         let pe: i64 = p1 - 1;
         if pe > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, pe);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, pe);
         }
         if p2 > p1 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2);
         }
-        let target_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, pe);
+        let target_tp: i64 = resolve_place_type_pos(inout v2, ctx, toks, src, tenv, thead, p0, pe);
         let exp_nty: i64 = classify_int_type(toks, src, target_tp);
         if exp_nty != NTY_UNKNOWN && p2 > p1 {
-            errs += check_expr_expected_nty(toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2, exp_nty);
+            errs += check_expr_expected_nty(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p1, p2, exp_nty);
         }
         return errs;
     }
     if sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
         if p1 > p0 {
-            errs += check_narrow_calls_in_range(v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
+            errs += check_narrow_calls_in_range(inout v2, toks, src, diag_out, ctx, tenv, thead, fn_pos, p0, p1);
         }
         return errs;
     }
@@ -2665,7 +2660,7 @@ fn check_narrow_int_types(inout v2: FcoreV2Module, toks: i64, src: i64, diag_out
                     ret_nty = classify_int_type(toks, src, after_p + 1);
                 }
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-                let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
+                let phead: i64 = bind_narrow_fn_params(inout v2, toks, src, lparen_pos, base_tenv, base_head);
                 let blk_id: i64 = fc2_lower_mod_block(inout v2, toks, src, cur + 1, body_end - 1);
                 errs += ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, blk_id, body_end, name_pos, ret_nty, base_tenv, phead, false);
             }
@@ -2737,20 +2732,19 @@ fn resolve_match_scrutinee_tp(
         }
     }
     // Variable, parameter, const, struct field, or array element
-    let pt: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, s, e);
+    let pt: i64 = resolve_place_type_pos(inout v2, ctx, toks, src, tenv, thead, s, e);
     if pt >= 0 {
         return pt;
     }
     return -1;
 }
 
-fn scrutinee_is_bool_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
+fn scrutinee_is_bool_expr(inout m: FcoreV2Module, toks: i64, src: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
     let s: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
     let e: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
     if s >= e {
         return false;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
@@ -2768,17 +2762,15 @@ fn scrutinee_is_bool_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> 
             res = true;
         }
     }
-    fc2_module_free(m);
     return res;
 }
 
-fn scrutinee_is_int_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
+fn scrutinee_is_int_expr(inout m: FcoreV2Module, toks: i64, src: i64, raw_start: i64, raw_end: i64) -> bool using (FFI) {
     let s: i64 = strip_outer_parens_start(toks, raw_start, raw_end);
     let e: i64 = strip_outer_parens_end(toks, raw_start, raw_end);
     if s >= e {
         return false;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
@@ -2797,7 +2789,6 @@ fn scrutinee_is_int_expr(toks: i64, src: i64, raw_start: i64, raw_end: i64) -> b
             res = true;
         }
     }
-    fc2_module_free(m);
     return res;
 }
 
@@ -2838,12 +2829,10 @@ fn check_match_range(
     return errs;
 }
 
-fn struct_pat_is_irrefutable(toks: i64, src: i64, lb_pos: i64, rb_pos: i64) -> bool using (FFI) {
-    var pm: FcoreV2Module = fc2_module_new();
+fn struct_pat_is_irrefutable(inout pm: FcoreV2Module, toks: i64, src: i64, lb_pos: i64, rb_pos: i64) -> bool using (FFI) {
     var pflags: i64 = 0;
     var sub_count: i64 = 0;
     let _ss: i64 = fc2_parse_struct_pat_fields(inout pm, toks, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
-    fc2_module_free(pm);
     return (pflags & 2) == 0;
 }
 
@@ -2898,6 +2887,7 @@ fn check_struct_pat_fields_ir(
 }
 
 fn check_struct_pat_fields(
+    inout pm: FcoreV2Module,
     toks: i64,
     src: i64,
     diag_out: i64,
@@ -2907,12 +2897,10 @@ fn check_struct_pat_fields(
     rb_pos: i64,
     fn_pos: i64
 ) -> i64 using (FFI) {
-    var pm: FcoreV2Module = fc2_module_new();
     var pflags: i64 = 0;
     var sub_count: i64 = 0;
     let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, toks, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
     let errs: i64 = check_struct_pat_fields_ir(pm, sub_start, sub_count, toks, src, diag_out, ctx, struct_tp, fn_pos);
-    fc2_module_free(pm);
     return errs;
 }
 
@@ -2950,7 +2938,7 @@ fn guard_expr_is_bool(
             }
         }
     }
-    if scrutinee_is_bool_expr(toks, src, s, e) {
+    if scrutinee_is_bool_expr(inout v2, toks, src, s, e) {
         return true;
     }
     // Check known variable/field/fn-return type
@@ -3173,7 +3161,7 @@ fn check_one_match(
                 fmx_str_free(missing_buf);
             }
         }
-    } else if (scrut_tp >= 0 && cty_is_kw(toks, src, scrut_tp, "bool")) || saw_bool_pat || scrutinee_is_bool_expr(toks, src, match_pos + 1, lbrace_pos) {
+    } else if (scrut_tp >= 0 && cty_is_kw(toks, src, scrut_tp, "bool")) || saw_bool_pat || scrutinee_is_bool_expr(inout v2, toks, src, match_pos + 1, lbrace_pos) {
         if !has_wildcard && (!has_true || !has_false) {
             if !has_true && !has_false {
                 emit_diag_with_hint(diag_out, src, toks, match_pos, "E3005", fn_pos, "non-exhaustive match on bool: must cover both `true` and `false` or include a `_` wildcard arm", "add missing arm(s): true, false (or wildcard _)");
@@ -3184,7 +3172,7 @@ fn check_one_match(
             }
             errs += 1;
         }
-    } else if (scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) != NTY_UNKNOWN) || saw_int_pat || scrutinee_is_int_expr(toks, src, match_pos + 1, lbrace_pos) {
+    } else if (scrut_tp >= 0 && classify_int_type(toks, src, scrut_tp) != NTY_UNKNOWN) || saw_int_pat || scrutinee_is_int_expr(inout v2, toks, src, match_pos + 1, lbrace_pos) {
         if !has_wildcard {
             emit_diag_with_hint(diag_out, src, toks, match_pos, "E3005", fn_pos, "non-exhaustive match on integer: missing wildcard `_` arm", "add a wildcard arm: _ => ...");
             errs += 1;
@@ -3233,6 +3221,7 @@ fn register_struct_pat_locals_ir(
 }
 
 fn register_struct_pat_locals_cty(
+    inout pm: FcoreV2Module,
     toks: i64,
     src: i64,
     ctx: i64,
@@ -3242,12 +3231,10 @@ fn register_struct_pat_locals_cty(
     lb_pos: i64,
     rb_pos: i64
 ) -> i64 using (FFI) {
-    var pm: FcoreV2Module = fc2_module_new();
     var pflags: i64 = 0;
     var sub_count: i64 = 0;
     let sub_start: i64 = fc2_parse_struct_pat_fields(inout pm, toks, src, lb_pos, rb_pos, false, 0, inout pflags, inout sub_count);
     let thead: i64 = register_struct_pat_locals_ir(pm, sub_start, sub_count, toks, src, ctx, tenv, init_head, struct_tp);
-    fc2_module_free(pm);
     return thead;
 }
 
@@ -3292,7 +3279,7 @@ fn check_match_struct_pat_let(
             scan_p = ct_step_balanced_any(toks, scan_p);
         }
     }
-    if !is_let_else && !struct_pat_is_irrefutable(toks, src, slb, srb) {
+    if !is_let_else && !struct_pat_is_irrefutable(inout v2, toks, src, slb, srb) {
         emit_diag_with_hint(
             diag_out, src, toks, slb, "E1006", fn_pos,
             "refutable struct pattern in `let` binding",
@@ -3308,9 +3295,9 @@ fn check_match_struct_pat_let(
         }
     }
     if st_tp >= 0 {
-        errs += check_struct_pat_fields(toks, src, diag_out, ctx, st_tp, slb, srb, fn_pos);
+        errs += check_struct_pat_fields(inout v2, toks, src, diag_out, ctx, st_tp, slb, srb, fn_pos);
     }
-    thead = register_struct_pat_locals_cty(toks, src, ctx, tenv, thead, st_tp, slb, srb);
+    thead = register_struct_pat_locals_cty(inout v2, toks, src, ctx, tenv, thead, st_tp, slb, srb);
     return errs;
 }
 
@@ -3468,7 +3455,7 @@ fn check_match_exhaustiveness(inout v2: FcoreV2Module, toks: i64, src: i64, diag
             let cur: i64 = fc2_fn_hdr_body_pos(v2, hi);
             if name_pos >= 0 && lparen_pos >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
                 let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
-                let phead: i64 = bind_narrow_fn_params(toks, src, lparen_pos, base_tenv, base_head);
+                let phead: i64 = bind_narrow_fn_params(inout v2, toks, src, lparen_pos, base_tenv, base_head);
                 errs += check_match_block(inout v2, toks, src, diag_out, ctx, cur, body_end, name_pos, base_tenv, phead);
             }
         }
@@ -3556,7 +3543,7 @@ fn cty_infer_arith_operand_ir(
     return -1;
 }
 
-fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
+fn checker_infer_arith_operand_tp(inout m: FcoreV2Module, toks: i64, src: i64, ctx: i64, tenv: i64, thead: i64, start: i64, end: i64) -> i64 using (FFI) {
     var p: i64 = start;
     if p < end && cty_is_kw(toks, src, p, "inout") {
         p += 1;
@@ -3564,7 +3551,6 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
     if p >= end {
         return -1;
     }
-    var m: FcoreV2Module = fc2_module_new();
     m.default_i64_tid = type_id_new(0);
     m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
@@ -3577,7 +3563,6 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
             let ak2: i64 = arith_intrinsic_kind(toks, src, iname);
             if ak2 > 0 && ak2 < 8 && iname + 4 < end && fc2_is_dot_at(toks, iname + 1) {
                 res = iname + 3;
-                fc2_module_free(m);
                 return res;
             }
         }
@@ -3585,13 +3570,11 @@ fn checker_infer_arith_operand_tp(toks: i64, src: i64, ctx: i64, tenv: i64, thea
             res = cty_infer_arith_operand_ir(m, toks, src, ctx, tenv, thead, re, 0);
         }
     }
-    fc2_module_free(m);
     return res;
 }
 
-fn ct_check_arith_span(toks: i64, src: i64, diag_out: i64, ctx: i64, start_p: i64, end_p: i64, fn_pos: i64, env: i64, var_head: i64, tenv: i64, thead: i64) -> i64 using (FFI) {
+fn ct_check_arith_span(inout em: FcoreV2Module, toks: i64, src: i64, diag_out: i64, ctx: i64, start_p: i64, end_p: i64, fn_pos: i64, env: i64, var_head: i64, tenv: i64, thead: i64) -> i64 using (FFI) {
     var errs: i64 = 0;
-    var em: FcoreV2Module = fc2_module_new();
     var q: i64 = start_p;
     while q < end_p {
         if fc2_is_at_at(toks, q) {
@@ -3650,19 +3633,19 @@ fn ct_check_arith_span(toks: i64, src: i64, diag_out: i64, ctx: i64, start_p: i6
                         if !has_explicit_ty {
                             var inf_tp: i64 = -1;
                             if a0_s >= 0 {
-                                let t0: i64 = checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, a0_s, a0_e);
+                                let t0: i64 = checker_infer_arith_operand_tp(inout em, toks, src, ctx, tenv, thead, a0_s, a0_e);
                                 if checker_is_fixed_arith_tp(toks, src, t0) {
                                     inf_tp = t0;
                                 }
                             }
                             if inf_tp < 0 && a1_s >= 0 {
-                                let t1: i64 = checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, a1_s, a1_e);
+                                let t1: i64 = checker_infer_arith_operand_tp(inout em, toks, src, ctx, tenv, thead, a1_s, a1_e);
                                 if checker_is_fixed_arith_tp(toks, src, t1) {
                                     inf_tp = t1;
                                 }
                             }
                             if inf_tp < 0 && a2_s >= 0 {
-                                let t2: i64 = checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, a2_s, a2_e);
+                                let t2: i64 = checker_infer_arith_operand_tp(inout em, toks, src, ctx, tenv, thead, a2_s, a2_e);
                                 if checker_is_fixed_arith_tp(toks, src, t2) {
                                     inf_tp = t2;
                                 }
@@ -3732,7 +3715,6 @@ fn ct_check_arith_span(toks: i64, src: i64, diag_out: i64, ctx: i64, start_p: i6
         }
         q += 1;
     }
-    fc2_module_free(em);
     return errs;
 }
 
@@ -3771,7 +3753,7 @@ fn ct_check_arith_mod_stmt(
         var_head = fmx_ast_push(env, a2, fmx_ast_a(toks, p0), fmx_ast_b(toks, p0), var_head);
         var ltp: i64 = p1;
         if ltp < 0 && a1 != 0 && a0 > p2 {
-            ltp = checker_infer_arith_operand_tp(toks, src, ctx, tenv, thead, p2, a0);
+            ltp = checker_infer_arith_operand_tp(inout v2, toks, src, ctx, tenv, thead, p2, a0);
             if ltp < 0 {
                 var rhs_eid: i64 = -1;
                 let _rp: i64 = fc2_parse_expr_bin(inout v2, toks, src, p2, a0, fn_pos, inout rhs_eid, 0, 0);
@@ -3784,13 +3766,13 @@ fn ct_check_arith_mod_stmt(
             thead = fmx_ast_push(tenv, ltp, fmx_ast_a(toks, p0), fmx_ast_b(toks, p0), thead);
         }
         if a1 != 0 && a0 > p2 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p2, a0, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, env, var_head, tenv, thead);
         }
         return errs;
     }
     if sk == FC2_STMT_IF {
         if p1 > p0 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
         }
         errs += ct_check_arith_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, env, var_head, tenv, thead);
         if a0 >= 0 {
@@ -3805,7 +3787,7 @@ fn ct_check_arith_mod_stmt(
     }
     if sk == FC2_STMT_WHILE {
         if p1 > p0 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
         }
         return ct_check_arith_mod_block(inout v2, toks, src, diag_out, ctx, p2, a0, fn_pos, env, var_head, tenv, thead);
     }
@@ -3816,16 +3798,16 @@ fn ct_check_arith_mod_stmt(
         if a2 == 2 || a2 == 3 {
             let hi_end: i64 = ct_skip_to_lbrace(toks, a1, block_end);
             if hi_end > p1 {
-                errs += ct_check_arith_span(toks, src, diag_out, ctx, p1, hi_end, fn_pos, env, var_head, tenv, thead);
+                errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p1, hi_end, fn_pos, env, var_head, tenv, thead);
             }
         } else if a1 > a0 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, a0, a1, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, a0, a1, fn_pos, env, var_head, tenv, thead);
         }
         return ct_check_arith_mod_block(inout v2, toks, src, diag_out, ctx, p2, block_end, fn_pos, env, var_head, tenv, thead);
     }
     if sk == FC2_STMT_MATCH_STMT {
         if p1 > p0 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
         }
         var ai: i64 = 0;
         while ai < a0 {
@@ -3837,13 +3819,13 @@ fn ct_check_arith_mod_stmt(
     }
     if sk == FC2_STMT_RETURN || sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
         if p1 > p0 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p0, p1, fn_pos, env, var_head, tenv, thead);
         }
         return errs;
     }
     if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
         if p2 > p1 {
-            errs += ct_check_arith_span(toks, src, diag_out, ctx, p1, p2, fn_pos, env, var_head, tenv, thead);
+            errs += ct_check_arith_span(inout v2, toks, src, diag_out, ctx, p1, p2, fn_pos, env, var_head, tenv, thead);
         }
         return errs;
     }
@@ -3892,7 +3874,7 @@ fn check_arith_intrinsics(inout v2: FcoreV2Module, toks: i64, src: i64, diag_out
         if name_pos >= 0 && lp >= 0 && fc2_fn_hdr_has_block_body(v2, hi) {
             let body_end: i64 = fc2_fn_hdr_body_end(v2, hi);
             let head: i64 = bind_fn_params(toks, src, lp, env);
-            let thead: i64 = bind_narrow_fn_params(toks, src, lp, tenv, -1);
+            let thead: i64 = bind_narrow_fn_params(inout v2, toks, src, lp, tenv, -1);
             let blk_id: i64 = fc2_lower_mod_block(inout v2, toks, src, cur + 1, body_end - 1);
             errs += ct_check_arith_mod_block(inout v2, toks, src, diag_out, ctx, blk_id, body_end, name_pos, env, head, tenv, thead);
         }
@@ -4051,7 +4033,7 @@ fn de_infer_expr_enum(
             }
         }
     }
-    let pt: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, s, e);
+    let pt: i64 = resolve_place_type_pos(inout bm, ctx, toks, src, tenv, thead, s, e);
     if pt >= 0 && ctx_is_enum(ctx, toks, src, pt) {
         return pt;
     }
@@ -4117,7 +4099,7 @@ fn de_scan_expr(
         let cl_after: i64 = prescan_dot_enum_closure_body_start(toks, src, cl_ret_end);
         let cl_ret_enum: i64 = prescan_dot_enum_sig_ret_enum(ctx, toks, src, cl_rp_end, cl_ret_end);
         let cl_err_enum: i64 = prescan_dot_enum_sig_err_enum(ctx, toks, src, cl_rp_end, cl_ret_end);
-        let cl_thead: i64 = bind_narrow_fn_params(toks, src, cl_lp, tenv, thead);
+        let cl_thead: i64 = bind_narrow_fn_params(inout bm, toks, src, cl_lp, tenv, thead);
         if prescan_is_lbrace_tok(toks, cl_after) {
             let cl_end: i64 = prescan_skip_lbrace_tok(toks, cl_after);
             let cl_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, cl_after + 1, cl_end - 1);
@@ -4496,7 +4478,7 @@ fn de_scan_mod_block(
             continue;
         }
         if sk == FC2_STMT_ASSIGN {
-            let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, p1 - 1);
+            let lhs_tp: i64 = resolve_place_type_pos(inout bm, ctx, toks, src, tenv, thead, p0, p1 - 1);
             var lhs_enum: i64 = -1;
             if lhs_tp >= 0 && ctx_is_enum(ctx, toks, src, lhs_tp) {
                 lhs_enum = lhs_tp;
@@ -4509,7 +4491,7 @@ fn de_scan_mod_block(
         if sk == FC2_STMT_ASSIGN_OP {
             var lhs_enum: i64 = -1;
             if a1 == TOK_EQ && p1 > p0 + 1 {
-                let lhs_tp: i64 = resolve_place_type_pos(ctx, toks, src, tenv, thead, p0, p1 - 1);
+                let lhs_tp: i64 = resolve_place_type_pos(inout bm, ctx, toks, src, tenv, thead, p0, p1 - 1);
                 if lhs_tp >= 0 && ctx_is_enum(ctx, toks, src, lhs_tp) {
                     lhs_enum = lhs_tp;
                 }
@@ -4585,7 +4567,7 @@ fn rewrite_dot_enum_selectors(toks: i64, src: i64, ctx: i64, diag_out: i64, inou
                 let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
                 let ret_enum: i64 = prescan_dot_enum_sig_ret_enum(ctx, toks, src, rp_end, ret_end);
                 let err_enum: i64 = prescan_dot_enum_sig_err_enum(ctx, toks, src, rp_end, ret_end);
-                let thead: i64 = bind_narrow_fn_params(toks, src, lp, base_tenv, base_head);
+                let thead: i64 = bind_narrow_fn_params(inout bm, toks, src, lp, base_tenv, base_head);
                 let root_blk: i64 = fc2_lower_mod_block(inout bm, toks, src, bp + 1, body_end - 1);
                 out_errs += de_scan_mod_block(inout bm, root_blk, toks, src, ctx, diag_out, base_tenv, thead, name_pos, ret_enum, err_enum, -1, rewrites, inout rw_n);
             }
@@ -4742,6 +4724,7 @@ fn struct_field_span_is_drop(ctx: i64, toks: i64, src: i64, ts: i64, te: i64) ->
 }
 
 fn check_single_struct_lit(
+    inout sl_m: FcoreV2Module,
     toks: i64, src: i64, diag_out: i64, ctx: i64,
     name_tok: i64, slb: i64, lb: i64, rb: i64,
     is_generic: bool, fn_pos: i64
@@ -4755,7 +4738,6 @@ fn check_single_struct_lit(
     var prov_n: i64 = 0;
     var has_update: bool = false;
     var bad_update_pos: bool = false;
-    var sl_m: FcoreV2Module = fc2_module_new();
     var sl_root: i64 = -1;
     if lb == name_tok + 2 {
         let _sl_ep: i64 = fc2_parse_expr_primary(inout sl_m, toks, src, name_tok, rb, -1, inout sl_root, 0);
@@ -4776,7 +4758,6 @@ fn check_single_struct_lit(
                 // so do not rely on `expr_id_is_valid(fval_eid)` here.
                 if fp_name >= rb - 1 {
                     // Bare `..` is a struct rest pattern, not a struct update.
-                    fc2_module_free(sl_m);
                     fmx_ast_free(provided);
                     fmx_ast_free(fdefs);
                     fmx_ast_free(fields);
@@ -4801,7 +4782,6 @@ fn check_single_struct_lit(
             ii += 1;
         }
     }
-    fc2_module_free(sl_m);
 
     if bad_update_pos {
         emit_diag_ident(diag_out, src, toks, name_tok, "E1005", fn_pos, "struct update `..base` must appear first inside `", name_tok, ".{ ... }`");
@@ -4925,7 +4905,6 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
         }
         si += 1;
     }
-    fc2_module_free(em);
 
     // Pass 3: validate struct literals inside all function/method bodies via `v2.fn_hdr_*`.
     var hi: i64 = 0;
@@ -4950,7 +4929,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
                             bp = rb;
                             continue;
                         }
-                        errs += check_single_struct_lit(toks, src, diag_out, ctx, bp, slb, lb, rb, false, fn_pos);
+                        errs += check_single_struct_lit(inout em, toks, src, diag_out, ctx, bp, slb, lb, rb, false, fn_pos);
                         // Advance past `Type.{` so nested/chained struct literals inside are also checked.
                         bp = lb + 1;
                         continue;
@@ -4962,6 +4941,7 @@ fn check_struct_update_and_defaults(v2: FcoreV2Module, toks: i64, src: i64, diag
         hi += 1;
     }
 
+    fc2_module_free(em);
     fmx_ast_free(consts);
     return errs;
 }
