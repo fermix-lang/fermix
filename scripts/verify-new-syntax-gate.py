@@ -280,6 +280,41 @@ RAW_SLICE_EQ_LIMITS: dict[str, int] = {
     "bootstrap/stage1/src/ir_intervals.fmx": 47,
 }
 
+# Frozen per-file `fc2_(is_|skip_|scan_)*` lexical cursor call baselines (#1227 Phase 2A).
+# Middle/backend passes may only decrease these counts as they migrate onto typed
+# F-Core IR views (Phases 2B-2D). Unlisted gated files + `hir_cfg.fmx` default to 0.
+FC2_CURSOR_CALL_RE = re.compile(r"\bfc2_(?:is_|skip_|scan_)\w*\s*\(")
+FC2_CURSOR_CALL_LIMITS: dict[str, int] = {
+    "bootstrap/stage1/src/abi_ir.fmx": 108,
+    "bootstrap/stage1/src/checker_caps.fmx": 67,
+    "bootstrap/stage1/src/checker_effects.fmx": 76,
+    "bootstrap/stage1/src/checker_lowlevel.fmx": 211,
+    "bootstrap/stage1/src/checker_syntax.fmx": 200,
+    "bootstrap/stage1/src/checker_types.fmx": 124,
+    "bootstrap/stage1/src/checker_v2.fmx": 22,
+    "bootstrap/stage1/src/emit_c23_bounds.fmx": 6,
+    "bootstrap/stage1/src/emit_c23_ir.fmx": 1,
+    "bootstrap/stage1/src/emit_c23_stmt.fmx": 384,
+    "bootstrap/stage1/src/emit_c23_types.fmx": 22,
+    "bootstrap/stage1/src/emit_expr.fmx": 250,
+    "bootstrap/stage1/src/emit_expr_calls.fmx": 111,
+    "bootstrap/stage1/src/emit_expr_contracts.fmx": 13,
+    "bootstrap/stage1/src/emit_expr_infer.fmx": 94,
+    "bootstrap/stage1/src/emit_expr_types.fmx": 48,
+    "bootstrap/stage1/src/emit_lean.fmx": 37,
+    "bootstrap/stage1/src/emit_tv.fmx": 140,
+    "bootstrap/stage1/src/flatten_audit.fmx": 85,
+    "bootstrap/stage1/src/hir_cfg.fmx": 369,
+    "bootstrap/stage1/src/ir_closures.fmx": 56,
+    "bootstrap/stage1/src/ir_const.fmx": 81,
+    "bootstrap/stage1/src/ir_facts.fmx": 1,
+    "bootstrap/stage1/src/ir_intervals.fmx": 49,
+    "bootstrap/stage1/src/prescan.fmx": 224,
+    "bootstrap/stage1/src/prescan_bounds.fmx": 42,
+    "bootstrap/stage1/src/prescan_generics.fmx": 186,
+    "bootstrap/stage1/src/prescan_types.fmx": 495,
+}
+
 # Frozen anti-laundering call-site limits for legacy token-scan wrapper helpers.
 # Any (file, wrapper) pair not listed here has a strict limit of 0.
 LEGACY_TOKEN_SCAN_WRAPPER_NAMES: tuple[str, ...] = (
@@ -943,8 +978,43 @@ def check_new_syntax_gate(
         errors.extend(check_anti_laundering_for_file(rel_path, source_text))
 
     errors.extend(check_anti_skinning_all_stage1(root))
+    if limits is None:
+        errors.extend(check_fc2_cursor_limits(root))
 
     return errors, measured
+
+
+def count_fc2_cursor_calls(source_text: str) -> int:
+    """Count `fc2_(is_|skip_|scan_)*` lexical cursor calls outside comments and strings."""
+    return len(FC2_CURSOR_CALL_RE.findall(strip_comments_and_strings(source_text)))
+
+
+def check_fc2_cursor_limits(
+    root: Path = ROOT,
+    cursor_limits: dict[str, int] | None = None,
+) -> list[str]:
+    """Enforce non-increasing downstream `fc2_(is_|skip_|scan_)*` cursor call ceilings (#1227)."""
+    active = FC2_CURSOR_CALL_LIMITS if cursor_limits is None else cursor_limits
+    targets = set(discover_gated_files(root))
+    hir_cfg = root / "bootstrap/stage1/src/hir_cfg.fmx"
+    if hir_cfg.is_file():
+        targets.add("bootstrap/stage1/src/hir_cfg.fmx")
+    targets.update(active.keys())
+    errors: list[str] = []
+    for rel_path in sorted(targets):
+        full_path = root / rel_path
+        if not full_path.is_file():
+            continue
+        actual = count_fc2_cursor_calls(full_path.read_text(encoding="utf-8"))
+        max_allowed = active.get(rel_path, 0)
+        if actual > max_allowed:
+            delta = actual - max_allowed
+            errors.append(
+                f"{rel_path}: `fc2_(is_|skip_|scan_)*` cursor call count {actual} exceeds "
+                f"frozen limit {max_allowed} (+{delta}). Consume typed F-Core IR views "
+                "instead of adding downstream lexical cursor calls (#1227)."
+            )
+    return errors
 
 
 def _extract_dict_literal(source_text: str, name: str) -> dict | None:
@@ -1103,6 +1173,7 @@ def check_watermark_ratchet(
 RELOCATION_GUARD_PREFIXES: tuple[str, ...] = (
     "prescan",
     "fcore_v2",
+    "frontend_cursors",
     "hir_cfg",
 )
 RELOCATION_GUARD_METRICS: tuple[str, ...] = ("tok_is_kw", "skip_balanced", "tok_kind")
@@ -1181,6 +1252,22 @@ def check_anti_laundering_ratchet(
                 errors.append(
                     f"RATCHET VIOLATION: {rel_path} raised RAW_SLICE_EQ_LIMITS "
                     f"from {base_val} to {head_val} (+{head_val - base_val})."
+                )
+
+    base_cursors = _extract_dict_literal(base_source, "FC2_CURSOR_CALL_LIMITS")
+    if base_cursors is not None:
+        for rel_path, head_val in sorted(FC2_CURSOR_CALL_LIMITS.items()):
+            base_val = int(base_cursors.get(rel_path, 0))
+            if head_val > base_val:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} raised FC2_CURSOR_CALL_LIMITS "
+                    f"from {base_val} to {head_val} (+{head_val - base_val})."
+                )
+        for rel_path, base_val in sorted(base_cursors.items()):
+            if rel_path not in FC2_CURSOR_CALL_LIMITS and int(base_val) > 0:
+                errors.append(
+                    f"RATCHET VIOLATION: {rel_path} was removed from FC2_CURSOR_CALL_LIMITS "
+                    f"while holding non-zero limit {base_val}."
                 )
 
     base_legacy = _extract_dict_literal(base_source, "LEGACY_WRAPPER_CALL_LIMITS")
