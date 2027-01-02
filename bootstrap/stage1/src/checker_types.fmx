@@ -2251,6 +2251,27 @@ fn check_narrow_calls_in_range(
                 continue;
             }
         }
+        if cty_is_kw(toks, src, p, "raw") && p + 1 < end {
+            let raw_rp: i64 = ct_group_end_paren(toks, p + 1);
+            if raw_rp > p + 1 && raw_rp < end {
+                var has_ffi: bool = false;
+                var ri: i64 = p + 2;
+                while ri < raw_rp - 1 {
+                    if cty_is_kw(toks, src, ri, "FFI") {
+                        has_ffi = true;
+                        break;
+                    }
+                    ri += 1;
+                }
+                if has_ffi {
+                    let raw_rb: i64 = ct_group_end_brace(toks, raw_rp);
+                    if raw_rb > raw_rp {
+                        p = raw_rb;
+                        continue;
+                    }
+                }
+            }
+        }
         if p + 1 < end && !is_non_call_kw(toks, src, p) {
             var ce_eid: i64 = -1;
             let _ce_ep: i64 = fc2_parse_expr_primary(inout em, toks, src, p, end, -1, inout ce_eid, 0);
@@ -2469,6 +2490,9 @@ fn ct_check_narrow_mod_stmt(
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p0, block_end, fn_pos, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_UNSAFE_SCOPED {
+        if (a0 & 4) != 0 {
+            return 0;
+        }
         return ct_check_narrow_mod_block(inout v2, toks, src, diag_out, ctx, p2, p1, fn_pos, ret_nty, tenv, thead, in_pat_scope);
     }
     if sk == FC2_STMT_LET {
