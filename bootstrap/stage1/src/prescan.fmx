@@ -355,7 +355,7 @@ fn prescan_extern_fn_item(
             var epp: i64 = elp + 1;
             var epidx: i64 = 0;
             while epp < eafter - 1 && !fc2_is_eof_at(toks, epp) {
-                if fc2_is_dot_at(toks, epp) && fc2_is_dot_at(toks, epp + 1) && fc2_is_dot_at(toks, epp + 2) {
+                if fc2_is_ellipsis_at(toks, epp) {
                     break;
                 }
                 var eflags: i64 = 0;
@@ -428,7 +428,7 @@ fn prescan_struct_item(
     var is_gstruct: bool = false;
     var gtp1: i64 = -1;
     var gtp2: i64 = -1;
-    if fc2_is_ident_at(toks, sname_pos) && fc2_is_lbracket_at(toks, sname_pos + 1) {
+    if fc2_is_generic_app_at(toks, sname_pos) {
         is_gstruct = true;
         gtp1 = sname_pos + 2;
         if fc2_is_comma_at(toks, sname_pos + 3) && fc2_is_ident_at(toks, sname_pos + 4) {
@@ -510,9 +510,6 @@ fn prescan_collect_impl_res_types(
     res_types: i64,
     inout rt_count: i64
 ) using (FFI) {
-    if !fc2_is_lbrace_at(toks, lb) {
-        return;
-    }
     let rb: i64 = fc2_skip_lbrace_group(toks, lb) - 1;
     var mp: i64 = lb + 1;
     while mp < rb && !fc2_is_eof_at(toks, mp) {
@@ -544,9 +541,7 @@ fn prescan_collect_impl_res_types(
                 is_fn_generic = true;
                 cur = fc2_skip_lbracket_group(toks, cur);
             }
-            if fc2_is_lparen_at(toks, cur) {
-                cur = fc2_skip_lparen_group(toks, cur);
-            }
+            cur = fc2_skip_lparen_group(toks, cur);
             if fc2_is_arrow_at(toks, cur) {
                 let ok_p: i64 = cur + 1;
                 let after_ok: i64 = skip_type_simple(toks, ok_p);
@@ -564,11 +559,7 @@ fn prescan_collect_impl_res_types(
             cur = skip_fn_ret(toks, src, cur);
             cur = skip_using_clause(toks, src, cur);
             cur = skip_where_clause(toks, src, cur);
-            if fc2_is_lbrace_at(toks, cur) {
-                mp = fc2_skip_lbrace_group(toks, cur);
-                continue;
-            }
-            mp = cur;
+            mp = fc2_skip_lbrace_group(toks, cur);
             continue;
         }
         if fc2_is_lbrace_at(toks, mp) {
@@ -602,9 +593,7 @@ fn prescan_impl_item(
         if fc2_tok_eq_cstr(toks, src, after_gb, "Drop") && fc2_tok_eq_cstr(toks, src, after_gb + 1, "for") && fc2_is_ident_at(toks, after_gb + 2) {
             let gtype_pos: i64 = after_gb + 2;
             var lb: i64 = gtype_pos + 1;
-            if fc2_is_lbracket_at(toks, lb) {
-                lb = fc2_skip_lbracket_group(toks, lb);
-            }
+            lb = fc2_skip_lbracket_group(toks, lb);
             lb = skip_where_clause(toks, src, lb);
             if fc2_is_lbrace_at(toks, lb) {
                 fmx_ast_push(generic_drops, lb, gtype_pos, gtp1, gtp2);
@@ -706,8 +695,6 @@ fn prescan_fn_item(
             pidx += 1;
         }
         cur = end_par;
-    } else {
-        cur = fc2_skip_lparen_group(toks, cur);
     }
     if fc2_is_arrow_at(toks, cur) {
         fmx_ast_push(fn_rets, 1, name_pos, cur + 1, 0);
@@ -720,10 +707,7 @@ fn prescan_fn_item(
     cur = skip_fn_ret(toks, src, cur);
     cur = skip_using_clause(toks, src, cur);
     cur = skip_where_clause(toks, src, cur);
-    if fc2_is_lbrace_at(toks, cur) {
-        return fc2_skip_lbrace_group(toks, cur);
-    }
-    return cur;
+    return fc2_skip_lbrace_group(toks, cur);
 }
 
 // ---- Explicit & inferred monomorphization + fixpoint expansion ----
@@ -762,7 +746,7 @@ fn prescan_scan_explicit_monos(
         }
         if fc2_tok_eq_cstr(toks, src, p, "struct") || fc2_tok_eq_cstr(toks, src, p, "frozen") || fc2_tok_eq_cstr(toks, src, p, "resilient") {
             let sp: i64 = skip_struct_header(toks, src, p);
-            let is_gs: bool = fc2_is_ident_at(toks, sp) && fc2_is_lbracket_at(toks, sp + 1);
+            let is_gs: bool = fc2_is_generic_app_at(toks, sp);
             let slb: i64 = skip_to_lbrace(toks, sp);
             let srb: i64 = fc2_skip_lbrace_group(toks, slb);
             if !is_gs {
@@ -981,10 +965,7 @@ fn prescan_run_mono_fixpoint(
             let tp12: i64 = fmx_ast_b(generic_fns, gi2);
             let tp22: i64 = fmx_ast_c(generic_fns, gi2);
             let lp2: i64 = fc2_skip_lbracket_group(toks, gname2 + 1);
-            let after_par2: i64 = fc2_skip_lparen_group(toks, lp2);
-            var flb3: i64 = skip_fn_ret(toks, src, after_par2);
-            flb3 = skip_using_clause(toks, src, flb3);
-            flb3 = skip_where_clause(toks, src, flb3);
+            let flb3: i64 = skip_fn_header_to_body(toks, src, lp2);
             let frb3: i64 = fc2_skip_lbrace_group(toks, flb3);
             mi_count = prescan_scan_inferred_range(toks, src, ictx, lp2, frb3, tp12, ta12, tp22, ta22, mono_insts, mi_count);
             scanned_inf_mi += 1;
@@ -1017,10 +998,7 @@ fn prescan_scan_inferred_range(
     var env_n: i64 = 0;
     var p: i64 = start;
     if fc2_tok_eq_cstr(toks, src, p, "fn") && fc2_is_ident_at(toks, p + 1) {
-        var lp: i64 = p + 2;
-        if fc2_is_lbracket_at(toks, lp) {
-            lp = fc2_skip_lbracket_group(toks, lp);
-        }
+        let lp: i64 = fc2_skip_lbracket_group(toks, p + 2);
         if fc2_is_lparen_at(toks, lp) {
             env_n = prescan_collect_params(toks, src, lp, env, env_n, sf1, st1, sf2, st2);
             p = fc2_skip_lparen_group(toks, lp);
@@ -1089,8 +1067,9 @@ fn struct_has_drop_field(
     gd_count: i64
 ) -> bool using (FFI) {
     var has_drop_field: bool = false;
+    let rb: i64 = fc2_skip_lbrace_group(toks, slb) - 1;
     var fp: i64 = slb + 1;
-    while !fc2_is_rbrace_at(toks, fp) && !fc2_is_eof_at(toks, fp) {
+    while fp < rb && !fc2_is_eof_at(toks, fp) {
         if fc2_tok_eq_cstr(toks, src, fp, "pub") {
             fp += 1;
         }
@@ -1112,17 +1091,7 @@ fn struct_has_drop_field(
                 has_drop_field = true;
             }
         }
-        while !fc2_is_comma_at(toks, fp) && !fc2_is_semi_at(toks, fp) && !fc2_is_rbrace_at(toks, fp) && !fc2_is_eof_at(toks, fp) {
-            if fc2_is_lbracket_at(toks, fp) {
-                fp = fc2_skip_lbracket_group(toks, fp);
-            } else if fc2_is_lparen_at(toks, fp) {
-                fp = fc2_skip_lparen_group(toks, fp);
-            } else if fc2_is_lbrace_at(toks, fp) {
-                fp = fc2_skip_lbrace_group(toks, fp);
-            } else {
-                fp += 1;
-            }
-        }
+        fp = skip_struct_field_tail(toks, fp, rb);
         if fc2_is_comma_at(toks, fp) || fc2_is_semi_at(toks, fp) {
             fp += 1;
         }
@@ -1226,9 +1195,7 @@ fn prescan_module_with_path(toks: i64, src: i64, lib_mode: bool, profile: i64, c
         }
         if fc2_tok_eq_cstr(toks, src, p, "raw") && fc2_is_lparen_at(toks, p + 1) {
             p = fc2_skip_lparen_group(toks, p + 1);
-            if fc2_is_lbrace_at(toks, p) {
-                p = fc2_skip_lbrace_group(toks, p);
-            }
+            p = fc2_skip_lbrace_group(toks, p);
             continue;
         }
         if fc2_tok_eq_cstr(toks, src, p, "comptime") && fc2_is_lbrace_at(toks, p + 1) {
@@ -1531,7 +1498,7 @@ fn prescan_fallible_expr_expected_enum(
     if tok_eq_tok(toks, src, ret_enum, err_enum) {
         return ret_enum;
     }
-    if fc2_is_dot_at(toks, body_s) && fc2_is_ident_at(toks, body_s + 1) {
+    if fc2_is_dot_field_at(toks, body_s) {
         let in_ok: bool = prescan_enum_has_variant(ctx, toks, src, ret_enum, body_s + 1);
         let in_err: bool = prescan_enum_has_variant(ctx, toks, src, err_enum, body_s + 1);
         if in_err && !in_ok {
@@ -1569,9 +1536,7 @@ fn prescan_dot_enum_closure_end(toks: i64, src: i64, pos: i64, limit: i64) -> i6
     if cf < 0 {
         return pos + 1;
     }
-    let rp_end: i64 = fc2_skip_lparen_group(toks, cf + 1);
-    let ret_end: i64 = skip_fn_ret(toks, src, rp_end);
-    let after: i64 = prescan_dot_enum_closure_body_start(toks, src, ret_end);
+    let after: i64 = skip_fn_header_to_body(toks, src, cf + 1);
     if after < limit && fc2_is_lbrace_at(toks, after) {
         return fc2_skip_lbrace_group(toks, after);
     }
