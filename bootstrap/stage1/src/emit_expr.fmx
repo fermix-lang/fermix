@@ -2023,6 +2023,7 @@ fn emit_bitwise_ctx(stream: i64, src: i64, out: i64, pos: i64, ctx: i64, fc: i64
 }
 
 fn emit_range_in_helpers_if_used(stream: i64, src: i64, out: i64) using (FFI) {
+    let n_toks: i64 = fmx_ast_len(stream);
     var emitted_range: bool = false;
     var has_dot_len: bool = false;
     var has_str: bool = false;
@@ -2041,20 +2042,17 @@ fn emit_range_in_helpers_if_used(stream: i64, src: i64, out: i64) using (FFI) {
             ps = fmx_ast_a(stream, p);
             plen = fmx_ast_b(stream, p) - ps;
         }
-        if !has_str && (fc2_is_str_at(stream, p) || fc2_is_ml_str_at(stream, p) || (is_id && ee_slice_eq(src, ps, plen, "str"))) {
+        if !has_str && (fc2_is_any_str_at(stream, p) || (is_id && ee_slice_eq(src, ps, plen, "str"))) {
             has_str = true;
         }
         if !emitted_range && is_id && ee_slice_eq(src, ps, plen, "in") {
-            var q: i64 = p + 1;
-            var depth: i64 = 0;
-            while true {
-                if fc2_is_eof_at(stream, q) {
-                    break;
-                }
-                if depth == 0 && (fc2_is_semi_at(stream, q) || fc2_is_lbrace_at(stream, q) || fc2_is_rbrace_at(stream, q) || fc2_is_comma_at(stream, q) || fc2_is_logical_binop_at(stream, q) || fc2_is_rparen_at(stream, q)) {
-                    break;
-                }
-                if depth == 0 && fc2_is_range_at(stream, q) {
+            var rm: FcoreV2Module = fc2_module_new();
+            var rid: i64 = -1;
+            let rlim: i64 = if p + 64 < n_toks { p + 64 } else { n_toks };
+            let _rp: i64 = fc2_parse_expr_bin(inout rm, stream, src, p + 1, rlim, -1, inout rid, 0, 0);
+            var ri: i64 = 0;
+            while ri < rm.n_exprs {
+                if fc2_expr_op(rm, expr_id_new(ri)) == FC2_EXPR_RANGE {
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_in_range_ex_i64(int64_t __x, int64_t __lo, int64_t __hi) { return (__x >= __lo) && (__x < __hi); }\n");
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_in_range_in_i64(int64_t __x, int64_t __lo, int64_t __hi) { return (__x >= __lo) && (__x <= __hi); }\n");
                     fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static FMX_INLINE bool __fmx_in_range_ex_u64(uint64_t __x, uint64_t __lo, uint64_t __hi) { return (__x >= __lo) && (__x < __hi); }\n");
@@ -2064,13 +2062,9 @@ fn emit_range_in_helpers_if_used(stream: i64, src: i64, out: i64) using (FFI) {
                     emitted_range = true;
                     break;
                 }
-                if fc2_is_lparen_at(stream, q) || fc2_is_lbracket_at(stream, q) || fc2_is_lbrace_at(stream, q) {
-                    depth += 1;
-                } else if (fc2_is_rparen_at(stream, q) || fc2_is_rbracket_at(stream, q) || fc2_is_rbrace_at(stream, q)) && depth > 0 {
-                    depth -= 1;
-                }
-                q += 1;
+                ri += 1;
             }
+            fc2_module_free(rm);
         }
         p += 1;
     }
