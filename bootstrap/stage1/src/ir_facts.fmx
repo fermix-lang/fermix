@@ -15,8 +15,7 @@ import fcore_v2;
 //   2. Single-line & dot struct literal normalization
 //   3. Bitmask upper-bound & `where requires` slice-length propagation
 //   4. F-Core bounds-assert interval & fixed-array proof helpers
-//      (`core_collect_guard_facts*`, `core_eval_index_interval`,
-//      `core_prove_bounds_assert`)
+//      (`core_collect_guard_facts*`, `core_eval_index_interval`)
 // ============================================================================
 
 // ---- 3. Bitmask Upper-Bound & `where requires` Slice-Length Propagation ----
@@ -1034,72 +1033,3 @@ fn core_eval_index_interval(
     return ok;
 }
 
-fn core_prove_bounds_assert(
-    toks: i64,
-    src: i64,
-    idx_start: i64,
-    idx_end: i64,
-    env: i64,
-    cur_env: i64
-) -> i64 using (FFI) {
-    if idx_start < 2 {
-        return CORE_PROOF_UNKNOWN;
-    }
-    let arr_pos: i64 = idx_start - 2;
-    if fc2_is_member_base_at(toks, arr_pos) {
-        return CORE_PROOF_UNKNOWN;
-    }
-    var proven: bool = false;
-    var is_ident_index: bool = false;
-    var m: FcoreV2Module = fc2_module_new();
-    var load_id: i64 = -1;
-    let np: i64 = fc2_parse_expr_bin_strict(inout m, toks, src, arr_pos, idx_end + 1, -1, inout load_id, 0, 0);
-    if load_id >= 0 && np == idx_end + 1 && fc2_expr_op(m, expr_id_new(load_id)) == FC2_EXPR_LOAD_REF {
-        let lid: i64 = fc2_expr_aux(m, expr_id_new(load_id));
-        if lid >= 0 && fc2_load_field_pos(m, lid) < 0 {
-            let base_e: ExprId = fc2_load_base(m, load_id_new(lid));
-            if expr_id_is_valid(base_e) && fc2_expr_op(m, base_e) == FC2_EXPR_IDENT && fc2_expr_aux(m, base_e) == arr_pos {
-                is_ident_index = true;
-                let off_e: ExprId = fc2_load_offset(m, lid);
-                if idx_start < idx_end && expr_id_is_valid(off_e) {
-                    let rop: i64 = fc2_expr_op(m, off_e);
-                    if rop == FC2_EXPR_IDENT {
-                        let id_pos: i64 = fc2_expr_aux(m, off_e);
-                        if core_env_has_idx_lt_arr(env, cur_env, toks, src, id_pos, arr_pos) {
-                            proven = true;
-                        } else if core_env_lookup_window(env, cur_env, toks, src, id_pos, arr_pos) >= 1 {
-                            proven = true;
-                        }
-                    } else {
-                        var pos_t: i64 = -1;
-                        var off_k: i64 = -1;
-                        if fc2_fact_add_const(m, off_e.idx, inout pos_t, inout off_k) {
-                            let win_n: i64 = core_env_lookup_window(env, cur_env, toks, src, pos_t, arr_pos);
-                            if off_k >= 0 && off_k < win_n {
-                                proven = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    fc2_module_free(m);
-    if !is_ident_index {
-        return CORE_PROOF_UNKNOWN;
-    }
-    if proven {
-        return CORE_PROOF_PROVEN;
-    }
-    let bound: i64 = core_env_lookup_arr_bound(env, cur_env, toks, src, arr_pos);
-    if bound > 0 {
-        var lo: i64 = 0;
-        var hi: i64 = 0;
-        if core_eval_index_interval(toks, src, idx_start, idx_end, env, cur_env, 0, inout lo, inout hi) {
-            if lo >= 0 && hi < bound {
-                return CORE_PROOF_PROVEN;
-            }
-        }
-    }
-    return CORE_PROOF_UNKNOWN;
-}

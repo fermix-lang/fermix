@@ -104,39 +104,31 @@ fn struct_lit_has_array_var_field(stream: i64, src: i64, ctx: i64, pos: i64) -> 
         fc2_module_free(m);
         return false;
     }
-    let after_rb: i64 = np;
-    if !fc2_is_expr_delim_at(stream, after_rb) {
-        fc2_module_free(m);
-        return false;
-    }
-    let rb: i64 = after_rb - 1;
-    var q: i64 = slit_lb + 1;
+    let f_start: i64 = fc2_struct_lit_field_start(m, e);
+    let f_count: i64 = fc2_struct_lit_field_count(m, e);
+    var fi: i64 = 0;
     var has_arr_var: bool = false;
-    while q < rb {
-        let sfield_pos: i64 = q;
-        let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, pos, sfield_pos);
-        let is_farr: bool = core_is_fixed_array_type(stream, src, ftp);
-        q += 1;
-        if q < rb && !fc2_is_expr_delim_at(stream, q) {
-            q += 1;
-            var fid_raw: i64 = -1;
-            let fnp: i64 = fc2_parse_expr_bin(inout m, stream, src, q, rb, 0, inout fid_raw, 0, 0);
-            let fe: ExprId = expr_id_new(fid_raw);
-            let fop: i64 = if expr_id_is_valid(fe) { fc2_expr_op(m, fe) } else { -1 };
-            if is_farr && fop != FC2_EXPR_ARRAY_LIT && fop != FC2_EXPR_AT_INTRINSIC {
-                has_arr_var = true;
-                break;
+    while fi < f_count {
+        let fidx: i64 = f_start + fi;
+        let sfield_pos: i64 = fc2_struct_lit_field_name_pos(m, fidx);
+        let is_spread: bool = fc2_struct_lit_field_is_spread(m, fidx);
+        if !is_spread {
+            let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, pos, sfield_pos);
+            let is_farr: bool = core_is_fixed_array_type(stream, src, ftp);
+            if is_farr {
+                if !fc2_struct_lit_field_has_colon(m, fidx) {
+                    has_arr_var = true;
+                    break;
+                }
+                let fe: ExprId = fc2_struct_lit_field_val_expr(m, fidx);
+                let fop: i64 = if expr_id_is_valid(fe) { fc2_expr_op(m, fe) } else { -1 };
+                if fop != FC2_EXPR_ARRAY_LIT && fop != FC2_EXPR_AT_INTRINSIC {
+                    has_arr_var = true;
+                    break;
+                }
             }
-            if fnp > q {
-                q = fnp;
-            } else {
-                q += 1;
-            }
-        } else if is_farr {
-            has_arr_var = true;
-            break;
         }
-        q = ecb_skip_opt_comma(stream, q, rb);
+        fi += 1;
     }
     fc2_module_free(m);
     return has_arr_var;
@@ -166,31 +158,28 @@ fn emit_struct_lit_split_array_copies(
     let e: ExprId = expr_id_new(eid_raw);
     let is_slit: bool = expr_id_is_valid(e) && fc2_expr_op(m, e) == FC2_EXPR_STRUCT_LIT && fc2_expr_aux(m, e) == pos;
     let lit_rb: i64 = if is_slit && np > slit_lb { np - 1 } else { core_skip_balanced(stream, slit_lb, TOK_LBRACE, TOK_RBRACE) - 1 };
+    let lit_fstart: i64 = if is_slit { fc2_struct_lit_field_start(m, e) } else { 0 };
+    let lit_fcount: i64 = if is_slit { fc2_struct_lit_field_count(m, e) } else { 0 };
     fmx_str_push_cstr(init_out, "(");
     emit_tok_text(stream, src, init_out, type_pos);
     fmx_str_push_cstr(init_out, "){ ");
-    var p: i64 = slit_lb + 1;
     var first_field: bool = true;
-    while p < lit_rb {
-        let sfield_pos: i64 = p;
+    var lfi: i64 = 0;
+    while lfi < lit_fcount {
+        let fidx: i64 = lit_fstart + lfi;
+        let sfield_pos: i64 = fc2_struct_lit_field_name_pos(m, fidx);
+        let has_colon: bool = fc2_struct_lit_field_has_colon(m, fidx);
+        let val_pos: i64 = sfield_pos + 2;
         let ftp: i64 = ctx_find_struct_field_type_pos(ctx, stream, src, type_pos, sfield_pos);
         let is_farr: bool = core_is_fixed_array_type(stream, src, ftp);
-        p += 1;
-        var has_colon: bool = false;
-        if p < lit_rb && !fc2_is_expr_delim_at(stream, p) {
-            has_colon = true;
-            p += 1;
-        }
         var is_arr_var: bool = false;
         if is_farr {
             if !has_colon {
                 is_arr_var = true;
             } else {
-                var fid_raw: i64 = -1;
-                let _fnp: i64 = fc2_parse_expr_bin(inout m, stream, src, p, lit_rb, 0, inout fid_raw, 0, 0);
-                let fe: ExprId = expr_id_new(fid_raw);
+                let fe: ExprId = fc2_struct_lit_field_val_expr(m, fidx);
                 let fop: i64 = if expr_id_is_valid(fe) { fc2_expr_op(m, fe) } else { -1 };
-                let is_bstr: bool = fop == FC2_EXPR_CONST_STR && fmx_str_byte_at(src, fmx_ast_a(stream, p)) == 98;
+                let is_bstr: bool = fop == FC2_EXPR_CONST_STR && fmx_str_byte_at(src, fmx_ast_a(stream, val_pos)) == 98;
                 is_arr_var = fop != FC2_EXPR_ARRAY_LIT && !is_bstr && fop != FC2_EXPR_AT_INTRINSIC;
             }
         }
@@ -202,7 +191,7 @@ fn emit_struct_lit_split_array_copies(
             emit_tok_text(stream, src, copies_out, sfield_pos);
             fmx_str_push_cstr(copies_out, ", (");
             if has_colon {
-                p = emit_expr_ctx(stream, src, copies_out, p, ctx, fc, locals_head, cur_top);
+                let _ep: i64 = emit_expr_ctx(stream, src, copies_out, val_pos, ctx, fc, locals_head, cur_top);
             } else {
                 emit_primary_ctx(stream, src, copies_out, sfield_pos, ctx, fc, locals_head, cur_top);
             }
@@ -220,14 +209,14 @@ fn emit_struct_lit_split_array_copies(
             emit_tok_text(stream, src, init_out, sfield_pos);
             fmx_str_push_cstr(init_out, " = ");
             if has_colon {
-                p = emit_expr_ctx(stream, src, init_out, p, ctx, fc, locals_head, cur_top);
+                let _ep: i64 = emit_expr_ctx(stream, src, init_out, val_pos, ctx, fc, locals_head, cur_top);
             } else {
                 emit_primary_ctx(stream, src, init_out, sfield_pos, ctx, fc, locals_head, cur_top);
             }
         }
-        p = ecb_skip_opt_comma(stream, p, lit_rb);
+        lfi += 1;
     }
-    p = lit_rb + 1;
+    let p: i64 = lit_rb + 1;
     let slb: i64 = ctx_find_struct_lbrace(ctx, stream, src, type_pos);
     if slb >= 0 && struct_lbrace_has_defaults(stream, slb) {
         let fields: i64 = fmx_ast_new();
@@ -238,23 +227,13 @@ fn emit_struct_lit_split_array_copies(
             if fmx_ast_tag(fdefs, fi) != 0 {
                 let fname_tok: i64 = fmx_ast_a(fields, fi);
                 var is_prov: bool = false;
-                var sp: i64 = slit_lb + 1;
-                while sp < lit_rb {
-                    if tok_eq_tok(stream, src, sp, fname_tok) {
+                var pi: i64 = 0;
+                while pi < lit_fcount {
+                    if tok_eq_tok(stream, src, fc2_struct_lit_field_name_pos(m, lit_fstart + pi), fname_tok) {
                         is_prov = true;
                         break;
                     }
-                    sp += 1;
-                    if sp < lit_rb && !fc2_is_expr_delim_at(stream, sp) {
-                        var dfid_raw: i64 = -1;
-                        let dsp: i64 = fc2_parse_expr_bin(inout m, stream, src, sp + 1, lit_rb, 0, inout dfid_raw, 0, 0);
-                        if dsp > sp + 1 {
-                            sp = dsp;
-                        } else {
-                            sp += 2;
-                        }
-                    }
-                    sp = ecb_skip_opt_comma(stream, sp, lit_rb);
+                    pi += 1;
                 }
                 if !is_prov {
                     if !first_field {
