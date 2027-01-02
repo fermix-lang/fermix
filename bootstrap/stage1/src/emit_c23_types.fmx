@@ -2440,12 +2440,13 @@ fn emit_protos_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2Module
     }
     fc2_module_free(em_proto);
 
-    // Auto-generated recursive Drop glue prototypes for nested structs
+    // Auto-generated recursive Drop glue prototypes for nested structs and payload enums
     let d_arr: i64 = fmx_ast_tag(ctx, CTX_DROP_TYPES);
     let d_n: i64 = fmx_ast_a(ctx, CTX_DROP_TYPES);
     var ddi: i64 = 0;
     while ddi < d_n {
-        if fmx_ast_tag(d_arr, ddi) == 2 {
+        let dtag: i64 = fmx_ast_tag(d_arr, ddi);
+        if dtag == 2 || dtag == 3 {
             let sname_pos: i64 = fmx_ast_a(d_arr, ddi);
             fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
             emit_tok_text(stream, src, out, sname_pos);

@@ -1134,20 +1134,55 @@ fn emit_single_fn_body_2_lib(
         fmx_str_push_cstr(out, ");\n");
         fmx_str_push_cstr(out, "}\n\n");
     } else {
-        p = emit_fn_sig_full_2_lib(stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc, lib_export);
-        fmx_str_push_cstr(out, " {\n");
-        var locals_head: i64 = register_param_locals_self(stream, src, lparen_pos, ctx, fc, allow_const_ptr, prefix_pos);
-        if is_naked {
-            p = skip_where_clause(stream, src, p);
-            p = emit_naked_fn_body(stream, src, out, p, ctx, fc, locals_head);
-        } else {
+        var drop_fields: i64 = -1;
+        var df_count: i64 = 0;
+        if is_drop_method && prefix_pos >= 0 && suffix_pos < 0 && suffix_pos2 < 0 && ctx >= 0 {
+            let sd_idx: i64 = ctx_slot_find_first(ctx, CTX_STRUCT_DEFS, stream, src, prefix_pos);
+            if sd_idx >= 0 {
+                let sd_arr: i64 = fmx_ast_tag(ctx, CTX_STRUCT_DEFS);
+                let slb: i64 = fmx_ast_b(sd_arr, sd_idx);
+                let s_fields: i64 = fmx_ast_new();
+                let s_fdefs: i64 = fmx_ast_new();
+                let s_fcount: i64 = struct_lbrace_collect_fields(stream, src, slb, s_fields, s_fdefs);
+                let tmp_df: i64 = fmx_ast_new();
+                var sfi: i64 = 0;
+                while sfi < s_fcount {
+                    let fname_pos: i64 = fmx_ast_a(s_fields, sfi);
+                    let ftype_pos: i64 = fmx_ast_b(s_fields, sfi);
+                    if ctx_is_drop_type(ctx, stream, src, ftype_pos) {
+                        fmx_ast_push(tmp_df, 1, fname_pos, ftype_pos, 0);
+                        df_count += 1;
+                    }
+                    sfi += 1;
+                }
+                fmx_ast_free(s_fdefs);
+                fmx_ast_free(s_fields);
+                if df_count > 0 {
+                    drop_fields = tmp_df;
+                } else {
+                    fmx_ast_free(tmp_df);
+                }
+            }
+        }
+        if drop_fields >= 0 {
+            let dummy_sig: i64 = fmx_str_new();
+            p = emit_fn_sig_full_2_lib(stream, src, dummy_sig, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc, lib_export);
+            fmx_str_free(dummy_sig);
+            var dp_tok: i64 = lparen_pos + 1;
+            let _dpm: i64 = c23_param_mod_kind(stream, src, inout dp_tok);
+            let drop_param_pos: i64 = dp_tok;
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void __fmx_user_drop_");
+            emit_tok_text(stream, src, out, prefix_pos);
+            fmx_str_push_cstr(out, "(");
+            emit_tok_text(stream, src, out, prefix_pos);
+            fmx_str_push_cstr(out, " ");
+            emit_tok_text(stream, src, out, drop_param_pos);
+            fmx_str_push_cstr(out, ") {\n");
+            var locals_head: i64 = register_param_locals_self(stream, src, lparen_pos, ctx, fc, allow_const_ptr, prefix_pos);
             let init_top: i64 = emit_fn_prologue(stream, src, out, lparen_pos, ctx, fc, is_drop_method);
             let body_lb: i64 = skip_where_clause(stream, src, p);
             let fn_sig_fid2: FnId = fc2_find_fn_sig_id(v2, stream, src, sym_id_new(name_pos));
             let has_where_c89: bool = ctx_is_c89(ctx) && ((ctx_is_audit(ctx) && linkage == LINK_EXPORT) || fc2_fn_where_count(v2, fn_sig_fid2) > 0);
-            if ctx_is_audit(ctx) && linkage == LINK_EXPORT {
-                emit_export_c_audit_checks(stream, src, out, lparen_pos, ctx, fc, name_pos);
-            }
             let where_start: i64 = p;
             p = lower_where_clauses_v2(v2, stream, src, out, fn_sig_fid2, p, ctx, fc, locals_head, 1);
             locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, stream, src, fc, locals_head);
@@ -1159,8 +1194,55 @@ fn emit_single_fn_body_2_lib(
             } else {
                 p = emit_fn_body_or_expr_tv(stream, src, out, p, ctx, fc, locals_head, init_top, 1, 1, expr_fn_ret, expr_body_kind);
             }
+            fmx_str_push_cstr(out, "}\n\nstatic void ");
+            emit_tok_text(stream, src, out, prefix_pos);
+            fmx_str_push_cstr(out, "_drop(");
+            emit_tok_text(stream, src, out, prefix_pos);
+            fmx_str_push_cstr(out, " self) {\n    __fmx_user_drop_");
+            emit_tok_text(stream, src, out, prefix_pos);
+            fmx_str_push_cstr(out, "(self);\n");
+            var dri: i64 = df_count - 1;
+            while dri >= 0 {
+                let dfname_pos: i64 = fmx_ast_a(drop_fields, dri);
+                let dftype_pos: i64 = fmx_ast_b(drop_fields, dri);
+                fmx_str_push_cstr(out, "    ");
+                emit_drop_type_name(ctx, stream, src, out, dftype_pos, -1);
+                fmx_str_push_cstr(out, "_drop(self.");
+                emit_tok_text(stream, src, out, dfname_pos);
+                fmx_str_push_cstr(out, ");\n");
+                dri -= 1;
+            }
+            fmx_str_push_cstr(out, "}\n\n");
+            fmx_ast_free(drop_fields);
+        } else {
+            p = emit_fn_sig_full_2_lib(stream, src, out, ctx, name_pos, linkage, prefix_pos, suffix_pos, suffix_pos2, fc, lib_export);
+            fmx_str_push_cstr(out, " {\n");
+            var locals_head: i64 = register_param_locals_self(stream, src, lparen_pos, ctx, fc, allow_const_ptr, prefix_pos);
+            if is_naked {
+                p = skip_where_clause(stream, src, p);
+                p = emit_naked_fn_body(stream, src, out, p, ctx, fc, locals_head);
+            } else {
+                let init_top: i64 = emit_fn_prologue(stream, src, out, lparen_pos, ctx, fc, is_drop_method);
+                let body_lb: i64 = skip_where_clause(stream, src, p);
+                let fn_sig_fid2: FnId = fc2_find_fn_sig_id(v2, stream, src, sym_id_new(name_pos));
+                let has_where_c89: bool = ctx_is_c89(ctx) && ((ctx_is_audit(ctx) && linkage == LINK_EXPORT) || fc2_fn_where_count(v2, fn_sig_fid2) > 0);
+                if ctx_is_audit(ctx) && linkage == LINK_EXPORT {
+                    emit_export_c_audit_checks(stream, src, out, lparen_pos, ctx, fc, name_pos);
+                }
+                let where_start: i64 = p;
+                p = lower_where_clauses_v2(v2, stream, src, out, fn_sig_fid2, p, ctx, fc, locals_head, 1);
+                locals_head = core_seed_fn_bounds_into_locals(v2, name_pos, body_lb, stream, src, fc, locals_head);
+                locals_head = seed_where_requires_bounds(stream, src, where_start, fc, locals_head);
+                if has_where_c89 {
+                    fmx_str_push_cstr(out, "    {\n");
+                    p = emit_fn_body_or_expr_tv(stream, src, out, p, ctx, fc, locals_head, init_top, 1, 2, expr_fn_ret, expr_body_kind);
+                    fmx_str_push_cstr(out, "    }\n");
+                } else {
+                    p = emit_fn_body_or_expr_tv(stream, src, out, p, ctx, fc, locals_head, init_top, 1, 1, expr_fn_ret, expr_body_kind);
+                }
+            }
+            fmx_str_push_cstr(out, "}\n\n");
         }
-        fmx_str_push_cstr(out, "}\n\n");
     }
 
     fmx_ast_free(fc);
@@ -1313,11 +1395,14 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
     }
 
     // Emit auto-generated recursive Drop glue bodies (reverse field order)
+    // tag == 2: auto-drop structs; tag == 3: auto-drop payload enums
     let d_arr: i64 = fmx_ast_tag(ctx, CTX_DROP_TYPES);
     let d_n: i64 = fmx_ast_a(ctx, CTX_DROP_TYPES);
+    var v2_ed: FcoreV2Module = v2;
     var di: i64 = 0;
     while di < d_n {
-        if fmx_ast_tag(d_arr, di) == 2 {
+        let dtag: i64 = fmx_ast_tag(d_arr, di);
+        if dtag == 2 {
             let sname_pos: i64 = fmx_ast_a(d_arr, di);
             let slb: i64 = fmx_ast_b(d_arr, di);
             let drop_fields: i64 = fmx_ast_new();
@@ -1355,6 +1440,109 @@ fn emit_definitions_pass(stream: i64, src: i64, out: i64, ctx: i64, v2: FcoreV2M
             }
             fmx_str_push_cstr(out, "}\n\n");
             fmx_ast_free(drop_fields);
+        } else if dtag == 3 {
+            let ename_pos: i64 = fmx_ast_a(d_arr, di);
+            let elb: i64 = fmx_ast_b(d_arr, di);
+            let ev0: i64 = v2_ed.n_enum_variants;
+            fc2_collect_enum_variants(inout v2_ed, stream, 0, elb);
+            let ev_end: i64 = v2_ed.n_enum_variants;
+            fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED static void ");
+            emit_tok_text(stream, src, out, ename_pos);
+            fmx_str_push_cstr(out, "_drop(");
+            emit_tok_text(stream, src, out, ename_pos);
+            fmx_str_push_cstr(out, " self) {\n    switch (self.tag) {\n");
+            var evi: i64 = ev0;
+            while evi < ev_end {
+                if !fc2_enum_var_is_payload(v2_ed, evi) {
+                    evi += 1;
+                    continue;
+                }
+                let vpos: i64 = fc2_enum_var_name_pos(v2_ed, evi);
+                let hi: i64 = fc2_record_fn_hdr(inout v2_ed, stream, src, vpos);
+                if hi >= 0 {
+                    let rp: i64 = fc2_fn_hdr_after_params(v2_ed, hi);
+                    let vdrop: i64 = fmx_ast_new();
+                    var vd_n: i64 = 0;
+                    var tp: i64 = vpos + 2;
+                    var fidx: i64 = 0;
+                    while tp < rp - 1 {
+                        let ftype_pos: i64 = tp;
+                        if ctx_is_drop_type(ctx, stream, src, ftype_pos) {
+                            fmx_ast_push(vdrop, 1, fidx, ftype_pos, 0);
+                            vd_n += 1;
+                        }
+                        let dummy: i64 = fmx_str_new();
+                        tp = emit_c_type(stream, src, dummy, tp);
+                        fmx_str_free(dummy);
+                        tp = ecb_skip_opt_comma(stream, tp, -1);
+                        fidx += 1;
+                    }
+                    if vd_n > 0 {
+                        fmx_str_push_cstr(out, "        case ");
+                        emit_tok_text(stream, src, out, ename_pos);
+                        fmx_str_push_cstr(out, "_Tag_");
+                        emit_tok_text(stream, src, out, vpos);
+                        fmx_str_push_cstr(out, ": {\n");
+                        var vri: i64 = vd_n - 1;
+                        while vri >= 0 {
+                            let dfi: i64 = fmx_ast_a(vdrop, vri);
+                            let dft: i64 = fmx_ast_b(vdrop, vri);
+                            fmx_str_push_cstr(out, "            ");
+                            emit_drop_type_name(ctx, stream, src, out, dft, -1);
+                            fmx_str_push_cstr(out, "_drop(self.payload.");
+                            emit_tok_text(stream, src, out, vpos);
+                            fmx_str_push_cstr(out, ".f");
+                            fmx_str_push_i64(out, dfi);
+                            fmx_str_push_cstr(out, ");\n");
+                            vri -= 1;
+                        }
+                        fmx_str_push_cstr(out, "            break;\n        }\n");
+                    }
+                    fmx_ast_free(vdrop);
+                } else {
+                    let s_fields: i64 = fmx_ast_new();
+                    let s_fdefs: i64 = fmx_ast_new();
+                    let s_fcount: i64 = struct_lbrace_collect_fields(stream, src, vpos + 1, s_fields, s_fdefs);
+                    let vdrop: i64 = fmx_ast_new();
+                    var vd_n: i64 = 0;
+                    var sfi: i64 = 0;
+                    while sfi < s_fcount {
+                        let fname_pos: i64 = fmx_ast_a(s_fields, sfi);
+                        let ftype_pos: i64 = fmx_ast_b(s_fields, sfi);
+                        if ctx_is_drop_type(ctx, stream, src, ftype_pos) {
+                            fmx_ast_push(vdrop, 2, fname_pos, ftype_pos, 0);
+                            vd_n += 1;
+                        }
+                        sfi += 1;
+                    }
+                    if vd_n > 0 {
+                        fmx_str_push_cstr(out, "        case ");
+                        emit_tok_text(stream, src, out, ename_pos);
+                        fmx_str_push_cstr(out, "_Tag_");
+                        emit_tok_text(stream, src, out, vpos);
+                        fmx_str_push_cstr(out, ": {\n");
+                        var vri: i64 = vd_n - 1;
+                        while vri >= 0 {
+                            let dfn: i64 = fmx_ast_a(vdrop, vri);
+                            let dft: i64 = fmx_ast_b(vdrop, vri);
+                            fmx_str_push_cstr(out, "            ");
+                            emit_drop_type_name(ctx, stream, src, out, dft, -1);
+                            fmx_str_push_cstr(out, "_drop(self.payload.");
+                            emit_tok_text(stream, src, out, vpos);
+                            fmx_str_push_cstr(out, ".");
+                            emit_tok_text(stream, src, out, dfn);
+                            fmx_str_push_cstr(out, ");\n");
+                            vri -= 1;
+                        }
+                        fmx_str_push_cstr(out, "            break;\n        }\n");
+                    }
+                    fmx_ast_free(vdrop);
+                    fmx_ast_free(s_fdefs);
+                    fmx_ast_free(s_fields);
+                }
+                evi += 1;
+            }
+            fmx_str_push_cstr(out, "        default: break;\n    }\n}\n\n");
         }
         di += 1;
     }
