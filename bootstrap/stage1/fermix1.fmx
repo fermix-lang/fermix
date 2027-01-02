@@ -84,6 +84,9 @@ fn main() -> i32 using (FFI) {
     if cstr_eq(cmd, "test") {
         return run_test_cmd(arg_count);
     }
+    if cstr_eq(cmd, "inspect") {
+        return run_inspect_cmd(arg_count);
+    }
     if cstr_eq(cmd, "capabilities") {
         return run_capabilities_cmd(arg_count);
     }

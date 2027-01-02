@@ -290,13 +290,13 @@ fn enforce_unknown_vendor_attrs_or_stderr(toks: i64, src: i64, json_mode: bool, 
 // ============================================================================
 
 fn print_global_help() using (FFI) {
-    puts("Fermix Self-Hosting Compiler (fermix 2026.12.29-abi1, ABI 1.0.0)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json|sarif)\n  emit               Emit C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions\n  export-h           Emit C23/C11/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
+    puts("Fermix Self-Hosting Compiler (fermix 2026.12.29-abi1, ABI 1.0.0)\n\nUsage:\n  fermix <command> [options] [args]\n  fermix <in.fmx> <out.c>                 (legacy emit passthrough)\n\nCommands:\n  check              Run static semantic & safety checks (supports --format=json|sarif, --fix)\n  emit               Emit C23/C11/C99/C89 source, library (.h + .c), or Lean 4 proofs\n  emit-lean          Export standalone Lean 4 fmx-lean-v1 proof obligations\n  emit-tv            Emit fmx-tv-v1/v2/v3 JSON translation validation witness\n  build              Compile to a native binary or C source (ADR-08 cached)\n  run                Build and execute a Fermix program\n  test               Discover and run test_*() functions (supports --filter, --format=json)\n  inspect            Inspect module API (functions, structs, enums, interfaces; --format=json)\n  export-h           Emit C23/C11/C99/C89 public ABI header (supports --explain-abi)\n  explain-abi        Print human/agent-readable ABI boundary report from AbiModule\n  import-h           Import C header into Fermix declarations via clang AST\n  bindgen-rust       Emit zero-unsafe Rust FFI bindings\n  emit-fmxi          Emit stable plain-text .fmxi module interface (ABI v1.0 B26)\n  emit-preamble-abi  Emit deterministic FMX_PREAMBLE_ABI v1 JSON manifest\n  emit-core          Emit F-Core IR text representation\n  emit-fcore-v2      Emit F-Core v2 IR (4 tables + Expr/Load/Store)\n  capabilities       Emit machine-readable compiler capabilities JSON manifest\n  cache              Manage ADR-08 build cache (status|gc|clean)\n  version            Print compiler version and ABI identifier\n  help               Show this help message or help for a subcommand\n\nGlobal Options:\n  -h, --help                 Show help information\n  -V, --version              Show version and ABI information\n  --comptime-fuel=<N>        Set comptime evaluation fuel limit (default: 1000000)\n\nRun 'fermix <command> --help' for more information on a command.");
 }
 
 fn print_subcmd_help(sub: str) -> bool using (FFI) {
     while true {
     if cstr_eq(sub, "check") {
-        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json|sarif> Diagnostic output format (default: text)\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix check [options] <in.fmx> [diag_out.txt]\n\nRun static semantic, safety, and comptime-fuel checks.\n\nOptions:\n  --format=<text|json|sarif> Diagnostic output format (default: text)\n  --fix                      Apply safe mechanical fixes in-place before checking\n  --edition=<ed>             Language edition gate (supported: 2026; default: 2026)\n  --deny-unknown-attr        Reject unknown @vendor.attr attributes (E1015)\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "emit") {
@@ -320,7 +320,11 @@ fn print_subcmd_help(sub: str) -> bool using (FFI) {
         return true;
     }
     if cstr_eq(sub, "test") {
-        puts("Usage: fermix test [options] <in.fmx>\n\nDiscover and execute top-level fn test_*() functions.\n\nOptions:\n  --std                      Link fermix_std C runtime\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        puts("Usage: fermix test [options] <in.fmx>\n\nDiscover and execute top-level fn test_*() functions.\n\nOptions:\n  --filter=<substr>          Run only test_*() functions containing <substr>\n  --format=<text|json>       Output format (default: text)\n  --std                      Link fermix_std C runtime\n  --comptime-fuel=<N>        Set comptime fuel limit (positive integer, default: 1000000)\n  -h, --help                 Show this help message");
+        return true;
+    }
+    if cstr_eq(sub, "inspect") {
+        puts("Usage: fermix inspect [options] <in.fmx>\n\nInspect top-level functions, structs, enums, and interfaces.\n\nOptions:\n  --format=<text|json>       Output format (default: text)\n  -h, --help                 Show this help message");
         return true;
     }
     if cstr_eq(sub, "import-h") {
@@ -451,7 +455,7 @@ fn run_capabilities_cmd(argc: i64) -> i32 using (FFI) {
         eprint_cli_err("unexpected argument '", arg, "' for 'capabilities'", "capabilities");
         return 2;
     }
-    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"2026.12.29-abi1\",\"abi\":\"1.0.0\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c11\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"sarif_diagnostics\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
+    puts("{\"schema\":\"fmx-capabilities-v1\",\"compiler\":\"fermix\",\"version\":\"2026.12.29-abi1\",\"abi\":\"1.0.0\",\"abi_protocol\":\"FMX1\",\"editions\":[\"2026\"],\"default_edition\":\"2026\",\"commands\":[\"check\",\"emit\",\"emit-lean\",\"emit-tv\",\"build\",\"run\",\"test\",\"inspect\",\"export-h\",\"explain-abi\",\"import-h\",\"bindgen-rust\",\"emit-fmxi\",\"emit-preamble-abi\",\"emit-core\",\"emit-fcore-v2\",\"capabilities\",\"cache\",\"version\",\"help\"],\"profiles\":[\"hosted\",\"freestanding\",\"audit\",\"verify\",\"library\",\"kernel\"],\"c_standards\":[\"c23\",\"c11\",\"c99\",\"c89\"],\"features\":[\"dyn_interface\",\"escaping_closures\",\"async_await\",\"library_trap_hook\",\"json_diagnostics\",\"diagnostic_fix_ids\",\"sarif_diagnostics\",\"explain_abi\",\"resilient_abi_vwt\",\"bindgen_rust\",\"emit_fmxi\",\"emit_preamble_abi\",\"vendor_attr_ext\",\"edition_gating\"]}");
     return 0;
     }
     return 0;
@@ -2060,6 +2064,174 @@ fn diag_json_to_sarif(diag_json: i64, sarif_out: i64) -> bool using (FFI) {
     return true;
 }
 
+fn fix_is_ident_byte(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
+}
+
+fn fix_src_matches_cstr(src: i64, off: i64, lit: str) -> bool using (FFI) {
+    let n: i64 = fmx_str_len(src);
+    let tmp: i64 = fmx_str_from_cstr(lit);
+    let ln: i64 = fmx_str_len(tmp);
+    if off < 0 || off + ln > n {
+        fmx_str_free(tmp);
+        return false;
+    }
+    var i: i64 = 0;
+    while i < ln {
+        if fmx_str_byte_at(src, off + i) != fmx_str_byte_at(tmp, i) {
+            fmx_str_free(tmp);
+            return false;
+        }
+        i += 1;
+    }
+    fmx_str_free(tmp);
+    return true;
+}
+
+fn fix_preceded_by_fn_kw(src: i64, pos: i64) -> bool using (FFI) {
+    var k: i64 = pos;
+    while k > 0 {
+        let b: i64 = fmx_str_byte_at(src, k - 1);
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            k -= 1;
+            continue;
+        }
+        break;
+    }
+    if k < 2 {
+        return false;
+    }
+    if fmx_str_byte_at(src, k - 1) != 110 || fmx_str_byte_at(src, k - 2) != 102 {
+        return false;
+    }
+    if k == 2 {
+        return true;
+    }
+    return !fix_is_ident_byte(fmx_str_byte_at(src, k - 3));
+}
+
+fn apply_mechanical_fixes_src(raw_src: i64, out: i64) -> i64 using (FFI) {
+    let n: i64 = fmx_str_len(raw_src);
+    var i: i64 = 0;
+    var fixes: i64 = 0;
+    while i < n {
+        let b: i64 = fmx_str_byte_at(raw_src, i);
+        // Line comment: //...
+        if b == 47 && i + 1 < n && fmx_str_byte_at(raw_src, i + 1) == 47 {
+            while i < n && fmx_str_byte_at(raw_src, i) != 10 {
+                fmx_str_push_byte(out, fmx_str_byte_at(raw_src, i));
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment: /*...*/
+        if b == 47 && i + 1 < n && fmx_str_byte_at(raw_src, i + 1) == 42 {
+            fmx_str_push_byte(out, 47);
+            fmx_str_push_byte(out, 42);
+            i += 2;
+            while i < n {
+                let cb: i64 = fmx_str_byte_at(raw_src, i);
+                fmx_str_push_byte(out, cb);
+                i += 1;
+                if cb == 42 && i < n && fmx_str_byte_at(raw_src, i) == 47 {
+                    fmx_str_push_byte(out, 47);
+                    i += 1;
+                    break;
+                }
+            }
+            continue;
+        }
+        // Double-quoted string literal
+        if b == 34 {
+            fmx_str_push_byte(out, 34);
+            i += 1;
+            while i < n {
+                let sb: i64 = fmx_str_byte_at(raw_src, i);
+                fmx_str_push_byte(out, sb);
+                i += 1;
+                if sb == 92 && i < n {
+                    fmx_str_push_byte(out, fmx_str_byte_at(raw_src, i));
+                    i += 1;
+                    continue;
+                }
+                if sb == 34 {
+                    break;
+                }
+            }
+            continue;
+        }
+        // Single-quoted char literal
+        if b == 39 {
+            fmx_str_push_byte(out, 39);
+            i += 1;
+            while i < n {
+                let cb: i64 = fmx_str_byte_at(raw_src, i);
+                fmx_str_push_byte(out, cb);
+                i += 1;
+                if cb == 92 && i < n {
+                    fmx_str_push_byte(out, fmx_str_byte_at(raw_src, i));
+                    i += 1;
+                    continue;
+                }
+                if cb == 39 {
+                    break;
+                }
+            }
+            continue;
+        }
+        // Safe NULL replacements: `!= NULL` -> `!= null`, `== NULL` -> `== null`
+        if fix_src_matches_cstr(raw_src, i, "!= NULL") && (i + 7 >= n || !fix_is_ident_byte(fmx_str_byte_at(raw_src, i + 7))) {
+            fmx_str_push_cstr(out, "!= null");
+            i += 7;
+            fixes += 1;
+            continue;
+        }
+        if fix_src_matches_cstr(raw_src, i, "== NULL") && (i + 7 >= n || !fix_is_ident_byte(fmx_str_byte_at(raw_src, i + 7))) {
+            fmx_str_push_cstr(out, "== null");
+            i += 7;
+            fixes += 1;
+            continue;
+        }
+        // Bare call fixes (not preceded by '@', '.', ident char, or `fn` keyword)
+        var prev_ok: bool = true;
+        if i > 0 {
+            let pb: i64 = fmx_str_byte_at(raw_src, i - 1);
+            if pb == 64 || pb == 46 || fix_is_ident_byte(pb) {
+                prev_ok = false;
+            }
+        }
+        if prev_ok && !fix_preceded_by_fn_kw(raw_src, i) {
+            if fix_src_matches_cstr(raw_src, i, "println!(") {
+                fmx_str_push_cstr(out, "@println(");
+                i += 9;
+                fixes += 1;
+                continue;
+            }
+            if fix_src_matches_cstr(raw_src, i, "println(") {
+                fmx_str_push_cstr(out, "@println(");
+                i += 8;
+                fixes += 1;
+                continue;
+            }
+            if fix_src_matches_cstr(raw_src, i, "print(") {
+                fmx_str_push_cstr(out, "@print(");
+                i += 6;
+                fixes += 1;
+                continue;
+            }
+            if fix_src_matches_cstr(raw_src, i, "assert(") {
+                fmx_str_push_cstr(out, "@assert(");
+                i += 7;
+                fixes += 1;
+                continue;
+            }
+        }
+        fmx_str_push_byte(out, b);
+        i += 1;
+    }
+    return fixes;
+}
+
 fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     while true {
     if argc < 3 {
@@ -2073,6 +2245,7 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     var json_mode: bool = false;
     var sarif_mode: bool = false;
     var json_contracts_mode: bool = false;
+    var fix_mode: bool = false;
     var deny_unknown_attr: bool = false;
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
 
@@ -2082,6 +2255,11 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
             print_subcmd_help("check");
             return 0;
+        }
+        if cstr_eq(arg, "--fix") {
+            fix_mode = true;
+            i += 1;
+            continue;
         }
         if cstr_eq(arg, "--deny-unknown-attr") {
             deny_unknown_attr = true;
@@ -2198,6 +2376,26 @@ fn run_check_cmd(argc: i64) -> i32 using (FFI) {
     if !has_in {
         eprint_cli_err("missing required input file for 'check'", "", "", "check");
         return 2;
+    }
+
+    if fix_mode {
+        let raw_src: i64 = fmx_file_read(in_path);
+        if raw_src < 0 {
+            return 3;
+        }
+        let fixed_src: i64 = fmx_str_new();
+        let n_fixes: i64 = apply_mechanical_fixes_src(raw_src, fixed_src);
+        if n_fixes > 0 {
+            let fwr: i64 = fmx_file_write(in_path, fixed_src);
+            fmx_str_free(fixed_src);
+            fmx_str_free(raw_src);
+            if fwr != 0 {
+                return 4;
+            }
+        } else {
+            fmx_str_free(fixed_src);
+            fmx_str_free(raw_src);
+        }
     }
 
     let mod_spans: i64 = fmx_ast_new();
@@ -3350,12 +3548,16 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     var in_path: str = "";
     var has_in: bool = false;
     var link_std: bool = false;
+    var json_mode: bool = false;
+    var has_filter: bool = false;
+    var filter_h: i64 = fmx_str_new();
     var fuel_limit: i64 = DEFAULT_COMPTIME_FUEL;
 
     var i: i64 = 2;
     while i < argc {
         let arg: str = fermix_os_argv(i);
         if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
+            fmx_str_free(filter_h);
             print_subcmd_help("test");
             return 0;
         }
@@ -3364,9 +3566,61 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
             i += 1;
             continue;
         }
+        if cstr_eq(arg, "--format=json") {
+            json_mode = true;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--format=text") {
+            json_mode = false;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--format") {
+            if i + 1 >= argc {
+                fmx_str_free(filter_h);
+                eprint_cli_err("missing value for option '", arg, "'", "test");
+                return 2;
+            }
+            let fv: str = fermix_os_argv(i + 1);
+            if cstr_eq(fv, "json") {
+                json_mode = true;
+            } else if cstr_eq(fv, "text") {
+                json_mode = false;
+            } else {
+                fmx_str_free(filter_h);
+                eprint_cli_err("invalid format '", fv, "' (expected 'text' or 'json')", "test");
+                return 2;
+            }
+            i += 2;
+            continue;
+        }
+        if cstr_starts_with(arg, "--filter=") {
+            let ah: i64 = fmx_str_from_cstr(arg);
+            let alen: i64 = fmx_str_len(ah);
+            fmx_str_free(filter_h);
+            filter_h = fmx_str_slice(ah, 9, alen);
+            fmx_str_free(ah);
+            has_filter = true;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--filter") {
+            if i + 1 >= argc {
+                fmx_str_free(filter_h);
+                eprint_cli_err("missing value for option '", arg, "'", "test");
+                return 2;
+            }
+            fmx_str_free(filter_h);
+            filter_h = fmx_str_from_cstr(fermix_os_argv(i + 1));
+            has_filter = true;
+            i += 2;
+            continue;
+        }
         if cstr_starts_with(arg, "--comptime-fuel=") {
             let fv: i64 = parse_comptime_fuel_eq(arg);
             if fv <= 0 {
+                fmx_str_free(filter_h);
                 eprint_cli_err("invalid value for '--comptime-fuel' (expected positive integer)", "", "", "test");
                 return 2;
             }
@@ -3376,11 +3630,13 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
         }
         if cstr_eq(arg, "--comptime-fuel") {
             if i + 1 >= argc {
+                fmx_str_free(filter_h);
                 eprint_cli_err("missing value for option '", arg, "'", "test");
                 return 2;
             }
             let fv: i64 = parse_positive_i64_cstr(fermix_os_argv(i + 1));
             if fv <= 0 {
+                fmx_str_free(filter_h);
                 eprint_cli_err("invalid value for '--comptime-fuel' (expected positive integer)", "", "", "test");
                 return 2;
             }
@@ -3389,6 +3645,7 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
             continue;
         }
         if cstr_starts_with_dash(arg) {
+            fmx_str_free(filter_h);
             eprint_cli_err("unknown option '", arg, "' for 'test'", "test");
             return 2;
         }
@@ -3396,6 +3653,7 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
             in_path = arg;
             has_in = true;
         } else {
+            fmx_str_free(filter_h);
             eprint_cli_err("unexpected argument '", arg, "' for 'test'", "test");
             return 2;
         }
@@ -3403,12 +3661,14 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     }
 
     if !has_in {
+        fmx_str_free(filter_h);
         eprint_cli_err("missing required input file for 'test'", "", "", "test");
         return 2;
     }
 
     let src: i64 = load_source_with_imports(in_path);
     if src < 0 {
+        fmx_str_free(filter_h);
         return 3;
     }
 
@@ -3417,6 +3677,7 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     if tok_count >= 0 && !enforce_all_checker_passes_or_stderr(toks, src, in_path, fuel_limit, PROFILE_HOSTED, C_STD_C23) {
         fmx_ast_free(toks);
         fmx_str_free(src);
+        fmx_str_free(filter_h);
         return 1;
     }
     let tests: i64 = fmx_ast_new();
@@ -3437,6 +3698,10 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
                 if (dflags & FC2_DFLAG_MAIN) != 0 {
                     has_main = true;
                 } else if (dflags & FC2_DFLAG_GENERIC) == 0 && (dflags & FC2_DFLAG_SUBSCRIPT) == 0 && (dflags & FC2_DFLAG_EXTERN) == 0 && tok_starts_with_test_(toks, src, name_pos) {
+                    if has_filter && !buf_range_contains_cstr(src, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos), fmx_str_as_cstr(filter_h)) {
+                        di += 1;
+                        continue;
+                    }
                     let fid: FnId = fc2_find_fn_sig_id(v2, toks, src, sym_id_new(name_pos));
                     if fc2_fn_is_valid(v2, fid) && fc2_fn_param_count(v2, fid) == 0 {
                         var ret_kind: i64 = 0;
@@ -3459,6 +3724,23 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
             }
             di += 1;
         }
+    }
+
+    fmx_str_free(filter_h);
+
+    // If no `fn test_*()` functions matched when filtering, return empty pass report.
+    if test_count == 0 && has_filter {
+        fc2_module_free(v2);
+        free_ctx(ctx);
+        fmx_ast_free(tests);
+        fmx_ast_free(toks);
+        fmx_str_free(src);
+        if json_mode {
+            puts("{\"total\":0,\"passed\":0,\"failed\":0,\"tests\":[]}");
+        } else {
+            puts("fermix test: 0 passed, 0 failed");
+        }
+        return 0;
     }
 
     // If no `fn test_*()` functions exist, run `main()` directly.
@@ -3513,11 +3795,39 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     }
     fmx_str_push_cstr(c_out, "    int __fmx_passed = 0;\n    int __fmx_failed = 0;\n");
 
+    if json_mode {
+        fmx_str_push_cstr(c_out, "    int __fmx_res[");
+        fmx_str_push_i64(c_out, test_count);
+        fmx_str_push_cstr(c_out, "];\n");
+    }
+
     var ti: i64 = 0;
     while ti < test_count {
         let rkind: i64 = fmx_ast_tag(tests, ti);
         let npos: i64 = fmx_ast_a(tests, ti);
-        if rkind == 1 {
+        if json_mode {
+            if rkind == 1 {
+                fmx_str_push_cstr(c_out, "    if (");
+                emit_tok_text(toks, src, c_out, npos);
+                fmx_str_push_cstr(c_out, "()) { __fmx_res[");
+                fmx_str_push_i64(c_out, ti);
+                fmx_str_push_cstr(c_out, "] = 0; __fmx_passed += 1; } else { __fmx_res[");
+                fmx_str_push_i64(c_out, ti);
+                fmx_str_push_cstr(c_out, "] = 1; __fmx_failed += 1; }\n");
+            } else if rkind == 2 {
+                fmx_str_push_cstr(c_out, "    { int __rc = (int)");
+                emit_tok_text(toks, src, c_out, npos);
+                fmx_str_push_cstr(c_out, "(); __fmx_res[");
+                fmx_str_push_i64(c_out, ti);
+                fmx_str_push_cstr(c_out, "] = __rc; if (__rc == 0) { __fmx_passed += 1; } else { __fmx_failed += 1; } }\n");
+            } else {
+                fmx_str_push_cstr(c_out, "    ");
+                emit_tok_text(toks, src, c_out, npos);
+                fmx_str_push_cstr(c_out, "(); __fmx_res[");
+                fmx_str_push_i64(c_out, ti);
+                fmx_str_push_cstr(c_out, "] = 0; __fmx_passed += 1;\n");
+            }
+        } else if rkind == 1 {
             fmx_str_push_cstr(c_out, "    if (");
             emit_tok_text(toks, src, c_out, npos);
             fmx_str_push_cstr(c_out, "()) {\n        printf(\"PASS: ");
@@ -3543,7 +3853,29 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
         ti += 1;
     }
 
-    fmx_str_push_cstr(c_out, "    printf(\"fermix test: %d passed, %d failed\\n\", __fmx_passed, __fmx_failed);\n    return __fmx_failed != 0 ? 1 : 0;\n}\n");
+    if json_mode {
+        fmx_str_push_cstr(c_out, "    printf(\"{\\\"total\\\":%d,\\\"passed\\\":%d,\\\"failed\\\":%d,\\\"tests\\\":[\", ");
+        fmx_str_push_i64(c_out, test_count);
+        fmx_str_push_cstr(c_out, ", __fmx_passed, __fmx_failed);\n");
+        var jt: i64 = 0;
+        while jt < test_count {
+            let npos: i64 = fmx_ast_a(tests, jt);
+            if jt > 0 {
+                fmx_str_push_cstr(c_out, "    printf(\",\");\n");
+            }
+            fmx_str_push_cstr(c_out, "    printf(\"{\\\"name\\\":\\\"");
+            emit_tok_text(toks, src, c_out, npos);
+            fmx_str_push_cstr(c_out, "\\\",\\\"status\\\":\\\"%s\\\",\\\"exit_code\\\":%d}\", __fmx_res[");
+            fmx_str_push_i64(c_out, jt);
+            fmx_str_push_cstr(c_out, "] == 0 ? \"pass\" : \"fail\", __fmx_res[");
+            fmx_str_push_i64(c_out, jt);
+            fmx_str_push_cstr(c_out, "]);\n");
+            jt += 1;
+        }
+        fmx_str_push_cstr(c_out, "    printf(\"]}\\n\");\n    return __fmx_failed != 0 ? 1 : 0;\n}\n");
+    } else {
+        fmx_str_push_cstr(c_out, "    printf(\"fermix test: %d passed, %d failed\\n\", __fmx_passed, __fmx_failed);\n    return __fmx_failed != 0 ? 1 : 0;\n}\n");
+    }
 
     fmx_ast_free(tests);
     fmx_ast_free(toks);
@@ -3605,6 +3937,394 @@ fn run_test_cmd(argc: i64) -> i32 using (FFI) {
     fmx_str_free(tmp_bin);
     fmx_str_free(tmp_dir);
     return run_rc;
+    }
+    return 0;
+}
+
+fn inspect_build_norm_range(src: i64, start: i64, end: i64) -> i64 using (FFI) {
+    var s: i64 = start;
+    var e: i64 = end;
+    while s < e {
+        let b: i64 = fmx_str_byte_at(src, s);
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            s += 1;
+        } else {
+            break;
+        }
+    }
+    while e > s {
+        let b: i64 = fmx_str_byte_at(src, e - 1);
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            e -= 1;
+        } else {
+            break;
+        }
+    }
+    let out: i64 = fmx_str_new();
+    var i: i64 = s;
+    var last_space: bool = false;
+    while i < e {
+        let b: i64 = fmx_str_byte_at(src, i);
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            if !last_space {
+                fmx_str_push_byte(out, 32);
+                last_space = true;
+            }
+        } else {
+            fmx_str_push_byte(out, b);
+            last_space = false;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn inspect_emit_fn_entry(v2: FcoreV2Module, toks: i64, src: i64, di: i64, out: i64, json_mode: bool, first: bool) using (FFI) {
+    let dflags: i64 = fc2_decl_flags(v2, di);
+    let is_pub: bool = (dflags & FC2_DFLAG_PUB) != 0;
+    let fn_kw_pos: i64 = fc2_decl_aux_pos(v2, di);
+    let name_pos: i64 = fn_kw_pos + 1;
+    var hdr_end: i64 = fn_kw_pos;
+    var using_tok: i64 = -1;
+    var using_end_tok: i64 = -1;
+    var where_tok: i64 = -1;
+    while !fc2_is_eof_at(toks, hdr_end) && !fc2_is_lbrace_at(toks, hdr_end) && !fc2_is_semi_at(toks, hdr_end) {
+        if fc2_is_lparen_at(toks, hdr_end) {
+            hdr_end = core_skip_balanced(toks, hdr_end, TOK_LPAREN, TOK_RPAREN);
+            continue;
+        }
+        if fc2_is_lbracket_at(toks, hdr_end) {
+            hdr_end = core_skip_balanced(toks, hdr_end, TOK_LBRACKET, TOK_RBRACKET);
+            continue;
+        }
+        if using_tok < 0 && fc2_tok_eq_cstr(toks, src, hdr_end, "using") {
+            using_tok = hdr_end;
+            if fc2_is_lparen_at(toks, hdr_end + 1) {
+                using_end_tok = core_skip_balanced(toks, hdr_end + 1, TOK_LPAREN, TOK_RPAREN);
+                hdr_end = using_end_tok;
+                continue;
+            } else {
+                using_end_tok = hdr_end + 2;
+            }
+        } else if where_tok < 0 && fc2_tok_eq_cstr(toks, src, hdr_end, "where") {
+            where_tok = hdr_end;
+        }
+        hdr_end += 1;
+    }
+    let sig_start: i64 = fmx_ast_a(toks, fn_kw_pos);
+    let sig_end: i64 = if hdr_end > fn_kw_pos { fmx_ast_b(toks, hdr_end - 1) } else { sig_start };
+    let sig_h: i64 = inspect_build_norm_range(src, sig_start, sig_end);
+    var using_h: i64 = fmx_str_new();
+    if using_tok >= 0 && using_end_tok > using_tok {
+        fmx_str_free(using_h);
+        using_h = inspect_build_norm_range(src, fmx_ast_a(toks, using_tok), fmx_ast_b(toks, using_end_tok - 1));
+    }
+    var where_h: i64 = fmx_str_new();
+    if where_tok >= 0 && hdr_end > where_tok {
+        fmx_str_free(where_h);
+        where_h = inspect_build_norm_range(src, fmx_ast_a(toks, where_tok), fmx_ast_b(toks, hdr_end - 1));
+    }
+    if json_mode {
+        if !first { fmx_str_push_cstr(out, ","); }
+        fmx_str_push_cstr(out, "{\"name\":\"");
+        emit_json_escaped_range(src, out, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos));
+        fmx_str_push_cstr(out, "\",\"pub\":");
+        if is_pub { fmx_str_push_cstr(out, "true"); } else { fmx_str_push_cstr(out, "false"); }
+        fmx_str_push_cstr(out, ",\"signature\":\"");
+        emit_json_escaped_range(sig_h, out, 0, fmx_str_len(sig_h));
+        fmx_str_push_cstr(out, "\",\"using\":\"");
+        emit_json_escaped_range(using_h, out, 0, fmx_str_len(using_h));
+        fmx_str_push_cstr(out, "\",\"where\":\"");
+        emit_json_escaped_range(where_h, out, 0, fmx_str_len(where_h));
+        fmx_str_push_cstr(out, "\"}");
+    } else {
+        if is_pub { fmx_str_push_cstr(out, "pub "); }
+        fmx_str_push_handle(out, sig_h);
+        fmx_str_push_byte(out, 10);
+    }
+    fmx_str_free(sig_h);
+    fmx_str_free(using_h);
+    fmx_str_free(where_h);
+}
+
+fn inspect_emit_struct_entry(v2: FcoreV2Module, toks: i64, src: i64, di: i64, out: i64, json_mode: bool, first: bool) using (FFI) {
+    let dflags: i64 = fc2_decl_flags(v2, di);
+    let is_pub: bool = (dflags & FC2_DFLAG_PUB) != 0;
+    let name_pos: i64 = fc2_decl_aux_pos(v2, di);
+    let lb: i64 = fc2_decl_body_lbrace(v2, decl_id_new(di));
+    let rb_after: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+    let body_end: i64 = rb_after - 1;
+    if json_mode {
+        if !first { fmx_str_push_cstr(out, ","); }
+        fmx_str_push_cstr(out, "{\"name\":\"");
+        emit_json_escaped_range(src, out, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos));
+        fmx_str_push_cstr(out, "\",\"pub\":");
+        if is_pub { fmx_str_push_cstr(out, "true"); } else { fmx_str_push_cstr(out, "false"); }
+        fmx_str_push_cstr(out, ",\"fields\":[");
+    } else {
+        if is_pub { fmx_str_push_cstr(out, "pub "); }
+        fmx_str_push_cstr(out, "struct ");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, " {");
+    }
+    var p: i64 = lb + 1;
+    var fcount: i64 = 0;
+    while p < body_end && !fc2_is_eof_at(toks, p) {
+        while p < body_end && (fc2_is_comma_at(toks, p) || fc2_is_semi_at(toks, p)) {
+            p += 1;
+        }
+        if p >= body_end { break; }
+        let fs: i64 = p;
+        var fe: i64 = p;
+        while fe < body_end && !fc2_is_comma_at(toks, fe) && !fc2_is_semi_at(toks, fe) {
+            if fc2_is_lparen_at(toks, fe) {
+                fe = core_skip_balanced(toks, fe, TOK_LPAREN, TOK_RPAREN);
+                continue;
+            }
+            if fc2_is_lbracket_at(toks, fe) {
+                fe = core_skip_balanced(toks, fe, TOK_LBRACKET, TOK_RBRACKET);
+                continue;
+            }
+            if fc2_is_lbrace_at(toks, fe) {
+                fe = core_skip_balanced(toks, fe, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
+            fe += 1;
+        }
+        if fe > fs {
+            let fh: i64 = inspect_build_norm_range(src, fmx_ast_a(toks, fs), fmx_ast_b(toks, fe - 1));
+            if json_mode {
+                if fcount > 0 { fmx_str_push_cstr(out, ","); }
+                fmx_str_push_cstr(out, "\"");
+                emit_json_escaped_range(fh, out, 0, fmx_str_len(fh));
+                fmx_str_push_cstr(out, "\"");
+            } else {
+                if fcount > 0 { fmx_str_push_cstr(out, ", "); } else { fmx_str_push_cstr(out, " "); }
+                fmx_str_push_handle(out, fh);
+            }
+            fmx_str_free(fh);
+            fcount += 1;
+        }
+        p = fe + 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "]}");
+    } else {
+        if fcount > 0 { fmx_str_push_cstr(out, " "); }
+        fmx_str_push_cstr(out, "}\n");
+    }
+}
+
+fn inspect_emit_enum_entry(v2: FcoreV2Module, toks: i64, src: i64, di: i64, out: i64, json_mode: bool, first: bool) using (FFI) {
+    let dflags: i64 = fc2_decl_flags(v2, di);
+    let is_pub: bool = (dflags & FC2_DFLAG_PUB) != 0;
+    let name_pos: i64 = fc2_decl_aux_pos(v2, di);
+    let lb: i64 = fc2_decl_body_lbrace(v2, decl_id_new(di));
+    let rb_after: i64 = fc2_decl_end_pos(v2, decl_id_new(di));
+    let body_end: i64 = rb_after - 1;
+    if json_mode {
+        if !first { fmx_str_push_cstr(out, ","); }
+        fmx_str_push_cstr(out, "{\"name\":\"");
+        emit_json_escaped_range(src, out, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos));
+        fmx_str_push_cstr(out, "\",\"pub\":");
+        if is_pub { fmx_str_push_cstr(out, "true"); } else { fmx_str_push_cstr(out, "false"); }
+        fmx_str_push_cstr(out, ",\"variants\":[");
+    } else {
+        if is_pub { fmx_str_push_cstr(out, "pub "); }
+        fmx_str_push_cstr(out, "enum ");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_cstr(out, " {");
+    }
+    var p: i64 = lb + 1;
+    var vcount: i64 = 0;
+    while p < body_end && !fc2_is_eof_at(toks, p) {
+        while p < body_end && (fc2_is_comma_at(toks, p) || fc2_is_semi_at(toks, p)) {
+            p += 1;
+        }
+        if p >= body_end { break; }
+        let vs: i64 = p;
+        var ve: i64 = p;
+        while ve < body_end && !fc2_is_comma_at(toks, ve) && !fc2_is_semi_at(toks, ve) {
+            if fc2_is_lparen_at(toks, ve) {
+                ve = core_skip_balanced(toks, ve, TOK_LPAREN, TOK_RPAREN);
+                continue;
+            }
+            if fc2_is_lbrace_at(toks, ve) {
+                ve = core_skip_balanced(toks, ve, TOK_LBRACE, TOK_RBRACE);
+                continue;
+            }
+            ve += 1;
+        }
+        if ve > vs && fc2_is_ident_at(toks, vs) {
+            if json_mode {
+                if vcount > 0 { fmx_str_push_cstr(out, ","); }
+                fmx_str_push_cstr(out, "\"");
+                emit_json_escaped_range(src, out, fmx_ast_a(toks, vs), fmx_ast_b(toks, vs));
+                fmx_str_push_cstr(out, "\"");
+            } else {
+                if vcount > 0 { fmx_str_push_cstr(out, ", "); } else { fmx_str_push_cstr(out, " "); }
+                emit_tok_text(toks, src, out, vs);
+            }
+            vcount += 1;
+        }
+        p = ve + 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "]}");
+    } else {
+        if vcount > 0 { fmx_str_push_cstr(out, " "); }
+        fmx_str_push_cstr(out, "}\n");
+    }
+}
+
+fn inspect_emit_iface_entry(v2: FcoreV2Module, toks: i64, src: i64, di: i64, out: i64, json_mode: bool, first: bool) using (FFI) {
+    let start_pos: i64 = fc2_decl_start_pos(v2, di);
+    let name_pos: i64 = start_pos + 1;
+    let is_pub: bool = start_pos > 0 && fc2_tok_eq_cstr(toks, src, start_pos - 1, "pub");
+    if json_mode {
+        if !first { fmx_str_push_cstr(out, ","); }
+        fmx_str_push_cstr(out, "{\"name\":\"");
+        emit_json_escaped_range(src, out, fmx_ast_a(toks, name_pos), fmx_ast_b(toks, name_pos));
+        fmx_str_push_cstr(out, "\",\"pub\":");
+        if is_pub { fmx_str_push_cstr(out, "true"); } else { fmx_str_push_cstr(out, "false"); }
+        fmx_str_push_cstr(out, "}");
+    } else {
+        if is_pub { fmx_str_push_cstr(out, "pub "); }
+        fmx_str_push_cstr(out, "interface ");
+        emit_tok_text(toks, src, out, name_pos);
+        fmx_str_push_byte(out, 10);
+    }
+}
+
+fn run_inspect_cmd(argc: i64) -> i32 using (FFI) {
+    while true {
+    if argc < 3 {
+        eprint_cli_err("missing required input file for 'inspect'", "", "", "inspect");
+        return 2;
+    }
+    var in_path: str = "";
+    var has_in: bool = false;
+    var json_mode: bool = false;
+    var i: i64 = 2;
+    while i < argc {
+        let arg: str = fermix_os_argv(i);
+        if cstr_eq(arg, "--help") || cstr_eq(arg, "-h") {
+            print_subcmd_help("inspect");
+            return 0;
+        }
+        if cstr_eq(arg, "--format=json") {
+            json_mode = true;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--format=text") {
+            json_mode = false;
+            i += 1;
+            continue;
+        }
+        if cstr_eq(arg, "--format") {
+            if i + 1 >= argc {
+                eprint_cli_err("missing value for option '", arg, "'", "inspect");
+                return 2;
+            }
+            let fv: str = fermix_os_argv(i + 1);
+            if cstr_eq(fv, "json") {
+                json_mode = true;
+            } else if cstr_eq(fv, "text") {
+                json_mode = false;
+            } else {
+                eprint_cli_err("invalid format '", fv, "' (expected 'text' or 'json')", "inspect");
+                return 2;
+            }
+            i += 2;
+            continue;
+        }
+        if cstr_starts_with_dash(arg) {
+            eprint_cli_err("unknown option '", arg, "' for 'inspect'", "inspect");
+            return 2;
+        }
+        if !has_in {
+            in_path = arg;
+            has_in = true;
+        } else {
+            eprint_cli_err("unexpected argument '", arg, "' for 'inspect'", "inspect");
+            return 2;
+        }
+        i += 1;
+    }
+    if !has_in {
+        eprint_cli_err("missing required input file for 'inspect'", "", "", "inspect");
+        return 2;
+    }
+    let src: i64 = fmx_file_read(in_path);
+    if src < 0 {
+        return 3;
+    }
+    let toks: i64 = fmx_ast_new();
+    let _tok_count: i64 = lex_source(src, toks);
+    let ctx: i64 = prescan_module(toks, src, false);
+    let v2: FcoreV2Module = fcore_v2_build(toks, src, ctx);
+    let out: i64 = fmx_str_new();
+    if json_mode {
+        fmx_str_push_cstr(out, "{\"file\":\"");
+        emit_json_escaped_cstr(out, in_path);
+        fmx_str_push_cstr(out, "\",\"functions\":[");
+    }
+    var first_fn: bool = true;
+    var di: i64 = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_FN {
+            inspect_emit_fn_entry(v2, toks, src, di, out, json_mode, first_fn);
+            first_fn = false;
+        }
+        di += 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "],\"structs\":[");
+    }
+    var first_s: bool = true;
+    di = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_STRUCT {
+            inspect_emit_struct_entry(v2, toks, src, di, out, json_mode, first_s);
+            first_s = false;
+        }
+        di += 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "],\"enums\":[");
+    }
+    var first_e: bool = true;
+    di = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_ENUM {
+            inspect_emit_enum_entry(v2, toks, src, di, out, json_mode, first_e);
+            first_e = false;
+        }
+        di += 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "],\"interfaces\":[");
+    }
+    var first_i: bool = true;
+    di = 0;
+    while di < v2.n_decls {
+        if fc2_decl_kind(v2, decl_id_new(di)) == FC2_DECL_IFACE {
+            inspect_emit_iface_entry(v2, toks, src, di, out, json_mode, first_i);
+            first_i = false;
+        }
+        di += 1;
+    }
+    if json_mode {
+        fmx_str_push_cstr(out, "]}");
+    }
+    puts(fmx_str_as_cstr(out));
+    fmx_str_free(out);
+    fc2_module_free(v2);
+    free_ctx(ctx);
+    fmx_ast_free(toks);
+    fmx_str_free(src);
+    return 0;
     }
     return 0;
 }

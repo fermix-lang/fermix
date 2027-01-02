@@ -515,6 +515,107 @@ fn infer_diag_fix_id(buf: i64, code_s: i64, code_e: i64, msg_s: i64, msg_e: i64)
     return "none";
 }
 
+fn diag_parse_i64_range(buf: i64, start: i64, end: i64) -> i64 using (FFI) {
+    var val: i64 = 0;
+    var i: i64 = start;
+    while i < end {
+        let b: i64 = fmx_str_byte_at(buf, i);
+        if b < 48 || b > 57 {
+            break;
+        }
+        val = val * 10 + (b - 48);
+        i += 1;
+    }
+    return val;
+}
+
+fn diag_offset_of_line_col(src: i64, target_line: i64, target_col: i64) -> i64 using (FFI) {
+    let n: i64 = fmx_str_len(src);
+    var cur_line: i64 = 1;
+    var i: i64 = 0;
+    while i < n && cur_line < target_line {
+        if fmx_str_byte_at(src, i) == 10 {
+            cur_line += 1;
+        }
+        i += 1;
+    }
+    if cur_line != target_line {
+        return -1;
+    }
+    let off: i64 = i + (target_col - 1);
+    if off < 0 || off > n {
+        return -1;
+    }
+    return off;
+}
+
+fn diag_src_matches_cstr(src: i64, off: i64, lit: str) -> bool using (FFI) {
+    let n: i64 = fmx_str_len(src);
+    let tmp: i64 = fmx_str_from_cstr(lit);
+    let ln: i64 = fmx_str_len(tmp);
+    if off < 0 || off + ln > n {
+        fmx_str_free(tmp);
+        return false;
+    }
+    var i: i64 = 0;
+    while i < ln {
+        if fmx_str_byte_at(src, off + i) != fmx_str_byte_at(tmp, i) {
+            fmx_str_free(tmp);
+            return false;
+        }
+        i += 1;
+    }
+    fmx_str_free(tmp);
+    return true;
+}
+
+fn diag_maybe_emit_fix_json(src: i64, raw_buf: i64, line_s: i64, line_e: i64, col_s: i64, col_e: i64, json_out: i64) using (FFI) {
+    let line: i64 = diag_parse_i64_range(raw_buf, line_s, line_e);
+    var col: i64 = 1;
+    if col_s < col_e {
+        col = diag_parse_i64_range(raw_buf, col_s, col_e);
+    }
+    if line <= 0 || col <= 0 {
+        return;
+    }
+    let off: i64 = diag_offset_of_line_col(src, line, col);
+    if off < 0 {
+        return;
+    }
+    var repl: str = "";
+    var fix_len: i64 = 0;
+    if diag_src_matches_cstr(src, off, "println!(") {
+        repl = "@println(";
+        fix_len = 9;
+    } else if diag_src_matches_cstr(src, off, "println(") {
+        repl = "@println(";
+        fix_len = 8;
+    } else if diag_src_matches_cstr(src, off, "print(") {
+        repl = "@print(";
+        fix_len = 6;
+    } else if diag_src_matches_cstr(src, off, "assert(") {
+        repl = "@assert(";
+        fix_len = 7;
+    } else if diag_src_matches_cstr(src, off, "!= NULL") {
+        repl = "!= null";
+        fix_len = 7;
+    } else if diag_src_matches_cstr(src, off, "== NULL") {
+        repl = "== null";
+        fix_len = 7;
+    }
+    if fix_len > 0 {
+        fmx_str_push_cstr(json_out, ",\"fix\":{\"replacement\":\"");
+        emit_json_escaped_cstr(json_out, repl);
+        fmx_str_push_cstr(json_out, "\",\"line\":");
+        fmx_str_push_i64(json_out, line);
+        fmx_str_push_cstr(json_out, ",\"col\":");
+        fmx_str_push_i64(json_out, col);
+        fmx_str_push_cstr(json_out, ",\"len\":");
+        fmx_str_push_i64(json_out, fix_len);
+        fmx_str_push_cstr(json_out, "}");
+    }
+}
+
 fn check_module_json_with_fuel(toks: i64, src: i64, file_path: str, json_out: i64, fuel_limit: i64) -> i64 using (FFI) {
     let raw_buf: i64 = fmx_str_new();
     fmx_str_push_byte(raw_buf, 1);
@@ -586,7 +687,9 @@ fn check_module_json_with_fuel(toks: i64, src: i64, file_path: str, json_out: i6
         fmx_str_push_cstr(json_out, ",\"fix_id\":\"");
         let fid: str = infer_diag_fix_id(raw_buf, t4 + 1, t5, t6 + 1, t7);
         fmx_str_push_cstr(json_out, fid);
-        fmx_str_push_cstr(json_out, "\"}");
+        fmx_str_push_cstr(json_out, "\"");
+        diag_maybe_emit_fix_json(src, raw_buf, i + 1, t1, t1 + 1, t2, json_out);
+        fmx_str_push_cstr(json_out, "}");
         count += 1;
         i = rec_end + 1;
     }
