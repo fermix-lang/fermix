@@ -54,13 +54,23 @@ class TestFcoreV2FnHeaderView(unittest.TestCase):
         self.assertLessEqual(len(span_fields), 4)
         self.assertEqual(
             span_fields,
-            ["pub valid: bool", "pub lparen_pos: i64", "pub body_lb: i64", "pub body_end: i64"],
+            [
+                "pub valid: bool",
+                "pub lparen_pos: TokIdx",
+                "pub body_lb: TokIdx",
+                "pub body_end: TokIdx",
+            ],
         )
         aux_fields = _extract_struct_fields(_extract_struct_body(self.text, "Fc2FnSigAuxView"))
         self.assertLessEqual(len(aux_fields), 4)
         self.assertEqual(
             aux_fields,
-            ["pub valid: bool", "pub err_type: TypeId", "pub eff_mask: i64", "pub abi_flags: i64"],
+            [
+                "pub valid: bool",
+                "pub err_type: TypeId",
+                "pub eff_mask: IrBitmask",
+                "pub abi_flags: IrBitmask",
+            ],
         )
 
     def test_module_has_sealed_flag_and_dense_sidecars(self) -> None:
