@@ -5241,66 +5241,82 @@ fn ternary_span_is_pure(stream: i64, src: i64, s: i64, e: i64) -> bool using (FF
     return ok;
 }
 
+fn ternary_expr_ir_eq(
+    ma: FcoreV2Module, ea: ExprId,
+    mb: FcoreV2Module, eb: ExprId,
+    stream: i64, src: i64, depth: i64
+) -> bool using (FFI) {
+    if depth > 24 || expr_id_is_valid(ea) != expr_id_is_valid(eb) {
+        return false;
+    }
+    if !expr_id_is_valid(ea) {
+        return true;
+    }
+    let op_a: i64 = fc2_expr_op(ma, ea);
+    let op_b: i64 = fc2_expr_op(mb, eb);
+    if op_a != op_b {
+        return false;
+    }
+    if op_a == FC2_EXPR_CONST_INT {
+        return fc2_expr_aux(ma, ea) == fc2_expr_aux(mb, eb)
+            && fc2_expr_flags(ma, ea) == fc2_expr_flags(mb, eb);
+    }
+    if op_a == FC2_EXPR_CONST_BOOL {
+        return fc2_expr_aux(ma, ea) == fc2_expr_aux(mb, eb);
+    }
+    if op_a == FC2_EXPR_IDENT || op_a == FC2_EXPR_CONST_STR || op_a == FC2_EXPR_CONST_FLOAT {
+        return tok_eq_tok(stream, src, fc2_expr_aux(ma, ea), fc2_expr_aux(mb, eb));
+    }
+    if op_a == FC2_EXPR_UNOP {
+        return fc2_expr_aux(ma, ea) == fc2_expr_aux(mb, eb)
+            && ternary_expr_ir_eq(ma, fc2_expr_lhs(ma, ea), mb, fc2_expr_lhs(mb, eb), stream, src, depth + 1);
+    }
+    if op_a == FC2_EXPR_BINOP {
+        return fc2_expr_aux(ma, ea) == fc2_expr_aux(mb, eb)
+            && ternary_expr_ir_eq(ma, fc2_expr_lhs(ma, ea), mb, fc2_expr_lhs(mb, eb), stream, src, depth + 1)
+            && ternary_expr_ir_eq(ma, fc2_expr_rhs(ma, ea), mb, fc2_expr_rhs(mb, eb), stream, src, depth + 1);
+    }
+    if op_a == FC2_EXPR_LOAD_REF {
+        let la: i64 = fc2_expr_aux(ma, ea);
+        let lb: i64 = fc2_expr_aux(mb, eb);
+        let fa: i64 = fc2_load_field_pos(ma, la);
+        let fb: i64 = fc2_load_field_pos(mb, lb);
+        if (fa >= 0) != (fb >= 0) {
+            return false;
+        }
+        if fa >= 0 && !tok_eq_tok(stream, src, fa, fb) {
+            return false;
+        }
+        return ternary_expr_ir_eq(ma, fc2_load_base(ma, load_id_new(la)), mb, fc2_load_base(mb, load_id_new(lb)), stream, src, depth + 1)
+            && ternary_expr_ir_eq(ma, fc2_load_offset(ma, la), mb, fc2_load_offset(mb, lb), stream, src, depth + 1);
+    }
+    if op_a == FC2_EXPR_INDEX {
+        return ternary_expr_ir_eq(ma, fc2_expr_lhs(ma, ea), mb, fc2_expr_lhs(mb, eb), stream, src, depth + 1)
+            && ternary_expr_ir_eq(ma, fc2_expr_rhs(ma, ea), mb, fc2_expr_rhs(mb, eb), stream, src, depth + 1);
+    }
+    if op_a == FC2_EXPR_CAST {
+        return tok_eq_tok(stream, src, fc2_expr_aux(ma, ea), fc2_expr_aux(mb, eb))
+            && ternary_expr_ir_eq(ma, fc2_expr_lhs(ma, ea), mb, fc2_expr_lhs(mb, eb), stream, src, depth + 1);
+    }
+    return false;
+}
+
 fn ternary_tok_spans_eq(stream: i64, src: i64, a_s: i64, a_e: i64, b_s: i64, b_e: i64) -> bool using (FFI) {
     let alen: i64 = a_e - a_s;
     if alen <= 0 || alen != b_e - b_s {
         return false;
     }
-    var k: i64 = 0;
-    while k < alen {
-        let pa_k: i64 = a_s + k;
-        let pb_k: i64 = b_s + k;
-        if fc2_is_ident_at(stream, pa_k) != fc2_is_ident_at(stream, pb_k)
-            || fc2_is_int_at(stream, pa_k) != fc2_is_int_at(stream, pb_k)
-            || fc2_is_float_at(stream, pa_k) != fc2_is_float_at(stream, pb_k)
-            || fc2_is_any_str_at(stream, pa_k) != fc2_is_any_str_at(stream, pb_k)
-            || fc2_is_lparen_at(stream, pa_k) != fc2_is_lparen_at(stream, pb_k)
-            || fc2_is_rparen_at(stream, pa_k) != fc2_is_rparen_at(stream, pb_k)
-            || fc2_is_lbracket_at(stream, pa_k) != fc2_is_lbracket_at(stream, pb_k)
-            || fc2_is_rbracket_at(stream, pa_k) != fc2_is_rbracket_at(stream, pb_k)
-            || fc2_is_dot_at(stream, pa_k) != fc2_is_dot_at(stream, pb_k)
-            || fc2_is_colon_at(stream, pa_k) != fc2_is_colon_at(stream, pb_k)
-            || fc2_is_comma_at(stream, pa_k) != fc2_is_comma_at(stream, pb_k)
-            || fc2_is_plus_at(stream, pa_k) != fc2_is_plus_at(stream, pb_k)
-            || fc2_is_minus_at(stream, pa_k) != fc2_is_minus_at(stream, pb_k)
-            || fc2_is_star_at(stream, pa_k) != fc2_is_star_at(stream, pb_k)
-            || fc2_is_slash_at(stream, pa_k) != fc2_is_slash_at(stream, pb_k)
-            || fc2_is_percent_at(stream, pa_k) != fc2_is_percent_at(stream, pb_k)
-            || fc2_is_amp_at(stream, pa_k) != fc2_is_amp_at(stream, pb_k)
-            || fc2_is_pipe_at(stream, pa_k) != fc2_is_pipe_at(stream, pb_k)
-            || fc2_is_caret_at(stream, pa_k) != fc2_is_caret_at(stream, pb_k)
-            || fc2_is_shl_at(stream, pa_k) != fc2_is_shl_at(stream, pb_k)
-            || fc2_is_shr_at(stream, pa_k) != fc2_is_shr_at(stream, pb_k)
-            || fc2_is_bang_at(stream, pa_k) != fc2_is_bang_at(stream, pb_k)
-            || fc2_is_tilde_at(stream, pa_k) != fc2_is_tilde_at(stream, pb_k)
-            || fc2_is_question_at(stream, pa_k) != fc2_is_question_at(stream, pb_k)
-            || fc2_is_at_at(stream, pa_k) != fc2_is_at_at(stream, pb_k)
-            || fc2_is_eq_at(stream, pa_k) != fc2_is_eq_at(stream, pb_k)
-            || fc2_is_eqeq_at(stream, pa_k) != fc2_is_eqeq_at(stream, pb_k)
-            || fc2_is_ne_at(stream, pa_k) != fc2_is_ne_at(stream, pb_k)
-            || fc2_is_lt_at(stream, pa_k) != fc2_is_lt_at(stream, pb_k)
-            || fc2_is_le_at(stream, pa_k) != fc2_is_le_at(stream, pb_k)
-            || fc2_is_gt_at(stream, pa_k) != fc2_is_gt_at(stream, pb_k)
-            || fc2_is_ge_at(stream, pa_k) != fc2_is_ge_at(stream, pb_k)
-            || fc2_is_andand_at(stream, pa_k) != fc2_is_andand_at(stream, pb_k)
-            || fc2_is_oror_at(stream, pa_k) != fc2_is_oror_at(stream, pb_k)
-            || fc2_is_str_at(stream, pa_k) != fc2_is_str_at(stream, pb_k)
-            || fc2_is_byte_str_at(stream, pa_k) != fc2_is_byte_str_at(stream, pb_k)
-            || fc2_is_ml_str_at(stream, pa_k) != fc2_is_ml_str_at(stream, pb_k)
-            || fc2_is_lbrace_at(stream, pa_k) != fc2_is_lbrace_at(stream, pb_k)
-            || fc2_is_rbrace_at(stream, pa_k) != fc2_is_rbrace_at(stream, pb_k)
-            || fc2_is_semi_at(stream, pa_k) != fc2_is_semi_at(stream, pb_k)
-            || fc2_is_arrow_at(stream, pa_k) != fc2_is_arrow_at(stream, pb_k)
-            || fc2_is_eof_at(stream, pa_k) != fc2_is_eof_at(stream, pb_k)
-            || fc2_is_bad_lit_at(stream, pa_k) != fc2_is_bad_lit_at(stream, pb_k) { 
-            return false;
-        }
-        if !tok_eq_tok(stream, src, a_s + k, b_s + k) {
-            return false;
-        }
-        k += 1;
-    }
-    return true;
+    var ma: FcoreV2Module = fc2_module_new();
+    var mb: FcoreV2Module = fc2_module_new();
+    var ea: i64 = -1;
+    var eb: i64 = -1;
+    let na: i64 = fc2_parse_expr_bin(inout ma, stream, src, a_s, a_e, -1, inout ea, 0, 0);
+    let nb: i64 = fc2_parse_expr_bin(inout mb, stream, src, b_s, b_e, -1, inout eb, 0, 0);
+    let ok: bool = na == a_e && nb == b_e && ea >= 0 && eb >= 0
+        && ternary_expr_ir_eq(ma, expr_id_new(ea), mb, expr_id_new(eb), stream, src, 0);
+    fc2_module_free(mb);
+    fc2_module_free(ma);
+    return ok;
 }
 
 fn ternary_extract_single_assign_from_blk(
@@ -5464,21 +5480,39 @@ fn ternary_is_sum_cmp_255(stream: i64, src: i64, s: i64, e: i64, sum_tok: i64, w
     if ce - cs != 3 {
         return false;
     }
-    if fc2_is_ident_at(stream, cs) && tok_eq_tok(stream, src, cs, sum_tok) && fc2_is_int_at(stream, cs + 2) {
-        let v: i64 = fmx_ast_c(stream, cs + 2);
-        if want_gt {
-            return (fc2_is_gt_at(stream, cs + 1) && v == 255) || (fc2_is_ge_at(stream, cs + 1) && v == 256);
+    var em: FcoreV2Module = fc2_module_new();
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, stream, src, cs, ce, -1, inout root_id, 0, 0);
+    var res: bool = false;
+    if np == ce && root_id >= 0 {
+        let root_eid: ExprId = expr_id_new(root_id);
+        if fc2_expr_op(em, root_eid) == FC2_EXPR_BINOP {
+            let op_k: i64 = fc2_expr_aux(em, root_eid);
+            let lhs: ExprId = fc2_expr_lhs(em, root_eid);
+            let rhs: ExprId = fc2_expr_rhs(em, root_eid);
+            if expr_id_is_valid(lhs) && expr_id_is_valid(rhs) {
+                if fc2_expr_op(em, lhs) == FC2_EXPR_IDENT && tok_eq_tok(stream, src, fc2_expr_aux(em, lhs), sum_tok)
+                    && fc2_expr_op(em, rhs) == FC2_EXPR_CONST_INT {
+                    let v: i64 = fc2_expr_aux(em, rhs);
+                    if want_gt {
+                        res = (op_k == TOK_GT && v == 255) || (op_k == TOK_GE && v == 256);
+                    } else {
+                        res = (op_k == TOK_LE && v == 255) || (op_k == TOK_LT && v == 256);
+                    }
+                } else if fc2_expr_op(em, lhs) == FC2_EXPR_CONST_INT
+                    && fc2_expr_op(em, rhs) == FC2_EXPR_IDENT && tok_eq_tok(stream, src, fc2_expr_aux(em, rhs), sum_tok) {
+                    let v: i64 = fc2_expr_aux(em, lhs);
+                    if want_gt {
+                        res = (op_k == TOK_LT && v == 255) || (op_k == TOK_LE && v == 256);
+                    } else {
+                        res = (op_k == TOK_GE && v == 255) || (op_k == TOK_GT && v == 256);
+                    }
+                }
+            }
         }
-        return (fc2_is_le_at(stream, cs + 1) && v == 255) || (fc2_is_lt_at(stream, cs + 1) && v == 256);
     }
-    if fc2_is_int_at(stream, cs) && fc2_is_ident_at(stream, cs + 2) && tok_eq_tok(stream, src, cs + 2, sum_tok) {
-        let v: i64 = fmx_ast_c(stream, cs);
-        if want_gt {
-            return (fc2_is_lt_at(stream, cs + 1) && v == 255) || (fc2_is_le_at(stream, cs + 1) && v == 256);
-        }
-        return (fc2_is_ge_at(stream, cs + 1) && v == 255) || (fc2_is_gt_at(stream, cs + 1) && v == 256);
-    }
-    return false;
+    fc2_module_free(em);
+    return res;
 }
 
 fn ternary_is_u8_lit_255(stream: i64, src: i64, s: i64, e: i64) -> bool using (FFI) {
