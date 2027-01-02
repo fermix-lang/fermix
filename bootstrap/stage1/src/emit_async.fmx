@@ -852,8 +852,8 @@ fn async_emit_stmt_block(
             let cs: i64 = fc2_mod_stmt_p0(v2, sid);
             let ce: i64 = fc2_mod_stmt_p1(v2, sid);
             let ci: i64 = async_find_cleanup(cleanups, n_cleanups, cs, ce);
-            if ci >= 0 {
-                fmx_str_push_cstr(out, "        self->cleanup_mask |= (1U << ");
+            if ci >= 0 && ci < 64 {
+                fmx_str_push_cstr(out, "        self->cleanup_mask |= (UINT64_C(1) << ");
                 fmx_str_push_i64(out, ci);
                 fmx_str_push_cstr(out, ");\n");
             }
@@ -974,7 +974,7 @@ fn emit_async_struct_and_init(
     // 1. Emit struct FmxFuture_<name>
     fmx_str_push_cstr(out, "typedef struct FmxFuture_");
     emit_tok_text(stream, src, out, name_pos);
-    fmx_str_push_cstr(out, " {\n    uint32_t state;\n    uint32_t cleanup_mask;\n");
+    fmx_str_push_cstr(out, " {\n    uint32_t state;\n    uint64_t cleanup_mask;\n");
     if n_subs > 0 {
         fmx_str_push_cstr(out, "    uint32_t _active_sub;\n");
     }
@@ -1044,7 +1044,7 @@ fn emit_async_struct_and_init(
     }
     fmx_str_push_cstr(out, ") {\n    FmxFuture_");
     emit_tok_text(stream, src, out, name_pos);
-    fmx_str_push_cstr(out, " _fut = {0};\n    _fut.state = 0U;\n    _fut.cleanup_mask = 0U;\n");
+    fmx_str_push_cstr(out, " _fut = {0};\n    _fut.state = 0U;\n    _fut.cleanup_mask = 0ULL;\n");
     if n_subs > 0 {
         fmx_str_push_cstr(out, "    _fut._active_sub = 0U;\n");
     }
@@ -1084,21 +1084,23 @@ fn emit_async_unwind_and_cancel(
         let ckind: i64 = fmx_ast_tag(cleanups, ci);
         let cs: i64 = fmx_ast_a(cleanups, ci);
         let ce: i64 = fmx_ast_b(cleanups, ci);
-        fmx_str_push_cstr(out, "    if ((self->cleanup_mask & (1U << ");
-        fmx_str_push_i64(out, ci);
-        fmx_str_push_cstr(out, ")) != 0U) {\n");
-        if ckind == 1 {
-            fmx_str_push_cstr(out, "        if (is_error_or_cancel) {\n            ");
-            emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
-            fmx_str_push_cstr(out, ";\n        }\n");
-        } else {
-            fmx_str_push_cstr(out, "        ");
-            emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
-            fmx_str_push_cstr(out, ";\n");
+        if ci < 64 {
+            fmx_str_push_cstr(out, "    if ((self->cleanup_mask & (UINT64_C(1) << ");
+            fmx_str_push_i64(out, ci);
+            fmx_str_push_cstr(out, ")) != 0ULL) {\n");
+            if ckind == 1 {
+                fmx_str_push_cstr(out, "        if (is_error_or_cancel) {\n            ");
+                emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
+                fmx_str_push_cstr(out, ";\n        }\n");
+            } else {
+                fmx_str_push_cstr(out, "        ");
+                emit_async_expr_range(stream, src, out, ctx, cs, ce, fields, n_fields);
+                fmx_str_push_cstr(out, ";\n");
+            }
+            fmx_str_push_cstr(out, "        self->cleanup_mask &= ~(UINT64_C(1) << ");
+            fmx_str_push_i64(out, ci);
+            fmx_str_push_cstr(out, ");\n    }\n");
         }
-        fmx_str_push_cstr(out, "        self->cleanup_mask &= ~(1U << ");
-        fmx_str_push_i64(out, ci);
-        fmx_str_push_cstr(out, ");\n    }\n");
         ci -= 1;
     }
     fmx_str_push_cstr(out, "}\n\n");
@@ -1184,6 +1186,13 @@ fn emit_async_future_c23(
     let subs: i64 = fmx_ast_new();
     var n_subs: i64 = 0;
     async_collect_stmt_block(v2, stream, src, root_blk, fields, cleanups, subs, inout n_fields, inout n_cleanups, inout n_subs);
+    if n_cleanups > 64 {
+        fmx_str_push_cstr(out, "#error \"fermix: async fn exceeds maximum of 64 defer/errdefer cleanups\"\n");
+        fmx_ast_free(subs);
+        fmx_ast_free(cleanups);
+        fmx_ast_free(fields);
+        return;
+    }
 
     emit_async_struct_and_init(stream, src, out, fn_kw_pos, name_pos, fields, n_fields, n_params, subs, n_subs);
     emit_async_unwind_and_cancel(stream, src, out, ctx, name_pos, fields, n_fields, cleanups, n_cleanups, subs, n_subs);

@@ -8,9 +8,9 @@ import subprocess
 import unittest
 
 try:
-    from tests._stage1_harness import Stage1TestCase
+    from tests._stage1_harness import Stage1TestCase, run_cmd
 except ModuleNotFoundError:
-    from _stage1_harness import Stage1TestCase
+    from _stage1_harness import Stage1TestCase, run_cmd
 
 
 class AsyncStateMachineLoweringTests(Stage1TestCase):
@@ -350,6 +350,61 @@ async fn bad_guard(g: LockGuard) -> i64 {
         r5 = self.check_fmx("neg_e5005", e5005_src)
         self.assertNotEqual(r5.returncode, 0)
         self.assertIn("E5005", r5.stdout + r5.stderr)
+
+    def test_cleanup_mask_supports_over_32_defers_and_caps_at_64(self) -> None:
+        defers_40 = "\n".join(f"    defer bump({i});" for i in range(40))
+        src_40 = f"""
+fn bump(x: i64) -> i64 {{
+    return x;
+}}
+
+async fn many_defers(n: i64) -> i64 {{
+{defers_40}
+    let v: i64 = (n + 1).await;
+    return v;
+}}
+"""
+        harness_40 = r"""
+#include <assert.h>
+#include <stdio.h>
+
+int main(void) {
+    FmxContext cx = { .poll_count = 0, .step_ready_on_poll = {2}, .step_err = {0} };
+    FmxFuture_many_defers f = fmx_future_many_defers_init(41);
+    assert(fmx_future_many_defers_poll(&f, &cx).tag == FMX_POLL_PENDING);
+    FmxPollI64 r = fmx_future_many_defers_poll(&f, &cx);
+    assert(r.tag == FMX_POLL_READY_OK && r.value == 42);
+    puts("async_40_defers_ok");
+    return 0;
+}
+"""
+        emitted_40, run_40 = self._compile_emit_run("many_defers_40", src_40, harness_40)
+        self.assertIn("uint64_t cleanup_mask;", emitted_40)
+        self.assertIn("UINT64_C(1) << 39", emitted_40)
+        self.assertIn("async_40_defers_ok", run_40.stdout)
+
+        defers_65 = "\n".join(f"    defer bump({i});" for i in range(65))
+        src_65 = f"""
+fn bump(x: i64) -> i64 {{
+    return x;
+}}
+
+async fn too_many_defers(n: i64) -> i64 {{
+{defers_65}
+    let v: i64 = (n + 1).await;
+    return v;
+}}
+"""
+        fmx_65 = self.write_file("too_many_defers_65.fmx", src_65)
+        out_65 = self.work / "too_many_defers_65.c"
+        emit_res = run_cmd([str(self.stage1), "emit", str(fmx_65), str(out_65)])
+        if emit_res.returncode == 0 and out_65.is_file():
+            emitted_65 = out_65.read_text(encoding="utf-8")
+            self.assertIn("#error", emitted_65)
+            self.assertIn("64", emitted_65)
+            self.assertNotIn("<< 64", emitted_65)
+        else:
+            self.assertNotEqual(emit_res.returncode, 0)
 
 
 if __name__ == "__main__":
