@@ -326,11 +326,11 @@ int main(void) {{
             expected_rc=0,
         )
 
-    def test_rebuilt_stage1_compiles_interval_and_const_match_program(self):
-        # Compile the emitted Stage-1 C into a live compiler binary and run it
-        # on a representative interval-guard + const-match program.
-        out_c = self.emitted_c_path
+    def _ensure_rebuilt_stage1(self) -> pathlib.Path:
         rebuilt_bin = self.work / f"fermix1_rebuilt{EXE_SUFFIX}"
+        if rebuilt_bin.is_file():
+            return rebuilt_bin
+        out_c = self.emitted_c_path
         cmd = [
             self.cc,
             self.c_std,
@@ -350,6 +350,12 @@ int main(void) {{
             0,
             f"Rebuilt Stage-1 compile failed:\n{cc_res.stdout}\n{cc_res.stderr}",
         )
+        return rebuilt_bin
+
+    def test_rebuilt_stage1_compiles_interval_and_const_match_program(self):
+        # Compile the emitted Stage-1 C into a live compiler binary and run it
+        # on a representative interval-guard + const-match program.
+        rebuilt_bin = self._ensure_rebuilt_stage1()
 
         prog_src = """
 fn classify(x: i64) -> i64 {
@@ -400,6 +406,52 @@ pub fn main() -> i32 {
         )
         self.compile_and_run_c(
             "interval_match_sample",
+            em_c,
+            link_runtime=True,
+            sanitize=None,
+            extra_cflags=("-pipe",),
+            expected_rc=0,
+        )
+
+    def test_slice_len_le_int64_max_does_not_wrap(self):
+        self.assertIn(
+            "else if cop == TOK_LE && n5 >= 0 && n5 < CORE_BV64_MAX",
+            IR_INTERVALS.read_text(encoding="utf-8"),
+            "ir_assume_early_exit_disj_eid must guard n5 < CORE_BV64_MAX before computing n5 + 1",
+        )
+        rebuilt_bin = self._ensure_rebuilt_stage1()
+        prog_src = """\
+fn check_max_le(s: [i64]) -> i64 {
+    if s.len <= 9223372036854775807 {
+        return 0;
+    }
+    return s[0];
+}
+
+pub fn main() -> i32 {
+    let arr: [i64; 1] = [42];
+    if check_max_le(arr[0..1]) == 0 {
+        return 0;
+    }
+    return 1;
+}
+"""
+        fmx_path = self.write_file("interval_le_max.fmx", prog_src)
+        chk = run_cmd([str(rebuilt_bin), "check", str(fmx_path)])
+        self.assertEqual(
+            chk.returncode,
+            0,
+            f"rebuilt stage1 check failed:\n{chk.stdout}\n{chk.stderr}",
+        )
+        em_c = self.work / "interval_le_max.c"
+        em = run_cmd([str(rebuilt_bin), "emit", str(fmx_path), str(em_c)])
+        self.assertEqual(
+            em.returncode,
+            0,
+            f"rebuilt stage1 emit failed:\n{em.stdout}\n{em.stderr}",
+        )
+        self.compile_and_run_c(
+            "interval_le_max",
             em_c,
             link_runtime=True,
             sanitize=None,

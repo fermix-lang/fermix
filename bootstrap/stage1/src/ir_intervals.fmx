@@ -934,7 +934,7 @@ fn ir_assume_early_exit_disj_eid(
             if cop == TOK_LT && n5 > 0 {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, sl_tok, true, n5, false, 0, 4);
                 ir_it_push_interval(inout itab, CORE_BCE_MIN_LEN, fi, sl_tok, -1, n5, 1, scope_tok);
-            } else if cop == TOK_LE && n5 >= 0 {
+            } else if cop == TOK_LE && n5 >= 0 && n5 < CORE_BV64_MAX {
                 n_iv = core_iv_push_or_narrow(iv, n_iv, toks, src, sl_tok, true, n5 + 1, false, 0, 4);
                 ir_it_push_interval(inout itab, CORE_BCE_MIN_LEN, fi, sl_tok, -1, n5 + 1, 1, scope_tok);
             }
