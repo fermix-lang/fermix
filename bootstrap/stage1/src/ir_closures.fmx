@@ -777,12 +777,16 @@ fn core_collect_closures_in_block(
         let a0: i64 = if use_v2_blk { fc2_mod_stmt_a0(v2, sid) } else { fc2_mod_stmt_a0(bm, sid) };
         let a1: i64 = if use_v2_blk { fc2_mod_stmt_a1(v2, sid) } else { fc2_mod_stmt_a1(bm, sid) };
         if sk == FC2_STMT_LET {
-            if p0 >= 0 && p1 >= 0 {
+            var let_tp: i64 = p1;
+            if p0 >= 0 && let_tp < 0 && a1 != 0 && p2 >= 0 && a0 > p2 {
+                let_tp = fc2_infer_let_rhs_type_pos(v2, toks, src, p2, a0, cur_locals, cur_n);
+            }
+            if p0 >= 0 && let_tp >= 0 {
                 var lflag: i64 = 0;
-                if is_slice_type(toks, src, p1) || core_is_fixed_array_type(toks, src, p1) {
+                if is_slice_type(toks, src, let_tp) || core_is_fixed_array_type(toks, src, let_tp) {
                     lflag = 1;
                 }
-                fmx_ast_push(cur_locals, lflag, p0, p1, 0);
+                fmx_ast_push(cur_locals, lflag, p0, let_tp, 0);
                 cur_n += 1;
             }
             if a1 != 0 && p2 >= 0 && a0 > p2 {

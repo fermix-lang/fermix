@@ -936,6 +936,21 @@ fn ctx_is_drop_type(ctx: i64, toks: i64, src: i64, type_pos: i64) -> bool using 
     return false;
 }
 
+fn ctx_drop_impl_lbrace(ctx: i64, toks: i64, src: i64, type_pos: i64) -> i64 using (FFI) {
+    if ctx < 0 || type_pos < 0 || type_pos >= INFER_TY_BASE {
+        return -1;
+    }
+    let idx: i64 = ctx_slot_find_first(ctx, CTX_DROP_TYPES, toks, src, type_pos);
+    if idx < 0 {
+        return -1;
+    }
+    let d_arr: i64 = fmx_ast_tag(ctx, CTX_DROP_TYPES);
+    if fmx_ast_tag(d_arr, idx) != 1 {
+        return -1;
+    }
+    return fmx_ast_b(d_arr, idx);
+}
+
 fn ctx_is_interface(ctx: i64, toks: i64, src: i64, type_pos: i64) -> bool using (FFI) {
     return ctx_slot_find_first(ctx, CTX_INTERFACES, toks, src, type_pos) >= 0;
 }

@@ -640,11 +640,11 @@ fn prescan_impl_item(
     let trait_pos: i64 = p + 1;
     if fc2_tok_eq_cstr(toks, src, p + 2, "for") && fc2_is_ident_at(toks, p + 3) {
         let type_pos: i64 = p + 3;
+        let lb: i64 = p + 4;
         if fc2_tok_eq_cstr(toks, src, trait_pos, "Drop") {
-            fmx_ast_push(drop_types, 1, type_pos, 0, 0);
+            fmx_ast_push(drop_types, 1, type_pos, lb, 0);
             dt_count += 1;
         }
-        let lb: i64 = p + 4;
         if fc2_is_lbrace_at(toks, lb) {
             prescan_collect_impl_res_types(toks, src, lb, gtp1, gtp2, res_types, inout rt_count);
             return fc2_skip_lbrace_group(toks, lb);

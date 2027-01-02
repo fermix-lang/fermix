@@ -6276,6 +6276,14 @@ fn fc2_parse_expr_unary(inout m: FcoreV2Module, toks: i64, src: i64, pos: i64, l
             out_id = e.idx;
             return np;
         }
+        if fc2_tok_eq_cstr(toks, src, pos, "sink")
+            && !fc2_is_lbracket_at(toks, pos + 1)
+            && !fc2_tok_eq_cstr(toks, src, pos + 1, "fn") {
+            var sub_id: i64 = -1;
+            let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
+            out_id = sub_id;
+            return np;
+        }
         if tok_is_kw(toks, src, pos, "await") {
             var sub_id: i64 = -1;
             let np: i64 = fc2_parse_expr_unary(inout m, toks, src, pos + 1, lim, fn_idx, inout sub_id, depth + 1);
@@ -7962,6 +7970,88 @@ fn fc2_build_table3(inout m: FcoreV2Module, cmod: Fc2Body, toks: i64, src: i64) 
         fc2_walk_links_table3(inout m, cmod, body_head, toks, src, fi);
         fi += 1;
     }
+}
+
+// Query whether an explicit `impl Drop for T { ... }` block declares `fn drop(inout self)`.
+fn fc2_impl_drop_takes_inout(toks: i64, src: i64, lb: i64) -> bool using (FFI) {
+    if lb < 0 || !fc2_is_lbrace_at(toks, lb) {
+        return false;
+    }
+    let rb: i64 = fc2_skip_lbrace_group(toks, lb);
+    var p: i64 = lb + 1;
+    while p < rb - 1 {
+        if fc2_is_lbrace_at(toks, p) {
+            p = fc2_skip_lbrace_group(toks, p);
+            continue;
+        }
+        if fc2_is_lparen_at(toks, p) {
+            p = fc2_skip_lparen_group(toks, p);
+            continue;
+        }
+        if fc2_is_lbracket_at(toks, p) {
+            p = fc2_skip_lbracket_group(toks, p);
+            continue;
+        }
+        if fc2_tok_eq_cstr(toks, src, p, "fn") && fc2_tok_eq_cstr(toks, src, p + 1, "drop") && fc2_is_lparen_at(toks, p + 2) {
+            return fc2_tok_eq_cstr(toks, src, p + 3, "inout");
+        }
+        p += 1;
+    }
+    return false;
+}
+
+// Infer a token-position type for an unannotated `let x = rhs;` initializer using `FcoreV2Module` IR.
+fn fc2_infer_let_rhs_type_pos(
+    v2: FcoreV2Module,
+    toks: i64,
+    src: i64,
+    rhs_s: i64,
+    rhs_e: i64,
+    cur_locals: i64,
+    cur_n: i64
+) -> i64 using (FFI) {
+    if rhs_s < 0 || rhs_e <= rhs_s {
+        return -1;
+    }
+    var m: FcoreV2Module = fc2_module_new();
+    m.default_i64_tid = type_id_new(0);
+    m.default_bool_tid = type_id_new(1);
+    var root_id: i64 = -1;
+    let _np: i64 = fc2_parse_expr_bin(inout m, toks, src, rhs_s, rhs_e, -1, inout root_id, 0, 0);
+    var res_tp: i64 = -1;
+    if root_id >= 0 {
+        let eid: ExprId = expr_id_new(root_id);
+        let op: i64 = fc2_expr_op(m, eid);
+        let aux: i64 = fc2_expr_aux(m, eid);
+        if op == FC2_EXPR_STRUCT_LIT && aux >= 0 {
+            res_tp = aux;
+        } else if op == FC2_EXPR_IDENT && aux >= 0 {
+            var ki: i64 = cur_n - 1;
+            while ki >= 0 {
+                let lname: i64 = fmx_ast_a(cur_locals, ki);
+                let ltype: i64 = fmx_ast_b(cur_locals, ki);
+                if lname >= 0 && ltype >= 0 && tok_eq_tok(toks, src, lname, aux) {
+                    res_tp = ltype;
+                    break;
+                }
+                ki -= 1;
+            }
+        } else if op == FC2_EXPR_CALL && aux >= 0 {
+            let fid: FnId = fc2_find_fn_sig_id(v2, toks, src, sym_id_new(aux));
+            if fc2_fn_is_valid(v2, fid) {
+                let fn_name_pos: i64 = fmx_ast_tag(v2.fn_sigs, fid.idx);
+                let hi: i64 = fc2_find_fn_hdr(v2, fn_name_pos);
+                if hi >= 0 && fc2_fn_hdr_has_ret(v2, hi) && fc2_fn_hdr_res_ok(v2, hi) < 0 {
+                    let after: i64 = fc2_fn_hdr_after_params(v2, hi);
+                    if after >= 0 && fc2_is_arrow_at(toks, after) {
+                        res_tp = after + 1;
+                    }
+                }
+            }
+        }
+    }
+    fc2_module_free(m);
+    return res_tp;
 }
 
 // O(N) structural invariant verifier (§2.5)

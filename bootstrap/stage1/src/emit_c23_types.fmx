@@ -2549,8 +2549,11 @@ fn emit_resilient_vwts(v2: FcoreV2Module, stream: i64, src: i64, out: i64, ctx: 
                 fmx_str_push_cstr(out, " tmp;\n    uint8_t *dst_b = (uint8_t *)&tmp;\n    size_t i;\n    for (i = 0; i < sizeof(");
                 emit_tok_text(stream, src, out, sname_pos);
                 fmx_str_push_cstr(out, "); ++i) { dst_b[i] = ptr[i]; }\n    ");
-                emit_tok_text(stream, src, out, sname_pos);
-                fmx_str_push_cstr(out, "_drop(tmp);\n}\n");
+                let tmp_buf: i64 = fmx_str_new();
+                fmx_str_push_cstr(tmp_buf, "tmp");
+                emit_drop_call_buf(ctx, stream, src, out, sname_pos, -1, tmp_buf);
+                fmx_str_free(tmp_buf);
+                fmx_str_push_cstr(out, ";\n}\n");
             } else {
                 fmx_str_push_cstr(out, "    (void)ptr;\n}\n");
             }
