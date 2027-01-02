@@ -2788,6 +2788,28 @@ fn emit_raw_assign_block(inout bm: FcoreV2Module, stream: i64, src: i64, out: i6
     return consume_opt_semi_tv(stream, p);
 }
 
+fn emit_decl_type_or_typeof(
+    out: i64, ctx: i64, type_buf: i64, prefix: str, try_id: i64, field_suffix: str
+) using (FFI) {
+    let ts: str = fmx_str_as_cstr(type_buf);
+    if cstr_eq(ts, "auto") {
+        emit_c_typeof_open(out, ctx);
+        fmx_str_push_cstr(out, prefix);
+        fmx_str_push_i64(out, try_id);
+        fmx_str_push_cstr(out, field_suffix);
+        fmx_str_push_cstr(out, ")");
+    } else if cstr_eq(ts, "FMX_MAYBE_UNUSED auto") {
+        fmx_str_push_cstr(out, "FMX_MAYBE_UNUSED ");
+        emit_c_typeof_open(out, ctx);
+        fmx_str_push_cstr(out, prefix);
+        fmx_str_push_i64(out, try_id);
+        fmx_str_push_cstr(out, field_suffix);
+        fmx_str_push_cstr(out, ")");
+    } else {
+        fmx_str_push_handle(out, type_buf);
+    }
+}
+
 fn emit_scalar_eq_init(inout sm: FcoreV2Module, stream: i64, src: i64,
     out: i64,
     eq_pos: i64,
@@ -2898,7 +2920,7 @@ fn emit_scalar_eq_init(inout sm: FcoreV2Module, stream: i64, src: i64,
             fmx_str_push_handle(out, init_buf);
             fmx_str_push_cstr(out, ");\n");
             emit_indent(out, depth);
-            fmx_str_push_handle(out, type_buf);
+            emit_decl_type_or_typeof(out, ctx, type_buf, "__fmx_try_", try_id, ".u.ok");
             fmx_str_push_cstr(out, " ");
             emit_tok_text(stream, src, out, name_pos);
             fmx_str_push_cstr(out, ";\n");
@@ -2992,7 +3014,7 @@ fn emit_scalar_eq_init(inout sm: FcoreV2Module, stream: i64, src: i64,
             fmx_str_push_handle(out, init_buf);
             fmx_str_push_cstr(out, ");\n");
             emit_indent(out, depth);
-            fmx_str_push_handle(out, type_buf);
+            emit_decl_type_or_typeof(out, ctx, type_buf, "__fmx_orelse_", try_id, ".payload.Some.f0");
             fmx_str_push_cstr(out, " ");
             emit_c_ident(stream, src, out, name_pos);
             fmx_str_push_cstr(out, ";\n");
