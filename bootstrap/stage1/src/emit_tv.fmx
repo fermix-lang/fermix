@@ -253,7 +253,7 @@ fn tv_fc2_find_fallback_int(m: FcoreV2Module, eid: ExprId, inout out_val: i64, i
     return false;
 }
 
-fn tv_eval_int(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
+fn tv_eval_int(inout m: FcoreV2Module, stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
     let sp: TvSpan = tv_strip_parens(stream, start, end_pos);
     let s: i64 = sp.s;
     let e: i64 = sp.e;
@@ -268,9 +268,6 @@ fn tv_eval_int(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FF
     if tv_tok_slice_is(src, st0, ln0, "false") {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     var found: bool = false;
     var res: i64 = 0;
     if s + 2 <= e {
@@ -322,7 +319,6 @@ fn tv_eval_int(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FF
             }
         }
     }
-    fc2_module_free(m);
     if found {
         return res;
     }
@@ -330,15 +326,11 @@ fn tv_eval_int(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FF
     var last_id: i64 = -1;
     var fb_val: i64 = 0;
     var fb_found: bool = false;
-    var fb_m: FcoreV2Module = fc2_module_new();
-    fb_m.default_i64_tid = type_id_new(0);
-    fb_m.default_bool_tid = type_id_new(1);
     var fb_id: i64 = -1;
-    let _np_fb: i64 = fc2_parse_expr_bin(inout fb_m, stream, src, s, e, 0, inout fb_id, 0, 0);
+    let _np_fb: i64 = fc2_parse_expr_bin(inout m, stream, src, s, e, 0, inout fb_id, 0, 0);
     if fb_id >= 0 {
-        fb_found = tv_fc2_find_fallback_int(fb_m, expr_id_new(fb_id), inout fb_val, inout last_id, 0);
+        fb_found = tv_fc2_find_fallback_int(m, expr_id_new(fb_id), inout fb_val, inout last_id, 0);
     }
-    fc2_module_free(fb_m);
     if fb_found {
         return fb_val;
     }
@@ -388,7 +380,7 @@ fn tv_fc2_first_cmp_pos(m: FcoreV2Module, eid: ExprId, inout out_tag: i64) -> i6
 }
 
 // Evaluate a simple constant boolean expression in [start, end_pos) -> 0 or 1.
-fn tv_eval_bool(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
+fn tv_eval_bool(inout m: FcoreV2Module, stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
     let sp: TvSpan = tv_strip_parens(stream, start, end_pos);
     let s: i64 = sp.s;
     let e: i64 = sp.e;
@@ -398,7 +390,7 @@ fn tv_eval_bool(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (F
     let st0: i64 = fmx_ast_a(stream, s);
     let ln0: i64 = fmx_ast_b(stream, s) - st0;
     if tv_tok_slice_is(src, st0, ln0, "!") {
-        if tv_eval_bool(stream, src, s + 1, e) != 0 {
+        if tv_eval_bool(inout m, stream, src, s + 1, e) != 0 {
             return 0;
         }
         return 1;
@@ -410,28 +402,21 @@ fn tv_eval_bool(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (F
         if tv_tok_slice_is(src, st0, ln0, "true") {
             return 1;
         }
-        var m0: FcoreV2Module = fc2_module_new();
-        m0.default_i64_tid = type_id_new(0);
-        m0.default_bool_tid = type_id_new(1);
         var id0: i64 = -1;
-        let np0: i64 = fc2_parse_expr_bin(inout m0, stream, src, s, e, 0, inout id0, 0, 0);
+        let np0: i64 = fc2_parse_expr_bin(inout m, stream, src, s, e, 0, inout id0, 0, 0);
         var bv: i64 = 1;
         if np0 == e && id0 >= 0 {
             let e0: ExprId = expr_id_new(id0);
-            if fc2_expr_op(m0, e0) == FC2_EXPR_CONST_INT {
-                if fc2_expr_aux(m0, e0) != 0 {
+            if fc2_expr_op(m, e0) == FC2_EXPR_CONST_INT {
+                if fc2_expr_aux(m, e0) != 0 {
                     bv = 1;
                 } else {
                     bv = 0;
                 }
             }
         }
-        fc2_module_free(m0);
         return bv;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, s, e, 0, inout root_id, 0, 0);
     var res: i64 = 1;
@@ -439,8 +424,8 @@ fn tv_eval_bool(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (F
         var tag: i64 = 0;
         let cp: i64 = tv_fc2_first_cmp_pos(m, expr_id_new(root_id), inout tag);
         if cp >= s && cp < e {
-            let lv: i64 = tv_eval_int(stream, src, s, cp);
-            let rv: i64 = tv_eval_int(stream, src, cp + 1, e);
+            let lv: i64 = tv_eval_int(inout m, stream, src, s, cp);
+            let rv: i64 = tv_eval_int(inout m, stream, src, cp + 1, e);
             if tag == TOK_EQEQ {
                 if lv == rv { res = 1; } else { res = 0; }
             } else if tag == TOK_NE {
@@ -456,7 +441,6 @@ fn tv_eval_bool(stream: i64, src: i64, start: i64, end_pos: i64) -> i64 using (F
             }
         }
     }
-    fc2_module_free(m);
     return res;
 }
 
@@ -507,7 +491,7 @@ fn tv_lower_stmt_ir(
 
     // 3. `if <cond> { ... } [else ...]`
     if sk == FC2_STMT_IF {
-        let cond_val: i64 = tv_eval_bool(stream, src, p0, p1);
+        let cond_val: i64 = tv_eval_bool(inout m, stream, src, p0, p1);
         let then_node: i64 = tv_lower_block_ir(arena, stream, src, inout m, p2, depth + 1);
         var else_node: i64 = 0;
         if a0 >= 0 {
@@ -522,7 +506,7 @@ fn tv_lower_stmt_ir(
     // 4. `return [ok|err] [expr];` and `fail <expr>;`
     if sk == FC2_STMT_RETURN {
         if p2 != 0 {
-            let ec: i64 = tv_eval_int(stream, src, p0, p1);
+            let ec: i64 = tv_eval_int(inout m, stream, src, p0, p1);
             return fmx_ast_push(arena, TV_RET_ERR, ec, 0, 0);
         }
         if p0 >= p1 {
@@ -531,14 +515,14 @@ fn tv_lower_stmt_ir(
         let rs: i64 = fmx_ast_a(stream, p0);
         let rl: i64 = fmx_ast_b(stream, p0) - rs;
         if tv_tok_slice_is(src, rs, rl, "err") {
-            let ec: i64 = tv_eval_int(stream, src, p0 + 1, p1);
+            let ec: i64 = tv_eval_int(inout m, stream, src, p0 + 1, p1);
             return fmx_ast_push(arena, TV_RET_ERR, ec, 0, 0);
         }
         if tv_tok_slice_is(src, rs, rl, "ok") {
-            let ov: i64 = tv_eval_int(stream, src, p0 + 1, p1);
+            let ov: i64 = tv_eval_int(inout m, stream, src, p0 + 1, p1);
             return fmx_ast_push(arena, TV_RET_OK, ov, 0, 0);
         }
-        let rv: i64 = tv_eval_int(stream, src, p0, p1);
+        let rv: i64 = tv_eval_int(inout m, stream, src, p0, p1);
         return fmx_ast_push(arena, TV_RET_OK, rv, 0, 0);
     }
 
@@ -553,7 +537,9 @@ fn tv_lower_stmt_ir(
                 if bid >= 0 && idx + 1 < n_items {
                     let nsid: i64 = fc2_mod_block_item(m, bid, idx + 1);
                     if nsid >= 0 && fc2_mod_stmt_kind(m, nsid) == FC2_STMT_ASSIGN && tok_eq_tok(stream, src, fc2_mod_stmt_p0(m, nsid), target_pos) {
-                        let rval: i64 = tv_eval_int(stream, src, fc2_mod_stmt_p1(m, nsid), fc2_mod_stmt_p2(m, nsid));
+                        let rp1: i64 = fc2_mod_stmt_p1(m, nsid);
+                        let rp2: i64 = fc2_mod_stmt_p2(m, nsid);
+                        let rval: i64 = tv_eval_int(inout m, stream, src, rp1, rp2);
                         consumed_next = true;
                         return fmx_ast_push(arena, TV_SINK_REINIT, vid, rval, 0);
                     }
@@ -563,7 +549,7 @@ fn tv_lower_stmt_ir(
         }
         if p0 >= 0 && a1 != 0 {
             let vid: i64 = tv_ident_id(stream, src, p0);
-            let val: i64 = tv_eval_int(stream, src, p2, a0);
+            let val: i64 = tv_eval_int(inout m, stream, src, p2, a0);
             return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
         }
         return 0;
@@ -572,7 +558,7 @@ fn tv_lower_stmt_ir(
     // 6. Assignment `<ident> = <rhs>;`
     if sk == FC2_STMT_ASSIGN {
         let vid: i64 = tv_ident_id(stream, src, p0);
-        let val: i64 = tv_eval_int(stream, src, p1, p2);
+        let val: i64 = tv_eval_int(inout m, stream, src, p1, p2);
         return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
     }
 
@@ -581,7 +567,7 @@ fn tv_lower_stmt_ir(
         if a1 == TOK_EQ || a1 == TOK_PLUS_EQ || a1 == TOK_MINUS_EQ
             || a1 == TOK_STAR_EQ || a1 == TOK_SLASH_EQ || a1 == TOK_PERCENT_EQ {
             let vid: i64 = tv_ident_id(stream, src, p0);
-            let val: i64 = tv_eval_int(stream, src, p1, p2);
+            let val: i64 = tv_eval_int(inout m, stream, src, p1, p2);
             return fmx_ast_push(arena, TV_ASSIGN, vid, val, 0);
         }
         return 0;
@@ -599,7 +585,9 @@ fn tv_lower_stmt_ir(
                 if bid >= 0 && idx + 1 < n_items {
                     let nsid: i64 = fc2_mod_block_item(m, bid, idx + 1);
                     if nsid >= 0 && fc2_mod_stmt_kind(m, nsid) == FC2_STMT_ASSIGN && tok_eq_tok(stream, src, fc2_mod_stmt_p0(m, nsid), target_pos) {
-                        let rval: i64 = tv_eval_int(stream, src, fc2_mod_stmt_p1(m, nsid), fc2_mod_stmt_p2(m, nsid));
+                        let rp1: i64 = fc2_mod_stmt_p1(m, nsid);
+                        let rp2: i64 = fc2_mod_stmt_p2(m, nsid);
+                        let rval: i64 = tv_eval_int(inout m, stream, src, rp1, rp2);
                         consumed_next = true;
                         return fmx_ast_push(arena, TV_SINK_REINIT, vid, rval, 0);
                     }
@@ -617,17 +605,17 @@ fn tv_lower_stmt_ir(
                 let ast_l: i64 = fmx_ast_b(stream, eaux) - ast_s;
                 let after_rp: i64 = fc2_expr_flags(m, expr_id_new(eid));
                 if tv_tok_slice_is(src, ast_s, ast_l, "print") || tv_tok_slice_is(src, ast_s, ast_l, "print_kv") {
-                    let pv: i64 = tv_eval_int(stream, src, eaux + 2, after_rp - 1);
+                    let pv: i64 = tv_eval_int(inout m, stream, src, eaux + 2, after_rp - 1);
                     return fmx_ast_push(arena, TV_PRINT, pv, 0, 0);
                 }
                 if tv_tok_slice_is(src, ast_s, ast_l, "assert") {
-                    let cv: i64 = tv_eval_bool(stream, src, eaux + 2, after_rp - 1);
+                    let cv: i64 = tv_eval_bool(inout m, stream, src, eaux + 2, after_rp - 1);
                     return fmx_ast_push(arena, TV_ASSERT, cv, 0, 0);
                 }
                 if tv_tok_slice_is(src, ast_s, ast_l, "panic") {
                     var pc: i64 = 1;
                     if eaux + 2 < after_rp - 1 {
-                        pc = tv_eval_int(stream, src, eaux + 2, after_rp - 1);
+                        pc = tv_eval_int(inout m, stream, src, eaux + 2, after_rp - 1);
                     }
                     return fmx_ast_push(arena, TV_PANIC, pc, 0, 0);
                 }
@@ -665,16 +653,12 @@ fn tv_lower_block_ir(
     return acc;
 }
 
-fn tv_parse_stmt_list(arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+fn tv_parse_stmt_list(inout m: FcoreV2Module, arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
     if end_pos <= start_pos {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     let bid: i64 = fc2_lower_mod_block(inout m, stream, src, start_pos, end_pos);
     let res: i64 = tv_lower_block_ir(arena, stream, src, inout m, bid, 0);
-    fc2_module_free(m);
     return res;
 }
 
@@ -947,7 +931,7 @@ fn tvd_lower_stmt_ir(
 
     // 2. `if <cond> { ... } [else ...]`
     if sk == FC2_STMT_IF {
-        let cond_val: i64 = tv_eval_bool(stream, src, p0, p1);
+        let cond_val: i64 = tv_eval_bool(inout m, stream, src, p0, p1);
         let then_node: i64 = tvd_lower_block_ir(arena, stream, src, inout m, p2, depth + 1);
         var else_node: i64 = 0;
         if a0 >= 0 {
@@ -1022,16 +1006,12 @@ fn tvd_lower_block_ir(
     return acc;
 }
 
-fn tvd_parse_stmt_list(arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+fn tvd_parse_stmt_list(inout m: FcoreV2Module, arena: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
     if end_pos <= start_pos {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     let bid: i64 = fc2_lower_mod_block(inout m, stream, src, start_pos, end_pos);
     let res: i64 = tvd_lower_block_ir(arena, stream, src, inout m, bid, 0);
-    fc2_module_free(m);
     return res;
 }
 
@@ -1179,16 +1159,13 @@ fn tvb_env_lookup(env_arena: i64, env_head: i64, key_id: i64) -> i64 using (FFI)
     return -1;
 }
 
-fn tvb_eval_nat(stream: i64, src: i64, env_arena: i64, env_head: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
+fn tvb_eval_nat(inout m: FcoreV2Module, stream: i64, src: i64, env_arena: i64, env_head: i64, start: i64, end_pos: i64) -> i64 using (FFI) {
     let sp: TvSpan = tv_strip_parens(stream, start, end_pos);
     let s: i64 = sp.s;
     let e: i64 = sp.e;
     if s >= e {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     var root_id: i64 = -1;
     let np: i64 = fc2_parse_expr_bin(inout m, stream, src, s, e, 0, inout root_id, 0, 0);
     var handled: bool = false;
@@ -1224,11 +1201,10 @@ fn tvb_eval_nat(stream: i64, src: i64, env_arena: i64, env_head: i64, start: i64
             }
         }
     }
-    fc2_module_free(m);
     if handled {
         return res;
     }
-    let v: i64 = tv_eval_int(stream, src, s, e);
+    let v: i64 = tv_eval_int(inout m, stream, src, s, e);
     if v < 0 {
         return 0;
     }
@@ -1384,8 +1360,8 @@ fn tvb_lower_stmt_ir(
         if p2 >= 0 {
             let has_loop: bool = tvb_block_has_loop_ir(m, p2, depth + 1);
             if has_loop && cmp_pos >= 0 && (cmp_kind == TOK_LE || cmp_kind == TOK_LT) {
-                let bound_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, p0, cmp_pos);
-                let len_val: i64 = tvb_eval_nat(stream, src, env_arena, env_head, cmp_pos + 1, p1);
+                let bound_val: i64 = tvb_eval_nat(inout m, stream, src, env_arena, env_head, p0, cmp_pos);
+                let len_val: i64 = tvb_eval_nat(inout m, stream, src, env_arena, env_head, cmp_pos + 1, p1);
                 res_node = fmx_ast_push(arena, TVB_GUARDED_LOOP, bound_val, len_val, 0);
             } else {
                 res_node = tvb_lower_block_ir(arena, env_arena, inout env_head, stream, src, inout m, p2, depth + 1);
@@ -1421,7 +1397,7 @@ fn tvb_lower_stmt_ir(
                 } else {
                     out_node = tvb_scan_expr_span(arena, env_arena, env_head, stream, src, inout m, p2, a0);
                     if out_node == 0 {
-                        let cval: i64 = tvb_eval_nat(stream, src, env_arena, env_head, p2, a0);
+                        let cval: i64 = tvb_eval_nat(inout m, stream, src, env_arena, env_head, p2, a0);
                         env_head = fmx_ast_push(env_arena, 0, vid, cval, env_head);
                     }
                 }
@@ -1462,16 +1438,12 @@ fn tvb_lower_block_ir(
     return acc;
 }
 
-fn tvb_parse_stmt_list(arena: i64, env_arena: i64, inout env_head: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+fn tvb_parse_stmt_list(inout m: FcoreV2Module, arena: i64, env_arena: i64, inout env_head: i64, stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
     if end_pos <= start_pos {
         return 0;
     }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
     let bid: i64 = fc2_lower_mod_block(inout m, stream, src, start_pos, end_pos);
     let res: i64 = tvb_lower_block_ir(arena, env_arena, inout env_head, stream, src, inout m, bid, 0);
-    fc2_module_free(m);
     return res;
 }
 
@@ -1558,7 +1530,7 @@ fn tvb_emit_node_json(arena: i64, node_id: i64, out: i64) using (FFI) {
 
 fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI) {
     let ctx: i64 = prescan_module(stream, src, false);
-    let v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
+    var v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
     var first_name: i64 = -1;
     var first_lb: i64 = -1;
     var first_after_rb: i64 = -1;
@@ -1598,6 +1570,8 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         target_after_rb = first_after_rb;
     }
 
+    v2.default_i64_tid = type_id_new(0);
+    v2.default_bool_tid = type_id_new(1);
     let arena: i64 = fmx_ast_new();
     let aux_arena: i64 = fmx_ast_new();
 
@@ -1605,7 +1579,7 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         fmx_ast_push(arena, TVD_NOP, 0, 0, 0);
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tvd_parse_stmt_list(arena, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tvd_parse_stmt_list(inout v2, arena, stream, src, target_lb + 1, target_after_rb - 1);
         }
         let lowered_root: i64 = tvd_lower_program(arena, aux_arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v2\",\"kind\":\"drop\",\"name\":\"");
@@ -1624,7 +1598,7 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         var env_head: i64 = -1;
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tvb_parse_stmt_list(arena, aux_arena, inout env_head, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tvb_parse_stmt_list(inout v2, arena, aux_arena, inout env_head, stream, src, target_lb + 1, target_after_rb - 1);
         }
         let lowered_root: i64 = tvb_lower_stmt(arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v2\",\"kind\":\"bce\",\"name\":\"");
@@ -1645,7 +1619,7 @@ fn tv_emit_module_witness(stream: i64, src: i64, out: i64, mode: i64) using (FFI
         fmx_ast_push(arena, TV_SKIP, 0, 0, 0);
         var surf_root: i64 = 0;
         if target_lb >= 0 && target_after_rb > target_lb + 1 {
-            surf_root = tv_parse_stmt_list(arena, stream, src, target_lb + 1, target_after_rb - 1);
+            surf_root = tv_parse_stmt_list(inout v2, arena, stream, src, target_lb + 1, target_after_rb - 1);
         }
         let lowered_root: i64 = tv_lower_program(arena, aux_arena, surf_root);
         fmx_str_push_cstr(out, "{\"schema\":\"fmx-tv-v1\",\"name\":\"");
@@ -1682,57 +1656,6 @@ fn tvcb_lookup_margin(guards: i64, g_head: i64, stream: i64, src: i64, cur_tok: 
         cur = fmx_ast_c(guards, cur);
     }
     return -1;
-}
-
-fn tvcb_parse_off(stream: i64, src: i64, s: i64, e: i64, inout cur_tok: i64, inout off_val: i64) -> bool using (FFI) {
-    let sp: TvSpan = tv_strip_parens(stream, s, e);
-    let a: i64 = sp.s;
-    let b: i64 = sp.e;
-    if b <= a {
-        return false;
-    }
-    if b - a != 1 && b - a != 3 {
-        return false;
-    }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
-    var root_id: i64 = -1;
-    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, a, b, 0, inout root_id, 0, 0);
-    var ok: bool = false;
-    if np == b && root_id >= 0 {
-        let root: ExprId = expr_id_new(root_id);
-        let op: i64 = fc2_expr_op(m, root);
-        if b - a == 1 {
-            if op == FC2_EXPR_CONST_INT {
-                cur_tok = -1;
-                off_val = fc2_expr_aux(m, root);
-                ok = true;
-            } else if op == FC2_EXPR_IDENT || op == FC2_EXPR_CONST_BOOL {
-                cur_tok = a;
-                off_val = 0;
-                ok = true;
-            }
-        } else if op == FC2_EXPR_BINOP && fc2_expr_aux(m, root) == TOK_PLUS {
-            let lhs: ExprId = fc2_expr_lhs(m, root);
-            let rhs: ExprId = fc2_expr_rhs(m, root);
-            if expr_id_is_valid(lhs) && expr_id_is_valid(rhs) {
-                let lop: i64 = fc2_expr_op(m, lhs);
-                let rop: i64 = fc2_expr_op(m, rhs);
-                if (lop == FC2_EXPR_IDENT || lop == FC2_EXPR_CONST_BOOL) && rop == FC2_EXPR_CONST_INT {
-                    cur_tok = a;
-                    off_val = fc2_expr_aux(m, rhs);
-                    ok = true;
-                } else if lop == FC2_EXPR_CONST_INT && (rop == FC2_EXPR_IDENT || rop == FC2_EXPR_CONST_BOOL) {
-                    cur_tok = a + 2;
-                    off_val = fc2_expr_aux(m, lhs);
-                    ok = true;
-                }
-            }
-        }
-    }
-    fc2_module_free(m);
-    return ok;
 }
 
 fn tvcb_push_access(out: i64, inout n_acc: i64, op_name: str, off_val: i64, width: i64, elided: bool) using (FFI) {
@@ -1870,23 +1793,6 @@ fn tvcb_guard_walk(stream: i64, src: i64, m: FcoreV2Module, eid: ExprId, guards:
         }
     }
     return 0;
-}
-
-fn tvcb_collect_guards(stream: i64, src: i64, start: i64, end: i64, guards: i64, g_head: i64, inout first_margin: i64, inout first_sl: i64) -> i64 using (FFI) {
-    var head: i64 = g_head;
-    if start >= end {
-        return head;
-    }
-    var m: FcoreV2Module = fc2_module_new();
-    m.default_i64_tid = type_id_new(0);
-    m.default_bool_tid = type_id_new(1);
-    var root_id: i64 = -1;
-    let np: i64 = fc2_parse_expr_bin(inout m, stream, src, start, end, 0, inout root_id, 0, 0);
-    if np == end && root_id >= 0 {
-        tvcb_guard_walk(stream, src, m, expr_id_new(root_id), guards, inout head, inout first_margin, inout first_sl);
-    }
-    fc2_module_free(m);
-    return head;
 }
 
 fn tvcb_fc2_arg_ident(m: FcoreV2Module, eid: ExprId) -> i64 using (FFI) {
@@ -2449,6 +2355,7 @@ fn tv_emit_match_enum_step(
 }
 
 fn tv_core_ir_scan_expr_span(
+    inout em: FcoreV2Module,
     stream: i64, src: i64, ctx: i64, out: i64,
     es: i64, ee: i64,
     inout first_step: bool,
@@ -2457,28 +2364,25 @@ fn tv_core_ir_scan_expr_span(
     inout err_props: i64
 ) using (FFI) {
     if es < 0 || es >= ee { return; }
-    var em: FcoreV2Module = fc2_module_new();
-    em.default_i64_tid = type_id_new(0);
-    em.default_bool_tid = type_id_new(1);
+    let base_n: i64 = em.n_exprs;
     var p: i64 = es;
     while p < ee {
         var root_id: i64 = -1;
         let np: i64 = fc2_parse_expr_bin(inout em, stream, src, p, ee, 0, inout root_id, 0, 0);
         p = if np > p { np } else { p + 1 };
     }
-    var i: i64 = 0;
-    while i < em.n_exprs {
+    let end_n: i64 = em.n_exprs;
+    var i: i64 = base_n;
+    while i < end_n {
         let eid: ExprId = expr_id_new(i);
         let op: i64 = fc2_expr_op(em, eid);
         if op == FC2_EXPR_MATCH_EXPR {
             let mpos: i64 = fc2_expr_aux(em, eid);
-            var mm: FcoreV2Module = fc2_module_new();
             var _mnp: i64 = mpos;
-            let msid: i64 = fc2_lower_mod_match(inout mm, stream, src, mpos, ee, inout _mnp);
+            let msid: i64 = fc2_lower_mod_match(inout em, stream, src, mpos, ee, inout _mnp);
             if msid >= 0 {
-                tv_emit_match_enum_step(mm, msid, stream, src, ctx, out, inout first_step);
+                tv_emit_match_enum_step(em, msid, stream, src, ctx, out, inout first_step);
             }
-            fc2_module_free(mm);
         } else if op == FC2_EXPR_TRY {
             fallible_calls += 1;
             err_props += 1;
@@ -2490,11 +2394,10 @@ fn tv_core_ir_scan_expr_span(
         }
         i += 1;
     }
-    fc2_module_free(em);
 }
 
 fn tv_core_ir_walk_stmt(
-    bm: FcoreV2Module, sid: i64,
+    inout bm: FcoreV2Module, sid: i64,
     stream: i64, src: i64, ctx: i64, out: i64,
     inout first_step: bool,
     inout fallible_calls: i64,
@@ -2510,52 +2413,53 @@ fn tv_core_ir_walk_stmt(
     let a1: i64 = fc2_mod_stmt_a1(bm, sid);
     if sk == FC2_STMT_MATCH_STMT {
         tv_emit_match_enum_step(bm, sid, stream, src, ctx, out, inout first_step);
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         var ai: i64 = 0;
         while ai < a0 {
-            tv_core_ir_walk_block(bm, fc2_match_arm_body(bm, p2 + ai), stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+            let ablk: i64 = fc2_match_arm_body(bm, p2 + ai);
+            tv_core_ir_walk_block(inout bm, ablk, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
             ai += 1;
         }
         return;
     }
     if sk == FC2_STMT_IF {
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
-        tv_core_ir_walk_block(bm, p2, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
-        if a0 >= 0 { tv_core_ir_walk_block(bm, a0, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props); }
-        if a1 >= 0 { tv_core_ir_walk_stmt(bm, a1, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props); }
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_walk_block(inout bm, p2, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        if a0 >= 0 { tv_core_ir_walk_block(inout bm, a0, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props); }
+        if a1 >= 0 { tv_core_ir_walk_stmt(inout bm, a1, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props); }
         return;
     }
     if sk == FC2_STMT_WHILE {
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
-        tv_core_ir_walk_block(bm, p2, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_walk_block(inout bm, p2, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         return;
     }
     if sk == FC2_STMT_LOOP_LABELED || sk == FC2_STMT_BLOCK {
-        tv_core_ir_walk_block(bm, p0, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_walk_block(inout bm, p0, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         return;
     }
     if sk == FC2_STMT_LET {
         if a1 != 0 {
-            tv_core_ir_scan_expr_span(stream, src, ctx, out, p2, a0, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+            tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p2, a0, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         }
         return;
     }
     if sk == FC2_STMT_ASSIGN || sk == FC2_STMT_ASSIGN_OP {
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p1, p2, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p1, p2, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         return;
     }
     if sk == FC2_STMT_RETURN {
         if p2 != 0 { err_props += 1; }
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         return;
     }
     if sk == FC2_STMT_EXPR || sk == FC2_STMT_DEFER {
-        tv_core_ir_scan_expr_span(stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        tv_core_ir_scan_expr_span(inout bm, stream, src, ctx, out, p0, p1, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
     }
 }
 
 fn tv_core_ir_walk_block(
-    bm: FcoreV2Module, blk_id: i64,
+    inout bm: FcoreV2Module, blk_id: i64,
     stream: i64, src: i64, ctx: i64, out: i64,
     inout first_step: bool,
     inout fallible_calls: i64,
@@ -2566,7 +2470,8 @@ fn tv_core_ir_walk_block(
     let cnt: i64 = fc2_mod_block_count(bm, blk_id);
     var bi: i64 = 0;
     while bi < cnt {
-        tv_core_ir_walk_stmt(bm, fc2_mod_block_item(bm, blk_id, bi), stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+        let item_sid: i64 = fc2_mod_block_item(bm, blk_id, bi);
+        tv_core_ir_walk_stmt(inout bm, item_sid, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
         bi += 1;
     }
 }
@@ -2588,8 +2493,10 @@ fn tv_emit_core_ir_fn_steps(
     var catch_handlers: i64 = 0;
     var err_props: i64 = 0;
     var bm: FcoreV2Module = fc2_module_new();
+    bm.default_i64_tid = type_id_new(0);
+    bm.default_bool_tid = type_id_new(1);
     let root_blk: i64 = fc2_lower_mod_block(inout bm, stream, src, body_start, body_end);
-    tv_core_ir_walk_block(bm, root_blk, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
+    tv_core_ir_walk_block(inout bm, root_blk, stream, src, ctx, out, inout first_step, inout fallible_calls, inout catch_handlers, inout err_props);
     fc2_module_free(bm);
     if fallible_calls > 0 || catch_handlers > 0 || err_props > 0 {
         if !first_step {
@@ -3582,7 +3489,7 @@ fn tv_emit_c23_refinement_v3_module(
     wrap_helpers_enabled: bool
 ) using (FFI) {
     let ctx: i64 = prescan_module(stream, src, false);
-    let v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
+    var v2: FcoreV2Module = fcore_v2_build(stream, src, ctx);
     let diag_out: i64 = fmx_str_new();
     let ns_arr: i64 = fmx_ast_new();
 
