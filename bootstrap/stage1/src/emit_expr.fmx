@@ -2497,21 +2497,6 @@ fn emit_expr(stream: i64, src: i64, out: i64, pos: i64) -> i64 using (FFI) {
 
 
 // --- Left-to-right ANF binary-op & indexed-assign sequencing (fermix#494) ---
-fn anf_is_value_end_tok(stream: i64, src: i64, p: i64) -> bool using (FFI) {
-    if fc2_is_ident_at(stream, p) {
-        let s: i64 = fmx_ast_a(stream, p);
-        let len: i64 = fmx_ast_b(stream, p) - s;
-        if ee_slice_eq(src, s, len, "as") || ee_slice_eq(src, s, len, "let") || ee_slice_eq(src, s, len, "var")
-            || ee_slice_eq(src, s, len, "const") || ee_slice_eq(src, s, len, "return")
-            || ee_slice_eq(src, s, len, "in") || ee_slice_eq(src, s, len, "inout") || ee_slice_eq(src, s, len, "sink") {
-            return false;
-        }
-        return true;
-    }
-    return fc2_is_int_at(stream, p) || fc2_is_float_at(stream, p) || fc2_is_str_at(stream, p) || fc2_is_byte_str_at(stream, p)
-        || fc2_is_rparen_at(stream, p) || fc2_is_rbracket_at(stream, p);
-}
-
 fn anf_stmt_expr_end(stream: i64, start_pos: i64) -> i64 using (FFI) {
     var p: i64 = start_pos;
     var depth: i64 = 0;
@@ -2538,66 +2523,56 @@ fn anf_stmt_expr_end(stream: i64, start_pos: i64) -> i64 using (FFI) {
 // Find the rightmost lowest-precedence top-level binary operator in [start_pos, end_pos).
 // Returns -1 if the range contains short-circuiting (`&&`/`||`), control-flow (`if`/`match`),
 // braces (`{`/`}`), `?`, `catch`, `raw`, closures, assignments, or no qualifying binary operator.
-fn anf_binop_find_split(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+fn anf_expr_has_unsupported_node(m: FcoreV2Module) -> bool using (FFI) {
+    var i: i64 = 0;
+    while i < m.n_exprs {
+        let op: i64 = fc2_expr_op(m, expr_id_new(i));
+        if op == FC2_EXPR_IF_EXPR || op == FC2_EXPR_MATCH_EXPR || op == FC2_EXPR_CATCH
+            || op == FC2_EXPR_ORELSE || op == FC2_EXPR_CLOSURE || op == FC2_EXPR_TRY
+            || op == FC2_EXPR_STRUCT_LIT || op == FC2_EXPR_STRUCT_UPDATE || op == FC2_EXPR_RANGE {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn anf_binop_find_split_op(stream: i64, src: i64, start_pos: i64, end_pos: i64, inout out_op_k: i64) -> i64 using (FFI) {
+    out_op_k = -1;
     if end_pos <= start_pos + 2 {
         return -1;
     }
-    var p: i64 = start_pos;
-    var depth: i64 = 0;
-    var best_pos: i64 = -1;
-    var best_prec: i64 = 999;
-    while p < end_pos {
-        if fc2_is_lbrace_at(stream, p) || fc2_is_rbrace_at(stream, p) {
-            return -1;
-        }
-        if depth == 0 {
-            if fc2_is_logical_binop_at(stream, p) || fc2_is_question_at(stream, p) || fc2_is_arrow_at(stream, p)
-                || fc2_is_eq_at(stream, p) || fc2_is_plus_eq_at(stream, p) || fc2_is_minus_eq_at(stream, p)
-                || fc2_is_star_eq_at(stream, p) || fc2_is_slash_eq_at(stream, p) || fc2_is_percent_eq_at(stream, p) {
-                return -1;
-            }
-            if fc2_is_ident_at(stream, p) {
-                let s: i64 = fmx_ast_a(stream, p);
-                let len: i64 = fmx_ast_b(stream, p) - s;
-                if ee_slice_eq(src, s, len, "if") || ee_slice_eq(src, s, len, "match")
-                    || ee_slice_eq(src, s, len, "catch") || ee_slice_eq(src, s, len, "orelse")
-                    || ee_slice_eq(src, s, len, "in") || ee_slice_eq(src, s, len, "raw")
-                    || ee_slice_eq(src, s, len, "fn") || ee_slice_eq(src, s, len, "try") {
-                    return -1;
-                }
-            }
-            let prec: i64 = if fc2_is_eq_cmp_at(stream, p) { 1 }
-                else if fc2_is_ord_cmp_at(stream, p) { 2 }
-                else if fc2_is_pipe_at(stream, p) { 3 }
-                else if fc2_is_caret_at(stream, p) { 4 }
-                else if fc2_is_amp_at(stream, p) { 5 }
-                else if fc2_is_shl_at(stream, p) || fc2_is_shr_at(stream, p) { 6 }
-                else if fc2_is_plus_at(stream, p) || fc2_is_minus_at(stream, p) { 7 }
-                else if fc2_is_star_at(stream, p) || fc2_is_slash_at(stream, p) || fc2_is_percent_at(stream, p) { 8 }
-                else { -1 };
-            let is_ptr_star: bool = fc2_is_star_at(stream, p)
-                && (fc2_tok_eq_cstr(stream, src, p + 1, "var") || fc2_tok_eq_cstr(stream, src, p + 1, "const") || fc2_tok_eq_cstr(stream, src, p - 1, "as"));
-            if prec > 0 && !is_ptr_star && p > start_pos && p + 1 < end_pos && anf_is_value_end_tok(stream, src, p - 1) {
-                if prec <= best_prec {
-                    best_prec = prec;
-                    best_pos = p;
-                }
-            }
-        }
-        if fc2_is_lparen_at(stream, p) || fc2_is_lbracket_at(stream, p) {
-            depth += 1;
-        } else if fc2_is_rparen_at(stream, p) || fc2_is_rbracket_at(stream, p) {
-            if depth <= 0 {
-                return -1;
-            }
-            depth -= 1;
-        }
-        p += 1;
-    }
-    if depth != 0 {
+    // Reject expressions wrapped in a single outer `(...)` pair so callers like
+    // `anf_binop_ends_stmt` never split across unmatched outer parens or tuples
+    // like `(a / b, a % b)` (`fc2_parse_expr_bin` unwraps outer parens).
+    if fc2_is_lparen_at(stream, start_pos) && fc2_skip_lparen_group(stream, start_pos) == end_pos {
         return -1;
     }
-    return best_pos;
+    var em: FcoreV2Module = fc2_module_new();
+    var root_id: i64 = -1;
+    let np: i64 = fc2_parse_expr_bin(inout em, stream, src, start_pos, end_pos, -1, inout root_id, 0, 0);
+    if np != end_pos || root_id < 0 {
+        fc2_module_free(em);
+        return -1;
+    }
+    let root_eid: ExprId = expr_id_new(root_id);
+    if fc2_expr_op(em, root_eid) != FC2_EXPR_BINOP || anf_expr_has_unsupported_node(em) {
+        fc2_module_free(em);
+        return -1;
+    }
+    let op_k: i64 = fc2_expr_aux(em, root_eid);
+    let op_pos: i64 = fc2_expr_op_pos(em, root_eid);
+    fc2_module_free(em);
+    if op_k == TOK_ANDAND || op_k == TOK_OROR || op_pos <= start_pos || op_pos >= end_pos {
+        return -1;
+    }
+    out_op_k = op_k;
+    return op_pos;
+}
+
+fn anf_binop_find_split(stream: i64, src: i64, start_pos: i64, end_pos: i64) -> i64 using (FFI) {
+    var op_k: i64 = -1;
+    return anf_binop_find_split_op(stream, src, start_pos, end_pos, inout op_k);
 }
 
 fn c11_temp_type_ok(tp: i64) -> bool {
@@ -2733,6 +2708,7 @@ fn anf_binop_ends_stmt(stream: i64, src: i64, ctx: i64, fc: i64, locals_head: i6
 fn anf_emit_combined_binop(
     stream: i64, src: i64,
     out: i64,
+    op_k: i64,
     op_pos: i64,
     s: i64,
     e: i64,
@@ -2746,17 +2722,17 @@ fn anf_emit_combined_binop(
     let rhs_tp: i64 = infer_expr_type_range(stream, src, op_pos + 1, e, ctx, fc, locals_head);
     let lhs_is_lit: bool = is_bare_int_lit_range(stream, src, s, op_pos);
     let rhs_is_lit: bool = is_bare_int_lit_range(stream, src, op_pos + 1, e);
-    if fc >= 0 && (fc2_is_plus_at(stream, op_pos) || fc2_is_minus_at(stream, op_pos) || fc2_is_star_at(stream, op_pos)
-        || fc2_is_slash_at(stream, op_pos) || fc2_is_percent_at(stream, op_pos) || fc2_is_shl_at(stream, op_pos) || fc2_is_shr_at(stream, op_pos)) {
+    if fc >= 0 && (op_k == TOK_PLUS || op_k == TOK_MINUS || op_k == TOK_STAR
+        || op_k == TOK_SLASH || op_k == TOK_PERCENT || op_k == TOK_SHL || op_k == TOK_SHR) {
         let sk: i64 = choose_signed_wrap_kind(stream, src, lhs_tp, rhs_tp, lhs_is_lit, rhs_is_lit);
         if sk > 0 {
             var op_name: str = "add";
-            if fc2_is_minus_at(stream, op_pos) { op_name = "sub"; }
-            else if fc2_is_star_at(stream, op_pos) { op_name = "mul"; }
-            else if fc2_is_slash_at(stream, op_pos) { op_name = "div"; }
-            else if fc2_is_percent_at(stream, op_pos) { op_name = "mod"; }
-            else if fc2_is_shl_at(stream, op_pos) { op_name = "shl"; }
-            else if fc2_is_shr_at(stream, op_pos) { op_name = "shr"; }
+            if op_k == TOK_MINUS { op_name = "sub"; }
+            else if op_k == TOK_STAR { op_name = "mul"; }
+            else if op_k == TOK_SLASH { op_name = "div"; }
+            else if op_k == TOK_PERCENT { op_name = "mod"; }
+            else if op_k == TOK_SHL { op_name = "shl"; }
+            else if op_k == TOK_SHR { op_name = "shr"; }
             let wrapped: i64 = wrap_signed_binop(op_name, sk, lhs_var, rhs_var);
             fmx_str_push_handle(out, wrapped);
             fmx_str_free(wrapped);
@@ -2765,21 +2741,21 @@ fn anf_emit_combined_binop(
     }
     fmx_str_push_cstr(out, "(");
     fmx_str_push_handle(out, lhs_var);
-    if fc2_is_plus_at(stream, op_pos) { fmx_str_push_cstr(out, " + "); }
-    else if fc2_is_minus_at(stream, op_pos) { fmx_str_push_cstr(out, " - "); }
-    else if fc2_is_star_at(stream, op_pos) { fmx_str_push_cstr(out, " * "); }
-    else if fc2_is_slash_at(stream, op_pos) { fmx_str_push_cstr(out, " / "); }
-    else if fc2_is_percent_at(stream, op_pos) { fmx_str_push_cstr(out, " % "); }
-    else if fc2_is_shl_at(stream, op_pos) { fmx_str_push_cstr(out, " << "); }
-    else if fc2_is_shr_at(stream, op_pos) { fmx_str_push_cstr(out, " >> "); }
-    else if fc2_is_amp_at(stream, op_pos) { fmx_str_push_cstr(out, " & "); }
-    else if fc2_is_pipe_at(stream, op_pos) { fmx_str_push_cstr(out, " | "); }
-    else if fc2_is_caret_at(stream, op_pos) { fmx_str_push_cstr(out, " ^ "); }
-    else if fc2_is_eqeq_at(stream, op_pos) { fmx_str_push_cstr(out, " == "); }
-    else if fc2_is_ne_at(stream, op_pos) { fmx_str_push_cstr(out, " != "); }
-    else if fc2_is_lt_at(stream, op_pos) { fmx_str_push_cstr(out, " < "); }
-    else if fc2_is_le_at(stream, op_pos) { fmx_str_push_cstr(out, " <= "); }
-    else if fc2_is_gt_at(stream, op_pos) { fmx_str_push_cstr(out, " > "); }
+    if op_k == TOK_PLUS { fmx_str_push_cstr(out, " + "); }
+    else if op_k == TOK_MINUS { fmx_str_push_cstr(out, " - "); }
+    else if op_k == TOK_STAR { fmx_str_push_cstr(out, " * "); }
+    else if op_k == TOK_SLASH { fmx_str_push_cstr(out, " / "); }
+    else if op_k == TOK_PERCENT { fmx_str_push_cstr(out, " % "); }
+    else if op_k == TOK_SHL { fmx_str_push_cstr(out, " << "); }
+    else if op_k == TOK_SHR { fmx_str_push_cstr(out, " >> "); }
+    else if op_k == TOK_AMP { fmx_str_push_cstr(out, " & "); }
+    else if op_k == TOK_PIPE { fmx_str_push_cstr(out, " | "); }
+    else if op_k == TOK_CARET { fmx_str_push_cstr(out, " ^ "); }
+    else if op_k == TOK_EQEQ { fmx_str_push_cstr(out, " == "); }
+    else if op_k == TOK_NE { fmx_str_push_cstr(out, " != "); }
+    else if op_k == TOK_LT { fmx_str_push_cstr(out, " < "); }
+    else if op_k == TOK_LE { fmx_str_push_cstr(out, " <= "); }
+    else if op_k == TOK_GT { fmx_str_push_cstr(out, " > "); }
     else { fmx_str_push_cstr(out, " >= "); }
     fmx_str_push_handle(out, rhs_var);
     fmx_str_push_cstr(out, ")");
@@ -2808,7 +2784,8 @@ fn emit_anf_binop_hoist(
             break;
         }
     }
-    let op_pos: i64 = if rec_depth < 16 { anf_binop_find_split(stream, src, cs, ce) } else { -1 };
+    var op_k: i64 = -1;
+    let op_pos: i64 = if rec_depth < 16 { anf_binop_find_split_op(stream, src, cs, ce, inout op_k) } else { -1 };
     if op_pos >= 0 && anf_binop_types_supported(stream, src, cs, op_pos, ce, ctx, fc, locals_head) {
         let lhs_var: i64 = fmx_str_new();
         let rhs_var: i64 = fmx_str_new();
@@ -2825,7 +2802,7 @@ fn emit_anf_binop_hoist(
         }
         fmx_str_push_i64(out, op_pos);
         fmx_str_push_cstr(out, " = ");
-        anf_emit_combined_binop(stream, src, out, op_pos, cs, ce, lhs_var, rhs_var, ctx, fc, locals_head);
+        anf_emit_combined_binop(stream, src, out, op_k, op_pos, cs, ce, lhs_var, rhs_var, ctx, fc, locals_head);
         fmx_str_push_cstr(out, ";\n");
         fmx_str_push_cstr(out_var, "__fmx_b_");
         fmx_str_push_i64(out_var, op_pos);
@@ -2898,7 +2875,8 @@ fn emit_anf_binop_seq(
     prefix_buf: i64
 ) -> i64 using (FFI) {
     let end_pos: i64 = anf_stmt_expr_end(stream, start_pos);
-    let op_pos: i64 = anf_binop_find_split(stream, src, start_pos, end_pos);
+    var op_k: i64 = -1;
+    let op_pos: i64 = anf_binop_find_split_op(stream, src, start_pos, end_pos, inout op_k);
     let lhs_var: i64 = fmx_str_new();
     let rhs_var: i64 = fmx_str_new();
     emit_anf_binop_hoist(stream, src, out, start_pos, op_pos, ctx, fc, locals_head, cur_top, depth, lhs_var, 0);
@@ -2913,7 +2891,7 @@ fn emit_anf_binop_seq(
     if prefix_buf >= 0 {
         fmx_str_push_handle(out, prefix_buf);
     }
-    anf_emit_combined_binop(stream, src, out, op_pos, start_pos, end_pos, lhs_var, rhs_var, ctx, fc, locals_head);
+    anf_emit_combined_binop(stream, src, out, op_k, op_pos, start_pos, end_pos, lhs_var, rhs_var, ctx, fc, locals_head);
     fmx_str_push_cstr(out, ";\n");
     fmx_str_free(rhs_var);
     fmx_str_free(lhs_var);
